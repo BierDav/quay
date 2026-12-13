@@ -1,0 +1,5 @@
+*
+!server/
+!server/**
+!sync/
+!sync/sync-config.yaml

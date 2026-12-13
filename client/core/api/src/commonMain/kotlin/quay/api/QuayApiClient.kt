@@ -58,6 +58,7 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
     }
 
     private val httpClientConfig: (HttpClientConfig<*>) -> Unit = { config ->
+        config.followRedirects = false
         config.install(ContentNegotiation) {
             json(QuayJson)
         }

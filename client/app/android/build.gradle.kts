@@ -2,13 +2,19 @@ plugins {
     alias(libs.plugins.quay.android.application)
 }
 
+val quayServerUrl = providers.gradleProperty("quayServerUrl").orElse("")
+
 android {
     namespace = "io.github.bierdav.quay"
+
+    buildFeatures.buildConfig = true
 
     defaultConfig {
         applicationId = "io.github.bierdav.quay"
         versionCode = 1
         versionName = "0.1.0-dev"
+        val escapedServerUrl = quayServerUrl.get().replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "QUAY_SERVER_URL", "\"$escapedServerUrl\"")
     }
 
     buildTypes {
@@ -24,14 +30,18 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:api"))
     implementation(project(":core:data"))
     implementation(project(":ui:shared"))
     implementation(project(":ui:tv"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
     implementation(libs.compose.runtime)
     implementation(libs.compose.ui)
     implementation(libs.koin.core)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.powersync.core)
     implementation(libs.powersync.sqldelight)

@@ -137,7 +137,7 @@ jobs:
       - name: Build and push multi-arch server image
         uses: docker/build-push-action@v6
         with:
-          context: server
+          context: .
           file: server/Dockerfile
           platforms: linux/amd64,linux/arm64
           build-args: |

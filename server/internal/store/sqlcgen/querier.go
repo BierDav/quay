@@ -12,7 +12,11 @@ import (
 )
 
 type Querier interface {
+	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
+	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
+	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
+	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
@@ -24,6 +28,7 @@ type Querier interface {
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
+	RevokeSession(ctx context.Context, id uuid.UUID) error
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)
 	UpsertProgress(ctx context.Context, arg UpsertProgressParams) (UpsertProgressRow, error)

@@ -62,6 +62,7 @@ const getAuthPrincipalByTokenHash = `-- name: GetAuthPrincipalByTokenHash :one
 SELECT
     t.id AS token_id,
     t.last_used_at,
+    t.kind,
     p.id AS profile_id,
     p.username,
     p.display_name
@@ -74,6 +75,7 @@ WHERE t.hash = $1
 type GetAuthPrincipalByTokenHashRow struct {
 	TokenID     uuid.UUID
 	LastUsedAt  *time.Time
+	Kind        model.TokenKind
 	ProfileID   uuid.UUID
 	Username    string
 	DisplayName *string
@@ -85,6 +87,7 @@ func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) 
 	err := row.Scan(
 		&i.TokenID,
 		&i.LastUsedAt,
+		&i.Kind,
 		&i.ProfileID,
 		&i.Username,
 		&i.DisplayName,
@@ -92,10 +95,23 @@ func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) 
 	return i, err
 }
 
+const revokeSession = `-- name: RevokeSession :exec
+DELETE FROM tokens WHERE id = $1 AND kind = 'session'
+`
+
+func (q *Queries) RevokeSession(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeSession, id)
+	return err
+}
+
 const touchTokenLastUsed = `-- name: TouchTokenLastUsed :exec
 UPDATE tokens
-SET last_used_at = now()
+SET last_used_at = now(),
+    expires_at = CASE WHEN kind = 'session' AND expires_at IS NOT NULL
+                      THEN GREATEST(expires_at, now() + INTERVAL '60 days')
+                      ELSE expires_at END
 WHERE id = $1
+  AND (expires_at IS NULL OR expires_at > now())
   AND (last_used_at IS NULL OR last_used_at < now() - INTERVAL '15 minutes')
 `
 

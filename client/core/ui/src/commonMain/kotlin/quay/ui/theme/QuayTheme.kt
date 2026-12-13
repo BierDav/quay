@@ -21,16 +21,16 @@ import quay.ui.resources.google_sans
  * Compose for TV without pulling mobile Material 3 into `:ui:tv`.
  */
 object QuayPalette {
-    val Primary = Color(0xFF62CFE2) // Glacial Beacon (10.90:1 on #0A0A0C)
-    val OnPrimary = Color(0xFF06252B)
-    val PrimaryContainer = Color(0xFF0E343D) // Deep Basin
-    val OnPrimaryContainer = Color(0xFFD4EEF3) // Tide Mist
-    val Secondary = Color(0xFF32ACC2) // Coastal Sea-Glass
-    val OnSecondary = Color(0xFF06252B)
-    val SecondaryContainer = Color(0xFF14424D)
-    val OnSecondaryContainer = Color(0xFFC5EBF2)
-    val Tertiary = Color(0xFF20899D) // Harbour Teal brand seed
-    val OnTertiary = Color(0xFFF4F6F8)
+    val Primary = Color(0xFFFFB2BB)
+    val OnPrimary = Color(0xFF561D28)
+    val PrimaryContainer = Color(0xFF72333D)
+    val OnPrimaryContainer = Color(0xFFFFD9DD)
+    val Secondary = Color(0xFFE5BDC0)
+    val OnSecondary = Color(0xFF43292D)
+    val SecondaryContainer = Color(0xFF5C3F43)
+    val OnSecondaryContainer = Color(0xFFFFD9DD)
+    val Tertiary = Color(0xFFE9BF8F)
+    val OnTertiary = Color(0xFF452B07)
     val Background = Color(0xFF0A0A0C) // Cinema Obsidian
     val OnBackground = Color(0xFFF4F6F8) // Cinema Alabaster
     val Surface = Color(0xFF0A0A0C)

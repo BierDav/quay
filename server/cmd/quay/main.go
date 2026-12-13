@@ -75,10 +75,19 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer s.Close()
 
+	var signIn api.SignInService
+	if cfg.OIDCIssuer != "" {
+		signIn, err = auth.NewSignIn(ctx, cfg, s)
+		if err != nil {
+			return err
+		}
+	}
+
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
 		Store:   s,
 		Auth:    auth.NewTokenAuthenticator(s),
+		SignIn:  signIn,
 		Version: version,
 	})
 
