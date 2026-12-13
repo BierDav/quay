@@ -23,6 +23,7 @@ import (
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
+	"github.com/BierDav/quay/server/internal/watchsync"
 )
 
 // ErrInvalidToken is returned by Authenticator implementations when a bearer
@@ -63,10 +64,11 @@ func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 // Dependencies holds the collaborators needed to serve Quay's HTTP API.
 // In schema-only mode (`quay openapi`), Store and Auth may be nil.
 type Dependencies struct {
-	Store   *store.Store
-	Auth    Authenticator
-	SignIn  SignInService
-	Version string
+	Store     *store.Store
+	Auth      Authenticator
+	SignIn    SignInService
+	WatchSync *watchsync.Service
+	Version   string
 }
 
 // New constructs the stdlib HTTP handler and the backing Huma API instance.
@@ -95,6 +97,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerSystemRoutes(api, deps)
 	registerSignInRoutes(api, deps.SignIn)
 	registerProfileRoutes(api, deps)
+	registerWatchSyncRoutes(api, deps.WatchSync)
 	registerTitleRoutes(api, deps)
 	registerProgressRoutes(api, deps)
 	registerSyncRoutes(api, deps)

@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.bierdav.quay"
-        versionCode = 1
+        versionCode = 2
         versionName = "0.1.0-dev"
         val escapedServerUrl = quayServerUrl.get().replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "QUAY_SERVER_URL", "\"$escapedServerUrl\"")

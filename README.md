@@ -15,6 +15,7 @@ features under active build.
 | Document | Contents |
 | --- | --- |
 | [docs/design.md](docs/design.md) | data model, API, sign-in, upload and packaging, playback, clients |
+| [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
 | [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |

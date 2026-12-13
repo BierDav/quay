@@ -135,6 +135,42 @@ type SkipSegment struct {
 	CreatedAt   time.Time
 }
 
+type StoAccount struct {
+	ID            uuid.UUID
+	ProfileID     uuid.UUID
+	Credentials   []byte
+	LastAttemptAt *time.Time
+	FinishedAt    *time.Time
+	Succeeded     *bool
+}
+
+type StoHistory struct {
+	AccountID uuid.UUID
+	Slug      string
+	Season    int32
+	Episode   int32
+	Watched   bool
+	Applied   bool
+	CheckedAt time.Time
+}
+
+type StoScan struct {
+	AccountID   uuid.UUID
+	NextPage    *string
+	CompletedAt *time.Time
+}
+
+type StoSeries struct {
+	Slug      string
+	ImdbID    *string
+	CheckedAt time.Time
+}
+
+type StoTitleLookup struct {
+	TitleID   uuid.UUID
+	CheckedAt time.Time
+}
+
 type SyncAppliedOp struct {
 	ProfileID uuid.UUID
 	OpID      uuid.UUID

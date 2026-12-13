@@ -2,6 +2,7 @@
 //   - server:  stateless HTTP API, OIDC sign-in, and S3 stream proxy
 //   - worker:  background HLS packaging and periodic sync jobs
 //   - migrate: apply embedded PostgreSQL migrations under an advisory lock
+//   - watch-sync: synchronize watched episodes with an opted-in SerienStream account
 //   - openapi: emit the deterministic OpenAPI 3.1 contract from registered handlers
 package main
 
@@ -25,6 +26,7 @@ import (
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/config"
 	"github.com/BierDav/quay/server/internal/store"
+	"github.com/BierDav/quay/server/internal/watchsync"
 )
 
 var version = "0.1.0-dev"
@@ -36,7 +38,7 @@ func main() {
 func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|openapi> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|openapi> [flags]")
 		return 2
 	}
 
@@ -51,10 +53,12 @@ func run() int {
 		err = runWorker(ctx, logger)
 	case "migrate":
 		err = runMigrate(ctx, logger)
+	case "watch-sync":
+		err = runWatchSync(ctx, logger, os.Args[2:])
 	case "openapi":
 		err = runOpenAPI(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, or openapi)", os.Args[1])
+		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, or openapi)", os.Args[1])
 	}
 
 	if err != nil {
@@ -83,12 +87,20 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 
+	var stoSync *watchsync.Service
+	if key := os.Getenv("QUAY_STO_CREDENTIAL_KEY"); key != "" {
+		stoSync, err = watchsync.New(s, key, logger)
+		if err != nil {
+			return err
+		}
+	}
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
-		Store:   s,
-		Auth:    auth.NewTokenAuthenticator(s),
-		SignIn:  signIn,
-		Version: version,
+		Store:     s,
+		Auth:      auth.NewTokenAuthenticator(s),
+		SignIn:    signIn,
+		WatchSync: stoSync,
+		Version:   version,
 	})
 
 	srv := &http.Server{
@@ -148,6 +160,32 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 
 	logger.Info("quay worker ready (skeleton)", "scratch_dir", cfg.ScratchDir, "version", version)
 	<-ctx.Done()
+	return nil
+}
+
+func runWatchSync(ctx context.Context, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("watch-sync", flag.ContinueOnError)
+	once := fs.Bool("once", false, "run one synchronization pass")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.LoadMigrate(nil)
+	if err != nil {
+		return err
+	}
+	s, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	sync, err := watchsync.New(s, os.Getenv("QUAY_STO_CREDENTIAL_KEY"), logger)
+	if err != nil {
+		return err
+	}
+	if *once {
+		return sync.Sync(ctx)
+	}
+	sync.Run(ctx)
 	return nil
 }
 
