@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.download.DownloadGate
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -36,6 +37,9 @@ private const val KEY_PAUSE_METERED = "pause_on_metered"
 private const val METERED_RETRY_MS = 5_000L
 
 internal object PhoneDownloads {
+    /** Runs downloads one at a time and pauses them while [PhonePlayback] streams. */
+    val gate = DownloadGate()
+
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val progress: StateFlow<Map<String, Float>> = _progress.asStateFlow()
     private val _speedBytesPerSec = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -113,7 +117,7 @@ internal object PhoneDownloads {
         postProgressNotification(appContext, videoId, label, 2)
         jobs[videoId] = scope.launch(Dispatchers.IO) {
             try {
-                downloadHls(appContext, phoneAuth, videoId, label)
+                gate.exclusive { downloadHls(appContext, phoneAuth, videoId, label) }
                 _progress.update { it + (videoId to 1f) }
                 postDoneNotification(appContext, videoId, label, succeeded = true)
             } catch (cancelled: CancellationException) {
@@ -138,16 +142,26 @@ internal object PhoneDownloads {
         _speedBytesPerSec.update { it - videoId }
     }
 
-    /** Suspends while downloads are paused on a metered network; returns true if it had to wait. */
+    /**
+     * Suspends while a stream is playing or, if enabled, while the network is metered.
+     * Returns true if it had to wait.
+     */
     private suspend fun awaitAllowedNetwork(context: Context, videoId: String, label: String): Boolean {
         var waited = false
-        while (_pauseOnMetered.value && isNetworkMetered(context)) {
+        var notifiedMetered = false
+        while (true) {
+            val streaming = gate.activeStreams.value > 0
+            if (!streaming && !(_pauseOnMetered.value && isNetworkMetered(context))) return waited
             _speedBytesPerSec.update { it - videoId }
-            if (!waited) postWaitingNotification(context, videoId, label)
             waited = true
-            delay(METERED_RETRY_MS)
+            if (streaming) {
+                gate.awaitNoStream()
+            } else {
+                if (!notifiedMetered) postWaitingNotification(context, videoId, label)
+                notifiedMetered = true
+                delay(METERED_RETRY_MS)
+            }
         }
-        return waited
     }
 
     /** Requests a fresh (expiring) playback URL and resolves the media playlist it points at. */
@@ -172,13 +186,15 @@ internal object PhoneDownloads {
         }
         val rewritten = lines.toMutableList()
         val total = segmentLines.size.coerceAtLeast(1)
-        val startMs = System.currentTimeMillis()
+        var startMs = System.currentTimeMillis()
         var downloadedBytes = 0L
         var lastNotifiedPct = 2
         segmentLines.forEachIndexed { count, (lineIdx, rawRef) ->
             if (awaitAllowedNetwork(context, videoId, label)) {
                 // The stream token may have expired while paused; segment names stay the same under a new token.
                 mediaUrl = mediaPlaylistUrl(phoneAuth, videoId).first
+                startMs = System.currentTimeMillis()
+                downloadedBytes = 0L
             }
             val segUrl = mediaUrl.resolve(rawRef).toString()
             val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")

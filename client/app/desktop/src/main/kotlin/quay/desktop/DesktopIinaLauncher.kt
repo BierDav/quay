@@ -117,9 +117,11 @@ end)
             }
             cmd += playback.first
 
-            val process = ProcessBuilder(cmd)
-                .redirectErrorStream(true)
-                .start()
+            // Offline downloads share the connection with the stream; hold them until playback ends.
+            val streamHold = if (localUri == null) DesktopDownloads.gate.holdForStream() else null
+            val process = runCatching { ProcessBuilder(cmd).redirectErrorStream(true).start() }
+                .onFailure { streamHold?.release() }
+                .getOrThrow()
 
             scope.launch(Dispatchers.IO) {
                 trackProgress(
@@ -129,7 +131,7 @@ end)
                     request = request,
                     store = store,
                 )
-            }
+            }.invokeOnCompletion { streamHold?.release() }
             Unit
         }
     }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.download.StreamHold
 import quay.data.model.EpisodeId
 import quay.data.model.MarkerSource
 import quay.data.model.TitleId
@@ -103,6 +104,9 @@ internal class PhonePlayback(
     private var watched = false
     private var loadJob: Job? = null
 
+    /** Pauses offline downloads while this player streams from the server. */
+    private var streamHold: StreamHold? = null
+
     init {
         app.appScope.launch {
             val repository = OfflineFirstProgressRepository(store.session.database)
@@ -141,6 +145,8 @@ internal class PhonePlayback(
         loadJob = scope.launch {
             try {
                 val localUri = PhoneDownloads.localPlaylistUri(app, slot.videoId)
+                streamHold?.release()
+                streamHold = if (localUri == null) PhoneDownloads.gate.holdForStream() else null
                 val playback = if (localUri == null) app.phoneAuth.startPlayback(slot.videoId) else null
                 val saved = withContext(Dispatchers.IO) {
                     store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
@@ -272,6 +278,8 @@ internal class PhonePlayback(
 
     fun close() {
         loadJob?.cancel()
+        streamHold?.release()
+        streamHold = null
         savePosition()
         sends.close()
         player.removeListener(this)

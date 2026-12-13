@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.download.DownloadGate
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
 import java.io.File
@@ -70,6 +71,10 @@ internal object DesktopDownloads {
     private val prefs = Preferences.userRoot().node("io/github/bierdav/quay/desktop")
     private const val KEY_TRACKED_SERIES = "smart_download_series"
     private const val KEY_PAUSE_METERED = "pause_on_metered"
+    private const val METERED_RETRY_MS = 5_000L
+
+    /** Runs downloads one at a time and pauses them while IINA streams; see [DesktopIinaLauncher]. */
+    val gate = DownloadGate()
 
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val progress: StateFlow<Map<String, Float>> = _progress.asStateFlow()
@@ -146,7 +151,7 @@ internal object DesktopDownloads {
         _progress.update { it + (videoId to 0.02f) }
         jobs[videoId] = scope.launch(Dispatchers.IO) {
             try {
-                downloadHls(auth, videoId)
+                gate.exclusive { downloadHls(auth, videoId) }
                 _progress.update { it + (videoId to 1f) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -167,16 +172,36 @@ internal object DesktopDownloads {
         _speedBytesPerSec.update { it - videoId }
     }
 
+    /**
+     * Suspends while a stream is playing or, if enabled, while the network is metered.
+     * Returns true if it had to wait.
+     */
+    private suspend fun awaitAllowedNetwork(videoId: String): Boolean {
+        var waited = false
+        while (true) {
+            val streaming = gate.activeStreams.value > 0
+            if (!streaming && !(_pauseOnMetered.value && isMacNetworkMetered())) return waited
+            _speedBytesPerSec.update { it - videoId }
+            waited = true
+            if (streaming) gate.awaitNoStream() else delay(METERED_RETRY_MS)
+        }
+    }
+
+    /** Requests a fresh (expiring) playback URL and resolves the media playlist it points at. */
+    private suspend fun mediaPlaylist(auth: DesktopAuth, videoId: String): Pair<URI, String> {
+        val masterUrl = URI(auth.startPlayback(videoId).streamUrl)
+        val masterText = fetchText(masterUrl.toString())
+        val mediaUrl = resolveMediaPlaylistUrl(masterUrl, masterText)
+        return mediaUrl to if (mediaUrl == masterUrl) masterText else fetchText(mediaUrl.toString())
+    }
+
     private suspend fun downloadHls(auth: DesktopAuth, videoId: String) {
-        val playback = auth.startPlayback(videoId)
+        awaitAllowedNetwork(videoId)
         val dir = videoDir(videoId).apply {
             deleteRecursively()
             mkdirs()
         }
-        val masterUrl = URI(playback.streamUrl)
-        val masterText = fetchText(masterUrl.toString())
-        val mediaUrl = resolveMediaPlaylistUrl(masterUrl, masterText)
-        val mediaText = if (mediaUrl == masterUrl) masterText else fetchText(mediaUrl.toString())
+        var (mediaUrl, mediaText) = mediaPlaylist(auth, videoId)
         val lines = mediaText.lines()
         val segmentLines = lines.mapIndexedNotNull { idx, line ->
             val trimmed = line.trim()
@@ -184,12 +209,14 @@ internal object DesktopDownloads {
         }
         val rewritten = lines.toMutableList()
         val total = segmentLines.size.coerceAtLeast(1)
-        val startMs = System.currentTimeMillis()
+        var startMs = System.currentTimeMillis()
         var downloadedBytes = 0L
         segmentLines.forEachIndexed { count, (lineIdx, rawRef) ->
-            while (_pauseOnMetered.value && isMacNetworkMetered()) {
-                _speedBytesPerSec.update { it - videoId }
-                delay(5_000)
+            if (awaitAllowedNetwork(videoId)) {
+                // The stream token may have expired while paused; segment names stay the same under a new token.
+                mediaUrl = mediaPlaylist(auth, videoId).first
+                startMs = System.currentTimeMillis()
+                downloadedBytes = 0L
             }
             val segUrl = mediaUrl.resolve(rawRef).toString()
             val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")
