@@ -5,14 +5,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -28,75 +33,60 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
-import quay.api.generated.models.ImportTMDBInputBody
 import quay.ui.shared.QuayPlatformBridge
 
-@Suppress("CyclomaticComplexMethod")
 @Composable
 fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Unit, modifier: Modifier = Modifier) {
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(query) {
-        val q = query.trim()
-        if (q.isNotEmpty()) delay(250)
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) delay(280)
         loading = true
         results = runCatching {
             platform.withApi { api ->
-                if (q.isEmpty()) {
+                if (trimmed.isEmpty()) {
                     api.catalog.listTrendingCatalog().body().items
                 } else {
-                    api.catalog.searchCatalog(q).body().items
+                    api.catalog.searchCatalog(q = trimmed).body().items
                 }
             }
         }.getOrDefault(emptyList())
         loading = false
     }
 
-    fun select(item: CatalogItemDTO) {
-        scope.launch {
-            val importKind = when (item.kind) {
-                CatalogItemDTO.Kind.MOVIE -> ImportTMDBInputBody.Kind.MOVIE
-                CatalogItemDTO.Kind.SHOW -> ImportTMDBInputBody.Kind.SHOW
-            }
-            val imported = runCatching {
-                platform.withApi {
-                    it.catalog.importTMDBTitle(
-                        ImportTMDBInputBody(kind = importKind, tmdbId = item.tmdbId),
-                    ).body()
-                }
-            }.getOrNull()
-            if (imported != null) onOpenTitle(imported.titleId)
-        }
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
-        val cols = when {
-            maxWidth >= 1100.dp -> 6
-            maxWidth >= 840.dp -> 5
-            maxWidth >= 600.dp -> 4
-            else -> 3
-        }
-
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+    ) {
+        val minPosterWidth = if (maxWidth >= 840.dp) 152.dp else 116.dp
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPad, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().padding(
+                horizontal = adaptiveHorizontalPadding(maxWidth),
+                vertical = 12.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search movies & shows…") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                placeholder = { Text("Search movies and shows") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -105,42 +95,43 @@ fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Un
                         }
                     }
                 },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
             )
             Text(
                 text = if (query.isBlank()) "Trending now" else "Results",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
             )
-            if (loading && results.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                loading || opening -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+
+                results.isEmpty() && query.isNotBlank() -> Text(
+                    text = "No matches for “${query.trim()}”.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minPosterWidth),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    items(results.chunked(cols), key = { row ->
-                        row.joinToString("-") { "${it.kind}-${it.tmdbId}" }
-                    }) { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            row.forEach { item ->
-                                CatalogPosterCard(
-                                    item = item,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { select(item) },
-                                )
-                            }
-                            repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
+                    items(results, key = { "${it.kind}-${it.tmdbId}" }) { item ->
+                        CatalogPosterCard(
+                            item = item,
+                            onClick = {
+                                if (!opening) {
+                                    opening = true
+                                    scope.launch {
+                                        val titleId = importCatalogItem(platform, item)
+                                        opening = false
+                                        if (titleId != null) onOpenTitle(titleId)
+                                    }
+                                }
+                            },
+                        )
                     }
-                    item { Spacer(Modifier.height(12.dp)) }
                 }
             }
         }

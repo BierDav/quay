@@ -7,13 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -22,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.rememberWindowState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.powersync.DatabaseDriverFactory
@@ -37,23 +34,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.di.ActiveProfileHost
-import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayApp
-import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
-import quay.ui.shared.screens.SharedDownloadsScreen
-import quay.ui.shared.screens.SharedHomeScreen
-import quay.ui.shared.screens.SharedSearchScreen
-import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.theme.QuayTheme
-import java.awt.Desktop
 import java.awt.RenderingHints
 import java.awt.Taskbar
 import java.awt.geom.Arc2D
 import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
-import java.net.URI
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.awt.Color as AwtColor
 
@@ -127,101 +118,41 @@ fun main(args: Array<String>) {
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (val auth = authState) {
-                        DesktopAuthState.Starting -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
-                            }
-                        }
+                        DesktopAuthState.Starting -> SharedLoadingScreen()
 
                         is DesktopAuthState.SignedOut -> {
-                            DesktopSignInScreen(auth) { server ->
-                                scope.launch { desktopAuth.signInWithBrowser(server) }
-                            }
+                            SharedSignInScreen(
+                                server = auth.server,
+                                error = auth.error,
+                                waitingForBrowser = auth.waitingForBrowser,
+                                onSignIn = { server -> scope.launch { desktopAuth.signInWithBrowser(server) } },
+                            )
                         }
 
                         is DesktopAuthState.SignedIn -> {
                             val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
-                            val lang = remember { Locale.getDefault().language.ifBlank { "en" } }
+                            val session = QuaySession(
+                                name = auth.name,
+                                server = auth.server,
+                                store = auth.store,
+                                library = profileHost.libraryRepository,
+                                error = auth.error,
+                            )
                             val platform = remember(auth.store, desktopAuth, hostScope) {
-                                object : QuayPlatformBridge {
-                                    override val downloadProgress = DesktopDownloads.progress
-                                    override val downloadSpeedBytesPerSec = DesktopDownloads.speedBytesPerSec
-                                    override val pauseOnMetered = DesktopDownloads.pauseOnMetered
-                                    override fun setPauseOnMetered(enabled: Boolean) =
-                                        DesktopDownloads.setPauseOnMetered(enabled)
-                                    override fun isSeriesTracked(titleId: String) =
-                                        DesktopDownloads.isSeriesTracked(titleId)
-                                    override fun setSeriesTracked(titleId: String, tracked: Boolean) =
-                                        DesktopDownloads.setSeriesTracked(titleId, tracked)
-                                    override fun listDownloadedVideoIds() = DesktopDownloads.listDownloadedVideoIds()
-                                    override fun downloadedSizeBytes(videoId: String) =
-                                        DesktopDownloads.downloadedSizeBytes(videoId)
-                                    override fun refreshCompletedDownloads(videoIds: List<String>) =
-                                        DesktopDownloads.refreshCompleted(videoIds)
-                                    override fun enqueueDownload(videoId: String, label: String) =
-                                        DesktopDownloads.enqueue(desktopAuth, hostScope, videoId)
-                                    override fun removeDownload(videoId: String) = DesktopDownloads.remove(videoId)
-                                    override fun play(request: PlaybackRequest) {
-                                        scope.launch {
-                                            DesktopIinaLauncher.launch(
-                                                DesktopPlaybackRequest(
-                                                    titleId = request.titleId,
-                                                    episodeId = request.episodeId,
-                                                    videoId = request.videoId,
-                                                    title = request.title,
-                                                    subtitle = request.subtitle,
-                                                ),
-                                                auth.store,
-                                                desktopAuth,
-                                                hostScope,
-                                            ).onFailure { err ->
-                                                snackbarHostState.showSnackbar(err.message ?: "Could not open IINA.")
-                                            }
-                                        }
-                                    }
-                                    override fun openExternalUrl(url: String) {
-                                        runCatching {
-                                            if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI(url))
-                                        }
-                                    }
-                                    override suspend fun <T> withApi(block: suspend (quay.api.QuayApiClient) -> T): T =
-                                        desktopAuth.withSignedInApi(block)
+                                DesktopPlatformBridge(desktopAuth, auth.store, hostScope, scope) { message ->
+                                    snackbarHostState.showSnackbar(message)
                                 }
                             }
                             QuayApp(
                                 homeViewModel = viewModel,
+                                session = session,
+                                platform = platform,
+                                onSignOut = { scope.launch { desktopAuth.signOut() } },
                                 applyTheme = false,
                                 railWidth = 92.dp,
                                 railTopPadding = 56.dp,
                                 railModifier = Modifier.windowDragArea(startWindowDrag),
-                                homeContent = { homeState, openTitle ->
-                                    SharedHomeScreen(homeState, auth.store, platform, openTitle, language = lang)
-                                },
-                                titleContent = { titleId, summary, openTitle, back ->
-                                    SharedTitleScreen(
-                                        titleId = titleId,
-                                        summary = summary,
-                                        store = auth.store,
-                                        platform = platform,
-                                        onOpenTitle = openTitle,
-                                        onBack = back,
-                                        language = lang,
-                                    )
-                                },
-                                searchContent = { openTitle ->
-                                    SharedSearchScreen(platform, onOpenTitle = openTitle)
-                                },
-                                downloadsContent = { openTitle ->
-                                    SharedDownloadsScreen(
-                                        auth.store,
-                                        platform,
-                                        onOpenTitle = openTitle,
-                                        language = lang,
-                                    )
-                                },
-                            ) {
-                                DesktopAccountScreen(auth) { scope.launch { desktopAuth.signOut() } }
-                            }
+                            )
                         }
                     }
                     MaterialTitleBar(

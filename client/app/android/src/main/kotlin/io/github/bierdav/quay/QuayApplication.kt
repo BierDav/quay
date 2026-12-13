@@ -17,6 +17,7 @@ class QuayApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PhoneDownloads.init(this)
         phoneAuth = PhoneAuth(this, profileHost, DatabaseDriverFactory(applicationContext))
         appScope.launch { phoneAuth.start() }
     }

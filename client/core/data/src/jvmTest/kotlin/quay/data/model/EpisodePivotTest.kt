@@ -36,6 +36,28 @@ class EpisodePivotTest {
     }
 
     @Test
+    fun playablePivotSkipsAheadToTheNextEpisodeWithAVideo() {
+        val withGap = episodes.map { if (it.episodeId == "e2") it.copy(videoId = null) else it }
+        val progress = mapOf(
+            "e1" to
+                EpisodeProgressRef("e1", watched = true, positionSeconds = 2400.0, updatedAt = "2026-01-01T10:00:00Z"),
+        )
+        assertEquals("e2", resolveNextEpisodePivot(withGap, progress)?.episodeId)
+        assertEquals("e3", resolvePlayablePivot(withGap, progress)?.episodeId)
+    }
+
+    @Test
+    fun playablePivotIsNullWhenCaughtUpWithNothingNewToPlay() {
+        val upToE4 = episodes.map { if (it.episodeNumber > 4) it.copy(videoId = null) else it }
+        val progress = mapOf(
+            "e4" to
+                EpisodeProgressRef("e4", watched = true, positionSeconds = 2400.0, updatedAt = "2026-01-04T10:00:00Z"),
+        )
+        assertEquals("e5", resolveNextEpisodePivot(upToE4, progress)?.episodeId)
+        assertEquals(null, resolvePlayablePivot(upToE4, progress))
+    }
+
+    @Test
     fun smartDownloadPlanDeletesOlderAndEnqueuesNextWindow() {
         val plan = smartDownloadPlan(
             episodes = episodes,

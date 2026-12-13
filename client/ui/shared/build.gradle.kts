@@ -15,6 +15,7 @@ kotlin {
             api(project(":core:player"))
             api(project(":core:ui"))
             implementation(libs.sqldelight.coroutines)
+            implementation(libs.powersync.core)
             implementation(libs.compose.runtime)
             implementation(libs.compose.animation)
             implementation(libs.compose.foundation)
@@ -43,6 +44,11 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.turbine)
+        }
+        jvmTest.dependencies {
+            implementation(libs.compose.ui.test)
+            implementation(libs.compose.desktop.jvm)
+            implementation(libs.ktor.client.mock)
         }
     }
 }

@@ -1,24 +1,31 @@
 package quay.ui.shared.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,25 +34,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.BookmarkAdd
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,420 +60,483 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOneOrNull
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import quay.api.generated.models.CatalogItemDTO
-import quay.api.generated.models.ImportTMDBInputBody
 import quay.api.generated.models.PutTitlePreferenceInputBody
-import quay.data.db.SelectById
+import quay.data.db.SelectForTitle
+import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
+import quay.data.db.Title_preferences
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
+import quay.data.model.TitleDetail
+import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
-import quay.data.model.resolveNextEpisodePivot
+import quay.data.model.resolvePlayablePivot
 import quay.data.model.smartDownloadPlan
+import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.LocalPageBackgroundSetter
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.TitleArtwork
+import quay.ui.shared.loadArtworkAccentColor
+import quay.ui.shared.titleContainerSharedBounds
 import quay.ui.shared.tmdbArtworkUrl
 
-private data class SharedTitleData(
-    val detail: SelectById? = null,
-    val episodes: List<SelectShowEpisodes> = emptyList(),
-    val progressByEpisode: Map<String, EpisodeProgressRef> = emptyMap(),
-    val watchlisted: Boolean = false,
-    val rating: Int? = null,
-    val movieVideoId: String? = null,
-    val recommendations: List<CatalogItemDTO> = emptyList(),
+private const val SMART_DOWNLOAD_WINDOW = 5
+
+private data class TitleScreenData(
+    val title: TitleDetail?,
+    val videos: List<SelectPlayableVideos>?,
+    val episodes: List<SelectShowEpisodes>,
+    val progress: List<SelectForTitle>,
+    val syncedPref: Title_preferences?,
 )
 
+@Composable
+private fun rememberTitleScreenData(
+    titleId: String,
+    store: ProfileSyncStore,
+    library: LibraryRepository,
+): TitleScreenData {
+    val title by remember(library, titleId) { library.watchTitle(TitleId(titleId)) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val videos by remember(store, titleId) {
+        store.session.database.titlesQueries.selectPlayableVideos(titleId).asFlow().mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val episodes by remember(store, titleId) {
+        store.session.database.titlesQueries.selectShowEpisodes(titleId).asFlow().mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val progress by remember(store, titleId) {
+        store.session.database.progressQueries.selectForTitle(store.profileId.value, titleId)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val syncedPref by remember(store, titleId) {
+        store.session.database.preferencesQueries.selectForTitle(store.profileId.value, titleId)
+            .asFlow()
+            .mapToOneOrNull(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    return TitleScreenData(title, videos, episodes, progress, syncedPref)
+}
+
+private fun SelectShowEpisodes.ref() = EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id)
+
+private fun episodeCode(season: Long?, episode: Long?): String? {
+    if (season == null || episode == null) return null
+    return "S" + season.toString().padStart(2, '0') + "E" + episode.toString().padStart(2, '0')
+}
+
+/** Downloads of one title: the movie file, or every episode, plus the smart-download window for shows. */
+private class TitleDownloads(
+    private val titleId: String,
+    private val name: String,
+    private val episodes: List<SelectShowEpisodes>,
+    private val movieVideoId: String?,
+    private val episodeProgress: Map<String, SelectForTitle>,
+    private val downloads: Map<String, Float>,
+    private val tracked: Boolean,
+    private val onTrackedChange: (Boolean) -> Unit,
+    private val platform: QuayPlatformBridge,
+) {
+    val videoIds: List<String> = if (episodes.isNotEmpty()) {
+        episodes.mapNotNull {
+            it.video_id
+        }
+    } else {
+        listOfNotNull(movieVideoId)
+    }
+    val active: Map<String, Float> = videoIds.mapNotNull { id -> downloads[id]?.let { id to it } }.toMap()
+
+    /** On while anything is on disk, or while a show is tracked for smart downloads (even with nothing left). */
+    val enabled get() = active.isNotEmpty() || tracked
+    val overallProgress: Float? = active.values.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+
+    private fun setTracked(value: Boolean) {
+        platform.setSeriesTracked(titleId, value)
+        onTrackedChange(value)
+    }
+
+    private fun label(episode: EpisodeRef) = "$name S${episode.seasonNumber}E${episode.episodeNumber}"
+
+    /** Turns downloads for the whole title off, or on starting at [pivotEpisodeId] for shows. */
+    fun toggleAll(pivotEpisodeId: String?) {
+        if (enabled) {
+            active.keys.forEach(platform::removeDownload)
+            if (tracked) setTracked(false)
+            return
+        }
+        if (episodes.isEmpty()) {
+            movieVideoId?.let { platform.enqueueDownload(it, name) }
+            return
+        }
+        setTracked(true)
+        val sorted = episodes.map { it.ref() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        val start = sorted.indexOfFirst { it.episodeId == pivotEpisodeId }.coerceAtLeast(0)
+        sorted.drop(start)
+            .filter { it.videoId != null && episodeProgress[it.episodeId]?.watched != true }
+            .take(SMART_DOWNLOAD_WINDOW)
+            .forEach { ep -> ep.videoId?.let { platform.enqueueDownload(it, label(ep)) } }
+    }
+
+    fun toggleEpisode(episodeId: String) {
+        val episode = episodes.firstOrNull { it.id == episodeId } ?: return
+        val videoId = episode.video_id ?: return
+        if (downloads[videoId] != null) {
+            platform.removeDownload(videoId)
+        } else {
+            setTracked(true)
+            platform.enqueueDownload(videoId, label(episode.ref()))
+        }
+    }
+
+    /**
+     * Keeps a rolling window of upcoming episodes on disk while watching a tracked show: episodes before
+     * [activeEpisodeId] are removed and the next [SMART_DOWNLOAD_WINDOW] are fetched. A tracked show with nothing
+     * on disk starts a fresh window.
+     */
+    fun rotate(activeEpisodeId: String) {
+        if (episodes.isEmpty()) return
+        val refs = episodes.map { it.ref() }
+        val downloaded = downloads.keys
+        val plan = smartDownloadPlan(refs, activeEpisodeId, downloaded, SMART_DOWNLOAD_WINDOW)
+        plan.toDeleteVideoIds.forEach(platform::removeDownload)
+        val hasShowDownloads = refs.any { it.videoId != null && it.videoId in downloaded }
+        val next = plan.toDownload.ifEmpty {
+            if (!tracked || hasShowDownloads) return@ifEmpty emptyList()
+            val sorted = refs.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            val idx = sorted.indexOfFirst { it.episodeId == activeEpisodeId }.coerceAtLeast(0)
+            sorted.drop(idx).filter { it.videoId != null && it.videoId !in downloaded }.take(SMART_DOWNLOAD_WINDOW)
+        }
+        next.forEach { ep -> ep.videoId?.let { platform.enqueueDownload(it, label(ep)) } }
+    }
+}
+
 @Suppress("CyclomaticComplexMethod", "LongMethod")
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SharedTitleScreen(
     titleId: String,
     summary: TitleSummary?,
     store: ProfileSyncStore,
+    library: LibraryRepository,
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    language: String = "en",
 ) {
+    val (title, videos, episodes, progress, syncedPref) = rememberTitleScreenData(titleId, store, library)
+    val language = contentLanguage()
     val scope = rememberCoroutineScope()
-    val downloadProgress by platform.downloadProgress.collectAsStateWithLifecycle()
-    var data by remember(titleId) { mutableStateOf(SharedTitleData()) }
-
+    val allDownloads by platform.downloadProgress.collectAsStateWithLifecycle()
+    val episodeProgress = remember(progress) {
+        progress.mapNotNull { row -> row.episode_id?.let { it to row } }.toMap()
+    }
+    val hasInProgress = remember(progress) { progress.any { it.position_seconds > 0.0 && !it.watched } }
+    val artwork = title?.summary ?: summary
+    val name = artwork?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
+    val movieVideoId = remember(videos) { videos?.firstOrNull { it.episode_id == null }?.id }
+    val nextEpisode = remember(episodes, episodeProgress) {
+        val refs = episodes.map { it.ref() }
+        val progressRefs = episodeProgress.mapValues { (episodeId, row) ->
+            EpisodeProgressRef(episodeId, row.watched, row.position_seconds, row.updated_at.toString())
+        }
+        // Caught up with nothing new to play: offer the latest available episode again.
+        val pivot = resolvePlayablePivot(refs, progressRefs) ?: refs.lastOrNull { it.videoId != null }
+        episodes.firstOrNull { it.id == pivot?.episodeId }
+    }
+    var tracked by remember(titleId) { mutableStateOf(platform.isSeriesTracked(titleId)) }
+    val downloads = TitleDownloads(
+        titleId = titleId,
+        name = name,
+        episodes = episodes,
+        movieVideoId = movieVideoId,
+        episodeProgress = episodeProgress,
+        downloads = allDownloads,
+        tracked = tracked,
+        onTrackedChange = { tracked = it },
+        platform = platform,
+    )
+    LaunchedEffect(downloads.videoIds) { platform.refreshCompletedDownloads(downloads.videoIds) }
+    LaunchedEffect(titleId, artwork?.kind) {
+        if (artwork?.kind == TitleKind.SHOW) runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
+    }
+    var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
     LaunchedEffect(titleId) {
-        val db = store.session.database
-        val pid = store.profileId.value
-        val loaded = withContext(Dispatchers.IO) {
-            val detail = runCatching { db.titlesQueries.selectById(titleId).awaitAsOneOrNull() }.getOrNull()
-            val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
-                .getOrDefault(emptyList())
-            val videos = runCatching { db.titlesQueries.selectPlayableVideos(titleId).awaitAsList() }
-                .getOrDefault(emptyList())
-            val prog = runCatching { db.progressQueries.selectByProfile(pid).awaitAsList() }
-                .getOrDefault(emptyList())
-                .filter { it.title_id == titleId && it.episode_id != null }
-                .associate { row ->
-                    val frac = row.duration_seconds?.takeIf { it > 0.0 }
-                        ?.let { (row.position_seconds / it).coerceIn(0.0, 1.0) } ?: 0.0
-                    row.episode_id!! to
-                        EpisodeProgressRef(row.episode_id!!, row.watched, frac, row.updated_at.toString())
-                }
-            val pref = runCatching { db.preferencesQueries.selectForTitle(pid, titleId).awaitAsOneOrNull() }
-                .getOrNull()
-            SharedTitleData(
-                detail = detail,
-                episodes = episodes,
-                progressByEpisode = prog,
-                watchlisted = pref?.watchlisted == true,
-                rating = pref?.rating?.toInt(),
-                movieVideoId = videos.firstOrNull { it.episode_id == null }?.id,
-            )
-        }
-        data = loaded
-        platform.refreshCompletedDownloads(
-            loaded.episodes.mapNotNull { it.video_id } + listOfNotNull(loaded.movieVideoId),
-        )
-        if (loaded.detail?.kind == TitleKind.SHOW) {
-            runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
-        }
-        val recs = runCatching {
+        recommendations = runCatching {
             platform.withApi { it.catalog.listTitleRecommendations(titleId).body().items }
         }.getOrDefault(emptyList())
-        data = data.copy(recommendations = recs)
+    }
+    val artworkUrl = remember(artwork) {
+        artwork?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780") }
+    }
+    val dynamicScheme = rememberTitleColorScheme(titleId, artworkUrl)
+    val setPageBackground = LocalPageBackgroundSetter.current
+    LaunchedEffect(dynamicScheme.background) { setPageBackground(dynamicScheme.background) }
+
+    fun play(videoId: String, episodeId: String?, subtitle: String?) {
+        episodeId?.let(downloads::rotate)
+        platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle))
     }
 
-    val titleName = data.detail?.name?.resolve(language, data.detail?.original_title.orEmpty())
-        ?: summary?.name?.resolve(language, summary.originalTitle)
-        ?: "Loading…"
-    val backdrop = data.detail?.backdrop ?: summary?.backdrop ?: data.detail?.poster?.resolve(language)
-        ?: summary?.poster?.resolve(language)
-    val seasons = remember(data.episodes) { data.episodes.map { it.season_number }.distinct().sorted() }
-    val nextEpisode = remember(data.episodes, data.progressByEpisode) {
-        val refs = data.episodes.map {
-            EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
+    val nextVideoId = nextEpisode?.video_id
+    val watchNow: Pair<String, () -> Unit>? = when {
+        nextEpisode != null && nextVideoId != null -> {
+            val code = episodeCode(nextEpisode.season_number, nextEpisode.episode_number)
+            code.orEmpty() to { play(nextVideoId, nextEpisode.id, code) }
         }
-        val pivotId = resolveNextEpisodePivot(refs, data.progressByEpisode)?.episodeId
-        data.episodes.firstOrNull { it.id == pivotId } ?: data.episodes.firstOrNull()
-    }
-    var selectedSeason by remember(titleId, seasons, nextEpisode) {
-        mutableStateOf(nextEpisode?.season_number ?: seasons.firstOrNull() ?: 1L)
-    }
-    val seasonEpisodes = remember(data.episodes, selectedSeason) {
-        data.episodes.filter { it.season_number == selectedSeason }
-    }
-    val episodeRowState = rememberLazyListState()
-    LaunchedEffect(selectedSeason, seasonEpisodes, nextEpisode?.id) {
-        val idx = seasonEpisodes.indexOfFirst { it.id == nextEpisode?.id }
-        if (idx > 0) episodeRowState.scrollToItem(idx)
-    }
 
-    fun rotateSmartDownloads(activeEpisodeId: String) {
-        val refs = data.episodes.map {
-            EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
-        }
-        val downloaded = downloadProgress.keys.toSet()
-        val tracked = platform.isSeriesTracked(titleId)
-        val plan = smartDownloadPlan(refs, activeEpisodeId, downloaded)
-        plan.toDeleteVideoIds.forEach { platform.removeDownload(it) }
-        val toDownload = if (plan.toDownload.isNotEmpty()) {
-            plan.toDownload
-        } else if (tracked) {
-            val sorted = refs.sortedWith(compareBy<EpisodeRef>({ it.seasonNumber }, { it.episodeNumber }))
-            val idx = sorted.indexOfFirst { it.episodeId == activeEpisodeId }.coerceAtLeast(0)
-            sorted.drop(idx).filter { it.videoId != null && it.videoId !in downloaded }.take(5)
-        } else {
-            emptyList()
-        }
-        toDownload.forEach { ep ->
-            ep.videoId?.let { platform.enqueueDownload(it, "$titleName S${ep.seasonNumber}E${ep.episodeNumber}") }
+        movieVideoId != null -> "Quay" to { play(movieVideoId, null, null) }
+
+        else -> null
+    }
+    val trailerQuery = listOfNotNull(name, artwork?.year?.toString(), "trailer").joinToString(" ")
+    val openTrailer: (() -> Unit)? = name.takeIf { it.isNotBlank() }?.let {
+        {
+            platform.openExternalUrl(
+                "https://www.youtube.com/results?search_query=" + encodeQueryComponent(trailerQuery),
+            )
         }
     }
 
-    fun updatePreference(watchlisted: Boolean = data.watchlisted, rating: Int? = data.rating) {
-        data = data.copy(watchlisted = watchlisted, rating = rating)
-        scope.launch {
-            runCatching {
-                platform.withApi { api ->
-                    api.progress.putTitlePreference(
-                        titleId,
-                        PutTitlePreferenceInputBody(
-                            watchlisted = watchlisted,
-                            watched = false,
-                            rating = rating,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    val trailerSearchUrl = remember(titleName) {
-        val q = titleName.trim().replace(" ", "+")
-        "https://www.youtube.com/results?search_query=$q+official+trailer"
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
-        val heroHeight = if (maxWidth >= 840.dp) 360.dp else 280.dp
-        val posterWidth = if (maxWidth >= 840.dp) 152.dp else 124.dp
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+    MaterialTheme(colorScheme = dynamicScheme) {
+        Surface(
+            modifier = modifier.fillMaxSize().titleContainerSharedBounds(titleId, RoundedCornerShape(20.dp)),
+            color = MaterialTheme.colorScheme.background,
         ) {
-            item {
-                Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
-                    val url = backdrop?.let { tmdbArtworkUrl(it, "w1280") }
-                    if (url != null) {
-                        AsyncImage(
-                            model = url,
-                            contentDescription = titleName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.25f),
-                                    MaterialTheme.colorScheme.background,
-                                ),
-                            ),
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom),
                         ),
-                    )
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .padding(horizontal = horizontalPad, vertical = 18.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(horizontal = horizontalPad, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = titleName,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val playVideoId = nextEpisode?.video_id ?: data.movieVideoId
-                            Button(
-                                enabled = playVideoId != null,
-                                onClick = {
-                                    playVideoId?.let { vid ->
-                                        nextEpisode?.let { rotateSmartDownloads(it.id) }
-                                        val epSub = nextEpisode?.let { "S${it.season_number} E${it.episode_number}" }
-                                        platform.play(PlaybackRequest(titleId, nextEpisode?.id, vid, titleName, epSub))
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (data.progressByEpisode.isNotEmpty()) "Continue watching" else "Watch now")
-                            }
-                            OutlinedButton(onClick = { updatePreference(watchlisted = !data.watchlisted) }) {
-                                val wlIcon = if (data.watchlisted) {
-                                    Icons.Rounded.BookmarkAdded
-                                } else {
-                                    Icons.Outlined.BookmarkAdd
-                                }
-                                Icon(imageVector = wlIcon, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (data.watchlisted) "Watchlisted" else "Watchlist")
-                            }
-                            OutlinedButton(onClick = { platform.openExternalUrl(trailerSearchUrl) }) {
-                                Icon(Icons.Outlined.Movie, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Trailer")
-                            }
-                            OutlinedButton(onClick = {
-                                if (data.episodes.isNotEmpty()) {
-                                    platform.setSeriesTracked(titleId, true)
-                                    val pivotIdx = data.episodes.indexOfFirst { it.id == nextEpisode?.id }
-                                        .coerceAtLeast(0)
-                                    data.episodes.drop(pivotIdx)
-                                        .filter { it.video_id != null }
-                                        .take(5)
-                                        .forEach { ep ->
-                                            ep.video_id?.let {
-                                                platform.enqueueDownload(
-                                                    it,
-                                                    "$titleName S${ep.season_number}E${ep.episode_number}",
-                                                )
-                                            }
-                                        }
-                                } else {
-                                    data.movieVideoId?.let { platform.enqueueDownload(it, titleName) }
-                                }
-                            }) {
-                                Icon(Icons.Outlined.Download, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Download")
-                            }
-                            IconButton(onClick = { updatePreference(rating = if (data.rating == 1) null else 1) }) {
-                                Icon(
-                                    imageVector = if (data.rating ==
-                                        1
-                                    ) {
-                                        Icons.Rounded.ThumbUp
-                                    } else {
-                                        Icons.Outlined.ThumbUp
-                                    },
-                                    contentDescription = "Like",
-                                )
-                            }
-                            IconButton(onClick = { updatePreference(rating = if (data.rating == -1) null else -1) }) {
-                                Icon(
-                                    imageVector = if (data.rating ==
-                                        -1
-                                    ) {
-                                        Icons.Rounded.ThumbDown
-                                    } else {
-                                        Icons.Outlined.ThumbDown
-                                    },
-                                    contentDescription = "Dislike",
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val overview = data.detail?.overview?.resolve(language).orEmpty()
-            if (overview.isNotBlank()) {
-                item {
-                    Text(
-                        text = overview,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = horizontalPad),
-                    )
-                }
-            }
-
-            if (seasons.isNotEmpty()) {
-                item {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = horizontalPad),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(seasons) { s ->
-                            FilterChip(
-                                selected = selectedSeason == s,
-                                onClick = { selectedSeason = s },
-                                label = { Text("Season $s") },
-                            )
-                        }
-                    }
-                }
-                item {
-                    LazyRow(
-                        state = episodeRowState,
-                        contentPadding = PaddingValues(horizontal = horizontalPad),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(seasonEpisodes, key = { it.id }) { ep ->
-                            val prog = data.progressByEpisode[ep.id]
-                            val dl = ep.video_id?.let { downloadProgress[it] }
-                            SharedEpisodeCard(
-                                ep = ep,
-                                lang = language,
-                                progressFraction = (prog?.positionSeconds ?: 0.0).toFloat(),
-                                watched = prog?.watched == true,
-                                downloadFraction = dl,
-                                onPlay = {
-                                    ep.video_id?.let { vid ->
-                                        rotateSmartDownloads(ep.id)
-                                        platform.play(
-                                            PlaybackRequest(
-                                                titleId = titleId,
-                                                episodeId = ep.id,
-                                                videoId = vid,
-                                                title = titleName,
-                                                subtitle = "S${ep.season_number} E${ep.episode_number}",
-                                            ),
-                                        )
-                                    }
-                                },
-                                onToggleDownload = {
-                                    ep.video_id?.let { vid ->
-                                        if (dl != null) {
-                                            platform.removeDownload(vid)
-                                        } else {
-                                            platform.setSeriesTracked(titleId, true)
-                                            platform.enqueueDownload(
-                                                vid,
-                                                "$titleName S${ep.season_number}E${ep.episode_number}",
-                                            )
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (data.recommendations.isNotEmpty()) {
-                item {
-                    Box(modifier = Modifier.padding(horizontal = horizontalPad)) {
-                        CatalogShelf(
-                            title = "More like this",
-                            items = data.recommendations,
-                            posterWidth = posterWidth,
-                            onSelect = { item ->
-                                scope.launch {
-                                    val importKind = when (item.kind) {
-                                        CatalogItemDTO.Kind.MOVIE -> ImportTMDBInputBody.Kind.MOVIE
-                                        CatalogItemDTO.Kind.SHOW -> ImportTMDBInputBody.Kind.SHOW
-                                    }
-                                    val imported = runCatching {
-                                        platform.withApi {
-                                            it.catalog.importTMDBTitle(
-                                                ImportTMDBInputBody(kind = importKind, tmdbId = item.tmdbId),
-                                            ).body()
-                                        }
-                                    }.getOrNull()
-                                    if (imported != null) onOpenTitle(imported.titleId)
-                                }
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item { TitleHero(artwork, onOpenTrailer = openTrailer) }
+                    item {
+                        val genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }
+                        TitleSummaryHeader(
+                            name = name,
+                            metadata = listOfNotNull(artwork?.year?.toString()) + genres,
+                            overview = title?.overview?.resolve(language).orEmpty(),
+                            watchNowLabel = if (hasInProgress) "Continue watching" else "Watch now",
+                            watchNow = watchNow,
+                            watchlisted = syncedPref?.watchlisted == true,
+                            watched = syncedPref?.watched == true,
+                            rating = syncedPref?.rating?.toInt(),
+                            downloadAvailable = downloads.videoIds.isNotEmpty() || downloads.enabled,
+                            downloadEnabled = downloads.enabled,
+                            downloadProgress = downloads.overallProgress,
+                            onToggleDownload = { downloads.toggleAll(nextEpisode?.id) },
+                            onUpdatePreference = { wl, wd, rt ->
+                                scope.launch { saveTitlePreference(platform, titleId, wl, wd, rt) }
                             },
                         )
                     }
+                    when {
+                        artwork?.kind == TitleKind.SHOW -> item {
+                            SeasonEpisodes(
+                                titleId = titleId,
+                                episodes = episodes,
+                                nextEpisode = nextEpisode,
+                                episodeProgress = episodeProgress,
+                                downloads = allDownloads,
+                                language = language,
+                                onDownloadEpisode = downloads::toggleEpisode,
+                                play = ::play,
+                            )
+                        }
+
+                        videos == null -> item {
+                            Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        videos.isEmpty() -> item {
+                            Text(
+                                "No video is available yet.",
+                                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (recommendations.isNotEmpty()) {
+                        item {
+                            CatalogShelf(
+                                title = "More like this",
+                                items = recommendations,
+                                posterWidth = 128.dp,
+                                horizontalPadding = 20.dp,
+                                onSelect = { item ->
+                                    scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
+                                },
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    }
+                    item {
+                        TitleImportantInfo(
+                            originalTitle = artwork?.originalTitle,
+                            year = artwork?.year,
+                            runtimeMinutes = title?.runtimeMinutes,
+                            status = title?.status,
+                            genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
+                        )
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
+                }
+                Surface(
+                    modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CircleShape,
+                ) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun saveTitlePreference(
+    platform: QuayPlatformBridge,
+    titleId: String,
+    watchlisted: Boolean,
+    watched: Boolean,
+    rating: Int?,
+) {
+    runCatching {
+        platform.withApi { api ->
+            api.progress.putTitlePreference(
+                titleId,
+                PutTitlePreferenceInputBody(watched = watched, watchlisted = watchlisted, rating = rating),
+            )
+        }
+    }
+}
+
+/** Percent-encodes a URL query component (RFC 3986 unreserved characters pass through). */
+internal fun encodeQueryComponent(value: String): String = buildString {
+    for (byte in value.encodeToByteArray()) {
+        val c = byte.toInt() and 0xFF
+        val ch = c.toChar()
+        if ((ch.isLetterOrDigit() && c < 0x80) || ch in "-._~") {
+            append(ch)
+        } else {
+            append('%')
+            append("0123456789ABCDEF"[c shr 4])
+            append("0123456789ABCDEF"[c and 0x0F])
+        }
+    }
+}
+
+@Composable
+private fun rememberTitleColorScheme(titleId: String, artworkUrl: String?): ColorScheme {
+    val context = LocalPlatformContext.current
+    var seedColor by remember(titleId) { mutableStateOf<Color?>(null) }
+    LaunchedEffect(artworkUrl) {
+        if (artworkUrl == null) return@LaunchedEffect
+        seedColor = runCatching { loadArtworkAccentColor(context, artworkUrl) }.getOrNull()
+    }
+    val baseScheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+    // Ground-truth Google TV tonal ratios measured from Pixel 11 Pro screenshot:
+    // background ~4% tint (#0E0F09), primary pastel (#C3CC93), onPrimary dark (#2B3014), surfaceContainer (#25271B).
+    val animatedBackground by animateColorAsState(
+        targetValue = seedColor?.let { lerp(Color(0xFF0A0A0C), it, 0.06f) } ?: baseScheme.background,
+        animationSpec = motion,
+        label = "title-background",
+    )
+    val animatedPrimary by animateColorAsState(
+        targetValue = seedColor?.let { lerp(it, Color.White, 0.52f) } ?: baseScheme.primary,
+        animationSpec = motion,
+        label = "title-primary",
+    )
+    val animatedOnPrimary by animateColorAsState(
+        targetValue = seedColor?.let { lerp(it, Color.Black, 0.78f) } ?: baseScheme.onPrimary,
+        animationSpec = motion,
+        label = "title-on-primary",
+    )
+    val animatedSurfaceContainer by animateColorAsState(
+        targetValue = seedColor?.let { lerp(Color(0xFF1A1B18), it, 0.14f) } ?: baseScheme.surfaceContainer,
+        animationSpec = motion,
+        label = "title-surface-container",
+    )
+    val animatedOnSurfaceVariant by animateColorAsState(
+        targetValue = seedColor?.let { lerp(Color(0xFFD2D2D6), it, 0.24f) } ?: Color(0xFFD2D2D6),
+        animationSpec = motion,
+        label = "title-on-surface-variant",
+    )
+    return baseScheme.copy(
+        primary = animatedPrimary,
+        onPrimary = animatedOnPrimary,
+        primaryContainer = animatedSurfaceContainer,
+        onPrimaryContainer = animatedPrimary,
+        secondaryContainer = animatedSurfaceContainer,
+        background = animatedBackground,
+        surface = animatedBackground,
+        surfaceContainer = animatedSurfaceContainer,
+        onSurfaceVariant = animatedOnSurfaceVariant,
+    )
+}
+
+@Composable
+private fun TitleHero(artwork: TitleSummary?, onOpenTrailer: (() -> Unit)?) {
+    // Ground-truth Google TV hero height: 400dp (1200px @ 480dpi) with fade ending right above the title.
+    Box(Modifier.fillMaxWidth().height(400.dp)) {
+        artwork?.let { TitleArtwork(it, Modifier.fillMaxSize(), shared = false) }
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.24f),
+                    0.25f to Color.Transparent,
+                    0.62f to Color.Transparent,
+                    0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.82f),
+                    0.98f to MaterialTheme.colorScheme.background,
+                    1f to MaterialTheme.colorScheme.background,
+                ),
+            ),
+        )
+        if (onOpenTrailer != null) {
+            Surface(
+                onClick = onOpenTrailer,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text("Trailer", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -474,105 +544,432 @@ fun SharedTitleScreen(
 }
 
 @Composable
-private fun SharedEpisodeCard(
-    ep: SelectShowEpisodes,
-    lang: String,
-    progressFraction: Float,
+private fun TitleSummaryHeader(
+    name: String,
+    metadata: List<String>,
+    overview: String,
+    watchNowLabel: String,
+    watchNow: Pair<String, () -> Unit>?,
+    watchlisted: Boolean,
     watched: Boolean,
-    downloadFraction: Float?,
-    onPlay: () -> Unit,
+    rating: Int?,
+    downloadAvailable: Boolean,
+    downloadEnabled: Boolean,
+    downloadProgress: Float?,
     onToggleDownload: () -> Unit,
+    onUpdatePreference: (Boolean, Boolean, Int?) -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    val stillUrl = ep.still?.let { tmdbArtworkUrl(it, "w500") }
+    var expanded by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
-            .width(248.dp)
-            .clip(shape)
-            .clickable(enabled = ep.video_id != null, onClick = onPlay)
-            .padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape),
-        ) {
-            if (stillUrl != null) {
-                AsyncImage(
-                    model = stillUrl,
-                    contentDescription = ep.name.resolve(lang),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+        Text(
+            name,
+            style = MaterialTheme.typography.displayMedium.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.8).sp,
+            ),
+            textAlign = TextAlign.Center,
+        )
+        if (metadata.isNotEmpty()) {
+            Text(
+                metadata.joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (overview.isNotBlank()) {
+            val expandable = overview.length > 140
+            val interactionSource = remember { MutableInteractionSource() }
+            Column(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(top = 6.dp)
+                    .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+                    .clickable(enabled = expandable, interactionSource = interactionSource, indication = null) {
+                        expanded = !expanded
+                    },
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    overview,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (expandable) {
+                    Text(
+                        text = if (expanded) "Less" else "More",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
             }
-            if (watched) {
+        }
+        watchNow?.let { (subtitle, onClick) ->
+            WatchNowPill(label = watchNowLabel, subtitle = subtitle, onClick = onClick)
+        }
+        ActionIconRow(
+            watchlisted = watchlisted,
+            watched = watched,
+            rating = rating,
+            downloadAvailable = downloadAvailable,
+            downloadEnabled = downloadEnabled,
+            downloadProgress = downloadProgress,
+            onToggleDownload = onToggleDownload,
+            onUpdate = onUpdatePreference,
+        )
+    }
+}
+
+@Composable
+private fun WatchNowPill(label: String, subtitle: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(top = 8.dp).height(60.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+    ) {
+        Box(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+            Box(
+                Modifier.align(Alignment.CenterStart).size(40.dp)
+                    .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Watched",
-                    tint = Color.White,
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp).size(20.dp),
+                    Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
                 )
             }
-            if (ep.video_id != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .clickable(onClick = onToggleDownload),
-                    contentAlignment = Alignment.Center,
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.titleMedium)
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress: Boolean): String = when {
+    complete -> "Downloaded"
+    inProgress -> "Downloading"
+    enabled -> "Downloads on"
+    else -> "Download"
+}
+
+@Composable
+private fun ActionIconRow(
+    watchlisted: Boolean,
+    watched: Boolean,
+    rating: Int?,
+    downloadAvailable: Boolean,
+    downloadEnabled: Boolean,
+    downloadProgress: Float?,
+    onToggleDownload: () -> Unit,
+    onUpdate: (Boolean, Boolean, Int?) -> Unit,
+) {
+    var localWatchlisted by remember(watchlisted) { mutableStateOf(watchlisted) }
+    var localRating by remember(rating) { mutableStateOf(rating) }
+    val downloadComplete = downloadEnabled && (downloadProgress ?: 0f) >= 1f
+    val liked = localRating == 1
+    val disliked = localRating == -1
+    Row(
+        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        ActionIconButton(
+            icon = if (localWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+            label = if (localWatchlisted) "Watchlisted" else "Watchlist",
+            onClick = {
+                localWatchlisted = !localWatchlisted
+                onUpdate(localWatchlisted, watched, localRating)
+            },
+        )
+        if (downloadAvailable) {
+            ActionIconButton(
+                icon = if (downloadComplete) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                label = downloadActionLabel(downloadEnabled, downloadComplete, inProgress = downloadProgress != null),
+                progress = downloadProgress?.takeIf { downloadEnabled && it < 1f },
+                onClick = onToggleDownload,
+            )
+        }
+        ActionIconButton(
+            icon = if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+            label = if (liked) "Liked" else "Like",
+            onClick = {
+                localRating = if (liked) null else 1
+                onUpdate(localWatchlisted, watched, localRating)
+            },
+        )
+        ActionIconButton(
+            icon = if (disliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+            label = if (disliked) "Disliked" else "Dislike",
+            onClick = {
+                localRating = if (disliked) null else -1
+                onUpdate(localWatchlisted, watched, localRating)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ActionIconButton(icon: ImageVector, label: String, onClick: () -> Unit, progress: Float? = null) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (progress != null) {
+                CircularProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.size(36.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                )
+            }
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun TitleImportantInfo(
+    originalTitle: String?,
+    year: Int?,
+    runtimeMinutes: Int?,
+    status: String?,
+    genres: List<String>,
+) {
+    val rows = listOfNotNull(
+        originalTitle?.takeIf { it.isNotBlank() }?.let { "Original title" to it },
+        year?.let { "Release year" to it.toString() },
+        runtimeMinutes?.takeIf { it > 0 }?.let { "Runtime" to "$it min" },
+        status?.takeIf { it.isNotBlank() }?.let { "Status" to it },
+        genres.takeIf { it.isNotEmpty() }?.let { "Genres" to it.joinToString(", ") },
+    )
+    if (rows.isEmpty()) return
+    Column(
+        modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Important information", style = MaterialTheme.typography.titleMedium)
+        for ((label, value) in rows) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(value, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeasonEpisodes(
+    titleId: String,
+    episodes: List<SelectShowEpisodes>,
+    nextEpisode: SelectShowEpisodes?,
+    episodeProgress: Map<String, SelectForTitle>,
+    downloads: Map<String, Float>,
+    language: String,
+    onDownloadEpisode: (String) -> Unit,
+    play: (String, String?, String?) -> Unit,
+) {
+    val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
+    var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val season = selected?.takeIf { it in seasons }
+        ?: nextEpisode?.season_number?.takeIf { it in seasons }
+        ?: seasons.keys.firstOrNull()
+        ?: return
+    val seasonEpisodes = seasons.getValue(season)
+    val rowState = rememberLazyListState()
+    LaunchedEffect(season, nextEpisode?.id) {
+        if (nextEpisode != null && nextEpisode.season_number == season) {
+            val idx = seasonEpisodes.indexOfFirst { it.id == nextEpisode.id }
+            if (idx > 0) rowState.scrollToItem(idx)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box {
+                Surface(
+                    onClick = { menuOpen = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.primary,
                 ) {
-                    when {
-                        downloadFraction == null -> {
-                            Icon(
-                                Icons.Outlined.Download,
-                                contentDescription = "Download",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-
-                        downloadFraction >= 1f -> {
-                            Icon(
-                                Icons.Rounded.DownloadDone,
-                                contentDescription = "Downloaded",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-
-                        else -> {
-                            CircularProgressIndicator(
-                                progress = { downloadFraction.coerceIn(0f, 1f) },
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White,
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.height(44.dp).padding(start = 16.dp, end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Season $season", style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Choose season")
+                    }
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    for (number in seasons.keys) {
+                        DropdownMenuItem(
+                            text = { Text("Season $number") },
+                            onClick = {
+                                selected = number
+                                menuOpen = false
+                            },
+                        )
                     }
                 }
             }
-            if (progressFraction > 0f && !watched) {
-                LinearProgressIndicator(
-                    progress = { progressFraction },
-                    modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomCenter),
+            Text(
+                "${seasonEpisodes.size} episodes",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(seasonEpisodes, key = { it.id }) { episode ->
+                EpisodeCard(
+                    episode = episode,
+                    epProgress = episodeProgress[episode.id],
+                    epDownload = episode.video_id?.let { downloads[it] },
+                    language = language,
+                    onDownload = { onDownloadEpisode(episode.id) },
+                    play = play,
                 )
             }
         }
-        val epName = ep.name.resolve(lang).ifBlank { "Episode ${ep.episode_number}" }
-        Text(
-            text = "${ep.episode_number}. $epName",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            minLines = 2,
-            overflow = TextOverflow.Ellipsis,
+    }
+}
+
+@Composable
+private fun EpisodeCard(
+    episode: SelectShowEpisodes,
+    epProgress: SelectForTitle?,
+    epDownload: Float?,
+    language: String,
+    onDownload: () -> Unit,
+    play: (String, String?, String?) -> Unit,
+) {
+    val number = episodeCode(episode.season_number, episode.episode_number).orEmpty()
+    val name = episode.name.resolve(language, "Episode " + episode.episode_number)
+    val video = episode.video_id
+    val thumbShape = RoundedCornerShape(20.dp)
+    val isWatched = epProgress?.watched == true
+    val watchFraction = epProgress?.takeIf { !isWatched && it.position_seconds > 0.0 }?.let { row ->
+        val dur = row.duration_seconds ?: episode.runtime_minutes?.times(60.0)
+        if (dur != null && dur > 0.0) (row.position_seconds / dur).toFloat().coerceIn(0f, 1f) else null
+    }
+    Column(
+        modifier = Modifier.width(220.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = video != null) { if (video != null) play(video, episode.id, "$number · $name") },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .clip(thumbShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), thumbShape),
+        ) {
+            AsyncImage(
+                model = tmdbArtworkUrl(episode.still, "w300"),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isWatched) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .size(28.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.CheckCircle,
+                        contentDescription = "Watched",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            if (video != null) {
+                EpisodeDownloadBadge(
+                    downloadProgress = epDownload,
+                    onDownload = onDownload,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
+            }
+            watchFraction?.let { WatchProgressBar(it, Modifier.align(Alignment.BottomStart)) }
+        }
+        Column(Modifier.padding(horizontal = 4.dp)) {
+            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val info = listOfNotNull(
+                number,
+                episode.runtime_minutes?.let { "$it min" },
+                "Unavailable".takeIf {
+                    video ==
+                        null
+                },
+            )
+            Text(
+                info.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeDownloadBadge(downloadProgress: Float?, onDownload: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.size(28.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(onClick = onDownload),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (downloadProgress != null && downloadProgress < 1f) {
+            CircularProgressIndicator(
+                progress = { downloadProgress },
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.25f),
+            )
+        }
+        Icon(
+            if ((downloadProgress ?: 0f) >= 1f) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+            contentDescription = "Download episode",
+            tint = Color.White,
+            modifier = Modifier.size(16.dp),
         )
     }
 }
