@@ -11,16 +11,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,6 +41,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -56,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -102,14 +110,20 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
 fun QuayApp(
     homeViewModel: HomeViewModel,
     modifier: Modifier = Modifier,
+    railModifier: Modifier = Modifier,
     applyTheme: Boolean = true,
     rightRailInLandscape: Boolean = false,
+    railWidth: Dp? = null,
+    railTopPadding: Dp = 0.dp,
     homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)? = null,
     titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit = { titleId, title, _, _ ->
         PlaceholderPane(title = title?.originalTitle ?: titleId)
     },
     searchContent: @Composable ((String) -> Unit) -> Unit = {
         PlaceholderPane(title = stringResource(Res.string.search_placeholder))
+    },
+    downloadsContent: @Composable ((String) -> Unit) -> Unit = {
+        PlaceholderPane(title = stringResource(Res.string.downloads_empty))
     },
     accountContent: @Composable () -> Unit = {
         PlaceholderPane(title = stringResource(Res.string.nav_account))
@@ -123,8 +137,12 @@ fun QuayApp(
             homeContent = homeContent,
             titleContent = titleContent,
             searchContent = searchContent,
+            downloadsContent = downloadsContent,
             accountContent = accountContent,
             rightRailInLandscape = rightRailInLandscape,
+            railWidth = railWidth,
+            railTopPadding = railTopPadding,
+            railModifier = railModifier,
             modifier = modifier,
         )
     }
@@ -138,6 +156,7 @@ fun QuayApp(
 @Suppress("CompositionLocalAllowlist") // Pages publish their dynamic background color to the navigation chrome.
 val LocalPageBackgroundSetter = staticCompositionLocalOf<(Color?) -> Unit> { {} }
 
+@Suppress("LongMethod")
 @Composable
 private fun QuayAppContent(
     homeState: HomeUiState,
@@ -145,8 +164,12 @@ private fun QuayAppContent(
     homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)?,
     titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit,
     searchContent: @Composable ((String) -> Unit) -> Unit,
+    downloadsContent: @Composable ((String) -> Unit) -> Unit,
     rightRailInLandscape: Boolean,
+    railWidth: Dp?,
+    railTopPadding: Dp,
     modifier: Modifier = Modifier,
+    railModifier: Modifier = Modifier,
     accountContent: @Composable () -> Unit,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
@@ -173,6 +196,60 @@ private fun QuayAppContent(
     val windowSize = LocalWindowInfo.current.containerSize
     val landscapeRail = rightRailInLandscape && windowSize.width > windowSize.height
     val motion = MaterialTheme.motionScheme
+    if (railWidth != null) {
+        Row(modifier = modifier.fillMaxSize()) {
+            NavigationRail(
+                modifier = railModifier.width(railWidth).fillMaxHeight(),
+                containerColor = animatedBackground,
+            ) {
+                if (railTopPadding > 0.dp) {
+                    Spacer(Modifier.height(railTopPadding))
+                }
+                NavigationRailItem(
+                    selected = activeDestination == TopLevelDestination.HOME,
+                    onClick = { switchTab(backStack, QuayRoute.Home) },
+                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_home)) },
+                )
+                NavigationRailItem(
+                    selected = activeDestination == TopLevelDestination.SEARCH,
+                    onClick = { switchTab(backStack, QuayRoute.Search) },
+                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_search)) },
+                )
+                NavigationRailItem(
+                    selected = activeDestination == TopLevelDestination.DOWNLOADS,
+                    onClick = { switchTab(backStack, QuayRoute.Downloads) },
+                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_downloads)) },
+                )
+                NavigationRailItem(
+                    selected = activeDestination == TopLevelDestination.ACCOUNT,
+                    onClick = { switchTab(backStack, QuayRoute.Account) },
+                    icon = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_account)) },
+                )
+            }
+            Surface(
+                modifier = Modifier.weight(1f).fillMaxSize(),
+                color = animatedBackground,
+            ) {
+                QuayNavHost(
+                    backStack = backStack,
+                    homeState = homeState,
+                    onSelectFilter = onSelectFilter,
+                    homeContent = homeContent,
+                    titleContent = titleContent,
+                    searchContent = searchContent,
+                    downloadsContent = downloadsContent,
+                    accountContent = accountContent,
+                    onPageBackground = { pageBackground = it },
+                )
+            }
+        }
+        return
+    }
+
     NavigationSuiteScaffold(
         modifier = modifier.fillMaxSize(),
         layoutType = quayNavigationType(rightRailInLandscape, landscapeRail),
@@ -219,6 +296,7 @@ private fun QuayAppContent(
                 homeContent = homeContent,
                 titleContent = titleContent,
                 searchContent = searchContent,
+                downloadsContent = downloadsContent,
                 accountContent = accountContent,
                 onPageBackground = { pageBackground = it },
             )
@@ -234,6 +312,7 @@ private fun QuayNavHost(
     homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)?,
     titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit,
     searchContent: @Composable ((String) -> Unit) -> Unit,
+    downloadsContent: @Composable ((String) -> Unit) -> Unit,
     accountContent: @Composable () -> Unit,
     onPageBackground: (Color?) -> Unit,
 ) {
@@ -280,7 +359,7 @@ private fun QuayNavHost(
                         searchContent { id -> backStack.add(QuayRoute.TitleDetail(id)) }
                     }
                     entry<QuayRoute.Downloads> {
-                        PlaceholderPane(title = stringResource(Res.string.downloads_empty))
+                        downloadsContent { id -> backStack.add(QuayRoute.TitleDetail(id)) }
                     }
                     entry<QuayRoute.Account> {
                         Box(
