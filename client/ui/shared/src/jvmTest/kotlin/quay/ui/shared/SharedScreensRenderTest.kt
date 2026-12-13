@@ -193,13 +193,13 @@ class SharedScreensRenderTest {
         render("title-show", 412, 1700, waitFor = "Season 1", content = {
             SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
-            expect("Continue watching", "S01E02", "4 episodes", "Important information")
+            expect("Continue watching", "S01E02", "7 episodes", "Important information")
             onNodeWithContentDescription("Download").performClick()
             waitForIdle()
         }
         assertTrue(SHOW in platform.tracked, "downloading a show turns on smart downloads")
-        // Episode 1 is watched, so the window starts at the resume point.
-        assertEquals(listOf(episodeVideo(2), episodeVideo(3), episodeVideo(4)), platform.enqueued.map { it.first })
+        // Episode 1 is watched, so the five-episode window starts at the resume point.
+        assertEquals((2..6).map(::episodeVideo), platform.enqueued.map { it.first })
         assertEquals("Test Show S1E2", platform.enqueued.first().second)
     }
 
@@ -215,7 +215,36 @@ class SharedScreensRenderTest {
         }
         assertEquals(episodeVideo(2), platform.played.single().videoId)
         assertTrue(episodeVideo(1) !in platform.downloadProgress.value, "episodes before the resume point are removed")
-        assertEquals(listOf(episodeVideo(3), episodeVideo(4)), platform.enqueued.map { it.first })
+        assertEquals((3..6).map(::episodeVideo), platform.enqueued.map { it.first })
+    }
+
+    @Test
+    fun `playing with a full download window queues nothing extra`() {
+        platform.tracked += SHOW
+        platform.downloadProgress.value = (2..6).associate { episodeVideo(it) to 1f }
+        render("title-show-full-window", 412, 1700, waitFor = "Season 1", content = {
+            SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            onAllNodesWithText("Continue watching")[0].performClick()
+            waitForIdle()
+        }
+        assertEquals(episodeVideo(2), platform.played.single().videoId)
+        assertEquals(emptyList(), platform.enqueued)
+    }
+
+    @Test
+    fun `a tracked show with nothing on disk can turn smart downloads off`() {
+        platform.tracked += SHOW
+        render("title-show-tracked", 412, 1700, waitFor = "Season 1", content = {
+            SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            expect("Downloads on")
+            onNodeWithContentDescription("Downloads on").performClick()
+            waitForIdle()
+            expect("Download")
+        }
+        assertTrue(SHOW !in platform.tracked)
+        assertEquals(emptyList(), platform.enqueued)
     }
 
     @Test
@@ -325,7 +354,7 @@ private suspend fun seed(store: ProfileSyncStore) {
         VALUES ('$SEASON', '$SHOW', 1, '{"en":"Season 1"}', '{}', NULL, NULL, '$TS', '$TS')
         """.trimIndent(),
     )
-    listOf("First", "Second", "Third", "Fourth").forEachIndexed { i, name ->
+    listOf("First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh").forEachIndexed { i, name ->
         val n = i + 1
         db.execute(
             """

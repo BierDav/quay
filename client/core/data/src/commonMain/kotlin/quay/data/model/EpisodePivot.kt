@@ -42,6 +42,17 @@ fun resolveNextEpisodePivot(
 }
 
 /**
+ * The episode "Continue watching" and "Watch now" should start: the [resolveNextEpisodePivot] pivot, or, when that
+ * episode has no playable video yet, the first later episode that does. Falls back to the pivot itself.
+ */
+fun resolvePlayablePivot(episodes: List<EpisodeRef>, progressByEpisode: Map<String, EpisodeProgressRef>): EpisodeRef? {
+    val pivot = resolveNextEpisodePivot(episodes, progressByEpisode) ?: return null
+    if (pivot.videoId != null) return pivot
+    val sorted = episodes.sortedWith(compareBy<EpisodeRef>({ it.seasonNumber }, { it.episodeNumber }))
+    return sorted.drop(sorted.indexOf(pivot)).firstOrNull { it.videoId != null } ?: pivot
+}
+
+/**
  * Computes which older downloaded episodes to delete and which upcoming episodes to download
  * when the user starts watching [activeEpisodeId].
  */

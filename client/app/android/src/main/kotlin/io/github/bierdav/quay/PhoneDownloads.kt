@@ -138,16 +138,33 @@ internal object PhoneDownloads {
         _speedBytesPerSec.update { it - videoId }
     }
 
+    /** Suspends while downloads are paused on a metered network; returns true if it had to wait. */
+    private suspend fun awaitAllowedNetwork(context: Context, videoId: String, label: String): Boolean {
+        var waited = false
+        while (_pauseOnMetered.value && isNetworkMetered(context)) {
+            _speedBytesPerSec.update { it - videoId }
+            if (!waited) postWaitingNotification(context, videoId, label)
+            waited = true
+            delay(METERED_RETRY_MS)
+        }
+        return waited
+    }
+
+    /** Requests a fresh (expiring) playback URL and resolves the media playlist it points at. */
+    private suspend fun mediaPlaylistUrl(phoneAuth: PhoneAuth, videoId: String): Pair<URI, String> {
+        val masterUrl = URI(phoneAuth.startPlayback(videoId).streamUrl)
+        val masterText = fetchText(masterUrl.toString())
+        val mediaUrl = resolveMediaPlaylistUrl(masterUrl, masterText)
+        return mediaUrl to if (mediaUrl == masterUrl) masterText else fetchText(mediaUrl.toString())
+    }
+
     private suspend fun downloadHls(context: Context, phoneAuth: PhoneAuth, videoId: String, label: String) {
-        val playback = phoneAuth.startPlayback(videoId)
+        awaitAllowedNetwork(context, videoId, label)
         val dir = videoDir(context, videoId).apply {
             deleteRecursively()
             mkdirs()
         }
-        val masterUrl = URI(playback.streamUrl)
-        val masterText = fetchText(masterUrl.toString())
-        val mediaUrl = resolveMediaPlaylistUrl(masterUrl, masterText)
-        val mediaText = if (mediaUrl == masterUrl) masterText else fetchText(mediaUrl.toString())
+        var (mediaUrl, mediaText) = mediaPlaylistUrl(phoneAuth, videoId)
         val lines = mediaText.lines()
         val segmentLines = lines.mapIndexedNotNull { idx, line ->
             val trimmed = line.trim()
@@ -159,14 +176,9 @@ internal object PhoneDownloads {
         var downloadedBytes = 0L
         var lastNotifiedPct = 2
         segmentLines.forEachIndexed { count, (lineIdx, rawRef) ->
-            var waitingNotified = false
-            while (_pauseOnMetered.value && isNetworkMetered(context)) {
-                _speedBytesPerSec.update { it - videoId }
-                if (!waitingNotified) {
-                    postWaitingNotification(context, videoId, label)
-                    waitingNotified = true
-                }
-                delay(METERED_RETRY_MS)
+            if (awaitAllowedNetwork(context, videoId, label)) {
+                // The stream token may have expired while paused; segment names stay the same under a new token.
+                mediaUrl = mediaPlaylistUrl(phoneAuth, videoId).first
             }
             val segUrl = mediaUrl.resolve(rawRef).toString()
             val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")
