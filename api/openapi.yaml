@@ -338,6 +338,50 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Playback" }
 
+  /v1/videos/{videoId}/markers:
+    put:
+      tags: [videos]
+      operationId: putMarkers
+      summary: Set or remove skip markers by hand
+      description: Replaces the markers of the given kinds; an empty range removes one. Manual markers are never overwritten by detection.
+      parameters: [{ $ref: "#/components/parameters/VideoId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                required: [kind]
+                properties:
+                  kind: { $ref: "#/components/schemas/MarkerKind" }
+                  startSeconds: { type: [number, "null"] }
+                  endSeconds: { type: [number, "null"] }
+      responses:
+        "200":
+          description: The markers of the video now
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Marker" }
+
+  /v1/people/{personId}:
+    get:
+      tags: [catalog]
+      operationId: getPerson
+      summary: A person, their titles in the library, and their TMDB filmography
+      parameters:
+        - { name: personId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/Language" }
+      responses:
+        "200":
+          description: The person
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Person" }
+
   /v1/progress:
     get:
       tags: [progress]
@@ -538,6 +582,10 @@ components:
             genres: { type: array, items: { $ref: "#/components/schemas/Localized" } }
             runtimeMinutes: { type: [integer, "null"] }
             status: { type: [string, "null"] }
+            credits:
+              description: Films, the cast in billing order and crew; shows, everyone across all seasons
+              type: array
+              items: { $ref: "#/components/schemas/Credit" }
             slot:
               description: Films only
               oneOf: [{ $ref: "#/components/schemas/Slot" }, { type: "null" }]
@@ -579,6 +627,10 @@ components:
         still: { type: [string, "null"] }
         airDate: { type: [string, "null"], format: date }
         runtimeMinutes: { type: [integer, "null"] }
+        credits:
+          description: Cast of this episode, guest stars included
+          type: array
+          items: { $ref: "#/components/schemas/Credit" }
         slot: { $ref: "#/components/schemas/Slot" }
 
     Slot:
@@ -607,6 +659,7 @@ components:
         hdr: { type: boolean }
         audio: { type: array, items: { $ref: "#/components/schemas/Track" } }
         subtitles: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        markers: { type: array, items: { $ref: "#/components/schemas/Marker" } }
         error: { type: [string, "null"] }
         createdAt: { type: string, format: date-time }
 
@@ -618,6 +671,51 @@ components:
         name: { type: [string, "null"] }
         channels: { type: [integer, "null"] }
         forced: { type: boolean }
+
+    MarkerKind: { type: string, enum: [intro, recap, credits, preview] }
+
+    Marker:
+      type: object
+      required: [kind, startSeconds, endSeconds, source]
+      properties:
+        kind: { $ref: "#/components/schemas/MarkerKind" }
+        startSeconds: { type: number }
+        endSeconds: { type: number }
+        source: { type: string, enum: [fingerprint, community, manual] }
+
+    Credit:
+      type: object
+      required: [personId, name, kind]
+      properties:
+        personId: { type: string, format: uuid }
+        name: { type: string }
+        image: { type: [string, "null"], description: TMDB profile image path }
+        kind: { type: string, enum: [cast, guest, director, writer] }
+        character: { type: [string, "null"] }
+        episodeCount: { type: [integer, "null"], description: "Shows: episodes this person is in" }
+
+    Person:
+      type: object
+      required: [id, tmdbId, name, inLibrary, filmography]
+      properties:
+        id: { type: string, format: uuid }
+        tmdbId: { type: integer }
+        name: { type: string }
+        image: { type: [string, "null"] }
+        biography: { $ref: "#/components/schemas/Localized" }
+        birthday: { type: [string, "null"], format: date }
+        inLibrary:
+          type: array
+          items: { $ref: "#/components/schemas/TitleSummary" }
+        filmography:
+          description: From TMDB, newest first; entries in the library carry their titleId
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/SearchResult"
+              - type: object
+                properties:
+                  character: { type: [string, "null"] }
 
     Playback:
       type: object

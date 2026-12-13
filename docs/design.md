@@ -26,6 +26,10 @@ and fall back to the other, then to the original title.
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
 | `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `packaging`, `ready`, `failed`), `size_bytes`, `received_bytes`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
+| `markers` | `video_id`, `kind` (`intro`, `recap`, `credits`, `preview`), `start_seconds`, `end_seconds`, `source` (`fingerprint`, `community`, `manual`) | per video, since timings differ between releases ([Skip markers](#skip-markers)) |
+| `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
+| `credits` | `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `order` | from TMDB with the title ([Cast](#cast)) |
+| `fingerprints` | `video_id`, `start_seconds`, `end_seconds`, `data` (Chromaprint) | audio of an episode's first and last minutes, for finding intros and outros |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per QuickMe account, created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
@@ -47,7 +51,8 @@ are generated from it; CI fails when generated code is out of date.
 | Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session` |
 | Profile | `GET /v1/me`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
 | Catalogue | `GET /v1/home` (continue watching, next up, recently added), `GET /v1/search` (TMDB), `POST /v1/titles` (add by TMDB or IMDb ID), `GET /v1/titles`, `GET`/`DELETE /v1/titles/{id}`, `GET /v1/titles/{id}/seasons/{number}` |
-| Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback` |
+| Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT /v1/videos/{id}/markers` |
+| People | `GET /v1/people/{id}` (in the library and on TMDB) |
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
 | Streaming | `GET /stream/{token}/{file}` |
 
@@ -113,6 +118,8 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
 - **Output:** HLS v7, fMP4 segments of about 6 s, a VOD playlist per
   rendition and `master.m3u8`, all with relative URIs. The original is
   deleted once the package is in S3. Nothing is ever encoded while playing.
+- **Markers:** after packaging, the audio fingerprints and skip markers
+  are computed ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix and the row;
   the slot stays.
 
@@ -130,12 +137,72 @@ S3 is never reachable from outside, so Quay serves the files itself.
    `videos/<video id>/<file>` from S3 with `Range` support and
    `Cache-Control: private`.
 4. The app reports progress every 10 s and on pause and stop
-   (`PUT /v1/progress`). Past 90 % a slot counts as
+   (`PUT /v1/progress`). Past 90 %, or once in the credits, a slot counts as
    watched.
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only a QuickMe sign-in or the owner can
 create.
+
+## Skip markers
+
+No outside source has timings that fit our files. Timings depend on the
+release: a German broadcast recording, a streaming rip and a Blu-ray of the
+same episode can differ by seconds, and PAL sources run 4 % faster. So Quay
+finds the markers itself, after packaging, and uses community databases
+only where that cannot work.
+
+- **Intros and outros of shows: audio fingerprints.** Packaging stores a
+  Chromaprint fingerprint of the first 10 and the last 5 minutes of every
+  episode (`fpcalc`, a few seconds of CPU per episode). The longest stretch
+  of 15 s to 2 min that two episodes of a season share near the start is the
+  intro; near the end, the outro. A new episode is compared with the ones
+  already there, so its markers exist as soon as it can be played, from the
+  second episode of a season on. This is the method of Jellyfin's Intro
+  Skipper and of Plex.
+- **Recaps and previews:** a stretch between the start and the intro that
+  differs from episode to episode is a recap ("Previously on");
+  after the outro, a preview.
+- **Credits of films** (and of a show's first episode): no other episode to
+  compare with. Quay asks the community databases, keyed by IMDb ID, and
+  takes a timing only when the duration they recorded is within 2 s of ours:
+  [IntroDB](https://introdb.app/) (reads without a key, daily dump),
+  [SkipDB](https://github.com/SkipDB-TV/skipdb) (ODbL, 4 MB daily dump,
+  shifts by the difference in duration) and
+  [TheIntroDB](https://theintrodb.org/) (TVDB, TMDB or IMDb ID, rate
+  limited). Failing that, the start of the last long run of near-black
+  frames in the final 12 % (`blackdetect`) marks the credits.
+- **Corrections:** any signed-in user can set or remove a marker in the
+  player (`PUT /v1/videos/{id}/markers`). A `manual` marker is never
+  overwritten.
+- **In the player:** "Skip intro" or "Skip recap" while inside one; at the
+  credits of an episode, "Next episode" with a countdown, and of a film, the
+  credits count as the end (watched).
+
+## Cast
+
+TMDB has the cast of every film, show and episode, with character names and
+photos; Quay stores it with the title, under the same refresh and 6-month
+rule as the rest.
+
+- **Films:** `credits` (cast in billing order, director, writers).
+- **Shows:** `aggregate_credits` (everyone across all seasons, with the number
+  of episodes), and per episode its `credits` (regulars of that season and
+  guest stars), fetched with the season.
+- **In the apps:** the cast row on a title, and when paused, the people of
+  that episode or film: photo, name, character. A person opens what of
+  theirs is in the library, plus their TMDB filmography to add more.
+
+This is what Netflix shows: everyone in the episode, not who is on screen at
+the moment. Prime Video's X-Ray ("in this scene") comes from IMDb's own
+scene-by-scene tagging, which nobody publishes. It could be computed: sample
+one frame per second, detect faces, and match them against the cast's TMDB
+photos (ArcFace embeddings). That takes a few minutes of CPU per episode,
+a model runtime the server otherwise does not need, and misses people in the
+dark, in profile or decades younger than their photos. If wanted, it would be
+a separate, optional worker image that claims jobs from PostgreSQL and fills
+an `appearances (video_id, person_id, start, end)` table; the API and apps
+would not change shape.
 
 ## Metadata
 
