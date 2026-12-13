@@ -115,3 +115,30 @@ WHERE id = $1;
 DELETE FROM titles t
 WHERE t.id = $1
   AND NOT EXISTS (SELECT 1 FROM videos v WHERE v.title_id = t.id);
+
+-- name: GetEpisodeTitleID :one
+SELECT title_id FROM episodes WHERE id = $1;
+
+-- name: FindShowEpisodeByIMDb :one
+SELECT t.id AS title_id, e.id AS episode_id
+FROM titles t
+JOIN seasons s ON s.title_id = t.id
+JOIN episodes e ON e.season_id = s.id
+WHERE t.kind = 'show' AND t.imdb_id = $1
+  AND s.number = sqlc.arg(season_number) AND e.number = sqlc.arg(episode_number);
+
+-- name: UpsertSeason :one
+INSERT INTO seasons (title_id, number, name, overview, poster, air_date)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (title_id, number) DO UPDATE
+SET name = EXCLUDED.name, overview = EXCLUDED.overview, poster = EXCLUDED.poster,
+    air_date = EXCLUDED.air_date, updated_at = now()
+RETURNING id;
+
+-- name: UpsertEpisode :one
+INSERT INTO episodes (season_id, title_id, number, name, overview, still, air_date, runtime_minutes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (season_id, number) DO UPDATE
+SET name = EXCLUDED.name, overview = EXCLUDED.overview, still = EXCLUDED.still,
+    air_date = EXCLUDED.air_date, runtime_minutes = EXCLUDED.runtime_minutes, updated_at = now()
+RETURNING id;

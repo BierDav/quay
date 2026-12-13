@@ -11,6 +11,7 @@ import (
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const deleteTitleIfEmpty = `-- name: DeleteTitleIfEmpty :execrows
@@ -25,6 +26,44 @@ func (q *Queries) DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const findShowEpisodeByIMDb = `-- name: FindShowEpisodeByIMDb :one
+SELECT t.id AS title_id, e.id AS episode_id
+FROM titles t
+JOIN seasons s ON s.title_id = t.id
+JOIN episodes e ON e.season_id = s.id
+WHERE t.kind = 'show' AND t.imdb_id = $1
+  AND s.number = $2 AND e.number = $3
+`
+
+type FindShowEpisodeByIMDbParams struct {
+	ImdbID        *string
+	SeasonNumber  int32
+	EpisodeNumber int32
+}
+
+type FindShowEpisodeByIMDbRow struct {
+	TitleID   uuid.UUID
+	EpisodeID uuid.UUID
+}
+
+func (q *Queries) FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error) {
+	row := q.db.QueryRow(ctx, findShowEpisodeByIMDb, arg.ImdbID, arg.SeasonNumber, arg.EpisodeNumber)
+	var i FindShowEpisodeByIMDbRow
+	err := row.Scan(&i.TitleID, &i.EpisodeID)
+	return i, err
+}
+
+const getEpisodeTitleID = `-- name: GetEpisodeTitleID :one
+SELECT title_id FROM episodes WHERE id = $1
+`
+
+func (q *Queries) GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getEpisodeTitleID, id)
+	var title_id uuid.UUID
+	err := row.Scan(&title_id)
+	return title_id, err
 }
 
 const getTitleByID = `-- name: GetTitleByID :one
@@ -252,6 +291,74 @@ func (q *Queries) ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListT
 		return nil, err
 	}
 	return items, nil
+}
+
+const upsertEpisode = `-- name: UpsertEpisode :one
+INSERT INTO episodes (season_id, title_id, number, name, overview, still, air_date, runtime_minutes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (season_id, number) DO UPDATE
+SET name = EXCLUDED.name, overview = EXCLUDED.overview, still = EXCLUDED.still,
+    air_date = EXCLUDED.air_date, runtime_minutes = EXCLUDED.runtime_minutes, updated_at = now()
+RETURNING id
+`
+
+type UpsertEpisodeParams struct {
+	SeasonID       uuid.UUID
+	TitleID        uuid.UUID
+	Number         int32
+	Name           model.LocalizedText
+	Overview       model.LocalizedText
+	Still          *string
+	AirDate        pgtype.Date
+	RuntimeMinutes *int32
+}
+
+func (q *Queries) UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, upsertEpisode,
+		arg.SeasonID,
+		arg.TitleID,
+		arg.Number,
+		arg.Name,
+		arg.Overview,
+		arg.Still,
+		arg.AirDate,
+		arg.RuntimeMinutes,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const upsertSeason = `-- name: UpsertSeason :one
+INSERT INTO seasons (title_id, number, name, overview, poster, air_date)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (title_id, number) DO UPDATE
+SET name = EXCLUDED.name, overview = EXCLUDED.overview, poster = EXCLUDED.poster,
+    air_date = EXCLUDED.air_date, updated_at = now()
+RETURNING id
+`
+
+type UpsertSeasonParams struct {
+	TitleID  uuid.UUID
+	Number   int32
+	Name     model.LocalizedText
+	Overview model.LocalizedText
+	Poster   *string
+	AirDate  pgtype.Date
+}
+
+func (q *Queries) UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, upsertSeason,
+		arg.TitleID,
+		arg.Number,
+		arg.Name,
+		arg.Overview,
+		arg.Poster,
+		arg.AirDate,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const upsertTitle = `-- name: UpsertTitle :one

@@ -95,6 +95,64 @@ func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) 
 	return i, err
 }
 
+const listProfileAPITokens = `-- name: ListProfileAPITokens :many
+SELECT id, name, created_at, last_used_at, expires_at
+FROM tokens
+WHERE profile_id = $1 AND kind = 'api'
+ORDER BY created_at DESC, id
+`
+
+type ListProfileAPITokensRow struct {
+	ID         uuid.UUID
+	Name       string
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+	ExpiresAt  *time.Time
+}
+
+func (q *Queries) ListProfileAPITokens(ctx context.Context, profileID uuid.UUID) ([]ListProfileAPITokensRow, error) {
+	rows, err := q.db.Query(ctx, listProfileAPITokens, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProfileAPITokensRow{}
+	for rows.Next() {
+		var i ListProfileAPITokensRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeProfileAPIToken = `-- name: RevokeProfileAPIToken :execrows
+DELETE FROM tokens WHERE id = $1 AND profile_id = $2 AND kind = 'api'
+`
+
+type RevokeProfileAPITokenParams struct {
+	ID        uuid.UUID
+	ProfileID uuid.UUID
+}
+
+func (q *Queries) RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeProfileAPIToken, arg.ID, arg.ProfileID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const revokeSession = `-- name: RevokeSession :exec
 DELETE FROM tokens WHERE id = $1 AND kind = 'session'
 `
@@ -102,6 +160,25 @@ DELETE FROM tokens WHERE id = $1 AND kind = 'session'
 func (q *Queries) RevokeSession(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, revokeSession, id)
 	return err
+}
+
+const tokenStillValid = `-- name: TokenStillValid :one
+SELECT EXISTS (
+    SELECT 1 FROM tokens WHERE id = $1 AND profile_id = $2
+    AND (expires_at IS NULL OR expires_at > now())
+)
+`
+
+type TokenStillValidParams struct {
+	ID        uuid.UUID
+	ProfileID uuid.UUID
+}
+
+func (q *Queries) TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error) {
+	row := q.db.QueryRow(ctx, tokenStillValid, arg.ID, arg.ProfileID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const touchTokenLastUsed = `-- name: TouchTokenLastUsed :exec

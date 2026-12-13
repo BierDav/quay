@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/BierDav/quay/server/internal/catalog"
+	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
@@ -68,6 +70,8 @@ type Dependencies struct {
 	Auth      Authenticator
 	SignIn    SignInService
 	WatchSync *watchsync.Service
+	Media     *media.Service
+	Episodes  *catalog.Episodes
 	Version   string
 }
 
@@ -97,8 +101,12 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerSystemRoutes(api, deps)
 	registerSignInRoutes(api, deps.SignIn)
 	registerProfileRoutes(api, deps)
+	registerAPITokenRoutes(api, deps.Store)
 	registerWatchSyncRoutes(api, deps.WatchSync)
 	registerTitleRoutes(api, deps)
+	registerEpisodeRoutes(api, deps.Episodes)
+	registerMediaRoutes(api, deps.Media)
+	registerPlaybackRoutes(api, deps.Media)
 	registerProgressRoutes(api, deps)
 	registerSyncRoutes(api, deps)
 

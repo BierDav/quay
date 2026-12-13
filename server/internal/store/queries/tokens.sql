@@ -28,3 +28,18 @@ RETURNING id, profile_id, kind, name, created_at, last_used_at, expires_at;
 
 -- name: RevokeSession :exec
 DELETE FROM tokens WHERE id = $1 AND kind = 'session';
+
+-- name: TokenStillValid :one
+SELECT EXISTS (
+    SELECT 1 FROM tokens WHERE id = $1 AND profile_id = $2
+    AND (expires_at IS NULL OR expires_at > now())
+);
+
+-- name: ListProfileAPITokens :many
+SELECT id, name, created_at, last_used_at, expires_at
+FROM tokens
+WHERE profile_id = $1 AND kind = 'api'
+ORDER BY created_at DESC, id;
+
+-- name: RevokeProfileAPIToken :execrows
+DELETE FROM tokens WHERE id = $1 AND profile_id = $2 AND kind = 'api';

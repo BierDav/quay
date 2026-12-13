@@ -19,13 +19,18 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/BierDav/quay/server/internal/api"
 	"github.com/BierDav/quay/server/internal/auth"
+	"github.com/BierDav/quay/server/internal/catalog"
 	"github.com/BierDav/quay/server/internal/config"
+	"github.com/BierDav/quay/server/internal/media"
+	"github.com/BierDav/quay/server/internal/s3"
 	"github.com/BierDav/quay/server/internal/store"
+	"github.com/BierDav/quay/server/internal/tmdb"
 	"github.com/BierDav/quay/server/internal/watchsync"
 )
 
@@ -88,6 +93,22 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	}
 
 	var stoSync *watchsync.Service
+	var episodes *catalog.Episodes
+	if cfg.TMDBToken != "" {
+		episodes = &catalog.Episodes{DB: s, TMDB: tmdb.New(cfg.TMDBToken)}
+	}
+	var videos *media.Service
+	if cfg.S3Endpoint != "" {
+		bucket, openErr := s3.Open(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey)
+		if openErr != nil {
+			return openErr
+		}
+		videos = &media.Service{
+			DB: s, Storage: bucket, Limit: cfg.StorageLimit,
+			StreamKey: []byte(cfg.StreamKey), PublicURL: cfg.PublicURL,
+		}
+	}
+
 	if key := os.Getenv("QUAY_STO_CREDENTIAL_KEY"); key != "" {
 		stoSync, err = watchsync.New(s, key, logger)
 		if err != nil {
@@ -100,6 +121,8 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Auth:      auth.NewTokenAuthenticator(s),
 		SignIn:    signIn,
 		WatchSync: stoSync,
+		Media:     videos,
+		Episodes:  episodes,
 		Version:   version,
 	})
 
@@ -133,7 +156,11 @@ func recoverMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				logger.Error("http handler panic", "panic", rec, "method", r.Method, "path", r.URL.Path, "stack", string(debug.Stack()))
+				if strings.HasPrefix(r.URL.Path, "/stream/") {
+					logger.Error("stream handler panic", "method", r.Method, "stack", string(debug.Stack()))
+				} else {
+					logger.Error("http handler panic", "panic", rec, "method", r.Method, "path", r.URL.Path, "stack", string(debug.Stack()))
+				}
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -158,8 +185,13 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer s.Close()
 
-	logger.Info("quay worker ready (skeleton)", "scratch_dir", cfg.ScratchDir, "version", version)
-	<-ctx.Done()
+	bucket, err := s3.Open(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey)
+	if err != nil {
+		return err
+	}
+	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
+	logger.Info("quay worker ready", "scratch_dir", cfg.ScratchDir, "version", version)
+	videos.RunWorker(ctx, cfg.ScratchDir, logger)
 	return nil
 }
 

@@ -14,6 +14,7 @@ import (
 type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
+	ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimVideoRow, error)
 	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
@@ -21,8 +22,14 @@ type Querier interface {
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
+	DeleteVideo(ctx context.Context, id uuid.UUID) error
+	FindAbandonedUpload(ctx context.Context) (Video, error)
+	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
+	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
+	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
+	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
 	GetProfileBySubject(ctx context.Context, oidcSubject string) (Profile, error)
 	GetProgressByID(ctx context.Context, arg GetProgressByIDParams) (Progress, error)
@@ -30,8 +37,15 @@ type Querier interface {
 	GetStoScan(ctx context.Context, accountID uuid.UUID) (GetStoScanRow, error)
 	GetTitleByID(ctx context.Context, id uuid.UUID) (GetTitleByIDRow, error)
 	GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKind, error)
+	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
+	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
+	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
+	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
+	ListMediaCleanup(ctx context.Context) ([]MediaCleanup, error)
+	ListProfileAPITokens(ctx context.Context, profileID uuid.UUID) ([]ListProfileAPITokensRow, error)
 	ListProgressByProfile(ctx context.Context, arg ListProgressByProfileParams) ([]ListProgressByProfileRow, error)
+	ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) ([]ListReadyTitleVideosRow, error)
 	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
 	ListStoSlugsToIdentify(ctx context.Context, accountID uuid.UUID) ([]string, error)
 	ListStoTitlesToFind(ctx context.Context, profileID uuid.UUID) ([]ListStoTitlesToFindRow, error)
@@ -39,20 +53,33 @@ type Querier interface {
 	ListStoWatchedToSend(ctx context.Context, id uuid.UUID) ([]ListStoWatchedToSendRow, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	LockMediaBudget(ctx context.Context) error
+	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
+	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
+	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
+	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
+	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
+	RemoveMediaCleanup(ctx context.Context, objectKey string) error
+	ReservedMediaBytes(ctx context.Context) (int64, error)
+	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
+	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
+	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
+	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)
 	UpsertProgress(ctx context.Context, arg UpsertProgressParams) (UpsertProgressRow, error)
 	UpsertProgressWithID(ctx context.Context, arg UpsertProgressWithIDParams) error
+	UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (uuid.UUID, error)
 	UpsertTitle(ctx context.Context, arg UpsertTitleParams) (Title, error)
 }
 

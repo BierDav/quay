@@ -55,6 +55,13 @@ type Marker struct {
 	UpdatedAt time.Time
 }
 
+type MediaCleanup struct {
+	ObjectKey string
+	UploadID  *string
+	Prefix    bool
+	CreatedAt time.Time
+}
+
 type OidcState struct {
 	ID            uuid.UUID
 	State         string
@@ -236,9 +243,13 @@ type Video struct {
 	// quay:type=TrackList
 	Audio model.TrackList
 	// quay:type=TrackList
-	Subtitles  model.TrackList
-	Error      *string
-	UploadedBy *uuid.UUID
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	Subtitles    model.TrackList
+	Error        *string
+	UploadedBy   *uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ClientKey    *string
+	PackagingID  *uuid.UUID
+	S3Prefix     *string
+	PackageBytes int64
 }
