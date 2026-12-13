@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -15,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,13 +30,45 @@ import java.net.URI
 import java.net.URL
 
 private const val DOWNLOAD_CHANNEL_ID = "quay_downloads"
+private const val PREFS_NAME = "quay_downloads"
+private const val KEY_TRACKED_SERIES = "smart_download_series"
+private const val KEY_PAUSE_METERED = "pause_on_metered"
+private const val METERED_RETRY_MS = 5_000L
 
 internal object PhoneDownloads {
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val progress: StateFlow<Map<String, Float>> = _progress.asStateFlow()
     private val _speedBytesPerSec = MutableStateFlow<Map<String, Long>>(emptyMap())
     val speedBytesPerSec: StateFlow<Map<String, Long>> = _speedBytesPerSec.asStateFlow()
+    private val _pauseOnMetered = MutableStateFlow(true)
+    val pauseOnMetered: StateFlow<Boolean> = _pauseOnMetered.asStateFlow()
     private val jobs = mutableMapOf<String, Job>()
+    private var prefs: SharedPreferences? = null
+
+    /** Loads persisted download settings; call once from [QuayApplication.onCreate]. */
+    fun init(context: Context) {
+        val loaded = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = loaded
+        _pauseOnMetered.value = loaded.getBoolean(KEY_PAUSE_METERED, true)
+    }
+
+    fun setPauseOnMetered(enabled: Boolean) {
+        _pauseOnMetered.value = enabled
+        prefs?.edit()?.putBoolean(KEY_PAUSE_METERED, enabled)?.apply()
+    }
+
+    fun isSeriesTracked(titleId: String): Boolean = titleId in trackedSeriesIds()
+
+    fun setSeriesTracked(titleId: String, tracked: Boolean) {
+        val current = trackedSeriesIds()
+        val next = if (tracked) current + titleId else current - titleId
+        prefs?.edit()?.putStringSet(KEY_TRACKED_SERIES, next)?.apply()
+    }
+
+    private fun trackedSeriesIds(): Set<String> = prefs?.getStringSet(KEY_TRACKED_SERIES, null).orEmpty()
+
+    private fun isNetworkMetered(context: Context): Boolean =
+        context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
 
     fun localPlaylistUri(context: Context, videoId: String): Uri? {
         val dir = videoDir(context, videoId)
@@ -103,16 +138,33 @@ internal object PhoneDownloads {
         _speedBytesPerSec.update { it - videoId }
     }
 
+    /** Suspends while downloads are paused on a metered network; returns true if it had to wait. */
+    private suspend fun awaitAllowedNetwork(context: Context, videoId: String, label: String): Boolean {
+        var waited = false
+        while (_pauseOnMetered.value && isNetworkMetered(context)) {
+            _speedBytesPerSec.update { it - videoId }
+            if (!waited) postWaitingNotification(context, videoId, label)
+            waited = true
+            delay(METERED_RETRY_MS)
+        }
+        return waited
+    }
+
+    /** Requests a fresh (expiring) playback URL and resolves the media playlist it points at. */
+    private suspend fun mediaPlaylistUrl(phoneAuth: PhoneAuth, videoId: String): Pair<URI, String> {
+        val masterUrl = URI(phoneAuth.startPlayback(videoId).streamUrl)
+        val masterText = fetchText(masterUrl.toString())
+        val mediaUrl = resolveMediaPlaylistUrl(masterUrl, masterText)
+        return mediaUrl to if (mediaUrl == masterUrl) masterText else fetchText(mediaUrl.toString())
+    }
+
     private suspend fun downloadHls(context: Context, phoneAuth: PhoneAuth, videoId: String, label: String) {
-        val playback = phoneAuth.startPlayback(videoId)
+        awaitAllowedNetwork(context, videoId, label)
         val dir = videoDir(context, videoId).apply {
             deleteRecursively()
             mkdirs()
         }
-        val masterUrl = URI(playback.streamUrl)
-        val masterText = fetchText(masterUrl.toString())
-        val mediaUrl = resolveMediaPlaylistUrl(masterUrl, masterText)
-        val mediaText = if (mediaUrl == masterUrl) masterText else fetchText(mediaUrl.toString())
+        var (mediaUrl, mediaText) = mediaPlaylistUrl(phoneAuth, videoId)
         val lines = mediaText.lines()
         val segmentLines = lines.mapIndexedNotNull { idx, line ->
             val trimmed = line.trim()
@@ -124,6 +176,10 @@ internal object PhoneDownloads {
         var downloadedBytes = 0L
         var lastNotifiedPct = 2
         segmentLines.forEachIndexed { count, (lineIdx, rawRef) ->
+            if (awaitAllowedNetwork(context, videoId, label)) {
+                // The stream token may have expired while paused; segment names stay the same under a new token.
+                mediaUrl = mediaPlaylistUrl(phoneAuth, videoId).first
+            }
             val segUrl = mediaUrl.resolve(rawRef).toString()
             val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")
             val localName = "seg_${count.toString().padStart(5, '0')}.$ext"
@@ -170,6 +226,19 @@ internal object PhoneDownloads {
             .setContentTitle("Downloading $label")
             .setContentText("$percent%")
             .setProgress(100, percent, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        notificationManager(context).notify(videoId.hashCode(), notification)
+    }
+
+    private fun postWaitingNotification(context: Context, videoId: String, label: String) {
+        if (!canPostNotifications(context)) return
+        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Downloading $label")
+            .setContentText("Paused until you are on an unmetered network")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent(context))

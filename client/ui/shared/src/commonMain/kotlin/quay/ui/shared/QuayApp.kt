@@ -5,40 +5,17 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -57,12 +34,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,21 +51,20 @@ import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
 import org.jetbrains.compose.resources.stringResource
-import quay.data.model.TitleSummary
 import quay.ui.resources.Res
-import quay.ui.resources.downloads_empty
-import quay.ui.resources.home_empty_body
-import quay.ui.resources.home_empty_title
 import quay.ui.resources.nav_account
 import quay.ui.resources.nav_downloads
 import quay.ui.resources.nav_home
 import quay.ui.resources.nav_search
-import quay.ui.resources.search_placeholder
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
-import quay.ui.shared.home.LibraryFilter
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
+import quay.ui.shared.screens.SharedAccountScreen
+import quay.ui.shared.screens.SharedDownloadsScreen
+import quay.ui.shared.screens.SharedHomeScreen
+import quay.ui.shared.screens.SharedSearchScreen
+import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.theme.QuayTheme
 
 private val QuayRouteSavedStateConfig = SavedStateConfiguration {
@@ -106,39 +79,30 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
     }
 }
 
+/**
+ * The phone, tablet and macOS app shell: one navigation model and one set of shared screens. Platforms only
+ * choose the navigation chrome (bottom bar, side rail, macOS rail) and implement [QuayPlatformBridge].
+ */
 @Composable
 fun QuayApp(
     homeViewModel: HomeViewModel,
+    session: QuaySession,
+    platform: QuayPlatformBridge,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     railModifier: Modifier = Modifier,
     applyTheme: Boolean = true,
     rightRailInLandscape: Boolean = false,
     railWidth: Dp? = null,
     railTopPadding: Dp = 0.dp,
-    homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)? = null,
-    titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit = { titleId, title, _, _ ->
-        PlaceholderPane(title = title?.originalTitle ?: titleId)
-    },
-    searchContent: @Composable ((String) -> Unit) -> Unit = {
-        PlaceholderPane(title = stringResource(Res.string.search_placeholder))
-    },
-    downloadsContent: @Composable ((String) -> Unit) -> Unit = {
-        PlaceholderPane(title = stringResource(Res.string.downloads_empty))
-    },
-    accountContent: @Composable () -> Unit = {
-        PlaceholderPane(title = stringResource(Res.string.nav_account))
-    },
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val content: @Composable () -> Unit = {
         QuayAppContent(
             homeState = homeState,
-            onSelectFilter = homeViewModel::selectFilter,
-            homeContent = homeContent,
-            titleContent = titleContent,
-            searchContent = searchContent,
-            downloadsContent = downloadsContent,
-            accountContent = accountContent,
+            session = session,
+            platform = platform,
+            onSignOut = onSignOut,
             rightRailInLandscape = rightRailInLandscape,
             railWidth = railWidth,
             railTopPadding = railTopPadding,
@@ -160,17 +124,14 @@ val LocalPageBackgroundSetter = staticCompositionLocalOf<(Color?) -> Unit> { {} 
 @Composable
 private fun QuayAppContent(
     homeState: HomeUiState,
-    onSelectFilter: (LibraryFilter) -> Unit,
-    homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)?,
-    titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit,
-    searchContent: @Composable ((String) -> Unit) -> Unit,
-    downloadsContent: @Composable ((String) -> Unit) -> Unit,
+    session: QuaySession,
+    platform: QuayPlatformBridge,
+    onSignOut: () -> Unit,
     rightRailInLandscape: Boolean,
     railWidth: Dp?,
     railTopPadding: Dp,
     modifier: Modifier = Modifier,
     railModifier: Modifier = Modifier,
-    accountContent: @Composable () -> Unit,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
     val currentRoute = (backStack.lastOrNull() as? QuayRoute) ?: QuayRoute.Home
@@ -237,12 +198,9 @@ private fun QuayAppContent(
                 QuayNavHost(
                     backStack = backStack,
                     homeState = homeState,
-                    onSelectFilter = onSelectFilter,
-                    homeContent = homeContent,
-                    titleContent = titleContent,
-                    searchContent = searchContent,
-                    downloadsContent = downloadsContent,
-                    accountContent = accountContent,
+                    session = session,
+                    platform = platform,
+                    onSignOut = onSignOut,
                     onPageBackground = { pageBackground = it },
                 )
             }
@@ -292,12 +250,9 @@ private fun QuayAppContent(
             QuayNavHost(
                 backStack = backStack,
                 homeState = homeState,
-                onSelectFilter = onSelectFilter,
-                homeContent = homeContent,
-                titleContent = titleContent,
-                searchContent = searchContent,
-                downloadsContent = downloadsContent,
-                accountContent = accountContent,
+                session = session,
+                platform = platform,
+                onSignOut = onSignOut,
                 onPageBackground = { pageBackground = it },
             )
         }
@@ -308,12 +263,9 @@ private fun QuayAppContent(
 private fun QuayNavHost(
     backStack: androidx.navigation3.runtime.NavBackStack<NavKey>,
     homeState: HomeUiState,
-    onSelectFilter: (LibraryFilter) -> Unit,
-    homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)?,
-    titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit,
-    searchContent: @Composable ((String) -> Unit) -> Unit,
-    downloadsContent: @Composable ((String) -> Unit) -> Unit,
-    accountContent: @Composable () -> Unit,
+    session: QuaySession,
+    platform: QuayPlatformBridge,
+    onSignOut: () -> Unit,
     onPageBackground: (Color?) -> Unit,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -344,45 +296,33 @@ private fun QuayNavHost(
                     rememberViewModelStoreNavEntryDecorator(),
                 ),
                 entryProvider = entryProvider {
+                    val openTitle: (String) -> Unit = { id -> backStack.add(QuayRoute.TitleDetail(id)) }
                     entry<QuayRoute.Home> {
-                        if (homeContent != null) {
-                            homeContent(homeState) { id -> backStack.add(QuayRoute.TitleDetail(id)) }
-                        } else {
-                            HomeScreen(
-                                state = homeState,
-                                onSelectFilter = onSelectFilter,
-                                onSelectTitle = { id -> backStack.add(QuayRoute.TitleDetail(id)) },
-                            )
-                        }
+                        SharedHomeScreen(homeState, session.store, platform, onSelectTitle = openTitle)
                     }
                     entry<QuayRoute.Search> {
-                        searchContent { id -> backStack.add(QuayRoute.TitleDetail(id)) }
+                        SharedSearchScreen(platform, onOpenTitle = openTitle)
                     }
                     entry<QuayRoute.Downloads> {
-                        downloadsContent { id -> backStack.add(QuayRoute.TitleDetail(id)) }
+                        SharedDownloadsScreen(session.store, platform, onOpenTitle = openTitle)
                     }
                     entry<QuayRoute.Account> {
-                        Box(
-                            Modifier.fillMaxSize()
-                                .statusBarsPadding()
-                                .windowInsetsPadding(
-                                    WindowInsets.safeDrawing.only(
-                                        WindowInsetsSides.End + WindowInsetsSides.Bottom,
-                                    ),
-                                ),
-                        ) { accountContent() }
+                        SharedAccountScreen(session, platform, onSignOut)
                     }
                     entry<QuayRoute.TitleDetail> { route ->
-                        val summary = homeState.titles.firstOrNull { it.id.value == route.titleId }
-                        titleContent(
-                            route.titleId,
-                            summary,
-                            { nextId -> backStack.add(QuayRoute.TitleDetail(nextId)) },
-                        ) {
-                            if (backStack.lastOrNull() == route) {
-                                backStack.removeAt(backStack.lastIndex)
-                            }
-                        }
+                        SharedTitleScreen(
+                            titleId = route.titleId,
+                            summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                            store = session.store,
+                            library = session.library,
+                            platform = platform,
+                            onOpenTitle = openTitle,
+                            onBack = {
+                                if (backStack.lastOrNull() == route) {
+                                    backStack.removeAt(backStack.lastIndex)
+                                }
+                            },
+                        )
                     }
                 },
             )
@@ -400,115 +340,4 @@ private fun quayNavigationType(usePhoneLayout: Boolean, showRightRail: Boolean):
 private fun switchTab(backStack: MutableList<NavKey>, destination: QuayRoute) {
     backStack.clear()
     backStack.add(destination)
-}
-
-@Composable
-private fun HomeScreen(
-    state: HomeUiState,
-    onSelectFilter: (LibraryFilter) -> Unit,
-    onSelectTitle: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier.fillMaxSize()
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp),
-        ) {
-            items(LibraryFilter.entries) { filter ->
-                FilterChip(
-                    selected = state.filter == filter,
-                    onClick = { onSelectFilter(filter) },
-                    label = { Text(filter.name.lowercase().replaceFirstChar { it.uppercase() }) },
-                )
-            }
-        }
-
-        if (state.isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.CircularProgressIndicator()
-            }
-        } else if (state.titles.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.home_empty_title),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Text(
-                        text = stringResource(Res.string.home_empty_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(152.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(state.titles, key = { it.id.value }) { title ->
-                    val name = title.name.resolve("en", fallback = title.originalTitle)
-                    val thumbShape = RoundedCornerShape(20.dp)
-                    Column(
-                        modifier = Modifier
-                            .clip(thumbShape)
-                            .clickable { onSelectTitle(title.id.value) },
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TitleArtwork(
-                            title = title,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 10f)
-                                .clip(thumbShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), thumbShape),
-                            shape = thumbShape,
-                        )
-                        Column(Modifier.padding(horizontal = 4.dp)) {
-                            Text(
-                                text = name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            title.year?.let { year ->
-                                Text(
-                                    text = year.toString(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaceholderPane(title: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.fillMaxSize().statusBarsPadding().padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }

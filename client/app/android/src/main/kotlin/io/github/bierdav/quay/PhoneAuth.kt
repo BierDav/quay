@@ -15,10 +15,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
 import quay.api.generated.models.IntroInterval
-import quay.api.generated.models.LinkStatus
 import quay.api.generated.models.PlaybackOutputBody
 import quay.api.generated.models.SessionInputBody
-import quay.api.generated.models.WatchSyncLinkInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
 import quay.data.model.ProfileId
@@ -34,7 +32,8 @@ import java.security.SecureRandom
 internal sealed interface PhoneAuthState {
     data object Starting : PhoneAuthState
     data class SignedOut(val server: String, val error: String? = null) : PhoneAuthState
-    data class SignedIn(val name: String, val store: ProfileSyncStore, val error: String? = null) : PhoneAuthState
+    data class SignedIn(val name: String, val server: String, val store: ProfileSyncStore, val error: String? = null) :
+        PhoneAuthState
 }
 
 private data class PhoneSession(val server: String, val profile: String, val name: String, val token: String)
@@ -135,12 +134,6 @@ internal class PhoneAuth(
         }
     }
 
-    suspend fun watchSyncStatus(): LinkStatus = withSignedInApi { client ->
-        val response = client.auth.getWatchSyncStatus()
-        if (!response.success) throw IOException("Could not load watch sync status.")
-        response.body()
-    }
-
     suspend fun startPlayback(videoId: String): PlaybackOutputBody = withSignedInApi { client ->
         val response = client.videos.startPlayback(videoId)
         if (!response.success) throw IOException("Could not start playback.")
@@ -154,21 +147,6 @@ internal class PhoneAuth(
             client.videos.putVideoIntro(videoId, interval)
         }
         if (!response.success) throw IOException("Could not save the intro marker.")
-    }
-
-    suspend fun linkWatchSyncAccount(email: String, password: String) = withSignedInApi { client ->
-        val response = client.auth.linkWatchSyncAccount(WatchSyncLinkInputBody(email, password))
-        when (response.status) {
-            204 -> Unit
-            400 -> throw IOException("SerienStream did not accept the email or password.")
-            502 -> throw IOException("Could not reach SerienStream. Try again later.")
-            else -> throw IOException("Could not link the account.")
-        }
-    }
-
-    suspend fun unlinkWatchSyncAccount() = withSignedInApi { client ->
-        val response = client.auth.unlinkWatchSyncAccount()
-        if (!response.success) throw IOException("Could not unlink the account.")
     }
 
     internal suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
@@ -208,7 +186,7 @@ internal class PhoneAuth(
             ),
         )
         currentSession = session
-        return PhoneAuthState.SignedIn(session.name, store)
+        return PhoneAuthState.SignedIn(session.name, session.server, store)
     }
 
     private fun loadSession(): PhoneSession? {
