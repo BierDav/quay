@@ -68,6 +68,12 @@ private val localizedTextListAdapter = jsonAdapter(ListSerializer(LocalizedText.
 
 fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
     driver = driver,
+    episodesAdapter = Episodes.Adapter(
+        nameAdapter = localizedTextAdapter,
+        overviewAdapter = localizedTextAdapter,
+        created_atAdapter = InstantAdapter,
+        updated_atAdapter = InstantAdapter,
+    ),
     progressAdapter = Progress.Adapter(
         duration_updated_atAdapter = InstantAdapter,
         created_atAdapter = InstantAdapter,

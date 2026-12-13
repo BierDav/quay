@@ -35,6 +35,9 @@ dependencies {
     implementation(project(":ui:shared"))
     implementation(project(":ui:tv"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.compose.runtime)
@@ -45,4 +48,5 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.powersync.core)
     implementation(libs.powersync.sqldelight)
+    implementation(libs.sqldelight.coroutines)
 }

@@ -18,6 +18,7 @@ import quay.api.generated.apis.CatalogApi
 import quay.api.generated.apis.ProgressApi
 import quay.api.generated.apis.SyncApi
 import quay.api.generated.apis.SystemApi
+import quay.api.generated.apis.VideosApi
 
 /**
  * RFC 9457 Problem Details payload emitted by Quay's Huma v2 server.
@@ -81,6 +82,7 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
     val catalog: CatalogApi = CatalogApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val progress: ProgressApi = ProgressApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val sync: SyncApi = SyncApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
+    val videos: VideosApi = VideosApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
 
     fun close() {
         httpClient.close()
@@ -102,6 +104,7 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
         private val PUBLIC_PATH_PREFIXES = listOf(
             "/.well-known/",
             "/auth/",
+            "/stream/",
         )
 
         val QuayJson: Json = Json {

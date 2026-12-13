@@ -37,7 +37,18 @@ class MainActivity : ComponentActivity() {
 
                     is PhoneAuthState.SignedIn -> {
                         val home: HomeViewModel = viewModel { HomeViewModel(quayApp.profileHost.libraryRepository) }
-                        QuayApp(homeViewModel = home, applyTheme = false) {
+                        QuayApp(
+                            homeViewModel = home,
+                            applyTheme = false,
+                            titleContent = { titleId ->
+                                PhoneTitleScreen(
+                                    titleId,
+                                    auth.store,
+                                    quayApp.profileHost.libraryRepository,
+                                    quayApp.phoneAuth,
+                                )
+                            },
+                        ) {
                             PhoneAccount(auth, quayApp.phoneAuth) { scope.launch { quayApp.phoneAuth.signOut() } }
                         }
                     }
