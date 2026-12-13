@@ -53,6 +53,8 @@ jobs:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -67,10 +69,10 @@ jobs:
 
       - name: Package macOS arm64 DMG
         working-directory: client
-        run: ./gradlew :app:desktop:packageDmg
+        run: ./gradlew :app:desktop:packageDmg -Pquay.version="${GITHUB_REF_NAME#v}"
 
-      - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: quay-macos-arm64
-          path: client/app/desktop/build/compose/binaries/main/dmg/*.dmg
+      # A release asset has a stable public URL, which the fleet's mac-apps pins.
+      - name: Publish the DMG as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" client/app/desktop/build/compose/binaries/main/dmg/*.dmg --generate-notes
