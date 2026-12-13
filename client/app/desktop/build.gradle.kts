@@ -54,7 +54,8 @@ nucleus.application {
         targetFormats(TargetFormat.Dmg)
         modules("jdk.httpserver", "java.prefs")
         packageName = "Quay"
-        packageVersion = "0.1.0"
+        // Release builds pass the tag's version (-Pquay.version=1.2.3).
+        packageVersion = providers.gradleProperty("quay.version").getOrElse("0.1.0")
         macOS {
             bundleID = "io.github.bierdav.quay"
             iconFile.set(project.file("src/main/resources/icon.icns"))
