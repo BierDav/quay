@@ -12,9 +12,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,10 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.BrightnessHigh
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,12 +42,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -57,11 +63,10 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
-internal val playerShade = Color(0xE60B0B0D)
-internal val playerInk = Color(0xFFFAF8F5)
-internal val playerAccent = Color(0xFFFFCF8B)
+internal val playerShade = Color(0xD9232323)
+internal val playerInk = Color(0xFFF7F7F7)
+internal val playerControlBackground = Color(0x80202020)
 
 internal sealed interface PlayerCue {
     data class Level(val value: LevelFeedback) : PlayerCue
@@ -71,12 +76,26 @@ internal sealed interface PlayerCue {
 
 @Composable
 internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    val progress by animateFloatAsState(if (playing) 1f else 0f, tween(190), label = "play-pause")
+    val progress by animateFloatAsState(
+        if (playing) 1f else 0f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "play-pause",
+    )
     val label = if (playing) "Pause" else "Play"
-    IconButton(onClick = onToggle, modifier = modifier.size(78.dp).semantics { contentDescription = label }) {
-        Canvas(Modifier.size(46.dp)) {
-            drawPath(morphIcon(playLeft, pauseLeft, progress, size), playerInk)
-            drawPath(morphIcon(playRight, pauseRight, progress, size), playerInk)
+    IconButton(
+        onClick = onToggle,
+        modifier = modifier.size(72.dp).playerBackdrop(CircleShape)
+            .semantics { contentDescription = label },
+    ) {
+        Canvas(Modifier.size(38.dp)) {
+            val rounding = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round)
+            for (path in listOf(
+                morphIcon(playLeft, pauseLeft, progress, size),
+                morphIcon(playRight, pauseRight, progress, size),
+            )) {
+                drawPath(path, playerInk)
+                drawPath(path, playerInk, style = rounding)
+            }
         }
     }
 }
@@ -99,6 +118,7 @@ private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, s
 internal fun PlayerFeedback(
     cue: PlayerCue?,
     onLevelChange: (PlayerLevel, Float) -> Unit,
+    onLevelRelease: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var previous by remember { mutableStateOf<PlayerCue?>(null) }
@@ -109,6 +129,7 @@ internal fun PlayerFeedback(
                 shown.value,
                 visible = cue is PlayerCue.Level,
                 onChange = onLevelChange,
+                onRelease = onLevelRelease,
                 modifier = Modifier.align(
                     if (shown.value.level == PlayerLevel.BRIGHTNESS) Alignment.CenterEnd else Alignment.CenterStart,
                 ).padding(horizontal = 16.dp),
@@ -128,35 +149,20 @@ private fun LevelHud(
     level: LevelFeedback,
     visible: Boolean,
     onChange: (PlayerLevel, Float) -> Unit,
+    onRelease: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = MaterialTheme.motionScheme
     val direction = if (level.level == PlayerLevel.BRIGHTNESS) 1 else -1
     AnimatedVisibility(
         visible,
         modifier,
-        enter = fadeIn(tween(110)) + slideInHorizontally(tween(180)) { direction * it / 2 },
-        exit = fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { direction * it / 2 },
+        enter = fadeIn(motion.fastEffectsSpec()) + slideInHorizontally(motion.fastSpatialSpec()) { direction * it / 3 },
+        exit = fadeOut(motion.fastEffectsSpec()) + slideOutHorizontally(motion.fastSpatialSpec()) {
+            direction * it / 3
+        },
     ) {
-        Column(
-            modifier = Modifier.background(playerShade, RoundedCornerShape(24.dp)).padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text((level.fraction * 100).roundToInt().toString() + "%", color = playerInk)
-            VerticalLevelSlider(level, onChange)
-            Icon(
-                if (level.level ==
-                    PlayerLevel.BRIGHTNESS
-                ) {
-                    Icons.Filled.BrightnessHigh
-                } else {
-                    Icons.AutoMirrored.Filled.VolumeUp
-                },
-                contentDescription = null,
-                tint = playerAccent,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        VerticalLevelSlider(level, onChange, onRelease)
     }
 }
 
@@ -164,12 +170,21 @@ private fun LevelHud(
 private fun VerticalLevelSlider(
     level: LevelFeedback,
     onChange: (PlayerLevel, Float) -> Unit,
+    onRelease: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val report = rememberUpdatedState(onChange)
-    val fraction by animateFloatAsState(level.fraction, tween(95), label = "player-level")
-    Canvas(
-        modifier.width(44.dp).height(104.dp)
+    val release = rememberUpdatedState(onRelease)
+    val haptics = rememberLevelHaptics()
+    val brightness = level.level == PlayerLevel.BRIGHTNESS
+    val icon = if (brightness) Icons.Rounded.BrightnessHigh else Icons.AutoMirrored.Rounded.VolumeUp
+    val iconMotion by animateFloatAsState(
+        level.fraction,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "level-icon",
+    )
+    Box(
+        modifier.width(52.dp).height(148.dp).playerBackdrop(CircleShape)
             .semantics {
                 contentDescription = level.level.label
                 progressBarRangeInfo = ProgressBarRangeInfo(level.fraction, 0f..1f)
@@ -177,22 +192,61 @@ private fun VerticalLevelSlider(
                     report.value(level.level, it)
                     true
                 }
-            }.pointerInput(level.level) {
-                detectTapGestures { report.value(level.level, 1f - it.y / size.height.coerceAtLeast(1)) }
-            }.pointerInput(level.level) {
-                detectVerticalDragGestures { change, _ ->
-                    change.consume()
-                    report.value(level.level, 1f - change.position.y / size.height.coerceAtLeast(1))
+            }.pointerInput(level.level, haptics) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val height = size.height.coerceAtLeast(1)
+                    val ticks = haptics.gesture()
+                    val velocity = VelocityTracker()
+                    velocity.addPosition(down.uptimeMillis, down.position)
+                    fun update(y: Float) {
+                        val fraction = (1f - y / height).coerceIn(0f, 1f)
+                        report.value(level.level, fraction)
+                        ticks.update(fraction, velocity.calculateVelocity().y)
+                    }
+                    try {
+                        update(down.position.y)
+                        do {
+                            val change = awaitPointerEvent().changes.singleOrNull { it.id == down.id }
+                                ?.takeUnless { it.isConsumed } ?: return@awaitEachGesture
+                            velocity.addPosition(change.uptimeMillis, change.position)
+                            if (change.position.y != change.previousPosition.y) update(change.position.y)
+                            change.consume()
+                        } while (change.pressed)
+                    } finally {
+                        release.value()
+                    }
                 }
             },
+        contentAlignment = Alignment.Center,
     ) {
-        val width = 4.dp.toPx()
-        val left = center.x - width / 2
-        val top = size.height * (1f - fraction)
-        val corner = CornerRadius(width / 2)
-        drawRoundRect(playerInk.copy(alpha = .24f), Offset(left, 0f), Size(width, size.height), corner)
-        drawRoundRect(playerAccent, Offset(left, top), Size(width, size.height - top), corner)
-        drawCircle(playerAccent, 5.dp.toPx(), Offset(center.x, top))
+        Canvas(Modifier.matchParentSize()) {
+            val surface = size.height * (1f - level.fraction)
+            drawRect(Color.White, Offset(0f, surface), Size(size.width, size.height - surface))
+        }
+        val iconSize = 26.dp
+        for (filled in listOf(false, true)) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (filled) Color(0xFF202020) else Color.White,
+                modifier = Modifier.size(iconSize).drawWithContent {
+                    val sliderHeight = 148.dp.toPx()
+                    val surface = sliderHeight * (.5f - level.fraction) + center.y
+                    val boundary = surface.coerceIn(0f, size.height)
+                    val top = if (filled) boundary else 0f
+                    val bottom = if (filled) size.height else boundary
+                    clipRect(top = top, bottom = bottom) {
+                        rotate(if (brightness) iconMotion * 45f else 0f) {
+                            scale(if (brightness) .72f + .28f * iconMotion else 1f) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -221,10 +275,10 @@ private fun SeekHud(seek: PlayerCue.Seek, visible: Boolean, modifier: Modifier =
             exit = fadeOut(tween(190)) + scaleOut(targetScale = .93f),
         ) {
             Column(
-                modifier = Modifier.background(playerShade, RoundedCornerShape(20.dp)).padding(12.dp),
+                modifier = Modifier.playerBackdrop(RoundedCornerShape(20.dp), playerShade).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(if (forwards) Icons.Filled.FastForward else Icons.Filled.FastRewind, null, tint = playerAccent)
+                Icon(if (forwards) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null, tint = playerInk)
                 Text(
                     (if (forwards) "+" else "−") + (abs(seek.millis) / 1_000) + " s",
                     color = playerInk,
@@ -240,7 +294,7 @@ private fun ZoomHud(mode: VideoZoom, visible: Boolean, modifier: Modifier = Modi
     AnimatedVisibility(visible, modifier, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
         Text(
             text = mode.label,
-            modifier = Modifier.padding(top = 72.dp).background(playerShade, CircleShape)
+            modifier = Modifier.padding(top = 72.dp).playerBackdrop(CircleShape, playerShade)
                 .padding(horizontal = 18.dp, vertical = 7.dp),
             color = playerInk,
         )

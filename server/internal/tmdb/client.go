@@ -29,18 +29,67 @@ func New(token string) *Client {
 	}}
 }
 
+// Genre is a localized TMDB genre entry.
+type Genre struct {
+	ID   int32
+	Name string
+}
+
+// SeasonSummary is a season stub returned on a TV show detail response.
+type SeasonSummary struct {
+	Number       int32  `json:"season_number"`
+	EpisodeCount int32  `json:"episode_count"`
+	Name         string `json:"name"`
+	PosterPath   string `json:"poster_path"`
+	AirDate      string `json:"air_date"`
+}
+
 // Show is the localized response for a TV series.
 type Show struct {
 	ID               int32
 	Name             string
-	OriginalName     string "json:\"original_name\""
-	OriginalLanguage string "json:\"original_language\""
+	OriginalName     string `json:"original_name"`
+	OriginalLanguage string `json:"original_language"`
 	Overview         string
 	Tagline          string
-	FirstAirDate     string "json:\"first_air_date\""
-	PosterPath       string "json:\"poster_path\""
-	BackdropPath     string "json:\"backdrop_path\""
+	FirstAirDate     string `json:"first_air_date"`
+	PosterPath       string `json:"poster_path"`
+	BackdropPath     string `json:"backdrop_path"`
 	Status           string
+	Genres           []Genre
+	Seasons          []SeasonSummary
+}
+
+// Movie is the localized response for a film.
+type Movie struct {
+	ID               int32
+	Title            string
+	OriginalTitle    string `json:"original_title"`
+	OriginalLanguage string `json:"original_language"`
+	Overview         string
+	Tagline          string
+	ReleaseDate      string `json:"release_date"`
+	PosterPath       string `json:"poster_path"`
+	BackdropPath     string `json:"backdrop_path"`
+	Status           string
+	Runtime          *int32
+	Genres           []Genre
+}
+
+// CatalogItem is a movie or TV show returned by TMDB search, trending, or recommendations.
+type CatalogItem struct {
+	ID            int32   `json:"id"`
+	MediaType     string  `json:"media_type"`
+	Title         string  `json:"title"`
+	Name          string  `json:"name"`
+	OriginalTitle string  `json:"original_title"`
+	OriginalName  string  `json:"original_name"`
+	Overview      string  `json:"overview"`
+	PosterPath    string  `json:"poster_path"`
+	BackdropPath  string  `json:"backdrop_path"`
+	ReleaseDate   string  `json:"release_date"`
+	FirstAirDate  string  `json:"first_air_date"`
+	VoteAverage   float64 `json:"vote_average"`
 }
 
 // Season includes the localized metadata for its episodes.
@@ -84,12 +133,56 @@ func (c *Client) GetShow(ctx context.Context, id int32, language string) (Show, 
 	return show, err
 }
 
+// GetMovie fetches a film in the requested language.
+func (c *Client) GetMovie(ctx context.Context, id int32, language string) (Movie, error) {
+	var movie Movie
+	err := c.get(ctx, "/movie/"+strconv.Itoa(int(id)), url.Values{"language": {language}}, &movie)
+	return movie, err
+}
+
 // GetSeason fetches a season and all of its episodes in the requested language.
 func (c *Client) GetSeason(ctx context.Context, id, season int32, language string) (Season, error) {
 	var result Season
 	path := fmt.Sprintf("/tv/%d/season/%d", id, season)
 	err := c.get(ctx, path, url.Values{"language": {language}}, &result)
 	return result, err
+}
+
+// SearchMulti searches TMDB movies and TV shows.
+func (c *Client) SearchMulti(ctx context.Context, query, language string) ([]CatalogItem, error) {
+	var result struct {
+		Results []CatalogItem `json:"results"`
+	}
+	err := c.get(ctx, "/search/multi", url.Values{
+		"query":         {query},
+		"language":      {language},
+		"include_adult": {"false"},
+	}, &result)
+	return result.Results, err
+}
+
+// Trending fetches weekly trending movies and TV shows.
+func (c *Client) Trending(ctx context.Context, language string) ([]CatalogItem, error) {
+	var result struct {
+		Results []CatalogItem `json:"results"`
+	}
+	err := c.get(ctx, "/trending/all/week", url.Values{"language": {language}}, &result)
+	return result.Results, err
+}
+
+// Recommendations fetches recommended movies or TV shows for a given TMDB title.
+func (c *Client) Recommendations(ctx context.Context, mediaType string, id int32, language string) ([]CatalogItem, error) {
+	var result struct {
+		Results []CatalogItem `json:"results"`
+	}
+	path := fmt.Sprintf("/%s/%d/recommendations", mediaType, id)
+	err := c.get(ctx, path, url.Values{"language": {language}}, &result)
+	for i := range result.Results {
+		if result.Results[i].MediaType == "" {
+			result.Results[i].MediaType = mediaType
+		}
+	}
+	return result.Results, err
 }
 
 func (c *Client) get(ctx context.Context, path string, query url.Values, dst any) error {

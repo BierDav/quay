@@ -37,6 +37,7 @@ type Querier interface {
 	GetStoScan(ctx context.Context, accountID uuid.UUID) (GetStoScanRow, error)
 	GetTitleByID(ctx context.Context, id uuid.UUID) (GetTitleByIDRow, error)
 	GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKind, error)
+	GetTitlePreference(ctx context.Context, arg GetTitlePreferenceParams) (TitlePreference, error)
 	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
@@ -52,6 +53,7 @@ type Querier interface {
 	ListStoTitlesToFind(ctx context.Context, profileID uuid.UUID) ([]ListStoTitlesToFindRow, error)
 	ListStoWatchedToApply(ctx context.Context, accountID uuid.UUID) ([]ListStoWatchedToApplyRow, error)
 	ListStoWatchedToSend(ctx context.Context, id uuid.UUID) ([]ListStoWatchedToSendRow, error)
+	ListTitlePreferencesByProfile(ctx context.Context, profileID uuid.UUID) ([]TitlePreference, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
@@ -86,6 +88,7 @@ type Querier interface {
 	UpsertProgressWithID(ctx context.Context, arg UpsertProgressWithIDParams) error
 	UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (uuid.UUID, error)
 	UpsertTitle(ctx context.Context, arg UpsertTitleParams) (Title, error)
+	UpsertTitlePreference(ctx context.Context, arg UpsertTitlePreferenceParams) (TitlePreference, error)
 }
 
 var _ Querier = (*Queries)(nil)

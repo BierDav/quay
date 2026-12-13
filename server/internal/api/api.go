@@ -104,6 +104,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerAPITokenRoutes(api, deps.Store)
 	registerWatchSyncRoutes(api, deps.WatchSync)
 	registerTitleRoutes(api, deps)
+	registerCatalogRoutes(api, deps)
 	registerEpisodeRoutes(api, deps.Episodes)
 	registerMediaRoutes(api, deps.Media)
 	registerPlaybackRoutes(api, deps.Media)

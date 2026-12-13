@@ -23,6 +23,68 @@ components:
         - name
         - createdAt
       type: object
+    CatalogItemDTO:
+      additionalProperties: false
+      properties:
+        backdrop:
+          description: TMDB backdrop path.
+          type: string
+        kind:
+          description: Movie or show.
+          enum:
+            - movie
+            - show
+          type: string
+        name:
+          description: Localized display title.
+          type: string
+        originalTitle:
+          description: Original title from TMDB.
+          type: string
+        overview:
+          description: Plot synopsis.
+          type: string
+        poster:
+          description: TMDB poster path.
+          type: string
+        tmdbId:
+          description: TMDB numeric identifier.
+          format: int32
+          type: integer
+        voteAverage:
+          description: TMDB community rating (0-10).
+          format: double
+          type: number
+        year:
+          description: Release or first-air year.
+          format: int32
+          type: integer
+      required:
+        - tmdbId
+        - kind
+        - name
+        - originalTitle
+        - overview
+        - voteAverage
+      type: object
+    CatalogItemsOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/CatalogItemsOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          description: Matching catalog items.
+          items:
+            $ref: "#/components/schemas/CatalogItemDTO"
+          type: array
+      required:
+        - items
+      type: object
     CreateAPITokenInputBody:
       additionalProperties: false
       properties:
@@ -184,6 +246,48 @@ components:
       required:
         - poster
         - logo
+      type: object
+    ImportTMDBInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ImportTMDBInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        kind:
+          description: Movie or show.
+          enum:
+            - movie
+            - show
+          type: string
+        tmdbId:
+          description: TMDB numeric identifier.
+          format: int32
+          minimum: 1
+          type: integer
+      required:
+        - kind
+        - tmdbId
+      type: object
+    ImportTMDBOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ImportTMDBOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        titleId:
+          description: Imported or existing Quay title UUID.
+          format: uuid
+          type: string
+      required:
+        - titleId
       type: object
     IntroInterval:
       additionalProperties: false
@@ -455,6 +559,32 @@ components:
         - titleId
         - positionSeconds
       type: object
+    PutTitlePreferenceInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PutTitlePreferenceInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        rating:
+          description: 1 for like, -1 for dislike, omitted for neutral.
+          format: int32
+          maximum: 1
+          minimum: -1
+          type: integer
+        watched:
+          description: Whether the user marked the title as watched.
+          type: boolean
+        watchlisted:
+          description: Whether the title is in the user's watchlist.
+          type: boolean
+      required:
+        - watchlisted
+        - watched
+      type: object
     ResolveEpisodeInputBody:
       additionalProperties: false
       properties:
@@ -570,6 +700,23 @@ components:
         - table
         - id
       type: object
+    SyncSeasonsOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/SyncSeasonsOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        episodeCount:
+          description: Number of episodes synced from TMDB.
+          format: int64
+          type: integer
+      required:
+        - episodeCount
+      type: object
     SyncTokenDTO:
       additionalProperties: false
       properties:
@@ -666,6 +813,33 @@ components:
         - images
         - availableCount
         - slotCount
+      type: object
+    TitlePreferenceOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/TitlePreferenceOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        rating:
+          format: int32
+          maximum: 32767
+          minimum: -32768
+          type: integer
+        titleId:
+          format: uuid
+          type: string
+        watched:
+          type: boolean
+        watchlisted:
+          type: boolean
+      required:
+        - titleId
+        - watchlisted
+        - watched
       type: object
     TitleSummaryDTO:
       additionalProperties: false
@@ -1278,6 +1452,170 @@ paths:
       summary: Resolve or import a show episode by IMDb show ID and episode number
       tags:
         - catalog
+  /v1/catalog/import:
+    post:
+      operationId: importTMDBTitle
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportTMDBInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportTMDBOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: Import a TMDB movie or show into Quay's catalog
+      tags:
+        - catalog
+  /v1/catalog/search:
+    get:
+      operationId: searchCatalog
+      parameters:
+        - description: Search query.
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Search query.
+            maxLength: 200
+            minLength: 1
+            type: string
+        - description: TMDB language tag.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogItemsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: Search all movies and TV shows via TMDB
+      tags:
+        - catalog
+  /v1/catalog/titles/{titleId}/recommendations:
+    get:
+      operationId: listTitleRecommendations
+      parameters:
+        - description: Title UUID.
+          in: path
+          name: titleId
+          required: true
+          schema:
+            description: Title UUID.
+            format: uuid
+            type: string
+        - description: TMDB language tag.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogItemsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: List TMDB recommendations for a title
+      tags:
+        - catalog
+  /v1/catalog/titles/{titleId}/sync-seasons:
+    post:
+      operationId: syncShowSeasons
+      parameters:
+        - description: Title UUID.
+          in: path
+          name: titleId
+          required: true
+          schema:
+            description: Title UUID.
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncSeasonsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: Sync all TMDB seasons and episodes for a show
+      tags:
+        - catalog
+  /v1/catalog/trending:
+    get:
+      operationId: listTrendingCatalog
+      parameters:
+        - description: TMDB language tag.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogItemsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: List weekly trending movies and TV shows via TMDB
+      tags:
+        - catalog
   /v1/me:
     get:
       operationId: getMe
@@ -1591,6 +1929,42 @@ paths:
       summary: Connect a SerienStream account to the signed-in profile
       tags:
         - auth
+  /v1/preferences/{titleId}:
+    put:
+      operationId: putTitlePreference
+      parameters:
+        - description: Title UUID.
+          in: path
+          name: titleId
+          required: true
+          schema:
+            description: Title UUID.
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutTitlePreferenceInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitlePreferenceOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: Update watchlist, watched, and rating state for a title
+      tags:
+        - progress
   /v1/progress:
     get:
       operationId: listProgress

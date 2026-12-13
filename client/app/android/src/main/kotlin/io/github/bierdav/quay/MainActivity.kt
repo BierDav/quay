@@ -40,12 +40,23 @@ class MainActivity : ComponentActivity() {
                         QuayApp(
                             homeViewModel = home,
                             applyTheme = false,
-                            titleContent = { titleId ->
+                            rightRailInLandscape = true,
+                            homeContent = { homeState, openTitle ->
+                                PhoneHomeScreen(homeState, auth.store, quayApp.phoneAuth, onSelectTitle = openTitle)
+                            },
+                            titleContent = { titleId, summary, openTitle, back ->
                                 PhoneTitleScreen(
-                                    titleId,
-                                    auth.store,
-                                    quayApp.profileHost.libraryRepository,
+                                    titleId = titleId,
+                                    store = auth.store,
+                                    library = quayApp.profileHost.libraryRepository,
+                                    phoneAuth = quayApp.phoneAuth,
+                                    summary = summary,
+                                    onOpenTitle = openTitle,
+                                    onBack = back,
                                 )
+                            },
+                            searchContent = { openTitle ->
+                                PhoneSearchScreen(quayApp.phoneAuth, onOpenTitle = openTitle)
                             },
                         ) {
                             PhoneAccount(auth, quayApp.phoneAuth) { scope.launch { quayApp.phoneAuth.signOut() } }

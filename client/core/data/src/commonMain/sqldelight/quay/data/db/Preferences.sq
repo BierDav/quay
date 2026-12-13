@@ -1,0 +1,11 @@
+selectForTitle:
+SELECT id, profile_id, title_id, watchlisted, watched, rating, created_at, updated_at
+FROM title_preferences
+WHERE profile_id = ? AND title_id = ?
+LIMIT 1;
+
+selectWatchlisted:
+SELECT title_id
+FROM title_preferences
+WHERE profile_id = ? AND watchlisted = 1
+ORDER BY updated_at DESC;

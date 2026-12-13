@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -127,6 +128,139 @@ func (s *Episodes) saveSeason(ctx context.Context, imdbID string, showEN, showDE
 	return slot, err
 }
 
+// SyncShowSeasons fetches and upserts every regular season (season_number > 0) and episode
+// for an existing show title from TMDB so all seasons/episodes are visible even before download.
+func (s *Episodes) SyncShowSeasons(ctx context.Context, titleID uuid.UUID) (int, error) {
+	row, err := s.DB.Queries().GetTitleByID(ctx, titleID)
+	if err != nil {
+		return 0, err
+	}
+	if row.Kind != model.TitleKindShow {
+		return 0, nil
+	}
+	showEN, err := s.TMDB.GetShow(ctx, row.TmdbID, "en-US")
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, summary := range showEN.Seasons {
+		if summary.Number <= 0 {
+			continue
+		}
+		seasonEN, err := s.TMDB.GetSeason(ctx, row.TmdbID, summary.Number, "en-US")
+		if err != nil {
+			continue
+		}
+		seasonDE, err := s.TMDB.GetSeason(ctx, row.TmdbID, summary.Number, "de-DE")
+		if err != nil {
+			seasonDE = seasonEN
+		}
+		if err := s.upsertSeasonEpisodes(ctx, titleID, seasonEN, seasonDE); err != nil {
+			return count, err
+		}
+		count += len(seasonEN.Episodes)
+	}
+	return count, nil
+}
+
+// ImportTMDBTitle imports a movie or show (and all its seasons/episodes) from TMDB into titles.
+func (s *Episodes) ImportTMDBTitle(ctx context.Context, kind model.TitleKind, tmdbID int32) (uuid.UUID, error) {
+	if kind == model.TitleKindMovie {
+		movieEN, err := s.TMDB.GetMovie(ctx, tmdbID, "en-US")
+		if err != nil {
+			return uuid.Nil, err
+		}
+		movieDE, err := s.TMDB.GetMovie(ctx, tmdbID, "de-DE")
+		if err != nil {
+			movieDE = movieEN
+		}
+		var year *int32
+		if date := metadataDate(movieEN.ReleaseDate); date.Valid {
+			v := int32(date.Time.Year()) //nolint:gosec // Four-digit year.
+			year = &v
+		}
+		title, err := s.DB.Queries().UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+			Kind: model.TitleKindMovie, TmdbID: movieEN.ID,
+			OriginalTitle: movieEN.OriginalTitle, OriginalLanguage: movieEN.OriginalLanguage,
+			Name: localized(movieEN.Title, movieDE.Title), Overview: localized(movieEN.Overview, movieDE.Overview),
+			Tagline: localized(movieEN.Tagline, movieDE.Tagline), Genres: localizedGenres(movieEN.Genres, movieDE.Genres),
+			Year: year, RuntimeMinutes: movieEN.Runtime, Poster: localized(movieEN.PosterPath, movieDE.PosterPath),
+			Backdrop: present(movieEN.BackdropPath), Status: present(movieEN.Status),
+		})
+		if err != nil {
+			return uuid.Nil, err
+		}
+		return title.ID, nil
+	}
+
+	showEN, err := s.TMDB.GetShow(ctx, tmdbID, "en-US")
+	if err != nil {
+		return uuid.Nil, err
+	}
+	showDE, err := s.TMDB.GetShow(ctx, tmdbID, "de-DE")
+	if err != nil {
+		showDE = showEN
+	}
+	var year *int32
+	if date := metadataDate(showEN.FirstAirDate); date.Valid {
+		v := int32(date.Time.Year()) //nolint:gosec // Four-digit year.
+		year = &v
+	}
+	title, err := s.DB.Queries().UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindShow, TmdbID: showEN.ID,
+		OriginalTitle: showEN.OriginalName, OriginalLanguage: showEN.OriginalLanguage,
+		Name: localized(showEN.Name, showDE.Name), Overview: localized(showEN.Overview, showDE.Overview),
+		Tagline: localized(showEN.Tagline, showDE.Tagline), Genres: localizedGenres(showEN.Genres, showDE.Genres),
+		Year: year, Poster: localized(showEN.PosterPath, showDE.PosterPath),
+		Backdrop: present(showEN.BackdropPath), Status: present(showEN.Status),
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, _ = s.SyncShowSeasons(ctx, title.ID)
+	return title.ID, nil
+}
+
+func (s *Episodes) upsertSeasonEpisodes(ctx context.Context, titleID uuid.UUID, seasonEN, seasonDE tmdb.Season) error {
+	translated := make(map[int32]tmdb.Episode, len(seasonDE.Episodes))
+	for _, item := range seasonDE.Episodes {
+		translated[item.Number] = item
+	}
+	return s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		seasonID, err := q.UpsertSeason(ctx, sqlcgen.UpsertSeasonParams{
+			TitleID: titleID, Number: seasonEN.Number, Name: localized(seasonEN.Name, seasonDE.Name),
+			Overview: localized(seasonEN.Overview, seasonDE.Overview), Poster: present(seasonEN.PosterPath),
+			AirDate: metadataDate(seasonEN.AirDate),
+		})
+		if err != nil {
+			return err
+		}
+		for _, item := range seasonEN.Episodes {
+			de := translated[item.Number]
+			if _, err := q.UpsertEpisode(ctx, sqlcgen.UpsertEpisodeParams{
+				SeasonID: seasonID, TitleID: titleID, Number: item.Number,
+				Name: localized(item.Name, de.Name), Overview: localized(item.Overview, de.Overview),
+				Still: present(item.StillPath), AirDate: metadataDate(item.AirDate), RuntimeMinutes: item.Runtime,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func localizedGenres(en, de []tmdb.Genre) model.LocalizedTextList {
+	deMap := make(map[int32]string, len(de))
+	for _, g := range de {
+		deMap[g.ID] = g.Name
+	}
+	out := make(model.LocalizedTextList, 0, len(en))
+	for _, g := range en {
+		out = append(out, model.LocalizedText{En: g.Name, De: deMap[g.ID]})
+	}
+	return out
+}
+
 func localized(en, de string) model.LocalizedText { return model.LocalizedText{En: en, De: de} }
 
 func present(value string) *string {
@@ -134,6 +268,12 @@ func present(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+// ParseYear parses a 4-digit year string into int32.
+func ParseYear(s string) (int32, error) {
+	v, err := strconv.ParseInt(s, 10, 32)
+	return int32(v), err
 }
 
 func metadataDate(value string) pgtype.Date {

@@ -213,6 +213,17 @@ type Title struct {
 	UpdatedAt time.Time
 }
 
+type TitlePreference struct {
+	ID          uuid.UUID
+	ProfileID   uuid.UUID
+	TitleID     uuid.UUID
+	Watchlisted bool
+	Watched     bool
+	Rating      *int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Token struct {
 	ID        uuid.UUID
 	ProfileID uuid.UUID

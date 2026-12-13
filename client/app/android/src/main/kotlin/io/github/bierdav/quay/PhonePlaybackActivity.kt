@@ -45,7 +45,10 @@ class PhonePlaybackActivity : ComponentActivity() {
     private var pip by mutableStateOf(false)
     private var pipTransition by mutableStateOf(false)
     private var windowStarted = false
-    private val videoLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePip() }
+    private val videoLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        // Android can lay out the fullscreen destination before reporting that PiP has ended.
+        updatePip(fromVideoLayout = true)
+    }
     private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -162,7 +165,6 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     private fun enterPip() {
         if (!supportsPip || isFinishing || isInPictureInPictureMode) return
-        if (playback?.canEnterPip != true) return
         val params = pipParams() ?: return
         pipTransition = true
         if (!runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)) {
@@ -170,10 +172,11 @@ class PhonePlaybackActivity : ComponentActivity() {
         }
     }
 
-    private fun updatePip() {
-        if (!supportsPip || isInPictureInPictureMode || isFinishing) return
+    private fun updatePip(fromVideoLayout: Boolean = false) {
+        if (!supportsPip || isFinishing) return
+        if (isInPictureInPictureMode && !fromVideoLayout) return
         val params = pipParams() ?: return
-        if (params == lastPipParams) return
+        if (params == lastPipParams || (params.rect == null && lastPipParams != null)) return
         setPictureInPictureParams(params.androidParams())
         lastPipParams = params
     }
@@ -182,13 +185,13 @@ class PhonePlaybackActivity : ComponentActivity() {
         val session = playback ?: return null
         val player = session.player
         val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty }
-        return PipParams(player.videoSize.aspect(), rect, session.canEnterPip)
+        return PipParams(player.videoSize.aspect(), rect)
     }
 
-    private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {
+    private data class PipParams(val aspect: Rational, val rect: Rect?) {
         fun androidParams(): PictureInPictureParams {
             val builder = PictureInPictureParams.Builder().setAspectRatio(aspect).setSourceRectHint(rect)
-            if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
+            if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(true).setSeamlessResizeEnabled(true)
             return builder.build()
         }
     }
