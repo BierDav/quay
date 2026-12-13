@@ -173,7 +173,7 @@ private class TitleDownloads(
     val active: Map<String, Float> = videoIds.mapNotNull { id -> downloads[id]?.let { id to it } }.toMap()
 
     /** On while anything is on disk, or while a show is tracked for smart downloads (even with nothing left). */
-    val enabled get() = active.isNotEmpty() || (episodes.isNotEmpty() && tracked)
+    val enabled get() = active.isNotEmpty() || tracked
     val overallProgress: Float? = active.values.takeIf { it.isNotEmpty() }?.average()?.toFloat()
 
     private fun setTracked(value: Boolean) {
@@ -187,7 +187,7 @@ private class TitleDownloads(
     fun toggleAll(pivotEpisodeId: String?) {
         if (enabled) {
             active.keys.forEach(platform::removeDownload)
-            if (episodes.isNotEmpty()) setTracked(false)
+            if (tracked) setTracked(false)
             return
         }
         if (episodes.isEmpty()) {
