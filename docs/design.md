@@ -34,10 +34,10 @@ and fall back to the other, then to the original title.
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
 | `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
-| `markers` | `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | per video, since timings differ between releases ([Skip markers](#skip-markers)) |
-| `skip_segments` | SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
+| `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
+| `skip_segments` | `id` plus SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
-| `credits` | `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `order` | from TMDB with the title ([Cast](#cast)) |
+| `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `id`, `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
@@ -52,9 +52,13 @@ video.
 
 The apps read through PowerSync ([Sync](#sync)); the HTTP API carries their
 writes and everything that needs the server at that moment, and is the whole
-interface for other clients such as the downloader. The contract is [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1). The
-server's types and handler interface and the KMP client's models and calls
-are generated from it; CI fails when generated code is out of date.
+interface for other clients such as the downloader. The contract is
+[`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1), **generated code-first**
+from the Go Huma v2 route and schema definitions (`quay openapi`) and also
+served live at `/docs`. The Kotlin Multiplatform client SDK (`client/core/api`)
+is generated from `api/openapi.yaml`; CI fails when any generated artifact is
+out of date. See [data-layer.md](data-layer.md) for the full contract, sync
+codegen, and testing architecture.
 
 | Area | Endpoints |
 | --- | --- |
@@ -67,9 +71,10 @@ are generated from it; CI fails when generated code is out of date.
 | Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
 | Streaming | `GET /stream/{token}/{file}` |
 
-Every endpoint needs a bearer token except `/healthz`, the browser sign-in
-pages and `POST /v1/auth/token`. Lists use cursor pagination. Errors are
-`application/problem+json`.
+Every endpoint needs a bearer token except `/livez`, `/readyz`,
+`/.well-known/jwks.json`, the browser sign-in/pairing pages,
+`POST /v1/auth/pairings`, and `POST /v1/auth/token`. Lists use cursor
+pagination. Errors are `application/problem+json`.
 
 ## Sign-in
 
@@ -251,13 +256,16 @@ up everywhere within a second.
   episodes, ready videos with their tracks and markers, people and credits),
   a few MB, plus its own profile, progress and tokens. Sync rules live in
   `sync/` next to the migrations.
-- **Writes** (progress, adding or removing a title, deleting a video,
-  markers) go into PowerSync's local upload queue and are sent to
-  `POST /v1/sync/upload` when online. Quay checks each operation against
-  what the profile may do and writes it; the result comes back through sync.
-  Progress made offline therefore arrives when the phone is back online.
-- **Online only:** TMDB search, starting playback, uploads and sign-in.
-  The apps say so when offline instead of failing silently.
+- **Offline-capable writes:** watch progress (`progress`) writes locally and
+  goes through PowerSync's upload queue (`POST /v1/sync/upload`) when online.
+  Quay enforces the profile from the bearer token, preserves client row IDs,
+  validates invariants, and writes it; the result replicates back through sync
+  so progress made offline arrives once the device reconnects.
+- **Online-only RPCs:** TMDB search, adding or removing a title, deleting a
+  video, manual skip marker edits, starting playback, uploads, token
+  management, and sign-in go directly to the HTTP API; catalog and marker
+  mutations replicate back to all apps via PowerSync. The apps indicate offline
+  state cleanly instead of failing silently.
 - **Service:** PowerSync runs as one replication process and stateless API
   replicas; its bucket storage is a schema in the same PostgreSQL. It needs
   logical replication (`wal_level=logical`, a replication slot capped with
@@ -330,49 +338,56 @@ and macOS.
 - **Languages:** the UI is written in English as Compose resources
   (`strings.xml`); translations come at runtime from Schmäh, a translation
   service, through its Kotlin SDK, and are cached for offline use.
-- **Releases:** GitHub Actions attaches a signed APK (phone and TV) and an
-  arm64 macOS DMG to each GitHub release.
+- **Releases:** GitHub Actions packages an arm64 macOS DMG artifact on tags
+  today and is structured to attach signed Android APKs (phone and TV), the
+  macOS DMG, and `SHA256SUMS` to GitHub Releases once release signing secrets
+  are configured.
 ## Repository and builds
 
 ```
-api/                    openapi.yaml: the HTTP contract (Go server, Kotlin apps, the downloader)
-sync/                   PowerSync sync streams (sync-config.yaml)
-docs/
-server/                 Go module, one binary `quay` (server | worker | migrate)
+api/                    openapi.yaml: generated HTTP contract (Go Huma -> Kotlin SDK, downloader)
+sync/                   PowerSync edition 3 sync streams (sync-config.yaml)
+docs/                   design.md, data-layer.md, metadata.md
+server/                 Go module, one binary `quay` (server | worker | migrate | openapi)
   cmd/quay/
+  cmd/schemagen/        introspects migrated Postgres 18 + sync-config.yaml -> PowerSync & SQLDelight schemas
   internal/
-    api/                generated types and handler interface (oapi-codegen, checked in), routing, handlers
+    api/                Huma v2 router, bearer auth, RFC 9457 Problem Details, OpenAPI export & /docs
     auth/               OIDC client, PKCE and TV pairing, sessions and API tokens, stream HMACs, PowerSync JWTs
     catalog/            titles, seasons, episodes, people, credits; adding and refreshing
     config/             QUAY_* environment, per role
     media/              worker: ffprobe, packaging plan, ffmpeg, OCR, HLS output
+    model/              shared domain value types (sqlc + Huma)
     s3/                 multipart uploads, internal range reads, stream proxy
     skipdb/             dump sync and marker matching
-    store/              pgx pool, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
-      migrations/       SQL, embedded, applied with goose under an advisory lock
+    store/              pgx pool, sqlc queries, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
+      migrations/       SQL, embedded, applied with goose under an advisory lock (linted with squawk)
+      sqlcgen/          generated type-safe query code from sqlc
+      storetest/        ephemeral PostgreSQL 18 cluster helper for integration tests
     sync/               PowerSync write endpoint
     tmdb/               TMDB client
 client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   build-logic/          included build: convention plugins quay.kmp.library, quay.cmp.library,
-                        quay.android.library, quay.android.application
-  core/api/             KMP: Ktor client generated from api/openapi.yaml, chunked uploader
-  core/data/            KMP: PowerSync schema and per-profile database, upload connector, repositories,
-                        profiles and token storage
+                        quay.android.library, quay.android.application, quay.lint
+  core/api/             KMP: Ktor client generated from api/openapi.yaml (OpenAPI Generator), chunked uploader
+  core/data/            KMP: generated PowerSync + SQLDelight schemas, per-profile database, upload connector,
+                        offline-first repositories, profiles and token storage
   core/player/          KMP + CMP: player controller and surface (Media3, downloads, Cast, PiP on Android;
                         AVPlayer on macOS)
-  core/ui/              KMP + CMP: Material 3 theme, shared components, images, English strings
+  core/ui/              KMP + CMP: Material 3 theme, Google Sans (OFL 1.1), shared components, English strings
   ui/shared/            KMP + CMP: view models, Koin graph, Navigation 3, adaptive phone and Mac screens
   ui/tv/                Android library: 10-foot screens (Compose for TV), reusing ui/shared's view models
   app/android/          Android app (not KMP, as AGP 9 requires): phone and TV activities, services; one APK
-  app/desktop/          macOS app (Nucleus): window, quay:// links, Now Playing, arm64 DMG
-.github/workflows/      server: test, codegen check, image to GHCR; client: check, release APK and DMG
+  app/desktop/          macOS app (Nucleus 3.0): Tao window, quay:// links, Now Playing, arm64 DMG
+.github/workflows/      server: Postgres 18 tests, golangci-lint, squawk, drift check, GHCR image;
+                        client: Spotless, Detekt, KMP tests, APK and macOS DMG
 ```
 
-- **Server:** Go standard library HTTP routing, `pgx`, `oapi-codegen`
-  (via `go tool`, generated code checked in, CI fails on a diff), `go-oidc`,
-  `minio-go`, `goose`. The image is Debian slim with `ffmpeg` and
-  `tesseract` (German and English language data, more as needed); server
-  and worker share it.
+- **Server:** Go standard library `net/http` with Huma v2 (code-first OpenAPI
+  3.1, live `/docs`, RFC 9457 Problem Details), `pgx` + `sqlc`, `goose` +
+  `squawk`, `golangci-lint` v2, `go-oidc`, `minio-go`. The image is Debian slim
+  with `ffmpeg` and `tesseract` (German and English language data, more as
+  needed); server and worker share it.
 - **Client:** Kotlin, Compose Multiplatform, AGP 9 with the
   `com.android.kotlin.multiplatform.library` plugin for KMP modules, Android
   and `jvm()` targets. Navigation 3 and Material 3 adaptive come from
@@ -380,8 +395,11 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   `org.jetbrains.compose.material3.adaptive`); the plain AndroidX artifacts
   have only JVM stubs and would break the Mac app. Versions live only in the
   version catalog.
-- **Schema in three places:** PostgreSQL migrations, `sync/` and the Kotlin
-  PowerSync schema describe the same tables; a CI check compares them.
+- **Single-source schemas:** PostgreSQL migrations and `sync/sync-config.yaml`
+  are the sole hand-written schema sources; `cmd/schemagen` introspects a live
+  migrated Postgres 18 catalog and generates both `GeneratedPowerSyncSchema.kt`
+  and `00_GeneratedSchema.sq` (SQLDelight). CI fails on any drift. See
+  [data-layer.md](data-layer.md).
 - **Images** are built by GitHub Actions and pushed to
   `ghcr.io/bierdav/quay` as public packages. They contain no configuration:
   every hostname, client secret and S3 credential comes from the
@@ -405,9 +423,10 @@ scale and fail over by replica count alone.
 - **Jobs** are claimed with `FOR UPDATE SKIP LOCKED` and leases; periodic
   tasks (TMDB refresh, SkipDB sync, expiring rows and abandoned uploads) run
   on whichever replica holds a PostgreSQL advisory lock.
-- **Live updates:** a change is written to PostgreSQL and announced with
-  `NOTIFY`; every replica `LISTEN`s and passes it to the clients connected
-  to it, so a client sees changes made through any replica.
+- **Live updates:** PostgreSQL logical replication feeds PowerSync, which
+  streams catalog and progress changes directly to all connected apps;
+  PostgreSQL `LISTEN`/`NOTIFY` wakes `quay worker` replicas when new upload
+  jobs are queued.
 - **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
 
 ## Configuration

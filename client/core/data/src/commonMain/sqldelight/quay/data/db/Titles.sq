@@ -1,0 +1,42 @@
+selectAllSummaries:
+SELECT
+    t.id,
+    t.kind,
+    t.name,
+    t.original_title,
+    t.year,
+    t.poster,
+    t.backdrop,
+    t.logo,
+    (SELECT COUNT(*) FROM videos v WHERE v.title_id = t.id AND v.state = 'ready') AS available_count,
+    CASE
+        WHEN t.kind = 'movie' THEN 1
+        ELSE (SELECT COUNT(*) FROM episodes e WHERE e.title_id = t.id)
+    END AS slot_count
+FROM titles t
+ORDER BY CASE WHEN t.added_at GLOB '*[+-][0-9][0-9]' THEN julianday(t.added_at || ':00') ELSE julianday(t.added_at) END DESC, t.id DESC;
+
+selectById:
+SELECT
+    t.id,
+    t.kind,
+    t.tmdb_id,
+    t.imdb_id,
+    t.original_title,
+    t.name,
+    t.overview,
+    t.tagline,
+    t.genres,
+    t.year,
+    t.runtime_minutes,
+    t.poster,
+    t.backdrop,
+    t.logo,
+    t.status,
+    (SELECT COUNT(*) FROM videos v WHERE v.title_id = t.id AND v.state = 'ready') AS available_count,
+    CASE
+        WHEN t.kind = 'movie' THEN 1
+        ELSE (SELECT COUNT(*) FROM episodes e WHERE e.title_id = t.id)
+    END AS slot_count
+FROM titles t
+WHERE t.id = ?;

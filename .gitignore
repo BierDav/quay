@@ -1,0 +1,28 @@
+# OS & editors
+.DS_Store
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# Go
+/server/bin/
+/server/quay
+coverage.out
+
+# Gradle / Kotlin / Android
+client/.gradle/
+client/build/
+client/**/build/
+client/local.properties
+client/build-logic/.gradle/
+client/build-logic/build/
+*.jks
+*.keystore
+hs_err_pid*.log
+replay_pid*.log
+
+# Nix
+result
+result-*
+.direnv/

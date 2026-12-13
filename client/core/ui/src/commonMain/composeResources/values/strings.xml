@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Quay</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_account">Account</string>
+    <string name="home_empty_title">Your library is empty</string>
+    <string name="home_empty_body">Search for films or shows to add them, or upload videos from your downloader.</string>
+    <string name="search_placeholder">Search library or TMDB</string>
+    <string name="downloads_empty">No offline downloads yet</string>
+    <string name="account_sign_in">Sign in</string>
+    <string name="action_play">Play</string>
+    <string name="action_resume">Resume</string>
+    <string name="attribution_data">Metadata from TMDB. Skip times from SkipDB (ODbL 1.0).</string>
+</resources>

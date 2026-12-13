@@ -1,0 +1,56 @@
+config:
+  validation: true
+  warningsAsErrors: false
+
+style:
+  MaxLineLength:
+    maxLineLength: 120
+  MagicNumber:
+    active: false
+  WildcardImport:
+    active: true
+  ReturnCount:
+    max: 4
+
+complexity:
+  TooManyFunctions:
+    active: false
+  LongMethod:
+    allowedLines: 100
+  LongParameterList:
+    allowedFunctionParameters: 10
+    allowedConstructorParameters: 10
+
+naming:
+  FunctionNaming:
+    excludes:
+      - "**/test/**"
+      - "**/commonTest/**"
+      - "**/jvmTest/**"
+      - "**/androidHostTest/**"
+    ignoreAnnotated:
+      - Composable
+
+Compose:
+  ComposableAnnotationNaming:
+    active: true
+  ComposableNaming:
+    active: true
+  ModifierMissing:
+    active: true
+  ModifierReused:
+    active: true
+  ModifierWithoutDefault:
+    active: true
+  MultipleEmitters:
+    active: true
+  MutableParams:
+    active: true
+  ParameterNaming:
+    active: true
+  RememberMissing:
+    active: true
+  StateWithoutRemember:
+    active: true
+  UnstableCollections:
+    active: false

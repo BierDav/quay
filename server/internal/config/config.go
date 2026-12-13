@@ -1,0 +1,164 @@
+// Package config loads and validates QUAY_* environment variables per binary role.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Common holds configuration shared across all roles that connect to PostgreSQL.
+type Common struct {
+	DatabaseURL string
+}
+
+// Server holds configuration for the `quay server` HTTP role.
+type Server struct {
+	Common
+	ListenAddr       string
+	PublicURL        string
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCRole         string
+	S3Endpoint       string
+	S3Bucket         string
+	S3AccessKey      string
+	S3SecretKey      string
+	StorageLimit     int64
+	StreamKey        string
+	JWTKey           string
+	TMDBToken        string
+}
+
+// Worker holds configuration for the `quay worker` packaging role.
+type Worker struct {
+	Common
+	S3Endpoint   string
+	S3Bucket     string
+	S3AccessKey  string
+	S3SecretKey  string
+	ScratchDir   string
+	StorageLimit int64
+}
+
+// LookupFunc resolves an environment variable by key (default os.LookupEnv).
+type LookupFunc func(key string) (string, bool)
+
+// LoadMigrate loads configuration for the `quay migrate` role.
+func LoadMigrate(lookup LookupFunc) (Common, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	dbURL := getString(lookup, "QUAY_DATABASE_URL", "")
+	if dbURL == "" {
+		return Common{}, errors.New("QUAY_DATABASE_URL is required")
+	}
+	return Common{DatabaseURL: dbURL}, nil
+}
+
+// LoadServer loads and validates configuration for `quay server`.
+func LoadServer(lookup LookupFunc) (Server, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	common, err := LoadMigrate(lookup)
+	if err != nil {
+		return Server{}, err
+	}
+
+	limit, err := getInt64(lookup, "QUAY_STORAGE_LIMIT", 0)
+	if err != nil {
+		return Server{}, err
+	}
+
+	cfg := Server{
+		Common:           common,
+		ListenAddr:       getString(lookup, "QUAY_LISTEN_ADDR", ":8080"),
+		PublicURL:        getString(lookup, "QUAY_PUBLIC_URL", ""),
+		OIDCIssuer:       getString(lookup, "QUAY_OIDC_ISSUER", ""),
+		OIDCClientID:     getString(lookup, "QUAY_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret: getString(lookup, "QUAY_OIDC_CLIENT_SECRET", ""),
+		OIDCRole:         getString(lookup, "QUAY_OIDC_ROLE", "media"),
+		S3Endpoint:       getString(lookup, "QUAY_S3_ENDPOINT", ""),
+		S3Bucket:         getString(lookup, "QUAY_S3_BUCKET", ""),
+		S3AccessKey:      getString(lookup, "QUAY_S3_ACCESS_KEY", ""),
+		S3SecretKey:      getString(lookup, "QUAY_S3_SECRET_KEY", ""),
+		StorageLimit:     limit,
+		StreamKey:        getString(lookup, "QUAY_STREAM_KEY", ""),
+		JWTKey:           getString(lookup, "QUAY_JWT_KEY", ""),
+		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return Server{}, err
+	}
+	return cfg, nil
+}
+
+// Validate checks server configuration invariants.
+func (c Server) Validate() error {
+	var errs []error
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("QUAY_PUBLIC_URL must be a valid http(s) URL, got %q", c.PublicURL))
+		}
+	}
+	if c.StorageLimit < 0 {
+		errs = append(errs, fmt.Errorf("QUAY_STORAGE_LIMIT must be non-negative, got %d", c.StorageLimit))
+	}
+	return errors.Join(errs...)
+}
+
+// LoadWorker loads and validates configuration for `quay worker`.
+func LoadWorker(lookup LookupFunc) (Worker, error) {
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	common, err := LoadMigrate(lookup)
+	if err != nil {
+		return Worker{}, err
+	}
+	limit, err := getInt64(lookup, "QUAY_STORAGE_LIMIT", 0)
+	if err != nil {
+		return Worker{}, err
+	}
+	cfg := Worker{
+		Common:       common,
+		S3Endpoint:   getString(lookup, "QUAY_S3_ENDPOINT", ""),
+		S3Bucket:     getString(lookup, "QUAY_S3_BUCKET", ""),
+		S3AccessKey:  getString(lookup, "QUAY_S3_ACCESS_KEY", ""),
+		S3SecretKey:  getString(lookup, "QUAY_S3_SECRET_KEY", ""),
+		ScratchDir:   getString(lookup, "QUAY_SCRATCH_DIR", os.TempDir()),
+		StorageLimit: limit,
+	}
+	if cfg.StorageLimit < 0 {
+		return Worker{}, fmt.Errorf("QUAY_STORAGE_LIMIT must be non-negative, got %d", cfg.StorageLimit)
+	}
+	return cfg, nil
+}
+
+func getString(lookup LookupFunc, key, fallback string) string {
+	if v, ok := lookup(key); ok {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return fallback
+}
+
+func getInt64(lookup LookupFunc, key string, fallback int64) (int64, error) {
+	v, ok := lookup(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer: %w", key, err)
+	}
+	return n, nil
+}
