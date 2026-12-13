@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -50,6 +51,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        volumeControlStream = AudioManager.STREAM_MUSIC
         pip = isInPictureInPictureMode
         val slot = intent.playbackSlot()
         if (slot == null) {
@@ -126,7 +128,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && playback?.player?.playWhenReady == true) enterPip()
+        if (Build.VERSION.SDK_INT < 31) enterPip()
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
@@ -150,9 +152,11 @@ class PhonePlaybackActivity : ComponentActivity() {
     }
 
     private fun setVideoView(view: View?) {
-        videoView?.removeOnLayoutChangeListener(videoLayout)
-        videoView = view
-        view?.addOnLayoutChangeListener(videoLayout)
+        if (videoView !== view) {
+            videoView?.removeOnLayoutChangeListener(videoLayout)
+            videoView = view
+            view?.addOnLayoutChangeListener(videoLayout)
+        }
         updatePip()
     }
 
@@ -178,7 +182,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         val session = playback ?: return null
         val player = session.player
         val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty }
-        return PipParams(player.videoSize.aspect(), rect, session.canEnterPip && player.playWhenReady)
+        return PipParams(player.videoSize.aspect(), rect, session.canEnterPip)
     }
 
     private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {
