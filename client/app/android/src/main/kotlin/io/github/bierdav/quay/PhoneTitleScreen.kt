@@ -182,6 +182,23 @@ internal fun PhoneTitleScreen(
     LaunchedEffect(dynamicScheme.background) { setPageBackground(dynamicScheme.background) }
 
     fun play(videoId: String, episodeId: String? = null, episode: String? = null) {
+        if (episodeId != null && episodes.isNotEmpty()) {
+            val refs = episodes.map {
+                quay.data.model.EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
+            }
+            val plan = quay.data.model.smartDownloadPlan(refs, episodeId, allDownloads.keys)
+            plan.toDeleteVideoIds.forEach { PhoneDownloads.remove(context, it) }
+            plan.toDownload.forEach { next ->
+                val vid = next.videoId ?: return@forEach
+                PhoneDownloads.enqueue(
+                    context,
+                    phoneAuth,
+                    scope,
+                    vid,
+                    "$name S${next.seasonNumber}E${next.episodeNumber}",
+                )
+            }
+        }
         context.startActivity(
             PhonePlaybackActivity.intent(
                 context,

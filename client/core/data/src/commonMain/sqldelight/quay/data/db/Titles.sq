@@ -57,3 +57,13 @@ JOIN seasons s ON s.id = e.season_id
 LEFT JOIN videos v ON v.episode_id = e.id AND v.title_id = e.title_id AND v.state = 'ready'
 WHERE e.title_id = ?
 ORDER BY s.number, e.number, e.id;
+
+selectVideoById:
+SELECT v.id AS video_id, t.id AS title_id, t.name AS title_name, t.original_title,
+    t.backdrop, t.poster, e.id AS episode_id, s.number AS season_number,
+    e.number AS episode_number, e.name AS episode_name, e.still
+FROM videos v
+JOIN titles t ON t.id = v.title_id
+LEFT JOIN episodes e ON e.id = v.episode_id
+LEFT JOIN seasons s ON s.id = e.season_id
+WHERE v.id = ?;

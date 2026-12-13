@@ -1,7 +1,16 @@
 package io.github.bierdav.quay
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,9 +26,13 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
+private const val DOWNLOAD_CHANNEL_ID = "quay_downloads"
+
 internal object PhoneDownloads {
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val progress: StateFlow<Map<String, Float>> = _progress.asStateFlow()
+    private val _speedBytesPerSec = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val speedBytesPerSec: StateFlow<Map<String, Long>> = _speedBytesPerSec.asStateFlow()
     private val jobs = mutableMapOf<String, Job>()
 
     fun localPlaylistUri(context: Context, videoId: String): Uri? {
@@ -27,6 +40,17 @@ internal object PhoneDownloads {
         val flag = File(dir, "complete.flag")
         val playlist = File(dir, "local.m3u8")
         return if (flag.exists() && playlist.exists()) Uri.fromFile(playlist) else null
+    }
+
+    fun listDownloadedVideoIds(context: Context): List<String> {
+        val root = File(context.filesDir, "downloads")
+        val dirs = root.listFiles()?.filter { it.isDirectory } ?: return emptyList()
+        return dirs.filter { localPlaylistUri(context, it.name) != null }.map { it.name }
+    }
+
+    fun downloadedSizeBytes(context: Context, videoId: String): Long {
+        val dir = videoDir(context, videoId)
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     fun refreshCompleted(context: Context, videoIds: List<String>) {
@@ -37,23 +61,35 @@ internal object PhoneDownloads {
 
     fun isDownloaded(context: Context, videoId: String): Boolean = localPlaylistUri(context, videoId) != null
 
-    fun enqueue(context: Context, phoneAuth: PhoneAuth, scope: CoroutineScope, videoId: String) {
+    fun enqueue(
+        context: Context,
+        phoneAuth: PhoneAuth,
+        scope: CoroutineScope,
+        videoId: String,
+        label: String = "Video",
+    ) {
         if (isDownloaded(context, videoId)) {
             _progress.update { it + (videoId to 1f) }
             return
         }
         if (jobs[videoId]?.isActive == true) return
+        val appContext = context.applicationContext
         _progress.update { it + (videoId to 0.02f) }
+        postProgressNotification(appContext, videoId, label, 2)
         jobs[videoId] = scope.launch(Dispatchers.IO) {
             try {
-                downloadHls(context, phoneAuth, videoId)
+                downloadHls(appContext, phoneAuth, videoId, label)
                 _progress.update { it + (videoId to 1f) }
+                postDoneNotification(appContext, videoId, label, succeeded = true)
             } catch (cancelled: CancellationException) {
+                cancelNotification(appContext, videoId)
                 throw cancelled
             } catch (_: Exception) {
-                videoDir(context, videoId).deleteRecursively()
+                videoDir(appContext, videoId).deleteRecursively()
                 _progress.update { it - videoId }
+                postDoneNotification(appContext, videoId, label, succeeded = false)
             } finally {
+                _speedBytesPerSec.update { it - videoId }
                 jobs.remove(videoId)
             }
         }
@@ -61,11 +97,13 @@ internal object PhoneDownloads {
 
     fun remove(context: Context, videoId: String) {
         jobs.remove(videoId)?.cancel()
+        cancelNotification(context.applicationContext, videoId)
         videoDir(context, videoId).deleteRecursively()
         _progress.update { it - videoId }
+        _speedBytesPerSec.update { it - videoId }
     }
 
-    private suspend fun downloadHls(context: Context, phoneAuth: PhoneAuth, videoId: String) {
+    private suspend fun downloadHls(context: Context, phoneAuth: PhoneAuth, videoId: String, label: String) {
         val playback = phoneAuth.startPlayback(videoId)
         val dir = videoDir(context, videoId).apply {
             deleteRecursively()
@@ -82,16 +120,80 @@ internal object PhoneDownloads {
         }
         val rewritten = lines.toMutableList()
         val total = segmentLines.size.coerceAtLeast(1)
+        val startMs = System.currentTimeMillis()
+        var downloadedBytes = 0L
+        var lastNotifiedPct = 2
         segmentLines.forEachIndexed { count, (lineIdx, rawRef) ->
             val segUrl = mediaUrl.resolve(rawRef).toString()
             val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")
             val localName = "seg_${count.toString().padStart(5, '0')}.$ext"
-            downloadFile(segUrl, File(dir, localName))
+            val destFile = File(dir, localName)
+            downloadFile(segUrl, destFile)
+            downloadedBytes += destFile.length()
+            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            _speedBytesPerSec.update { it + (videoId to (downloadedBytes * 1000L / elapsedMs)) }
             rewritten[lineIdx] = localName
-            _progress.update { it + (videoId to ((count + 1).toFloat() / total).coerceIn(0.02f, 0.99f)) }
+            val fraction = ((count + 1).toFloat() / total).coerceIn(0.02f, 0.99f)
+            _progress.update { it + (videoId to fraction) }
+            val pct = (fraction * 100).toInt()
+            if (pct - lastNotifiedPct >= 3 || count + 1 == total) {
+                lastNotifiedPct = pct
+                postProgressNotification(context, videoId, label, pct)
+            }
         }
         File(dir, "local.m3u8").writeText(rewritten.joinToString("\n"))
         File(dir, "complete.flag").writeText("ok")
+    }
+
+    private fun canPostNotifications(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+
+    private fun notificationManager(context: Context): NotificationManager {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(DOWNLOAD_CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW)
+        nm.createNotificationChannel(channel)
+        return nm
+    }
+
+    private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun postProgressNotification(context: Context, videoId: String, label: String, percent: Int) {
+        if (!canPostNotifications(context)) return
+        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Downloading $label")
+            .setContentText("$percent%")
+            .setProgress(100, percent, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        notificationManager(context).notify(videoId.hashCode(), notification)
+    }
+
+    private fun postDoneNotification(context: Context, videoId: String, label: String, succeeded: Boolean) {
+        if (!canPostNotifications(context)) return
+        val notification = NotificationCompat.Builder(context, DOWNLOAD_CHANNEL_ID)
+            .setSmallIcon(
+                if (succeeded) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error,
+            )
+            .setContentTitle(if (succeeded) "Downloaded $label" else "Download failed")
+            .setContentText(if (succeeded) "Ready for offline playback" else label)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        notificationManager(context).notify(videoId.hashCode(), notification)
+    }
+
+    private fun cancelNotification(context: Context, videoId: String) {
+        notificationManager(context).cancel(videoId.hashCode())
     }
 
     private fun resolveMediaPlaylistUrl(baseUrl: URI, playlistText: String): URI {
