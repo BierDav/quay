@@ -30,9 +30,10 @@ import (
 )
 
 type memoryMediaBucket struct {
-	mu      sync.Mutex
-	objects map[string][]byte
-	url     string
+	mu               sync.Mutex
+	objects          map[string][]byte
+	url              string
+	beforePackagePut func(context.Context) error
 }
 
 func (*memoryMediaBucket) Begin(context.Context, string) (string, error) { return "multipart", nil }
@@ -45,7 +46,12 @@ func (b *memoryMediaBucket) PutPart(ctx context.Context, key, _ string, _ int, s
 	return b.Put(ctx, key, source, size, "")
 }
 
-func (b *memoryMediaBucket) Put(_ context.Context, key string, source io.Reader, size int64, _ string) error {
+func (b *memoryMediaBucket) Put(ctx context.Context, key string, source io.Reader, size int64, _ string) error {
+	if strings.HasPrefix(key, "videos/") && b.beforePackagePut != nil {
+		if err := b.beforePackagePut(ctx); err != nil {
+			return err
+		}
+	}
 	data, err := io.ReadAll(source)
 	if err != nil {
 		return err
@@ -186,13 +192,44 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 	}
 	request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data), appendHeaders, http.StatusConflict)
 
-	workerContext, stopWorker := context.WithCancel(ctx)
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		service.RunWorker(workerContext, scratch, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	}()
-	defer func() { stopWorker(); <-workerDone }()
+	startWorker := func() func() {
+		workerContext, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			service.RunWorker(workerContext, scratch, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		}()
+		return func() { stop(); <-done }
+	}
+	writes := make(chan struct{}, 2)
+	bucket.beforePackagePut = func(ctx context.Context) error {
+		select {
+		case writes <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	stopInterruptedWorker := startWorker()
+	defer stopInterruptedWorker()
+	for range 2 {
+		select {
+		case <-writes:
+		case <-time.After(5 * time.Second):
+			t.Fatal("package writes did not overlap")
+		}
+	}
+	stopInterruptedWorker()
+	requeued, err := q.GetVideo(ctx, video.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requeued.State != model.VideoStateQueued || requeued.Attempts != 0 || requeued.LeaseUntil != nil {
+		t.Fatalf("interrupted upload has state %s, attempts %d and lease %v", requeued.State, requeued.Attempts, requeued.LeaseUntil)
+	}
+	bucket.beforePackagePut = nil
+	stopWorker := startWorker()
+	defer stopWorker()
 	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)

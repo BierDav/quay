@@ -581,6 +581,21 @@ func (q *Queries) RemoveMediaCleanup(ctx context.Context, objectKey string) erro
 	return err
 }
 
+const requeueInterruptedPackage = `-- name: RequeueInterruptedPackage :exec
+UPDATE videos SET state = 'queued', attempts = attempts - 1, packaging_id = NULL, lease_until = NULL, updated_at = now()
+WHERE id = $1 AND packaging_id = $2 AND state = 'packaging'
+`
+
+type RequeueInterruptedPackageParams struct {
+	ID          uuid.UUID
+	PackagingID *uuid.UUID
+}
+
+func (q *Queries) RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error {
+	_, err := q.db.Exec(ctx, requeueInterruptedPackage, arg.ID, arg.PackagingID)
+	return err
+}
+
 const reservedMediaBytes = `-- name: ReservedMediaBytes :one
 SELECT COALESCE(sum(CASE WHEN state = 'ready' THEN package_bytes
                          WHEN state IN ('uploading','queued','packaging') THEN size_bytes * 2

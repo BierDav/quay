@@ -67,6 +67,7 @@ type Querier interface {
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
+	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	ReservedMediaBytes(ctx context.Context) (int64, error)
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
