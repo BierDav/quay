@@ -1,0 +1,676 @@
+openapi: 3.1.0
+info:
+  title: Quay
+  version: 0.1.0-draft
+  description: |
+    The contract between the Quay server and its clients (docs/design.md).
+    Every operation needs a bearer token (an app session or an API token)
+    unless it says `security: []`.
+servers:
+  - url: /
+security:
+  - bearer: []
+tags:
+  - name: auth
+  - name: catalog
+  - name: videos
+  - name: progress
+
+paths:
+  /v1/auth/pairings:
+    post:
+      tags: [auth]
+      operationId: createPairing
+      summary: Start signing in a TV (RFC 8628 style)
+      security: []
+      responses:
+        "201":
+          description: Show `userCode` and a QR code for `verificationUri`, then poll `/v1/auth/token`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pairing" }
+
+  /v1/auth/token:
+    post:
+      tags: [auth]
+      operationId: createSession
+      summary: Exchange a sign-in code or a confirmed pairing for a session token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/CodeGrant"
+                - $ref: "#/components/schemas/PairingGrant"
+              discriminator: { propertyName: grant }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400":
+          description: "`authorization_pending`, `slow_down`, `expired` or `invalid_grant`"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/auth/session:
+    delete:
+      tags: [auth]
+      operationId: deleteSession
+      summary: Sign out this device
+      responses:
+        "204": { description: Signed out }
+
+  /v1/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      responses:
+        "200":
+          description: The signed-in profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+
+  /v1/me/tokens:
+    get:
+      tags: [auth]
+      operationId: listTokens
+      summary: Sessions and API tokens of this profile
+      responses:
+        "200":
+          description: Tokens, without their secrets
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Token" }
+    post:
+      tags: [auth]
+      operationId: createApiToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 100 }
+      responses:
+        "201":
+          description: The token; its secret is shown only here
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Token"
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, description: "Starts with `quay_`." }
+
+  /v1/me/tokens/{tokenId}:
+    delete:
+      tags: [auth]
+      operationId: deleteToken
+      parameters: [{ $ref: "#/components/parameters/TokenId" }]
+      responses:
+        "204": { description: Revoked }
+
+  /v1/home:
+    get:
+      tags: [catalog]
+      operationId: getHome
+      responses:
+        "200":
+          description: Rows for the start screen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Home" }
+
+  /v1/search:
+    get:
+      tags: [catalog]
+      operationId: search
+      summary: Search TMDB; results already in the library carry their id
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: kind, in: query, schema: { $ref: "#/components/schemas/TitleKind" } }
+        - { $ref: "#/components/parameters/Language" }
+      responses:
+        "200":
+          description: Matches, best first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SearchResult" }
+
+  /v1/titles:
+    get:
+      tags: [catalog]
+      operationId: listTitles
+      parameters:
+        - { name: kind, in: query, schema: { $ref: "#/components/schemas/TitleKind" } }
+        - name: available
+          in: query
+          description: Only titles with at least one video
+          schema: { type: boolean }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [added, name, year], default: added }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of titles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TitleSummary" }
+                  nextCursor: { type: [string, "null"] }
+    post:
+      tags: [catalog]
+      operationId: addTitle
+      summary: Add a title to the library (idempotent)
+      description: Give `tmdbId` and `kind`, or `imdbId`. Fetches the title with all seasons and episodes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind: { $ref: "#/components/schemas/TitleKind" }
+                tmdbId: { type: integer }
+                imdbId: { type: string, pattern: "^tt[0-9]+$" }
+      responses:
+        "200":
+          description: Already in the library
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Title" }
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Title" }
+        "404":
+          description: TMDB does not know it
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/titles/{titleId}:
+    parameters: [{ $ref: "#/components/parameters/TitleId" }]
+    get:
+      tags: [catalog]
+      operationId: getTitle
+      responses:
+        "200":
+          description: The title; a film with its slot, a show with its seasons
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Title" }
+    delete:
+      tags: [catalog]
+      operationId: deleteTitle
+      summary: Remove a title from the library
+      responses:
+        "204": { description: Removed }
+        "409":
+          description: It still has videos
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/titles/{titleId}/seasons/{seasonNumber}:
+    get:
+      tags: [catalog]
+      operationId: getSeason
+      parameters:
+        - { $ref: "#/components/parameters/TitleId" }
+        - { name: seasonNumber, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: The season with every episode slot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Season" }
+
+  /v1/uploads:
+    post:
+      tags: [videos]
+      operationId: createUpload
+      summary: Start uploading a video into a slot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [titleId, fileName, size]
+              properties:
+                titleId: { type: string, format: uuid }
+                episodeId: { type: string, format: uuid, description: Required for shows. }
+                fileName: { type: string, maxLength: 255 }
+                size: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "201":
+          description: Send the bytes with PATCH
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Video" }
+        "507":
+          description: The storage limit would be exceeded
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/uploads/{videoId}:
+    parameters: [{ $ref: "#/components/parameters/VideoId" }]
+    head:
+      tags: [videos]
+      operationId: getUploadOffset
+      responses:
+        "200":
+          description: How much has arrived
+          headers:
+            Upload-Offset: { schema: { type: integer, format: int64 } }
+    patch:
+      tags: [videos]
+      operationId: appendUpload
+      parameters:
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "204":
+          description: Stored; packaging starts when the last byte arrives
+          headers:
+            Upload-Offset: { schema: { type: integer, format: int64 } }
+        "409":
+          description: Upload-Offset does not match what has arrived
+
+  /v1/videos/{videoId}:
+    parameters: [{ $ref: "#/components/parameters/VideoId" }]
+    get:
+      tags: [videos]
+      operationId: getVideo
+      responses:
+        "200":
+          description: The video and its state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Video" }
+    delete:
+      tags: [videos]
+      operationId: deleteVideo
+      summary: Delete a video; its slot stays
+      responses:
+        "204": { description: Deleted }
+
+  /v1/videos/{videoId}/playback:
+    post:
+      tags: [videos]
+      operationId: startPlayback
+      parameters: [{ $ref: "#/components/parameters/VideoId" }]
+      responses:
+        "200":
+          description: Where to stream from and where to resume
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Playback" }
+
+  /v1/progress:
+    get:
+      tags: [progress]
+      operationId: listProgress
+      parameters:
+        - name: since
+          in: query
+          description: Only entries changed after this time
+          schema: { type: string, format: date-time }
+        - { name: watched, in: query, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: Progress of this profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Progress" }
+                  nextCursor: { type: [string, "null"] }
+    put:
+      tags: [progress]
+      operationId: putProgress
+      summary: Report progress or mark slots (un)watched
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              maxItems: 500
+              items: { $ref: "#/components/schemas/ProgressUpdate" }
+      responses:
+        "204": { description: Saved }
+
+  /stream/{streamToken}/{file}:
+    get:
+      tags: [videos]
+      operationId: getStreamFile
+      summary: A playlist or segment of a video
+      description: The token comes from `startPlayback`; playlists use relative URIs.
+      security: []
+      parameters:
+        - { name: streamToken, in: path, required: true, schema: { type: string } }
+        - { name: file, in: path, required: true, schema: { type: string } }
+        - { name: Range, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: The file
+          content:
+            application/vnd.apple.mpegurl: { schema: { type: string } }
+            video/mp4: { schema: { type: string, format: binary } }
+            text/vtt: { schema: { type: string } }
+        "206": { description: Part of the file }
+        "403": { description: The token is invalid or expired }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: An app session or a `quay_` API token
+
+  parameters:
+    TitleId: { name: titleId, in: path, required: true, schema: { type: string, format: uuid } }
+    VideoId: { name: videoId, in: path, required: true, schema: { type: string, format: uuid } }
+    TokenId: { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    Language:
+      name: language
+      in: query
+      description: Language of the search results
+      schema: { type: string, enum: [de, en], default: en }
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+
+    Localized:
+      type: object
+      description: Text per language; clients fall back to the other language
+      properties:
+        de: { type: string }
+        en: { type: string }
+
+    Images:
+      type: object
+      description: TMDB image paths; the client builds `https://image.tmdb.org/t/p/<size><path>`
+      properties:
+        poster: { $ref: "#/components/schemas/Localized" }
+        backdrop: { type: [string, "null"] }
+        logo: { $ref: "#/components/schemas/Localized" }
+
+    TitleKind: { type: string, enum: [movie, show] }
+
+    CodeGrant:
+      type: object
+      required: [grant, code, codeVerifier]
+      properties:
+        grant: { const: code }
+        code: { type: string }
+        codeVerifier: { type: string }
+        deviceName: { type: string, maxLength: 100 }
+
+    PairingGrant:
+      type: object
+      required: [grant, deviceCode]
+      properties:
+        grant: { const: pairing }
+        deviceCode: { type: string }
+        deviceName: { type: string, maxLength: 100 }
+
+    Pairing:
+      type: object
+      required: [deviceCode, userCode, verificationUri, interval, expiresIn]
+      properties:
+        deviceCode: { type: string }
+        userCode: { type: string, examples: ["KQ7-RM4"] }
+        verificationUri: { type: string, format: uri }
+        interval: { type: integer, description: Seconds between polls }
+        expiresIn: { type: integer }
+
+    Session:
+      type: object
+      required: [token, profile]
+      properties:
+        token: { type: string }
+        profile: { $ref: "#/components/schemas/Profile" }
+
+    Profile:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        displayName: { type: [string, "null"] }
+
+    Token:
+      type: object
+      required: [id, kind, name, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [session, api] }
+        name: { type: string }
+        current: { type: boolean, description: The token of this request }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+
+    SearchResult:
+      type: object
+      required: [kind, tmdbId, name]
+      properties:
+        kind: { $ref: "#/components/schemas/TitleKind" }
+        tmdbId: { type: integer }
+        name: { type: string }
+        originalName: { type: string }
+        year: { type: [integer, "null"] }
+        overview: { type: string }
+        poster: { type: [string, "null"] }
+        titleId: { type: [string, "null"], format: uuid, description: Set when already in the library }
+
+    TitleSummary:
+      type: object
+      required: [id, kind, name, originalName]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/TitleKind" }
+        name: { $ref: "#/components/schemas/Localized" }
+        originalName: { type: string }
+        year: { type: [integer, "null"] }
+        images: { $ref: "#/components/schemas/Images" }
+        availableCount: { type: integer, description: Slots with a ready video }
+        slotCount: { type: integer }
+
+    Title:
+      allOf:
+        - $ref: "#/components/schemas/TitleSummary"
+        - type: object
+          properties:
+            tmdbId: { type: integer }
+            imdbId: { type: [string, "null"] }
+            overview: { $ref: "#/components/schemas/Localized" }
+            tagline: { $ref: "#/components/schemas/Localized" }
+            genres: { type: array, items: { $ref: "#/components/schemas/Localized" } }
+            runtimeMinutes: { type: [integer, "null"] }
+            status: { type: [string, "null"] }
+            slot:
+              description: Films only
+              oneOf: [{ $ref: "#/components/schemas/Slot" }, { type: "null" }]
+            seasons:
+              description: Shows only
+              type: array
+              items: { $ref: "#/components/schemas/SeasonSummary" }
+
+    SeasonSummary:
+      type: object
+      required: [number, episodeCount, availableCount]
+      properties:
+        number: { type: integer }
+        name: { $ref: "#/components/schemas/Localized" }
+        poster: { type: [string, "null"] }
+        airDate: { type: [string, "null"], format: date }
+        episodeCount: { type: integer }
+        availableCount: { type: integer }
+
+    Season:
+      allOf:
+        - $ref: "#/components/schemas/SeasonSummary"
+        - type: object
+          required: [episodes]
+          properties:
+            overview: { $ref: "#/components/schemas/Localized" }
+            episodes:
+              type: array
+              items: { $ref: "#/components/schemas/Episode" }
+
+    Episode:
+      type: object
+      required: [id, number, slot]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer }
+        name: { $ref: "#/components/schemas/Localized" }
+        overview: { $ref: "#/components/schemas/Localized" }
+        still: { type: [string, "null"] }
+        airDate: { type: [string, "null"], format: date }
+        runtimeMinutes: { type: [integer, "null"] }
+        slot: { $ref: "#/components/schemas/Slot" }
+
+    Slot:
+      type: object
+      description: A film or an episode, with its video (if any) and this profile's progress
+      properties:
+        video:
+          oneOf: [{ $ref: "#/components/schemas/Video" }, { type: "null" }]
+        progress:
+          oneOf: [{ $ref: "#/components/schemas/Progress" }, { type: "null" }]
+
+    Video:
+      type: object
+      required: [id, titleId, state, size, receivedBytes, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        titleId: { type: string, format: uuid }
+        episodeId: { type: [string, "null"], format: uuid }
+        state: { type: string, enum: [uploading, packaging, ready, failed] }
+        size: { type: integer, format: int64 }
+        receivedBytes: { type: integer, format: int64 }
+        durationSeconds: { type: [number, "null"] }
+        width: { type: [integer, "null"] }
+        height: { type: [integer, "null"] }
+        videoCodec: { type: [string, "null"], examples: [h264, hevc] }
+        hdr: { type: boolean }
+        audio: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        subtitles: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        error: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+
+    Track:
+      type: object
+      required: [language]
+      properties:
+        language: { type: string, description: "ISO 639-2, `und` if unknown" }
+        name: { type: [string, "null"] }
+        channels: { type: [integer, "null"] }
+        forced: { type: boolean }
+
+    Playback:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, description: "`/stream/<token>/master.m3u8`, relative to the server" }
+        expiresAt: { type: string, format: date-time }
+        resumeSeconds: { type: [number, "null"] }
+
+    Progress:
+      type: object
+      required: [titleId, positionSeconds, watched, updatedAt]
+      properties:
+        titleId: { type: string, format: uuid }
+        episodeId: { type: [string, "null"], format: uuid }
+        tmdbId: { type: integer, description: "The title's TMDB ID, for syncing with other services" }
+        seasonNumber: { type: [integer, "null"] }
+        episodeNumber: { type: [integer, "null"] }
+        positionSeconds: { type: number }
+        durationSeconds: { type: [number, "null"] }
+        watched: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+
+    ProgressUpdate:
+      type: object
+      required: [titleId]
+      properties:
+        titleId: { type: string, format: uuid }
+        episodeId: { type: [string, "null"], format: uuid }
+        positionSeconds: { type: number, minimum: 0 }
+        durationSeconds: { type: number, minimum: 0 }
+        watched: { type: boolean, description: Set explicitly; otherwise derived from position (90 %) }
+
+    Home:
+      type: object
+      required: [continueWatching, nextUp, recentlyAdded]
+      properties:
+        continueWatching:
+          type: array
+          items: { $ref: "#/components/schemas/HomeItem" }
+        nextUp:
+          type: array
+          items: { $ref: "#/components/schemas/HomeItem" }
+        recentlyAdded:
+          type: array
+          items: { $ref: "#/components/schemas/TitleSummary" }
+
+    HomeItem:
+      type: object
+      required: [title, slot]
+      properties:
+        title: { $ref: "#/components/schemas/TitleSummary" }
+        seasonNumber: { type: [integer, "null"] }
+        episode:
+          oneOf: [{ $ref: "#/components/schemas/Episode" }, { type: "null" }]
+        slot: { $ref: "#/components/schemas/Slot" }
