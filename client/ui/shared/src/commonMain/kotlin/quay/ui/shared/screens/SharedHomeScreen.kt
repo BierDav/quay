@@ -58,7 +58,7 @@ import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
-import quay.data.model.resolveNextEpisodePivot
+import quay.data.model.resolvePlayablePivot
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
@@ -153,7 +153,7 @@ private suspend fun resolveContinueWatching(
                     EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
                 }
             }.associateBy { it.episodeId }
-            val pivot = resolveNextEpisodePivot(refs, progress) ?: return@mapNotNull null
+            val pivot = resolvePlayablePivot(refs, progress) ?: return@mapNotNull null
             val pivotProgress = rows.firstOrNull { it.episode_id == pivot.episodeId }
             if (pivotProgress?.watched == true) return@mapNotNull null
             val episodeName = episodes.firstOrNull { it.id == pivot.episodeId }?.name?.resolve(language).orEmpty()

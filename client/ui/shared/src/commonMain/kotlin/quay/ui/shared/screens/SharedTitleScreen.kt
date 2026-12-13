@@ -95,7 +95,7 @@ import quay.data.model.TitleDetail
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
-import quay.data.model.resolveNextEpisodePivot
+import quay.data.model.resolvePlayablePivot
 import quay.data.model.smartDownloadPlan
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
@@ -159,6 +159,8 @@ private class TitleDownloads(
     private val movieVideoId: String?,
     private val episodeProgress: Map<String, SelectForTitle>,
     private val downloads: Map<String, Float>,
+    private val tracked: Boolean,
+    private val onTrackedChange: (Boolean) -> Unit,
     private val platform: QuayPlatformBridge,
 ) {
     val videoIds: List<String> = if (episodes.isNotEmpty()) {
@@ -169,8 +171,15 @@ private class TitleDownloads(
         listOfNotNull(movieVideoId)
     }
     val active: Map<String, Float> = videoIds.mapNotNull { id -> downloads[id]?.let { id to it } }.toMap()
-    val enabled get() = active.isNotEmpty()
+
+    /** On while anything is on disk, or while a show is tracked for smart downloads (even with nothing left). */
+    val enabled get() = active.isNotEmpty() || (episodes.isNotEmpty() && tracked)
     val overallProgress: Float? = active.values.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+
+    private fun setTracked(value: Boolean) {
+        platform.setSeriesTracked(titleId, value)
+        onTrackedChange(value)
+    }
 
     private fun label(episode: EpisodeRef) = "$name S${episode.seasonNumber}E${episode.episodeNumber}"
 
@@ -178,14 +187,14 @@ private class TitleDownloads(
     fun toggleAll(pivotEpisodeId: String?) {
         if (enabled) {
             active.keys.forEach(platform::removeDownload)
-            if (episodes.isNotEmpty()) platform.setSeriesTracked(titleId, false)
+            if (episodes.isNotEmpty()) setTracked(false)
             return
         }
         if (episodes.isEmpty()) {
             movieVideoId?.let { platform.enqueueDownload(it, name) }
             return
         }
-        platform.setSeriesTracked(titleId, true)
+        setTracked(true)
         val sorted = episodes.map { it.ref() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
         val start = sorted.indexOfFirst { it.episodeId == pivotEpisodeId }.coerceAtLeast(0)
         sorted.drop(start)
@@ -200,14 +209,15 @@ private class TitleDownloads(
         if (downloads[videoId] != null) {
             platform.removeDownload(videoId)
         } else {
-            platform.setSeriesTracked(titleId, true)
+            setTracked(true)
             platform.enqueueDownload(videoId, label(episode.ref()))
         }
     }
 
     /**
      * Keeps a rolling window of upcoming episodes on disk while watching a tracked show: episodes before
-     * [activeEpisodeId] are removed and the next [SMART_DOWNLOAD_WINDOW] are fetched.
+     * [activeEpisodeId] are removed and the next [SMART_DOWNLOAD_WINDOW] are fetched. A tracked show with nothing
+     * on disk starts a fresh window.
      */
     fun rotate(activeEpisodeId: String) {
         if (episodes.isEmpty()) return
@@ -215,8 +225,9 @@ private class TitleDownloads(
         val downloaded = downloads.keys
         val plan = smartDownloadPlan(refs, activeEpisodeId, downloaded, SMART_DOWNLOAD_WINDOW)
         plan.toDeleteVideoIds.forEach(platform::removeDownload)
+        val hasShowDownloads = refs.any { it.videoId != null && it.videoId in downloaded }
         val next = plan.toDownload.ifEmpty {
-            if (!platform.isSeriesTracked(titleId)) return@ifEmpty emptyList()
+            if (!tracked || hasShowDownloads) return@ifEmpty emptyList()
             val sorted = refs.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
             val idx = sorted.indexOfFirst { it.episodeId == activeEpisodeId }.coerceAtLeast(0)
             sorted.drop(idx).filter { it.videoId != null && it.videoId !in downloaded }.take(SMART_DOWNLOAD_WINDOW)
@@ -253,11 +264,21 @@ fun SharedTitleScreen(
         val progressRefs = episodeProgress.mapValues { (episodeId, row) ->
             EpisodeProgressRef(episodeId, row.watched, row.position_seconds, row.updated_at.toString())
         }
-        val pivot = resolveNextEpisodePivot(refs.filter { it.videoId != null }, progressRefs)
-            ?: resolveNextEpisodePivot(refs, progressRefs)
+        val pivot = resolvePlayablePivot(refs, progressRefs)
         episodes.firstOrNull { it.id == pivot?.episodeId }
     }
-    val downloads = TitleDownloads(titleId, name, episodes, movieVideoId, episodeProgress, allDownloads, platform)
+    var tracked by remember(titleId) { mutableStateOf(platform.isSeriesTracked(titleId)) }
+    val downloads = TitleDownloads(
+        titleId = titleId,
+        name = name,
+        episodes = episodes,
+        movieVideoId = movieVideoId,
+        episodeProgress = episodeProgress,
+        downloads = allDownloads,
+        tracked = tracked,
+        onTrackedChange = { tracked = it },
+        platform = platform,
+    )
     LaunchedEffect(downloads.videoIds) { platform.refreshCompletedDownloads(downloads.videoIds) }
     LaunchedEffect(titleId, artwork?.kind) {
         if (artwork?.kind == TitleKind.SHOW) runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
@@ -639,9 +660,10 @@ private fun WatchNowPill(label: String, subtitle: String, onClick: () -> Unit) {
     }
 }
 
-private fun downloadActionLabel(enabled: Boolean, complete: Boolean): String = when {
+private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress: Boolean): String = when {
     complete -> "Downloaded"
-    enabled -> "Downloading"
+    inProgress -> "Downloading"
+    enabled -> "Downloads on"
     else -> "Download"
 }
 
@@ -676,7 +698,7 @@ private fun ActionIconRow(
         if (downloadAvailable) {
             ActionIconButton(
                 icon = if (downloadComplete) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                label = downloadActionLabel(downloadEnabled, downloadComplete),
+                label = downloadActionLabel(downloadEnabled, downloadComplete, inProgress = downloadProgress != null),
                 progress = downloadProgress?.takeIf { downloadEnabled && it < 1f },
                 onClick = onToggleDownload,
             )
