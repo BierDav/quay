@@ -14,13 +14,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
 
-const packagingTimeout = 90 * time.Minute
+const (
+	packagingTimeout        = 90 * time.Minute
+	packageWriteConcurrency = 8
+)
 
 // RunWorker packages queued uploads and retries object cleanup until ctx ends.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
@@ -28,8 +32,8 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		s.cleanMedia(ctx, logger)
-		worked, err := s.packageNext(ctx, scratch)
-		if err != nil && ctx.Err() == nil {
+		worked, err := s.packageNext(ctx, scratch, logger)
+		if err != nil {
 			logger.Warn("media worker operation failed", "error", err)
 		}
 		if worked && err == nil {
@@ -43,7 +47,7 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 	}
 }
 
-func (s *Service) packageNext(ctx context.Context, scratch string) (bool, error) {
+func (s *Service) packageNext(ctx context.Context, scratch string, logger *slog.Logger) (bool, error) {
 	attempt := uuid.New()
 	job, err := s.DB.Queries().ClaimVideo(ctx, attempt)
 	if store.IsNotFound(err) {
@@ -53,29 +57,40 @@ func (s *Service) packageNext(ctx context.Context, scratch string) (bool, error)
 		return false, fmt.Errorf("claim video: %w", err)
 	}
 	prefix := videoPrefix(job.ID) + "/" + attempt.String()
+	jobCtx, cancel := context.WithTimeout(ctx, packagingTimeout)
+	defer cancel()
+	err = s.runPackage(jobCtx, scratch, job, attempt, prefix, logger)
+	if err == nil {
+		return true, nil
+	}
+
+	// On shutdown the writer has already stopped. Release its claim before
+	// exiting so the replacement can retry immediately without losing an attempt.
+	interrupted := ctx.Err() != nil
+	recoveryCtx, stopRecovery := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer stopRecovery()
+	recoveryErr := s.failPackage(recoveryCtx, job, attempt, prefix, interrupted)
+	if interrupted {
+		return true, recoveryErr
+	}
+	return true, fmt.Errorf("package video %s: %w", job.ID, errors.Join(err, recoveryErr))
+}
+
+func (s *Service) runPackage(ctx context.Context, scratch string, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, logger *slog.Logger) error {
 	if job.OldPackagingID != nil {
 		oldPrefix := videoPrefix(job.ID) + "/" + job.OldPackagingID.String()
 		if cleanupErr := s.DB.Queries().ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: oldPrefix, Prefix: true}); cleanupErr != nil {
-			return true, fmt.Errorf("schedule expired attempt cleanup: %w", cleanupErr)
+			return fmt.Errorf("schedule expired attempt cleanup: %w", cleanupErr)
 		}
 	}
-	jobCtx, cancel := context.WithTimeout(ctx, packagingTimeout)
-	defer cancel()
+	if job.Attempts > 3 {
+		return errors.New("packaging attempts exhausted")
+	}
 	out := sqlcgen.FinishPackagedVideoParams{ID: job.ID, PackagingID: &attempt, S3Prefix: &prefix}
-	err = errors.New("packaging attempts exhausted")
-	if job.Attempts <= 3 {
-		err = s.packageVideo(jobCtx, scratch, &out)
+	if err := s.packageVideo(ctx, scratch, &out, logger); err != nil {
+		return err
 	}
-	if err == nil {
-		err = s.finishPackage(jobCtx, job, out)
-	}
-	if err == nil || ctx.Err() != nil {
-		return true, err
-	}
-	if failErr := s.failPackage(ctx, job, attempt, prefix); failErr != nil {
-		return true, errors.Join(err, failErr)
-	}
-	return true, fmt.Errorf("package video %s: %w", job.ID, err)
+	return s.finishPackage(ctx, job, out)
 }
 
 func (s *Service) finishPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, out sqlcgen.FinishPackagedVideoParams) error {
@@ -113,7 +128,7 @@ func (s *Service) finishPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, 
 	})
 }
 
-func (s *Service) failPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string) error {
+func (s *Service) failPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, interrupted bool) error {
 	return s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		// Check the ready prefix before cleanup in case COMMIT succeeded and its acknowledgement was lost.
 		current, err := q.LockVideo(ctx, job.ID)
@@ -122,6 +137,12 @@ func (s *Service) failPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, at
 		}
 		if current.S3Prefix != nil && *current.S3Prefix == prefix {
 			return nil
+		}
+		if interrupted {
+			if requeueErr := q.RequeueInterruptedPackage(ctx, sqlcgen.RequeueInterruptedPackageParams{ID: job.ID, PackagingID: &attempt}); requeueErr != nil {
+				return requeueErr
+			}
+			return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true})
 		}
 		count, err := q.MarkPackagingFailure(ctx, sqlcgen.MarkPackagingFailureParams{
 			ID: job.ID, PackagingID: &attempt, Reason: "Video packaging failed",
@@ -202,7 +223,8 @@ type probeResult struct {
 	}
 }
 
-func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen.FinishPackagedVideoParams) error {
+func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger) error {
+	started := time.Now()
 	source, err := s.Storage.OpenSource(ctx, sourceKey(out.ID))
 	if err != nil {
 		return errors.New("could not open staged source")
@@ -261,7 +283,12 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 	if packageErr := command.Run(); packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
 	}
+	packaged := time.Now()
 	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix)
+	if err == nil {
+		logger.Info("stored HLS package", "video_id", out.ID, "bytes", out.PackageBytes,
+			"package_ms", packaged.Sub(started).Milliseconds(), "store_ms", time.Since(packaged).Milliseconds())
+	}
 	return err
 }
 
@@ -297,11 +324,13 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 	if _, err := os.Stat(filepath.Join(dir, "master.m3u8")); err != nil {
 		return 0, errors.New("HLS master playlist was not produced")
 	}
+	contentTypes := map[string]string{
+		".m3u8": "application/vnd.apple.mpegurl", ".mp4": "video/mp4", ".m4s": "video/iso.segment",
+	}
 	var total int64
+	files := make([]os.FileInfo, 0, len(entries))
 	for _, entry := range entries {
-		contentType := map[string]string{
-			".m3u8": "application/vnd.apple.mpegurl", ".mp4": "video/mp4", ".m4s": "video/iso.segment",
-		}[filepath.Ext(entry.Name())]
+		contentType := contentTypes[filepath.Ext(entry.Name())]
 		if !entry.Type().IsRegular() || contentType == "" {
 			return 0, errors.New("unexpected packaging output")
 		}
@@ -309,16 +338,36 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 		if err != nil {
 			return 0, err
 		}
-		file, err := root.Open(entry.Name())
-		if err != nil {
-			return 0, err
-		}
-		putErr := s.Storage.Put(ctx, prefix+"/"+entry.Name(), file, info.Size(), contentType)
-		_ = file.Close()
-		if putErr != nil {
-			return 0, errors.New("could not store the HLS package")
-		}
 		total += info.Size()
+		files = append(files, info)
+	}
+	writes, writeCtx := errgroup.WithContext(ctx)
+	writes.SetLimit(packageWriteConcurrency)
+	for _, info := range files {
+		if writeCtx.Err() != nil {
+			break
+		}
+		writes.Go(func() error {
+			return s.publishFile(writeCtx, root, prefix, info, contentTypes[filepath.Ext(info.Name())])
+		})
+	}
+	if err := writes.Wait(); err != nil {
+		return 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	return total, nil
+}
+
+func (s *Service) publishFile(ctx context.Context, root *os.Root, prefix string, info os.FileInfo, contentType string) error {
+	file, err := root.Open(info.Name())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	if err := s.Storage.Put(ctx, prefix+"/"+info.Name(), file, info.Size(), contentType); err != nil {
+		return errors.New("could not store the HLS package")
+	}
+	return nil
 }

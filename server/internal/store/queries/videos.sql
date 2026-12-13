@@ -49,6 +49,10 @@ UPDATE videos SET state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' EN
     packaging_id = NULL, lease_until = NULL, error = sqlc.arg(reason)::text, updated_at = now()
 WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
 
+-- name: RequeueInterruptedPackage :exec
+UPDATE videos SET state = 'queued', attempts = attempts - 1, packaging_id = NULL, lease_until = NULL, updated_at = now()
+WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
+
 -- name: FinishPackagedVideo :execrows
 UPDATE videos SET state = 'ready', s3_prefix = $3, package_bytes = $4, duration_seconds = $5,
     video = $6, audio = $7, subtitles = $8, error = NULL, lease_until = NULL, packaging_id = NULL, updated_at = now()
