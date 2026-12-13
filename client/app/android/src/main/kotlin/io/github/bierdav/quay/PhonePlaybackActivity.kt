@@ -1,11 +1,15 @@
 package io.github.bierdav.quay
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.PictureInPictureUiState
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
@@ -15,6 +19,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,7 +29,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.PlayerNotificationManager
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -37,9 +44,14 @@ internal data class PlaybackSlot(
     val videoId: String,
 )
 
+private const val PLAYBACK_CHANNEL_ID = "quay_playback"
+private const val PLAYBACK_NOTIFICATION_ID = 1001
+
+@OptIn(UnstableApi::class)
 class PhonePlaybackActivity : ComponentActivity() {
     private var playback: PhonePlayback? = null
     private var mediaSession: MediaSession? = null
+    private var notificationManager: PlayerNotificationManager? = null
     private var videoView: View? = null
     private var lastPipParams: PipParams? = null
     private var pip by mutableStateOf(false)
@@ -81,7 +93,33 @@ class PhonePlaybackActivity : ComponentActivity() {
         val episode = intent.getStringExtra("episodeTitle")
         val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope)
         playback = session
-        mediaSession = MediaSession.Builder(this, session.player).build()
+        val ms = MediaSession.Builder(this, session.player).build()
+        mediaSession = ms
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(PLAYBACK_CHANNEL_ID, "Playback", NotificationManager.IMPORTANCE_LOW),
+        )
+        notificationManager = PlayerNotificationManager.Builder(this, PLAYBACK_NOTIFICATION_ID, PLAYBACK_CHANNEL_ID)
+            .setMediaDescriptionAdapter(object : PlayerNotificationManager.MediaDescriptionAdapter {
+                override fun getCurrentContentTitle(player: Player): CharSequence = title.ifBlank { "Quay" }
+                override fun createCurrentContentIntent(player: Player): PendingIntent = PendingIntent.getActivity(
+                    this@PhonePlaybackActivity,
+                    0,
+                    Intent(this@PhonePlaybackActivity, PhonePlaybackActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                override fun getCurrentContentText(player: Player): CharSequence? = episode
+                override fun getCurrentLargeIcon(
+                    player: Player,
+                    callback: PlayerNotificationManager.BitmapCallback,
+                ): Bitmap? = null
+            })
+            .build()
+            .apply {
+                setMediaSessionToken(ms.platformToken)
+                setPlayer(session.player)
+            }
         session.player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePip()
@@ -124,6 +162,8 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onDestroy() {
         setVideoView(null)
+        notificationManager?.setPlayer(null)
+        notificationManager = null
         mediaSession?.release()
         playback?.close()
         super.onDestroy()
