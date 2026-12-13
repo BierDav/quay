@@ -281,8 +281,11 @@ and macOS.
   adaptive navigation suite turns them into a rail on wider windows and the
   Mac.
 - **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
-  picture-in-picture); on macOS AVPlayer through JNI (ComposeMediaPlayer,
-  macOS 14+ on Apple Silicon), since Compose Desktop has no player.
+  picture-in-picture); on macOS AVPlayer through Nucleus's media player
+  (the successor of ComposeMediaPlayer, zero-copy GPU video), since Compose
+  Desktop has none. It needs Nucleus's own window runtime, so the Mac app
+  is a Nucleus application; that choice stays inside `app/desktop` and
+  `core/player`.
 - **Downloads** (Android first): Media3's DownloadManager fetches the
   original rendition with every audio and subtitle track into app-private
   storage. A data source puts a fresh stream token into each request, so a
@@ -299,31 +302,67 @@ and macOS.
 - **Empty slots:** seasons list every episode and dim the ones without a
   video; library grids show titles with at least one video, with a filter
   for the rest.
-- **Languages:** the UI is written in English; translations come at
-  runtime from Schmäh, a translation service, and are cached for offline
-  use.
+- **Languages:** the UI is written in English as Compose resources
+  (`strings.xml`); translations come at runtime from Schmäh, a translation
+  service, through its Kotlin SDK, and are cached for offline use.
 - **Releases:** GitHub Actions attaches a signed APK (phone and TV) and an
   arm64 macOS DMG to each GitHub release.
 ## Repository and builds
 
 ```
-api/openapi.yaml       the contract
-server/                Go module: cmd/quay, internal/{api,auth,catalog,tmdb,skipdb,media,store}
-client/                Gradle: shared/, android/; macos/ (Xcode project)
+api/                    openapi.yaml: the HTTP contract (Go server, Kotlin apps, the downloader)
+sync/                   PowerSync sync streams (sync-config.yaml)
 docs/
-.github/workflows/     server: test, image to GHCR; client: build
+server/                 Go module, one binary `quay` (server | worker | migrate)
+  cmd/quay/
+  internal/
+    api/                generated types and handler interface (oapi-codegen, checked in), routing, handlers
+    auth/               OIDC client, PKCE and TV pairing, sessions and API tokens, stream HMACs, PowerSync JWTs
+    catalog/            titles, seasons, episodes, people, credits; adding and refreshing
+    config/             QUAY_* environment, per role
+    media/              worker: ffprobe, packaging plan, ffmpeg, OCR, HLS output
+    s3/                 multipart uploads, internal range reads, stream proxy
+    skipdb/             dump sync and marker matching
+    store/              pgx pool, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
+      migrations/       SQL, embedded, applied with goose under an advisory lock
+    sync/               PowerSync write endpoint
+    tmdb/               TMDB client
+client/                 Gradle root (wrapper, gradle/libs.versions.toml)
+  build-logic/          included build: convention plugins quay.kmp.library, quay.cmp.library,
+                        quay.android.library, quay.android.application
+  core/api/             KMP: Ktor client generated from api/openapi.yaml, chunked uploader
+  core/data/            KMP: PowerSync schema and per-profile database, upload connector, repositories,
+                        profiles and token storage
+  core/player/          KMP + CMP: player controller and surface (Media3, downloads, Cast, PiP on Android;
+                        AVPlayer on macOS)
+  core/ui/              KMP + CMP: Material 3 theme, shared components, images, English strings
+  ui/shared/            KMP + CMP: view models, Koin graph, Navigation 3, adaptive phone and Mac screens
+  ui/tv/                Android library: 10-foot screens (Compose for TV), reusing ui/shared's view models
+  app/android/          Android app (not KMP, as AGP 9 requires): phone and TV activities, services; one APK
+  app/desktop/          macOS app (JVM): window, quay:// links, arm64 DMG
+.github/workflows/      server: test, codegen check, image to GHCR; client: check, release APK and DMG
 ```
 
-- **Server:** Go standard library HTTP routing, `pgx`, `oapi-codegen`,
-  `go-oidc`, `minio-go`; migrations are embedded SQL files applied at start.
-  The image is Debian slim with `ffmpeg` and `tesseract` (with language
-  data for German and English, more as needed); server and worker share it.
+- **Server:** Go standard library HTTP routing, `pgx`, `oapi-codegen`
+  (via `go tool`, generated code checked in, CI fails on a diff), `go-oidc`,
+  `minio-go`, `goose`. The image is Debian slim with `ffmpeg` and
+  `tesseract` (German and English language data, more as needed); server
+  and worker share it.
+- **Client:** Kotlin, Compose Multiplatform, AGP 9 with the
+  `com.android.kotlin.multiplatform.library` plugin for KMP modules, Android
+  and `jvm()` targets. Navigation 3 and Material 3 adaptive come from
+  JetBrains' multiplatform builds (`org.jetbrains.androidx.navigation3`,
+  `org.jetbrains.compose.material3.adaptive`); the plain AndroidX artifacts
+  have only JVM stubs and would break the Mac app. Versions live only in the
+  version catalog.
+- **Schema in three places:** PostgreSQL migrations, `sync/` and the Kotlin
+  PowerSync schema describe the same tables; a CI check compares them.
 - **Images** are built by GitHub Actions and pushed to
-  `ghcr.io/bierdav/quay` as public packages, so the cluster pulls them
-  without credentials. They contain no configuration: every hostname, client
-  secret and S3 credential comes from the environment.
-- **Deployment** (two Deployments, Service, Ingress, secrets, database
-  role, bucket) lives with the deployment, not here.
+  `ghcr.io/bierdav/quay` as public packages. They contain no configuration:
+  every hostname, client secret and S3 credential comes from the
+  environment. Releases carry the APK, the DMG and a `SHA256SUMS` file.
+- **Deployment** (two Deployments, PowerSync, Service, Ingress, secrets,
+  database role, bucket) lives with the deployment, not here.
 
 ## Statelessness and high availability
 
