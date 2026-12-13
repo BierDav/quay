@@ -274,6 +274,12 @@ and macOS.
 - **Phone and Mac** share adaptive screens; **Android TV** gets its own
   10-foot screens with D-pad focus, built from the same components and view
   models.
+- **Navigation** has four destinations: Home (continue watching, next up,
+  recently added, the library), Search (the library offline, TMDB to add
+  titles when online), Downloads, and Account (profiles, devices, API
+  tokens, About). On the phone they are a bottom navigation bar; the
+  adaptive navigation suite turns them into a rail on wider windows and the
+  Mac.
 - **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
   picture-in-picture); on macOS AVPlayer through JNI (ComposeMediaPlayer,
   macOS 14+ on Apple Silicon), since Compose Desktop has no player.
@@ -282,9 +288,14 @@ and macOS.
   storage. A data source puts a fresh stream token into each request, so a
   download outlives the token it started with. Downloads are deleted when
   their profile signs out or the server rejects its session.
-- **Chromecast:** the phone casts the stream URL; the receiver is still
-  to be decided (Google's Default Media Receiver, or an own receiver page
-  with skip buttons on the TV).
+- **Casting** works like YouTube's: on a Google TV or Android TV with the
+  Quay app, casting opens that app (Cast Connect); on any other Cast device
+  a small web receiver page served by Quay (`/cast/`, the Cast framework's
+  standard player) plays the stream. Both report position back, and skip
+  intro and next episode work from the phone. This needs a Cast application
+  ID (Google Cast SDK Developer Console, a one-off $5) with the TV app's
+  package name; since the TV app is not installed from Google Play, each TV
+  is registered there by its Cast serial number.
 - **Empty slots:** seasons list every episode and dim the ones without a
   video; library grids show titles with at least one video, with a filter
   for the rest.
