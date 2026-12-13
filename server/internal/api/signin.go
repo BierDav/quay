@@ -18,7 +18,7 @@ var (
 
 // SignInService implements the browser flow and session and sync token lifecycle.
 type SignInService interface {
-	Begin(context.Context, string) (string, error)
+	Begin(context.Context, string, string) (string, error)
 	Callback(context.Context, string, string) (string, error)
 	Exchange(context.Context, string, string) (SessionDTO, error)
 	Revoke(context.Context, uuid.UUID) error
@@ -110,10 +110,7 @@ func registerSignInRoutes(api huma.API, service SignInService) {
 		if service == nil {
 			return nil, signInError(nil)
 		}
-		if in.RedirectURI != "quay://auth" {
-			return nil, signInError(ErrSignInState)
-		}
-		target, err := service.Begin(ctx, in.CodeChallenge)
+		target, err := service.Begin(ctx, in.RedirectURI, in.CodeChallenge)
 		if err != nil {
 			return nil, signInError(err)
 		}

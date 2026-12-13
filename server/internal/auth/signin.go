@@ -110,8 +110,22 @@ func unreserved(value string) bool {
 	return true
 }
 
-// Begin persists a phone PKCE challenge and returns the browser authorization URL.
-func (s *SignIn) Begin(ctx context.Context, challenge string) (string, error) {
+func allowedRedirectURI(raw string) bool {
+	if raw == phoneRedirect {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" && u.Path == "/auth" && u.RawQuery == "" && u.Fragment == ""
+}
+
+// Begin persists a PKCE challenge and returns the browser authorization URL.
+func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge string) (string, error) {
+	if !allowedRedirectURI(redirectURI) {
+		return "", api.ErrSignInState
+	}
 	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(challenge); err != nil || len(decoded) != sha256.Size {
 		return "", api.ErrSignInState
 	}
@@ -121,7 +135,7 @@ func (s *SignIn) Begin(ctx context.Context, challenge string) (string, error) {
 	}
 	if err := s.store.Queries().CreateOIDCState(ctx, sqlcgen.CreateOIDCStateParams{
 		State: state, Nonce: nonce, CodeChallenge: challenge,
-		RedirectUri: phoneRedirect, ExpiresAt: time.Now().Add(oidcStateTTL),
+		RedirectUri: redirectURI, ExpiresAt: time.Now().Add(oidcStateTTL),
 	}); err != nil {
 		return "", err
 	}
@@ -173,14 +187,18 @@ func (s *SignIn) Callback(ctx context.Context, state, code string) (string, erro
 		}
 		return q.CreateOIDCState(ctx, sqlcgen.CreateOIDCStateParams{
 			State: randomSecret(), Nonce: pending.Nonce, CodeChallenge: pending.CodeChallenge,
-			RedirectUri: phoneRedirect, ExpiresAt: time.Now().Add(loginCodeTTL),
+			RedirectUri: pending.RedirectUri, ExpiresAt: time.Now().Add(loginCodeTTL),
 			AuthCodeHash: HashToken(phoneCode), ProfileID: &profile.ID,
 		})
 	})
 	if err != nil {
 		return "", err
 	}
-	return phoneRedirect + "?" + url.Values{"code": {phoneCode}}.Encode(), nil
+	redirectBase := pending.RedirectUri
+	if redirectBase == "" {
+		redirectBase = phoneRedirect
+	}
+	return redirectBase + "?" + url.Values{"code": {phoneCode}}.Encode(), nil
 }
 
 func (s *SignIn) verifyAccount(ctx context.Context, code, nonce string) (string, accountClaims, error) {
