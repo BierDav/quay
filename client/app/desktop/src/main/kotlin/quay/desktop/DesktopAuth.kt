@@ -1,35 +1,7 @@
 package quay.desktop
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.powersync.DatabaseDriverFactory
 import com.powersync.connectors.PowerSyncCredentials
 import com.sun.net.httpserver.HttpServer
@@ -38,7 +10,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -300,113 +271,5 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         const val KEY_PROFILE = "profile"
         const val KEY_NAME = "name"
         const val KEY_TOKEN = "token"
-    }
-}
-
-@Composable
-internal fun DesktopSignInScreen(state: DesktopAuthState.SignedOut, onSignIn: (String) -> Unit) {
-    var server by remember(state.server) { mutableStateOf(state.server) }
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Surface(
-            modifier = Modifier.widthIn(max = 420.dp).padding(24.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 2.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(
-                    text = "Sign in to Quay",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "Connect to your Quay server to sync your library, watch progress, and recommendations.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = server,
-                    onValueChange = { server = it },
-                    label = { Text("Server URL") },
-                    singleLine = true,
-                    enabled = !state.waitingForBrowser,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (state.error != null) {
-                    Text(
-                        text = state.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Button(
-                    onClick = { onSignIn(server) },
-                    enabled = !state.waitingForBrowser && server.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    if (state.waitingForBrowser) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Text("Waiting for browser sign-in…")
-                        }
-                    } else {
-                        Text("Sign in with browser")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DesktopAccountScreen(auth: DesktopAuthState.SignedIn, onSignOut: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val pauseOnMetered by DesktopDownloads.pauseOnMetered.collectAsStateWithLifecycle()
-    Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(text = "Account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text(text = auth.name, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = auth.server,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(text = "Downloads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                Text(text = "Pause downloads on metered network", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    text = "Pause offline downloads when on a hotspot or cellular connection.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = pauseOnMetered,
-                onCheckedChange = { DesktopDownloads.setPauseOnMetered(it) },
-            )
-        }
-        if (auth.error != null) {
-            Text(text = auth.error, color = MaterialTheme.colorScheme.error)
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { scope.launch { onSignOut() } }) {
-            Text("Sign out")
-        }
     }
 }

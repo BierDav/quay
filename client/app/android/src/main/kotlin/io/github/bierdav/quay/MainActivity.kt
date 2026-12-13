@@ -10,13 +10,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import quay.ui.shared.QuayApp
+import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.theme.QuayTheme
 
 class MainActivity : ComponentActivity() {
@@ -38,44 +42,33 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             QuayTheme {
                 when (val auth = state) {
-                    PhoneAuthState.Starting -> SignInProgress()
+                    PhoneAuthState.Starting -> SharedLoadingScreen()
 
-                    is PhoneAuthState.SignedOut -> PhoneSignIn(auth) { server ->
-                        val uri = quayApp.phoneAuth.startSignIn(server)
-                        if (uri != null) {
-                            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
-                        }
-                    }
+                    is PhoneAuthState.SignedOut -> SharedSignInScreen(
+                        server = auth.server,
+                        error = auth.error,
+                        onSignIn = { server ->
+                            quayApp.phoneAuth.startSignIn(server)?.let { uri ->
+                                startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                            }
+                        },
+                    )
 
                     is PhoneAuthState.SignedIn -> {
-                        val home: HomeViewModel = viewModel { HomeViewModel(quayApp.profileHost.libraryRepository) }
+                        val library = quayApp.profileHost.libraryRepository
+                        val home: HomeViewModel = viewModel { HomeViewModel(library) }
+                        val session = QuaySession(auth.name, auth.server, auth.store, library, auth.error)
+                        val platform = remember(auth.store) {
+                            AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value, quayApp.appScope)
+                        }
                         QuayApp(
                             homeViewModel = home,
+                            session = session,
+                            platform = platform,
+                            onSignOut = { scope.launch { quayApp.phoneAuth.signOut() } },
                             applyTheme = false,
                             rightRailInLandscape = true,
-                            homeContent = { homeState, openTitle ->
-                                PhoneHomeScreen(homeState, auth.store, quayApp.phoneAuth, onSelectTitle = openTitle)
-                            },
-                            titleContent = { titleId, summary, openTitle, back ->
-                                PhoneTitleScreen(
-                                    titleId = titleId,
-                                    store = auth.store,
-                                    library = quayApp.profileHost.libraryRepository,
-                                    phoneAuth = quayApp.phoneAuth,
-                                    summary = summary,
-                                    onOpenTitle = openTitle,
-                                    onBack = back,
-                                )
-                            },
-                            searchContent = { openTitle ->
-                                PhoneSearchScreen(quayApp.phoneAuth, onOpenTitle = openTitle)
-                            },
-                            downloadsContent = { openTitle ->
-                                PhoneDownloadsScreen(auth.store, onOpenTitle = openTitle)
-                            },
-                        ) {
-                            PhoneAccount(auth, quayApp.phoneAuth) { scope.launch { quayApp.phoneAuth.signOut() } }
-                        }
+                        )
                     }
                 }
             }

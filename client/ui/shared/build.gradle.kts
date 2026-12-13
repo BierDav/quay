@@ -15,6 +15,7 @@ kotlin {
             api(project(":core:player"))
             api(project(":core:ui"))
             implementation(libs.sqldelight.coroutines)
+            implementation(libs.powersync.core)
             implementation(libs.compose.runtime)
             implementation(libs.compose.animation)
             implementation(libs.compose.foundation)

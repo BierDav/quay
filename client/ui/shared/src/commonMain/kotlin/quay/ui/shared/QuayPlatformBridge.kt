@@ -2,6 +2,8 @@ package quay.ui.shared
 
 import kotlinx.coroutines.flow.StateFlow
 import quay.api.QuayApiClient
+import quay.data.repository.LibraryRepository
+import quay.data.sync.ProfileSyncStore
 
 data class PlaybackRequest(
     val titleId: String,
@@ -11,6 +13,20 @@ data class PlaybackRequest(
     val subtitle: String?,
 )
 
+/** The signed-in profile that every shared screen reads from. */
+data class QuaySession(
+    val name: String,
+    val server: String,
+    val store: ProfileSyncStore,
+    val library: LibraryRepository,
+    val error: String? = null,
+)
+
+/**
+ * Everything the shared screens need from the host platform. Phone and macOS implement the same
+ * contract, so every screen offers the same features on both; only the mechanics differ (an in-app
+ * player on Android, IINA on macOS, notifications vs. none, and so on).
+ */
 interface QuayPlatformBridge {
     val downloadProgress: StateFlow<Map<String, Float>>
     val downloadSpeedBytesPerSec: StateFlow<Map<String, Long>>

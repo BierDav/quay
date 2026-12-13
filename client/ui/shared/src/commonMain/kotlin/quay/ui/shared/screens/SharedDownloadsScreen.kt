@@ -10,13 +10,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +62,7 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
 
-private data class SharedDownloadItem(
+private data class DownloadItemUi(
     val videoId: String,
     val titleId: String?,
     val episodeId: String?,
@@ -68,107 +73,98 @@ private data class SharedDownloadItem(
     val sizeBytes: Long,
 )
 
-private fun formatFileBytes(bytes: Long): String {
+internal fun formatFileBytes(bytes: Long): String {
     if (bytes <= 0L) return ""
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1024.0) {
-        val gb = (mb * 10 / 1024.0).toInt()
-        "${gb / 10}.${gb % 10} GB"
+        val tenthsGb = (mb * 10 / 1024.0).toInt()
+        "${tenthsGb / 10}.${tenthsGb % 10} GB"
     } else {
         "${mb.toInt().coerceAtLeast(1)} MB"
     }
 }
 
-@Suppress("CyclomaticComplexMethod", "LongMethod")
+private suspend fun resolveDownloadItems(
+    store: ProfileSyncStore,
+    platform: QuayPlatformBridge,
+    progressMap: Map<String, Float>,
+    language: String,
+): List<DownloadItemUi> = withContext(Dispatchers.IO) {
+    progressMap.map { (videoId, progress) ->
+        val row = runCatching {
+            store.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
+        }.getOrNull()
+        val titleName = row?.title_name?.resolve(language)?.takeIf { it.isNotBlank() }
+            ?: row?.original_title
+            ?: "Downloaded video"
+        val episodeLabel = if (row?.season_number != null && row.episode_number != null) {
+            val base = "S${row.season_number} E${row.episode_number}"
+            val episodeName = row.episode_name?.resolve(language)?.takeIf { it.isNotBlank() }
+            if (episodeName != null) "$base · $episodeName" else base
+        } else {
+            null
+        }
+        val artwork = row?.still ?: row?.backdrop ?: row?.poster?.resolve(language)
+        DownloadItemUi(
+            videoId = videoId,
+            titleId = row?.title_id,
+            episodeId = row?.episode_id,
+            titleName = titleName,
+            subtitle = episodeLabel,
+            imageUrl = tmdbArtworkUrl(artwork, "w500"),
+            progress = progress,
+            sizeBytes = if (progress >= 1f) platform.downloadedSizeBytes(videoId) else 0L,
+        )
+    }
+}
+
+@Suppress("LongMethod")
 @Composable
 fun SharedDownloadsScreen(
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
     modifier: Modifier = Modifier,
-    language: String = "en",
 ) {
+    val language = contentLanguage()
     val progressMap by platform.downloadProgress.collectAsStateWithLifecycle()
-    val speedMap by platform.downloadSpeedBytesPerSec.collectAsStateWithLifecycle()
-    var items by remember { mutableStateOf<List<SharedDownloadItem>>(emptyList()) }
+    val speeds by platform.downloadSpeedBytesPerSec.collectAsStateWithLifecycle()
+    var items by remember { mutableStateOf<List<DownloadItemUi>>(emptyList()) }
 
-    LaunchedEffect(progressMap) {
-        val diskIds = withContext(Dispatchers.IO) { platform.listDownloadedVideoIds() }
-        val allIds = (progressMap.keys + diskIds).distinct()
-        val db = store.session.database
-        items = withContext(Dispatchers.IO) {
-            allIds.map { vid ->
-                val p = progressMap[vid] ?: 1f
-                val video = runCatching { db.titlesQueries.selectVideoById(vid).awaitAsOneOrNull() }.getOrNull()
-                val title = video?.let {
-                    runCatching { db.titlesQueries.selectById(it.title_id).awaitAsOneOrNull() }.getOrNull()
-                }
-                val ep = if (video?.episode_id != null) {
-                    runCatching {
-                        db.titlesQueries.selectShowEpisodes(video.title_id).awaitAsList()
-                            .firstOrNull { it.id == video.episode_id }
-                    }.getOrNull()
-                } else {
-                    null
-                }
-                val tName = title?.name?.resolve(language, title.original_title) ?: "Downloaded video"
-                val sub = ep?.let {
-                    val en = it.name.resolve(language)
-                    val code = "S${it.season_number} E${it.episode_number}"
-                    if (en.isNotBlank()) "$code • $en" else code
-                }
-                val img = (ep?.still ?: title?.backdrop ?: title?.poster?.resolve(language))?.let {
-                    tmdbArtworkUrl(it, "w500")
-                }
-                val size = if (p >= 1f) platform.downloadedSizeBytes(vid) else 0L
-                SharedDownloadItem(vid, video?.title_id, video?.episode_id, tName, sub, img, p, size)
-            }
-        }
+    LaunchedEffect(platform) {
+        val onDisk = withContext(Dispatchers.IO) { platform.listDownloadedVideoIds() }
+        platform.refreshCompletedDownloads(onDisk)
+    }
+    LaunchedEffect(progressMap, store, language) {
+        items = resolveDownloadItems(store, platform, progressMap, language)
     }
 
     val active = remember(items) { items.filter { it.progress < 1f } }
     val completed = remember(items) { items.filter { it.progress >= 1f } }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
-        val thumbWidth = if (maxWidth >= 600.dp) 148.dp else 124.dp
-
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+    ) {
+        val thumbWidth = if (maxWidth >= 600.dp) 148.dp else 128.dp
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 20.dp),
+            contentPadding = PaddingValues(horizontal = adaptiveHorizontalPadding(maxWidth), vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
                 Text(text = "Downloads", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
             if (active.isEmpty() && completed.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.DownloadDone,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(40.dp),
-                        )
-                        Text(text = "No downloads yet", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Download episodes from any show to watch offline.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                item { EmptyDownloadsState() }
             }
             if (active.isNotEmpty()) {
-                item { Text(text = "Downloading", style = MaterialTheme.typography.titleMedium) }
-                items(active, key = { "a-${it.videoId}" }) { item ->
-                    SharedDownloadRow(
+                item { SectionLabel("Downloading") }
+                items(active, key = { "active-${it.videoId}" }) { item ->
+                    DownloadRow(
                         item = item,
-                        speedBytesPerSec = speedMap[item.videoId] ?: 0L,
+                        speedBytesPerSec = speeds[item.videoId] ?: 0L,
                         thumbWidth = thumbWidth,
                         onClick = { item.titleId?.let(onOpenTitle) },
                         onRemove = { platform.removeDownload(item.videoId) },
@@ -176,21 +172,21 @@ fun SharedDownloadsScreen(
                 }
             }
             if (completed.isNotEmpty()) {
-                item { Text(text = "Downloaded", style = MaterialTheme.typography.titleMedium) }
-                items(completed, key = { "d-${it.videoId}" }) { item ->
-                    SharedDownloadRow(
+                item { SectionLabel("Downloaded") }
+                items(completed, key = { "done-${it.videoId}" }) { item ->
+                    DownloadRow(
                         item = item,
                         speedBytesPerSec = 0L,
                         thumbWidth = thumbWidth,
                         onClick = {
-                            item.titleId?.let { tid ->
+                            item.titleId?.let { titleId ->
                                 platform.play(
                                     PlaybackRequest(
-                                        titleId = tid,
-                                        episodeId = item.episodeId,
-                                        videoId = item.videoId,
-                                        title = item.titleName,
-                                        subtitle = item.subtitle,
+                                        titleId,
+                                        item.episodeId,
+                                        item.videoId,
+                                        item.titleName,
+                                        item.subtitle,
                                     ),
                                 )
                             }
@@ -205,8 +201,35 @@ fun SharedDownloadsScreen(
 }
 
 @Composable
-private fun SharedDownloadRow(
-    item: SharedDownloadItem,
+private fun SectionLabel(text: String) {
+    Text(text = text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun EmptyDownloadsState() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.DownloadDone,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(40.dp),
+        )
+        Text(text = "No downloads yet", style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = "Download a film or episodes of any show to watch offline.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DownloadRow(
+    item: DownloadItemUi,
     speedBytesPerSec: Long,
     thumbWidth: Dp,
     onClick: () -> Unit,
@@ -216,11 +239,10 @@ private fun SharedDownloadRow(
     Row(
         modifier = Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier
-                .width(thumbWidth)
+            modifier = Modifier.width(thumbWidth)
                 .aspectRatio(16f / 9f)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -240,7 +262,7 @@ private fun SharedDownloadRow(
                     Icons.Rounded.PlayArrow,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(28.dp),
                 )
             }
         }
@@ -261,22 +283,22 @@ private fun SharedDownloadRow(
                 )
             }
             if (item.progress < 1f) {
-                val speedText = formatDownloadSpeed(speedBytesPerSec)
-                val label = if (speedText.isNotEmpty()) {
-                    "${(item.progress * 100).toInt()}% • $speedText"
-                } else {
-                    "${(item.progress * 100).toInt()}%"
-                }
+                val percent = "${(item.progress * 100).toInt()}%"
+                val speed = formatDownloadSpeed(speedBytesPerSec)
                 LinearProgressIndicator(
                     progress = { item.progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(4.dp),
                 )
-                Text(label, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    if (speed.isNotEmpty()) "$percent • $speed" else percent,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                val sz = formatFileBytes(item.sizeBytes)
-                if (sz.isNotEmpty()) {
+                val size = formatFileBytes(item.sizeBytes)
+                if (size.isNotEmpty()) {
                     Text(
-                        sz,
+                        size,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -286,7 +308,7 @@ private fun SharedDownloadRow(
         IconButton(onClick = onRemove) {
             Icon(
                 imageVector = if (item.progress < 1f) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
-                contentDescription = if (item.progress < 1f) "Cancel" else "Delete",
+                contentDescription = if (item.progress < 1f) "Cancel download" else "Delete download",
             )
         }
     }
