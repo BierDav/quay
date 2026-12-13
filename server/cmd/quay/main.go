@@ -29,6 +29,7 @@ import (
 	"github.com/BierDav/quay/server/internal/config"
 	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/s3"
+	"github.com/BierDav/quay/server/internal/skipdb"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/tmdb"
 	"github.com/BierDav/quay/server/internal/watchsync"
@@ -191,7 +192,13 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	}
 	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
 	logger.Info("quay worker ready", "scratch_dir", cfg.ScratchDir, "version", version)
+	skipDone := make(chan struct{})
+	go func() {
+		defer close(skipDone)
+		skipdb.Run(ctx, s, logger)
+	}()
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
+	<-skipDone
 	return nil
 }
 

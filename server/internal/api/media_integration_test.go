@@ -108,16 +108,24 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 	ctx := t.Context()
 	scratch := t.TempDir()
 	input := filepath.Join(scratch, "source.mp4")
-	//nolint:gosec // Fixed synthetic fixture and a test-owned path.
-	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-c:a", "aac", input)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("generate synthetic video: %v: %s", err, output)
-	}
 	root, err := os.OpenRoot(scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
+	if writeErr := root.WriteFile("source.srt", []byte("1\n00:00:00,100 --> 00:00:01,900\nSynthetic caption\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	//nolint:gosec // Fixed synthetic fixture and test-owned paths.
+	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440",
+		"-f", "lavfi", "-i", "sine=frequency=550", "-i", filepath.Join(scratch, "source.srt"),
+		"-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
+		"-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=deu", "-metadata:s:s:0", "language=eng",
+		"-t", "2", "-c:v", "libx264", "-c:a", "aac", "-c:s", "mov_text", input)
+	if output, runErr := command.CombinedOutput(); runErr != nil {
+		t.Fatalf("generate synthetic video: %v: %s", runErr, output)
+	}
 	data, err := root.ReadFile("source.mp4")
 	if err != nil {
 		t.Fatal(err)
@@ -270,14 +278,39 @@ waitForReady:
 		t.Fatal("invalid playback URL")
 	}
 	master := request(http.MethodGet, stream.Path, "", nil, nil, http.StatusOK)
-	if !strings.Contains(master.Body.String(), "main.m3u8") {
-		t.Fatal("master does not reference its rendition")
+	for _, rendition := range []string{"main.m3u8", "audio-0.m3u8", "audio-1.m3u8", "subtitles-0.m3u8"} {
+		if !strings.Contains(master.Body.String(), rendition) {
+			t.Fatalf("master does not reference %s", rendition)
+		}
 	}
-	segmentPath := strings.TrimSuffix(stream.Path, "master.m3u8") + "segment-000000.m4s"
+	base := strings.TrimSuffix(stream.Path, "master.m3u8")
+	subtitle := request(http.MethodGet, base+"subtitles-0.vtt", "", nil, nil, http.StatusOK)
+	if !strings.Contains(subtitle.Body.String(), "Synthetic caption") {
+		t.Fatal("packaged subtitle is missing its caption")
+	}
+	segmentPath := base + "segment-main-000000.m4s"
 	segment := request(http.MethodGet, segmentPath, "", nil, map[string]string{"Range": "bytes=0-15"}, http.StatusPartialContent)
 	if segment.Body.Len() != 16 || !strings.HasPrefix(segment.Header().Get("Content-Range"), "bytes 0-15/") {
 		t.Fatal("incorrect range response")
 	}
+	introPath := "/v1/videos/" + video.ID.String() + "/intro"
+	introHeaders := map[string]string{"Content-Type": "application/json"}
+	introBody := "{\"startSeconds\":0.2,\"endSeconds\":1.2}"
+	request(http.MethodPut, introPath, "", strings.NewReader(introBody), introHeaders, http.StatusUnauthorized)
+	request(http.MethodPut, introPath, credential, strings.NewReader("{\"startSeconds\":1,\"endSeconds\":3}"),
+		introHeaders, http.StatusBadRequest)
+	request(http.MethodPut, introPath, credential, strings.NewReader(introBody), introHeaders, http.StatusNoContent)
+	if err := q.UpsertCommunityIntro(ctx, sqlcgen.UpsertCommunityIntroParams{
+		VideoID: video.ID, StartSeconds: 0.1, EndSeconds: 1.8,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var start, end float64
+	if err := db.Pool().QueryRow(ctx, "SELECT start_seconds, end_seconds FROM markers WHERE video_id = $1", video.ID).
+		Scan(&start, &end); err != nil || start != 0.2 || end != 1.2 {
+		t.Fatalf("manual intro was not preserved: %v, %v, %v", start, end, err)
+	}
+	request(http.MethodDelete, introPath, credential, nil, nil, http.StatusNoContent)
 	request(http.MethodGet, "/stream/invalid/segment-000000.m4s", "", nil, nil, http.StatusUnauthorized)
 	if err := q.RevokeSession(ctx, token.ID); err != nil {
 		t.Fatal(err)

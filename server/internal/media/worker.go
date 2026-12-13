@@ -6,17 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
@@ -210,16 +207,21 @@ type probeResult struct {
 	Format struct {
 		Duration string
 	}
-	Streams []struct {
-		Codec       string "json:\"codec_name\""
-		Type        string "json:\"codec_type\""
-		Width       int
-		Height      int
-		Channels    int
-		Tags        struct{ Language string }
-		Disposition struct {
-			AttachedPic int "json:\"attached_pic\""
-		}
+	Streams []probeStream
+}
+
+type probeStream struct {
+	Index       int
+	Codec       string "json:\"codec_name\""
+	Type        string "json:\"codec_type\""
+	Width       int
+	Height      int
+	Channels    int
+	Tags        struct{ Language string }
+	Disposition struct {
+		AttachedPic int "json:\"attached_pic\""
+		Default     int
+		Forced      int
 	}
 }
 
@@ -237,7 +239,7 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 
 	// Permit media containers and the internal S3 HTTP transport only.
 	input := []string{"-protocol_whitelist", "http,https,tcp,tls", "-format_whitelist", "mov,matroska,avi,mpegts,mpeg,flv,asf", "-rw_timeout", "30000000"}
-	probeArgs := append([]string{"-v", "error", "-show_entries", "format=duration:stream=codec_name,codec_type,width,height,channels:stream_disposition=attached_pic:stream_tags=language", "-of", "json"}, input...)
+	probeArgs := append([]string{"-v", "error", "-show_entries", "format=duration:stream=index,codec_name,codec_type,width,height,channels:stream_disposition=attached_pic,default,forced:stream_tags=language", "-of", "json"}, input...)
 	probeArgs = append(probeArgs, source.String())
 	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3.
@@ -249,13 +251,13 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 	if decodeErr := json.Unmarshal(data, &probe); decodeErr != nil {
 		return errors.New("ffprobe returned invalid media metadata")
 	}
-	setPackageMetadata(out, probe)
+	subtitles := setPackageMetadata(out, probe)
 	if out.Video == nil {
 		return errors.New("source has no video stream")
 	}
 
 	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, input...)
-	args = append(args, "-i", source.String(), "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1")
+	args = append(args, "-i", source.String(), "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
 	switch out.Video.Codec {
 	case "h264":
 		args = append(args, "-c:v", "copy")
@@ -265,23 +267,16 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 		out.Video.Codec = "h264"
 		args = append(args, "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*6)")
 	}
-	if len(out.Audio) > 0 {
-		audio := &out.Audio[0]
-		if audio.Codec == "aac" && audio.Channels != nil && *audio.Channels <= 2 {
-			args = append(args, "-c:a", "copy")
-		} else {
-			stereo := 2
-			audio.Codec, audio.Channels = "aac", &stereo
-			args = append(args, "-c:a", "aac", "-ac", "2", "-b:a", "160k")
-		}
-	}
-	args = append(args, "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "6", "-hls_segment_type", "fmp4",
-		"-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", "segment-%06d.m4s", "-master_pl_name", "master.m3u8", "main.m3u8")
+	args = appendAudioCodecs(args, out.Audio)
+	args = appendPlaylists(args, out.Audio, subtitles)
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3.
 	command := exec.CommandContext(ctx, "ffmpeg", args...)
 	command.Dir = dir
 	if packageErr := command.Run(); packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
+	}
+	if playlistErr := addSubtitlePlaylists(dir, out); playlistErr != nil {
+		return playlistErr
 	}
 	packaged := time.Now()
 	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix)
@@ -290,25 +285,6 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 			"package_ms", packaged.Sub(started).Milliseconds(), "store_ms", time.Since(packaged).Milliseconds())
 	}
 	return err
-}
-
-func setPackageMetadata(out *sqlcgen.FinishPackagedVideoParams, probe probeResult) {
-	out.Audio, out.Subtitles = model.TrackList{}, model.TrackList{}
-	if seconds, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && seconds > 0 && !math.IsInf(seconds, 0) {
-		out.DurationSeconds = &seconds
-	}
-	for _, stream := range probe.Streams {
-		switch {
-		case stream.Type == "video" && stream.Disposition.AttachedPic == 0 && out.Video == nil:
-			out.Video = &model.VideoInfo{Codec: stream.Codec, Width: stream.Width, Height: stream.Height}
-		case stream.Type == "audio" && len(out.Audio) == 0:
-			language := stream.Tags.Language
-			if language == "" {
-				language = "und"
-			}
-			out.Audio = append(out.Audio, model.Track{Codec: stream.Codec, Language: language, Channels: &stream.Channels, Default: true})
-		}
-	}
 }
 
 func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, error) {
@@ -325,7 +301,7 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 		return 0, errors.New("HLS master playlist was not produced")
 	}
 	contentTypes := map[string]string{
-		".m3u8": "application/vnd.apple.mpegurl", ".mp4": "video/mp4", ".m4s": "video/iso.segment",
+		".m3u8": "application/vnd.apple.mpegurl", ".mp4": "video/mp4", ".m4s": "video/iso.segment", ".vtt": "text/vtt",
 	}
 	var total int64
 	files := make([]os.FileInfo, 0, len(entries))
