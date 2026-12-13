@@ -58,6 +58,59 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
+  /v1/auth/sync-token:
+    post:
+      tags: [auth]
+      operationId: createSyncToken
+      summary: A short-lived JWT for the PowerSync service
+      responses:
+        "200":
+          description: Pass `token` to PowerSync; fetch a new one before `expiresAt`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: string, format: date-time }
+
+  /v1/sync/upload:
+    post:
+      tags: [progress]
+      operationId: uploadSyncTransaction
+      summary: Apply one transaction from PowerSync's upload queue
+      description: |
+        Each operation is checked against what the profile may change: its own
+        progress, titles in the library, videos and markers. A rejected
+        operation fails the whole transaction with 422 and is reported back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operations]
+              properties:
+                operations:
+                  type: array
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [op, table, id]
+                    properties:
+                      op: { type: string, enum: [PUT, PATCH, DELETE] }
+                      table: { type: string }
+                      id: { type: string }
+                      data: { type: object, additionalProperties: true }
+      responses:
+        "204": { description: Applied }
+        "422":
+          description: An operation is not allowed
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
   /v1/auth/session:
     delete:
       tags: [auth]
