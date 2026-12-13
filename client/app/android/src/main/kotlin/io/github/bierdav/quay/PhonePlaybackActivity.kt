@@ -1,0 +1,215 @@
+package io.github.bierdav.quay
+
+import android.app.PictureInPictureParams
+import android.app.PictureInPictureUiState
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.session.MediaSession
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import quay.ui.theme.QuayTheme
+
+internal data class PlaybackSlot(
+    val profileId: String,
+    val titleId: String,
+    val episodeId: String?,
+    val videoId: String,
+)
+
+class PhonePlaybackActivity : ComponentActivity() {
+    private var playback: PhonePlayback? = null
+    private var mediaSession: MediaSession? = null
+    private var videoView: View? = null
+    private var lastPipParams: PipParams? = null
+    private var pip by mutableStateOf(false)
+    private var pipTransition by mutableStateOf(false)
+    private var windowStarted = false
+    private val videoLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePip() }
+    private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        pip = isInPictureInPictureMode
+        val slot = intent.playbackSlot()
+        if (slot == null) {
+            finish()
+            return
+        }
+        val app = application as QuayApplication
+        lifecycleScope.launch {
+            val state = app.phoneAuth.state.filterNot { it == PhoneAuthState.Starting }.first()
+            val active = state as? PhoneAuthState.SignedIn
+            if (active == null || active.store.profileId.value != slot.profileId) {
+                finish()
+                return@launch
+            }
+            setup(app, active, slot)
+            app.phoneAuth.state.collect { auth ->
+                if ((auth as? PhoneAuthState.SignedIn)?.store !== active.store) finish()
+            }
+        }
+    }
+
+    private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot) {
+        val title = intent.getStringExtra("title").orEmpty()
+        val episode = intent.getStringExtra("episodeTitle")
+        val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope)
+        playback = session
+        mediaSession = MediaSession.Builder(this, session.player).build()
+        session.player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                updatePip()
+            }
+        })
+        setContent {
+            QuayTheme {
+                PhonePlayerScreen(
+                    playback = session,
+                    pip = pip || pipTransition,
+                    canUsePip = supportsPip,
+                    close = ::finish,
+                    enterPip = ::enterPip,
+                    onVideoView = ::setVideoView,
+                )
+            }
+        }
+        session.load()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        windowStarted = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isInPictureInPictureMode) {
+            pipTransition = false
+            hideSystemBars()
+        }
+    }
+
+    override fun onStop() {
+        windowStarted = false
+        if (!isInPictureInPictureMode) playback?.player?.pause()
+        playback?.savePosition()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        setVideoView(null)
+        mediaSession?.release()
+        playback?.close()
+        super.onDestroy()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && playback?.player?.playWhenReady == true) enterPip()
+    }
+
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip) pipTransition = true
+    }
+
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPictureMode, newConfig)
+        pip = inPictureInPictureMode
+        pipTransition = false
+        if (!pip && windowStarted) hideSystemBars()
+        updatePip()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun setVideoView(view: View?) {
+        videoView?.removeOnLayoutChangeListener(videoLayout)
+        videoView = view
+        view?.addOnLayoutChangeListener(videoLayout)
+        updatePip()
+    }
+
+    private fun enterPip() {
+        if (!supportsPip || isFinishing || isInPictureInPictureMode) return
+        if (playback?.canEnterPip != true) return
+        val params = pipParams() ?: return
+        pipTransition = true
+        if (!runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)) {
+            pipTransition = false
+        }
+    }
+
+    private fun updatePip() {
+        if (!supportsPip || isInPictureInPictureMode || isFinishing) return
+        val params = pipParams() ?: return
+        if (params == lastPipParams) return
+        setPictureInPictureParams(params.androidParams())
+        lastPipParams = params
+    }
+
+    private fun pipParams(): PipParams? {
+        val session = playback ?: return null
+        val player = session.player
+        val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty }
+        return PipParams(player.videoSize.aspect(), rect, session.canEnterPip && player.playWhenReady)
+    }
+
+    private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {
+        fun androidParams(): PictureInPictureParams {
+            val builder = PictureInPictureParams.Builder().setAspectRatio(aspect).setSourceRectHint(rect)
+            if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
+            return builder.build()
+        }
+    }
+
+    internal companion object {
+        fun intent(context: Context, slot: PlaybackSlot, title: String, episodeTitle: String?): Intent =
+            Intent(context, PhonePlaybackActivity::class.java)
+                .putExtra("profile", slot.profileId)
+                .putExtra("titleId", slot.titleId)
+                .putExtra("episodeId", slot.episodeId)
+                .putExtra("videoId", slot.videoId)
+                .putExtra("title", title)
+                .putExtra("episodeTitle", episodeTitle)
+
+        fun Intent.playbackSlot(): PlaybackSlot? {
+            val profile = getStringExtra("profile") ?: return null
+            val title = getStringExtra("titleId") ?: return null
+            val video = getStringExtra("videoId") ?: return null
+            return PlaybackSlot(profile, title, getStringExtra("episodeId"), video)
+        }
+
+        fun VideoSize.aspect(): Rational {
+            if (height <= 0 || width <= 0) return Rational(16, 9)
+            val ratio = (width * pixelWidthHeightRatio / height).coerceIn(0.419f, 2.39f)
+            return Rational((ratio * 10_000).toInt(), 10_000)
+        }
+    }
+}

@@ -198,12 +198,13 @@ community-submitted intro, recap, outro and preview times, keyed by IMDb ID
 (season and episode for shows). On 2026-12-12 it held 134,000 approved
 segments for 3,900 titles (1,900 films, 69,000 episodes), mostly popular
 English-language shows, and 60 % of them record the duration of the video
-they were timed on. Quay does not detect anything itself; without SkipDB
-data an episode simply has no skip button.
+they were timed on. Android shows **Skip intro** when playback reaches a
+matched or manually marked intro.
 
 - **Sync:** once a day the server downloads the dump
-  (`releases/latest/download/skipdb-dump.json`, a few MB) into
-  `skip_segments` and sets the markers of every video it changed.
+  (`releases/download/data-latest/skipdb-dump.json`, a few MB). The worker
+  caches it in memory and matches approved intro timings to ready videos
+  in the background without sending viewing activity to SkipDB.
 - **Matching:** timings depend on the release (a German broadcast, a
   streaming copy and a Blu-ray of the same episode differ by seconds), so for
   each type the segment whose recorded duration is closest to the video's is
@@ -217,9 +218,10 @@ data an episode simply has no skip button.
 
   The IMDb ID comes from TMDB; seasons and episodes are matched by number,
   which fits all but shows that TMDB and IMDb number differently.
-- **Corrections:** any signed-in user can set or remove a marker in the
-  player (`PUT /v1/videos/{id}/markers`). A `manual` marker is never
-  overwritten by the sync.
+- **Corrections:** in Android playback settings, mark the intro start,
+  seek to the end and mark it there. Any signed-in user can set or remove
+  a manual intro (`PUT` or `DELETE /v1/videos/{id}/intro`). Manual
+  markers take precedence over SkipDB.
 - **In the player:** "Skip intro" or "Skip recap" while inside one; at the
   outro of an episode, "Next episode" with a countdown; at the outro of a
   film, it counts as watched.

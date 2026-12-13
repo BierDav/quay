@@ -45,7 +45,6 @@ class MainActivity : ComponentActivity() {
                                     titleId,
                                     auth.store,
                                     quayApp.profileHost.libraryRepository,
-                                    quayApp.phoneAuth,
                                 )
                             },
                         ) {

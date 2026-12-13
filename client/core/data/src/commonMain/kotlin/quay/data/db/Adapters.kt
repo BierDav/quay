@@ -6,6 +6,8 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import quay.data.model.LocalizedText
+import quay.data.model.MarkerKind
+import quay.data.model.MarkerSource
 import quay.data.model.TitleKind
 import kotlin.time.Instant
 
@@ -71,6 +73,12 @@ fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
     episodesAdapter = Episodes.Adapter(
         nameAdapter = localizedTextAdapter,
         overviewAdapter = localizedTextAdapter,
+        created_atAdapter = InstantAdapter,
+        updated_atAdapter = InstantAdapter,
+    ),
+    markersAdapter = Markers.Adapter(
+        kindAdapter = wireEnumAdapter(MarkerKind::wireValue, MarkerKind.UNKNOWN),
+        sourceAdapter = wireEnumAdapter(MarkerSource::wireValue, MarkerSource.UNKNOWN),
         created_atAdapter = InstantAdapter,
         updated_atAdapter = InstantAdapter,
     ),
