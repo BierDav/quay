@@ -2,6 +2,7 @@ openapi: 3.1.0
 info:
   title: Quay
   version: 0.1.0-draft
+  license: { name: MIT, identifier: MIT }
   description: |
     The contract between the Quay server and its clients (docs/design.md).
     Every operation needs a bearer token (an app session or an API token)
@@ -297,12 +298,13 @@ paths:
           schema: { type: integer, format: int64 }
       requestBody:
         required: true
+        description: A chunk of 64 MiB; only the last one may be smaller
         content:
           application/offset+octet-stream:
             schema: { type: string, format: binary }
       responses:
         "204":
-          description: Stored; packaging starts when the last byte arrives
+          description: Stored; the video is queued for packaging when the last byte arrives
           headers:
             Upload-Offset: { schema: { type: integer, format: int64 } }
         "409":
@@ -649,7 +651,7 @@ components:
         id: { type: string, format: uuid }
         titleId: { type: string, format: uuid }
         episodeId: { type: [string, "null"], format: uuid }
-        state: { type: string, enum: [uploading, packaging, ready, failed] }
+        state: { type: string, enum: [uploading, queued, packaging, ready, failed] }
         size: { type: integer, format: int64 }
         receivedBytes: { type: integer, format: int64 }
         durationSeconds: { type: [number, "null"] }
@@ -669,10 +671,17 @@ components:
       properties:
         language: { type: string, description: "ISO 639-2, `und` if unknown" }
         name: { type: [string, "null"] }
+        codec: { type: string, examples: [aac, ac3, eac3, webvtt] }
+        group:
+          description: "Audio: `stereo` (AAC, every track) or `surround` (the multichannel original)"
+          type: [string, "null"]
+          enum: [stereo, surround, null]
         channels: { type: [integer, "null"] }
+        default: { type: boolean }
         forced: { type: boolean }
+        ocr: { type: boolean, description: "Subtitles read from pictures (PGS, VobSub)" }
 
-    MarkerKind: { type: string, enum: [intro, recap, credits, preview] }
+    MarkerKind: { type: string, enum: [intro, recap, outro, preview] }
 
     Marker:
       type: object
@@ -681,7 +690,7 @@ components:
         kind: { $ref: "#/components/schemas/MarkerKind" }
         startSeconds: { type: number }
         endSeconds: { type: number }
-        source: { type: string, enum: [fingerprint, community, manual] }
+        source: { type: string, enum: [skipdb, manual] }
 
     Credit:
       type: object

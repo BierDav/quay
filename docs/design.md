@@ -5,14 +5,21 @@ PostgreSQL, keeps one streamable copy of each video in S3, and serves both to
 its own apps. It does nothing else: no transcoding while playing, no plugins,
 no local accounts, no music or photos.
 
+One Go binary runs in two roles, like Immich's server and microservices:
+
 ```
-                       ┌──────────── Quay (Go, one binary) ─────────────┐
- Android / TV / macOS ─┤ /v1 API  ── PostgreSQL (titles, profiles, ...) │
-   (KMP core)          │ /stream  ── S3 (HLS: playlists, fMP4 segments) │── S3, cluster-internal only
- downloader (API token)┤ /v1/uploads ─► scratch ─► ffmpeg ─► S3        │
-                       │ /auth    ── OIDC provider (sign-in)            │
-                       └─────────── TMDB (metadata, on demand) ─────────┘
+ Android / TV / macOS ─┐     quay server                       quay worker
+   (KMP core)          ├──►  /v1 API, /auth, /stream            packages uploads
+ downloader ───────────┘      │       │      │                    │      │
+   (API token)                │       │      └─ uploads/<id> ──►──┘      │
+                              │       │         (S3)                     ▼
+                         PostgreSQL ◄─┴──── jobs, state ────────── videos/<id>/ (S3, HLS)
+                              ▲
+              TMDB (metadata) ┘  SkipDB (skip times, daily dump)
 ```
+
+S3 (SeaweedFS) is reachable only inside the cluster; the server is the only
+way in from outside.
 
 ## Data model
 
@@ -25,11 +32,11 @@ and fall back to the other, then to the original title.
 | `titles` | `id`, `kind` (`movie`/`show`), `tmdb_id`, `imdb_id`, `original_title`, `original_language`, `name`, `overview`, `tagline`, `genres`, `year`, `runtime_minutes`, `poster`, `backdrop`, `logo`, `status` (ended, returning), `fetched_at`, `added_at` | unique `(kind, tmdb_id)`. Only titles somebody added. |
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
-| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `packaging`, `ready`, `failed`), `size_bytes`, `received_bytes`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
-| `markers` | `video_id`, `kind` (`intro`, `recap`, `credits`, `preview`), `start_seconds`, `end_seconds`, `source` (`fingerprint`, `community`, `manual`) | per video, since timings differ between releases ([Skip markers](#skip-markers)) |
+| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
+| `markers` | `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | per video, since timings differ between releases ([Skip markers](#skip-markers)) |
+| `skip_segments` | SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `order` | from TMDB with the title ([Cast](#cast)) |
-| `fingerprints` | `video_id`, `start_seconds`, `end_seconds`, `data` (Chromaprint) | audio of an episode's first and last minutes, for finding intros and outros |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per QuickMe account, created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
@@ -91,35 +98,57 @@ kind of token, and signing out a device is deleting a row.
 
 ```
 uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
-         ── PATCH /v1/uploads/{id} (Upload-Offset, chunks; HEAD to resume)
-                                │ local scratch (one file)
-                                ▼
-           ffprobe ─► plan ─► ffmpeg (remux) ─► HLS in scratch ─► S3 videos/<video id>/
-                                                              └─► videos.state = ready,
-                                                                  older video of the slot deleted
+         ── PATCH /v1/uploads/{id} (Upload-Offset, chunks of 64 MiB; HEAD to resume)
+                    │ server: each chunk is one part of an S3 multipart upload
+                    ▼
+            S3 uploads/<video id>          videos.state = queued, NOTIFY
+                    │
+   worker ── claims the job ── ffprobe ─► plan ─► ffmpeg (reads the upload over HTTP from S3)
+                    │                                   │ HLS into its scratch
+                    ▼                                   ▼
+            deletes uploads/<id>  ◄── state = ready ── S3 videos/<video id>/
+                                      older video of the slot deleted, markers set
 ```
 
-- **Upload:** resumable, in the style of tus: the server keeps the received
-  size; a client that lost the connection asks with `HEAD` and goes on from
-  there. A restart of Quay fails unfinished uploads, and the client starts
-  them again. Quay refuses an upload that would take the library past its
-  storage limit (`QUAY_STORAGE_LIMIT`, summed from `videos.size_bytes`).
-- **Packaging** runs in the same process, one job at a time (rows claimed
-  with `FOR UPDATE SKIP LOCKED`), so a 4K remux does not starve the API.
-  The plan per stream:
-  - video H.264 or HEVC: copied (HEVC tagged `hvc1` for Apple); anything
-    else is encoded to H.264 (`libx264 -crf 20`), which should be rare;
-  - audio AAC: copied; AC-3, E-AC-3, DTS, and the rest: encoded to AAC,
-    keeping the channel layout. Every audio track is kept as an HLS
-    alternate rendition with its language;
-  - text subtitles (SRT, ASS, mov_text): WebVTT renditions; picture
-    subtitles (PGS, VobSub) are dropped and listed in `videos.error` as a
-    warning.
+- **Upload:** resumable, in the style of tus. The server writes nothing to
+  local disk: every chunk goes straight into an S3 multipart upload under
+  `uploads/`, and a client that lost the connection asks with `HEAD` and
+  carries on from the last complete chunk. When the last byte is in, the
+  server completes the object and queues the video. Quay refuses an upload
+  that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`, summed
+  from `videos.size_bytes`; an upload counts twice until it is packaged).
+- **Worker:** `quay worker`, the same image as a second Deployment, so
+  packaging never slows the API and can run on the node with the most CPU.
+  It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
+  and keeps a lease on it; a worker that dies leaves the lease to run out,
+  and the job starts again from the upload (three attempts, then `failed`).
+  `ffprobe` and `ffmpeg` read the upload through a short-lived internal S3
+  URL with range requests, so the worker's scratch only holds the output.
+- **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
+  and Dolby Vision metadata kept). Anything else is encoded to H.264
+  (`libx264 -crf 20`), which should be rare.
+- **Audio:** every track in every language is kept, each as HLS alternate
+  renditions with its language and name, in two groups:
+  - `stereo`: AAC for every track (copied if it already is AAC, otherwise
+    downmixed to stereo AAC); every device plays it.
+  - `surround`: the original multichannel track. AC-3 and E-AC-3 are copied;
+    DTS, DTS-HD, TrueHD and others become E-AC-3 with the same channels,
+    since HLS players do not take them. TrueHD's Atmos does not survive
+    that; Atmos in E-AC-3 does.
+
+  Variants pair the video with either group, so a TV with a receiver plays
+  surround and a phone plays stereo.
+- **Subtitles:** every track is kept, with language and the forced flag.
+  Text subtitles (SRT, ASS, mov_text) become WebVTT (ASS loses its styling).
+  Picture subtitles (PGS from Blu-rays, VobSub from DVDs) are read with
+  Tesseract (language data for the track's language) into WebVTT and marked
+  `ocr`, since HLS players only show text.
 - **Output:** HLS v7, fMP4 segments of about 6 s, a VOD playlist per
-  rendition and `master.m3u8`, all with relative URIs. The original is
-  deleted once the package is in S3. Nothing is ever encoded while playing.
-- **Markers:** after packaging, the audio fingerprints and skip markers
-  are computed ([Skip markers](#skip-markers)).
+  rendition and `master.m3u8`, all with relative URIs. Nothing is ever
+  encoded while playing.
+- **Done:** the worker uploads the package to `videos/<video id>/`, marks the
+  video `ready`, deletes the upload and an older video of the slot, and sets
+  the skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix and the row;
   the slot stays.
 
@@ -137,7 +166,7 @@ S3 is never reachable from outside, so Quay serves the files itself.
    `videos/<video id>/<file>` from S3 with `Range` support and
    `Cache-Control: private`.
 4. The app reports progress every 10 s and on pause and stop
-   (`PUT /v1/progress`). Past 90 %, or once in the credits, a slot counts as
+   (`PUT /v1/progress`). Past 90 %, or once in the outro, a slot counts as
    watched.
 
 A leaked stream URL gives access to that one video until it expires; every
@@ -146,38 +175,39 @@ create.
 
 ## Skip markers
 
-No outside source has timings that fit our files. Timings depend on the
-release: a German broadcast recording, a streaming rip and a Blu-ray of the
-same episode can differ by seconds, and PAL sources run 4 % faster. So Quay
-finds the markers itself, after packaging, and uses community databases
-only where that cannot work.
+Skip times come from [SkipDB](https://github.com/SkipDB-TV/skipdb):
+community-submitted intro, recap, outro and preview times, keyed by IMDb ID
+(season and episode for shows). On 2026-12-12 it held 134,000 approved
+segments for 3,900 titles (1,900 films, 69,000 episodes), mostly popular
+English-language shows, and 60 % of them record the duration of the video
+they were timed on. Quay does not detect anything itself; without SkipDB
+data an episode simply has no skip button.
 
-- **Intros and outros of shows: audio fingerprints.** Packaging stores a
-  Chromaprint fingerprint of the first 10 and the last 5 minutes of every
-  episode (`fpcalc`, a few seconds of CPU per episode). The longest stretch
-  of 15 s to 2 min that two episodes of a season share near the start is the
-  intro; near the end, the outro. A new episode is compared with the ones
-  already there, so its markers exist as soon as it can be played, from the
-  second episode of a season on. This is the method of Jellyfin's Intro
-  Skipper and of Plex.
-- **Recaps and previews:** a stretch between the start and the intro that
-  differs from episode to episode is a recap ("Previously on");
-  after the outro, a preview.
-- **Credits of films** (and of a show's first episode): no other episode to
-  compare with. Quay asks the community databases, keyed by IMDb ID, and
-  takes a timing only when the duration they recorded is within 2 s of ours:
-  [IntroDB](https://introdb.app/) (reads without a key, daily dump),
-  [SkipDB](https://github.com/SkipDB-TV/skipdb) (ODbL, 4 MB daily dump,
-  shifts by the difference in duration) and
-  [TheIntroDB](https://theintrodb.org/) (TVDB, TMDB or IMDb ID, rate
-  limited). Failing that, the start of the last long run of near-black
-  frames in the final 12 % (`blackdetect`) marks the credits.
+- **Sync:** once a day the server downloads the dump
+  (`releases/latest/download/skipdb-dump.json`, a few MB) into
+  `skip_segments` and sets the markers of every video it changed.
+- **Matching:** timings depend on the release (a German broadcast, a
+  streaming copy and a Blu-ray of the same episode differ by seconds), so for
+  each type the segment whose recorded duration is closest to the video's is
+  taken:
+  - within 2 s: as it is;
+  - longer or shorter by up to 30 s: shifted by the difference, assuming an
+    extra or missing logo at the start (SkipDB's own rule);
+  - about 4.1 % shorter: a PAL release (25 instead of 23.976 frames per
+    second), so the times are scaled;
+  - otherwise, or without a recorded duration: not used.
+
+  The IMDb ID comes from TMDB; seasons and episodes are matched by number,
+  which fits all but shows that TMDB and IMDb number differently.
 - **Corrections:** any signed-in user can set or remove a marker in the
   player (`PUT /v1/videos/{id}/markers`). A `manual` marker is never
-  overwritten.
+  overwritten by the sync.
 - **In the player:** "Skip intro" or "Skip recap" while inside one; at the
-  credits of an episode, "Next episode" with a countdown, and of a film, the
-  credits count as the end (watched).
+  outro of an episode, "Next episode" with a countdown; at the outro of a
+  film, it counts as watched.
+- **Licence:** the data is ODbL 1.0; the apps' About screen credits SkipDB.
+  Its "service provider reciprocity" applies to public services, which Quay
+  is not, and read-only use to show skip times is exempt anyway.
 
 ## Cast
 
@@ -192,17 +222,6 @@ rule as the rest.
 - **In the apps:** the cast row on a title, and when paused, the people of
   that episode or film: photo, name, character. A person opens what of
   theirs is in the library, plus their TMDB filmography to add more.
-
-This is what Netflix shows: everyone in the episode, not who is on screen at
-the moment. Prime Video's X-Ray ("in this scene") comes from IMDb's own
-scene-by-scene tagging, which nobody publishes. It could be computed: sample
-one frame per second, detect faces, and match them against the cast's TMDB
-photos (ArcFace embeddings). That takes a few minutes of CPU per episode,
-a model runtime the server otherwise does not need, and misses people in the
-dark, in profile or decades younger than their photos. If wanted, it would be
-a separate, optional worker image that claims jobs from PostgreSQL and fills
-an `appearances (video_id, person_id, start, end)` table; the API and apps
-would not change shape.
 
 ## Metadata
 
@@ -222,7 +241,7 @@ Kotlin Multiplatform for everything that is not UI; the UI is written twice.
 
 ```
 api/openapi.yaml       the contract
-server/                Go module: cmd/quay, internal/{api,auth,catalog,tmdb,media,store}
+server/                Go module: cmd/quay, internal/{api,auth,catalog,tmdb,skipdb,media,store}
 client/                Gradle: shared/, android/; macos/ (Xcode project)
 docs/
 .github/workflows/     server: test, image to GHCR; client: build
@@ -230,13 +249,15 @@ docs/
 
 - **Server:** Go standard library HTTP routing, `pgx`, `oapi-codegen`,
   `go-oidc`, `minio-go`; migrations are embedded SQL files applied at start.
-  The image is distroless plus static `ffmpeg`/`ffprobe`.
+  The image is Debian slim with `ffmpeg` and `tesseract` (with language
+  data for German and English, more as needed); server and worker share it.
 - **Images** are built by GitHub Actions and pushed to
   `ghcr.io/bierdav/quay` as public packages, so the cluster pulls them
   without credentials. They contain no configuration: every hostname, client
   secret and S3 credential comes from the environment.
-- **Deployment** (Deployment, Service, Ingress, secrets, database role,
-  bucket) lives in the cluster's own GitOps repository, not here.
+- **Deployment** (two Deployments, Service, Ingress, secrets, database
+  role, bucket) lives in the cluster's own GitOps repository, not here. The
+  instance runs at https://quay.quickme.at/.
 
 ## Configuration
 
@@ -247,7 +268,7 @@ docs/
 | `QUAY_OIDC_ISSUER`, `QUAY_OIDC_CLIENT_ID`, `QUAY_OIDC_CLIENT_SECRET`, `QUAY_OIDC_ROLE` | sign-in (`QUAY_OIDC_ROLE` defaults to `media`) |
 | `QUAY_S3_ENDPOINT`, `QUAY_S3_BUCKET`, `QUAY_S3_ACCESS_KEY`, `QUAY_S3_SECRET_KEY` | video storage |
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size |
-| `QUAY_SCRATCH_DIR` | uploads and packaging |
+| `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
 
