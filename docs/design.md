@@ -274,6 +274,26 @@ and macOS.
 - **Phone and Mac** share adaptive screens; **Android TV** gets its own
   10-foot screens with D-pad focus, built from the same components and view
   models.
+- **Look:** modelled closely on the Google TV app: dark, content first,
+  artwork carries the colour.
+  - *Home* opens on a full-bleed hero carousel (backdrop fading into the
+    surface, the title's logo instead of text, one line of metadata, Play
+    or Resume), with filter chips under it (All, Films, Shows). Below it,
+    horizontal rows: Continue watching (landscape stills with a progress
+    bar), Next up, Recently added, then poster rows per genre.
+  - *A title* opens with the same full-bleed backdrop and logo, a metadata
+    line (year · runtime or seasons · genres · age rating), a large filled
+    Play/Resume button with tonal icon buttons beside it (download, watched,
+    cast), the overview, a season selector as chips, episodes as rows with
+    still, number, title, runtime and progress, and the cast as round
+    photos.
+  - Colour: a near-black surface and Material 3 tonal colours, with
+    accents taken from the backdrop on detail screens (Material's
+    content-based dynamic colour). Motion: shared-element transitions from
+    a card to its detail screen, and the hero crossfading.
+  - Type: **Google Sans** (OFL 1.1, variable weight, optical size and
+    grade), bundled unmodified in `core/ui` with its licence, upright only.
+    The name is used only for the font, never for anything of Quay's.
 - **Navigation** has four destinations: Home (continue watching, next up,
   recently added, the library), Search (the library offline, TMDB to add
   titles when online), Downloads, and Account (profiles, devices, API
