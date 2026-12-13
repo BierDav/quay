@@ -37,7 +37,7 @@ and fall back to the other, then to the original title.
 | `skip_segments` | SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `order` | from TMDB with the title ([Cast](#cast)) |
-| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per QuickMe account, created on first sign-in |
+| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
 
@@ -69,8 +69,8 @@ pages and `POST /v1/auth/token`. Lists use cursor pagination. Errors are
 
 ## Sign-in
 
-Quay is a confidential OIDC client of QuickMe Logto ("Quay", traditional web
-app) and issues its own opaque bearer tokens. The apps never talk to Logto
+Quay is a confidential client of an OpenID Connect provider (for Logto: a
+"traditional web" app) and issues its own opaque bearer tokens. The apps never talk to Logto
 directly, so phones, TVs, the Mac and the downloader all end up with the same
 kind of token, and signing out a device is deleting a row.
 
@@ -170,7 +170,7 @@ S3 is never reachable from outside, so Quay serves the files itself.
    watched.
 
 A leaked stream URL gives access to that one video until it expires; every
-other route needs a token that only a QuickMe sign-in or the owner can
+other route needs a token that only an OIDC sign-in or the owner can
 create.
 
 ## Skip markers
@@ -256,8 +256,28 @@ docs/
   without credentials. They contain no configuration: every hostname, client
   secret and S3 credential comes from the environment.
 - **Deployment** (two Deployments, Service, Ingress, secrets, database
-  role, bucket) lives in the cluster's own GitOps repository, not here. The
-  instance runs at https://quay.quickme.at/.
+  role, bucket) lives with the deployment, not here.
+
+## Statelessness and high availability
+
+Every replica of `quay server` and `quay worker` is interchangeable and
+keeps nothing between requests; all state is in PostgreSQL and S3, so both
+scale and fail over by replica count alone.
+
+- **Sign-in state** (OIDC `state` and nonce, one-time app codes, TV
+  pairings) is rows in PostgreSQL with an expiry, never process memory, so
+  the callback may land on a different replica than the login.
+- **Sessions and API tokens** are looked up by hash in PostgreSQL; stream
+  tokens are HMACs every replica can check with the shared key.
+- **Uploads** go chunk by chunk into S3 multipart uploads, so each chunk may
+  reach a different replica.
+- **Jobs** are claimed with `FOR UPDATE SKIP LOCKED` and leases; periodic
+  tasks (TMDB refresh, SkipDB sync, expiring rows and abandoned uploads) run
+  on whichever replica holds a PostgreSQL advisory lock.
+- **Live updates:** a change is written to PostgreSQL and announced with
+  `NOTIFY`; every replica `LISTEN`s and passes it to the clients connected
+  to it, so a client sees changes made through any replica.
+- **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
 
 ## Configuration
 
