@@ -302,10 +302,15 @@ and macOS.
   Mac.
 - **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
   picture-in-picture); on macOS AVPlayer through Nucleus's media player
-  (the successor of ComposeMediaPlayer, zero-copy GPU video), since Compose
-  Desktop has none. It needs Nucleus's own window runtime, so the Mac app
-  is a Nucleus application; that choice stays inside `app/desktop` and
-  `core/player`.
+  (`VideoPlayerSurface`, zero-copy GPU video), since Compose Desktop has
+  none.
+- **The Mac app is built on [Nucleus](https://nucleusframework.dev/en/)**:
+  `nucleusApplication` with its native (Tao, no AWT) window runtime and the
+  system title bar, `quay://` deep links for sign-in, Now Playing and media
+  keys, and Nucleus's Gradle plugin for packaging an arm64 DMG. It starts on
+  the JVM; Nucleus's GraalVM native image (faster start, a third of the
+  memory) is worth trying once PowerSync's native SQLite works in it.
+  Updates come from the release pins, not Nucleus's updater.
 - **Downloads** (Android first): Media3's DownloadManager fetches the
   original rendition with every audio and subtitle track into app-private
   storage. A data source puts a fresh stream token into each request, so a
@@ -359,7 +364,7 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   ui/shared/            KMP + CMP: view models, Koin graph, Navigation 3, adaptive phone and Mac screens
   ui/tv/                Android library: 10-foot screens (Compose for TV), reusing ui/shared's view models
   app/android/          Android app (not KMP, as AGP 9 requires): phone and TV activities, services; one APK
-  app/desktop/          macOS app (JVM): window, quay:// links, arm64 DMG
+  app/desktop/          macOS app (Nucleus): window, quay:// links, Now Playing, arm64 DMG
 .github/workflows/      server: test, codegen check, image to GHCR; client: check, release APK and DMG
 ```
 
