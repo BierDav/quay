@@ -32,7 +32,10 @@ docs/      design
 This product uses the TMDB API but is not endorsed or certified by
 [TMDB](https://www.themoviedb.org/). Skip times come from
 [SkipDB](https://github.com/SkipDB-TV/skipdb) under the
-[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The apps use the
+[Google Sans](https://github.com/googlefonts/googlesans) font under the
+[SIL Open Font License 1.1](https://openfontlicense.org); Quay is not
+affiliated with Google.
 
 ## Licence
 
