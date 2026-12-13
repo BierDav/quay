@@ -82,6 +82,11 @@ var deniedSyncTables = map[string]bool{
 	"pairings":         true,
 	"skip_segments":    true,
 	"sync_applied_ops": true,
+	"sto_accounts":     true,
+	"sto_series":       true,
+	"sto_history":      true,
+	"sto_scan":         true,
+	"sto_title_lookup": true,
 }
 
 // knownQuayTypes maps `COMMENT ON COLUMN ... IS 'quay:type=<Name>'` values

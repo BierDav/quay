@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -97,12 +100,12 @@ internal fun PhoneSignIn(state: PhoneAuthState.SignedOut, begin: suspend (String
 }
 
 @Composable
-internal fun PhoneAccount(state: PhoneAuthState.SignedIn, signOut: () -> Unit) {
+internal fun PhoneAccount(state: PhoneAuthState.SignedIn, auth: PhoneAuth, signOut: () -> Unit) {
     val sync by state.store.powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(
         initialValue = state.store.powerSync.currentStatus,
     )
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(state.name, style = MaterialTheme.typography.headlineSmall)
@@ -114,6 +117,7 @@ internal fun PhoneAccount(state: PhoneAuthState.SignedIn, signOut: () -> Unit) {
                 else -> "Connecting to library"
             },
         )
+        WatchSyncAccount(auth)
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(onClick = signOut) { Text("Sign out") }
     }

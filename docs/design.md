@@ -446,6 +446,7 @@ scale and fail over by replica count alone.
 ## Leaving Jellyfin
 
 Quay starts empty; nothing is imported. The downloader uploads to Quay
-instead of copying into the old library and syncs watched episodes with
-`GET`/`PUT /v1/progress` and an API token. The old server is retired once
+instead of copying into the old library. Quay optionally syncs watched
+episodes with SerienStream for the associated profile ([watch-sync.md](watch-sync.md)).
+The old server is retired once
 every device uses the Quay apps.

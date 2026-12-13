@@ -12,24 +12,44 @@ import (
 )
 
 type Querier interface {
+	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
+	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
+	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
+	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
 	GetProfileBySubject(ctx context.Context, oidcSubject string) (Profile, error)
 	GetProgressByID(ctx context.Context, arg GetProgressByIDParams) (Progress, error)
+	GetStoLink(ctx context.Context, profileID uuid.UUID) (GetStoLinkRow, error)
+	GetStoScan(ctx context.Context, accountID uuid.UUID) (GetStoScanRow, error)
 	GetTitleByID(ctx context.Context, id uuid.UUID) (GetTitleByIDRow, error)
 	GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKind, error)
+	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
 	ListProgressByProfile(ctx context.Context, arg ListProgressByProfileParams) ([]ListProgressByProfileRow, error)
+	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
+	ListStoSlugsToIdentify(ctx context.Context, accountID uuid.UUID) ([]string, error)
+	ListStoTitlesToFind(ctx context.Context, profileID uuid.UUID) ([]ListStoTitlesToFindRow, error)
+	ListStoWatchedToApply(ctx context.Context, accountID uuid.UUID) ([]ListStoWatchedToApplyRow, error)
+	ListStoWatchedToSend(ctx context.Context, id uuid.UUID) ([]ListStoWatchedToSendRow, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
+	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
+	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
+	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
+	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
+	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
+	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
+	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)
 	UpsertProgress(ctx context.Context, arg UpsertProgressParams) (UpsertProgressRow, error)
 	UpsertProgressWithID(ctx context.Context, arg UpsertProgressWithIDParams) error

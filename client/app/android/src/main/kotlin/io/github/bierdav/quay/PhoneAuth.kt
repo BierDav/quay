@@ -14,7 +14,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
+import quay.api.generated.models.LinkStatus
 import quay.api.generated.models.SessionInputBody
+import quay.api.generated.models.WatchSyncLinkInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
 import quay.data.model.ProfileId
@@ -129,6 +131,32 @@ internal class PhoneAuth(
                 PhoneAuthState.SignedOut(session.server)
             }
         }
+    }
+
+    suspend fun watchSyncStatus(): LinkStatus = withSignedInApi { client ->
+        val response = client.auth.getWatchSyncStatus()
+        if (!response.success) throw IOException("Could not load watch sync status.")
+        response.body()
+    }
+
+    suspend fun linkWatchSyncAccount(email: String, password: String) = withSignedInApi { client ->
+        val response = client.auth.linkWatchSyncAccount(WatchSyncLinkInputBody(email, password))
+        when (response.status) {
+            204 -> Unit
+            400 -> throw IOException("SerienStream did not accept the email or password.")
+            502 -> throw IOException("Could not reach SerienStream. Try again later.")
+            else -> throw IOException("Could not link the account.")
+        }
+    }
+
+    suspend fun unlinkWatchSyncAccount() = withSignedInApi { client ->
+        val response = client.auth.unlinkWatchSyncAccount()
+        if (!response.success) throw IOException("Could not unlink the account.")
+    }
+
+    private suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
+        val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
+        withApi(session.server, session.token, block)
     }
 
     private suspend fun exchange(server: String, code: String, verifier: String): PhoneSession =

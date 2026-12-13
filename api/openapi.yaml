@@ -135,6 +135,26 @@ components:
       required:
         - keys
       type: object
+    LinkStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/LinkStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        lastSyncAt:
+          format: date-time
+          type: string
+        linked:
+          type: boolean
+        syncSucceeded:
+          type: boolean
+      required:
+        - linked
+      type: object
     ListProgressOutputBody:
       additionalProperties: false
       properties:
@@ -513,6 +533,27 @@ components:
       required:
         - operations
       type: object
+    WatchSyncLinkInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/WatchSyncLinkInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        email:
+          description: SerienStream login email.
+          type: string
+        password:
+          description: SerienStream login password.
+          format: password
+          type: string
+      required:
+        - email
+        - password
+      type: object
   securitySchemes:
     bearer:
       description: An app session token or a quay_ API token.
@@ -852,6 +893,141 @@ paths:
       security:
         - bearer: []
       summary: Return the signed-in profile
+      tags:
+        - auth
+  /v1/me/watch-sync:
+    delete:
+      operationId: unlinkWatchSyncAccount
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Disconnect the signed-in profile's SerienStream account
+      tags:
+        - auth
+    get:
+      operationId: getWatchSyncStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkStatus"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Get the signed-in profile's SerienStream link and sync status
+      tags:
+        - auth
+    put:
+      operationId: linkWatchSyncAccount
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WatchSyncLinkInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Gateway
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Connect a SerienStream account to the signed-in profile
       tags:
         - auth
   /v1/progress:
