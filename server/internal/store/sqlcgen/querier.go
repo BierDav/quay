@@ -42,6 +42,7 @@ type Querier interface {
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
+	ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, error)
 	ListMediaCleanup(ctx context.Context) ([]MediaCleanup, error)
 	ListProfileAPITokens(ctx context.Context, profileID uuid.UUID) ([]ListProfileAPITokensRow, error)
 	ListProgressByProfile(ctx context.Context, arg ListProgressByProfileParams) ([]ListProgressByProfileRow, error)
@@ -66,6 +67,7 @@ type Querier interface {
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
+	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	ReservedMediaBytes(ctx context.Context) (int64, error)
@@ -76,7 +78,9 @@ type Querier interface {
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
+	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
+	UpsertManualIntro(ctx context.Context, arg UpsertManualIntroParams) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)
 	UpsertProgress(ctx context.Context, arg UpsertProgressParams) (UpsertProgressRow, error)
 	UpsertProgressWithID(ctx context.Context, arg UpsertProgressWithIDParams) error
