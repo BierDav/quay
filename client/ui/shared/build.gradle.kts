@@ -45,5 +45,10 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.turbine)
         }
+        jvmTest.dependencies {
+            implementation(libs.compose.ui.test)
+            implementation(libs.compose.desktop.jvm)
+            implementation(libs.ktor.client.mock)
+        }
     }
 }
