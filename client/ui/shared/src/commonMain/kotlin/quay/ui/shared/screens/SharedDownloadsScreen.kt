@@ -79,11 +79,13 @@ private fun formatFileBytes(bytes: Long): String {
     }
 }
 
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 @Composable
 fun SharedDownloadsScreen(
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
+    modifier: Modifier = Modifier,
     language: String = "en",
 ) {
     val progressMap by platform.downloadProgress.collectAsStateWithLifecycle()
@@ -127,7 +129,7 @@ fun SharedDownloadsScreen(
     val active = remember(items) { items.filter { it.progress < 1f } }
     val completed = remember(items) { items.filter { it.progress >= 1f } }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
         val thumbWidth = if (maxWidth >= 600.dp) 148.dp else 124.dp
 

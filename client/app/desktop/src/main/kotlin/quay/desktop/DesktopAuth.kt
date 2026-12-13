@@ -244,11 +244,13 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
     }
 
     private fun loadSession(): DesktopSession? {
-        val server = prefs.get(KEY_SERVER, null) ?: return null
-        val profile = prefs.get(KEY_PROFILE, null) ?: return null
-        val name = prefs.get(KEY_NAME, null) ?: return null
-        val token = prefs.get(KEY_TOKEN, null) ?: return null
-        return DesktopSession(server, profile, name, token)
+        val parts = listOfNotNull(
+            prefs.get(KEY_SERVER, null),
+            prefs.get(KEY_PROFILE, null),
+            prefs.get(KEY_NAME, null),
+            prefs.get(KEY_TOKEN, null),
+        )
+        return if (parts.size == 4) DesktopSession(parts[0], parts[1], parts[2], parts[3]) else null
     }
 
     private fun saveSession(session: DesktopSession) {

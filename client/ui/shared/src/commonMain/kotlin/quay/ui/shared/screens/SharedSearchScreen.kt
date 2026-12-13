@@ -39,8 +39,9 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.ImportTMDBInputBody
 import quay.ui.shared.QuayPlatformBridge
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
-fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Unit) {
+fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
@@ -79,7 +80,7 @@ fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Un
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
         val cols = when {
             maxWidth >= 1100.dp -> 6

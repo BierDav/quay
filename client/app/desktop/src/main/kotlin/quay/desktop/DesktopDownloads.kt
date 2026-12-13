@@ -271,6 +271,7 @@ private fun formatDesktopBytes(bytes: Long): String {
     return if (mb >= 1024.0) "%.1f GB".format(mb / 1024.0) else "%.0f MB".format(mb)
 }
 
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 @Composable
 internal fun DesktopDownloadsScreen(
     store: ProfileSyncStore,

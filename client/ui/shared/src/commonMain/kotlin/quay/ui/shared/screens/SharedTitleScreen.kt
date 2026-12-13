@@ -96,6 +96,7 @@ private data class SharedTitleData(
     val recommendations: List<CatalogItemDTO> = emptyList(),
 )
 
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SharedTitleScreen(
@@ -105,6 +106,7 @@ fun SharedTitleScreen(
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     language: String = "en",
 ) {
     val scope = rememberCoroutineScope()
@@ -223,7 +225,7 @@ fun SharedTitleScreen(
         "https://www.youtube.com/results?search_query=$q+official+trailer"
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
         val heroHeight = if (maxWidth >= 840.dp) 360.dp else 280.dp
         val posterWidth = if (maxWidth >= 840.dp) 152.dp else 124.dp

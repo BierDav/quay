@@ -71,12 +71,14 @@ private data class ContinueWatchingItem(
     val nextEpisodeHint: String?,
 )
 
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 @Composable
 fun SharedHomeScreen(
     homeState: HomeUiState,
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onSelectTitle: (String) -> Unit,
+    modifier: Modifier = Modifier,
     language: String = "en",
 ) {
     val scope = rememberCoroutineScope()
@@ -163,7 +165,7 @@ fun SharedHomeScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
         val gridCols = when {
             maxWidth >= 1100.dp -> 6
@@ -348,7 +350,7 @@ internal fun CatalogShelf(
 }
 
 @Composable
-internal fun CatalogPosterCard(item: CatalogItemDTO, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun CatalogPosterCard(item: CatalogItemDTO, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(12.dp)
     val posterUrl = item.poster?.let { tmdbArtworkUrl(it, "w342") }
     Column(
@@ -396,8 +398,8 @@ internal fun CatalogPosterCard(item: CatalogItemDTO, modifier: Modifier = Modifi
 private fun LibraryPosterCard(
     summary: TitleSummary,
     lang: String,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val posterUrl = summary.poster.resolve(lang)?.let { tmdbArtworkUrl(it, "w342") }

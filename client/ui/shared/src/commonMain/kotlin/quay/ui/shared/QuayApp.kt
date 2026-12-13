@@ -110,11 +110,11 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
 fun QuayApp(
     homeViewModel: HomeViewModel,
     modifier: Modifier = Modifier,
+    railModifier: Modifier = Modifier,
     applyTheme: Boolean = true,
     rightRailInLandscape: Boolean = false,
     railWidth: Dp? = null,
     railTopPadding: Dp = 0.dp,
-    railModifier: Modifier = Modifier,
     homeContent: (@Composable (HomeUiState, (String) -> Unit) -> Unit)? = null,
     titleContent: @Composable (String, TitleSummary?, (String) -> Unit, () -> Unit) -> Unit = { titleId, title, _, _ ->
         PlaceholderPane(title = title?.originalTitle ?: titleId)
@@ -156,6 +156,7 @@ fun QuayApp(
 @Suppress("CompositionLocalAllowlist") // Pages publish their dynamic background color to the navigation chrome.
 val LocalPageBackgroundSetter = staticCompositionLocalOf<(Color?) -> Unit> { {} }
 
+@Suppress("LongMethod")
 @Composable
 private fun QuayAppContent(
     homeState: HomeUiState,
@@ -167,8 +168,8 @@ private fun QuayAppContent(
     rightRailInLandscape: Boolean,
     railWidth: Dp?,
     railTopPadding: Dp,
-    railModifier: Modifier,
     modifier: Modifier = Modifier,
+    railModifier: Modifier = Modifier,
     accountContent: @Composable () -> Unit,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)

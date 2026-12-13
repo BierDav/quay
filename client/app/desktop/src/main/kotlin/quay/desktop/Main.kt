@@ -76,6 +76,7 @@ private fun buildQuayDockIcon(size: Int = 512): BufferedImage {
     return img
 }
 
+@Suppress("LongMethod")
 fun main(args: Array<String>) {
     System.setProperty("apple.awt.application.name", "Quay")
     nucleusApplication(args = args) {

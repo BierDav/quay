@@ -142,6 +142,7 @@ private fun rememberTitleScreenData(
     return TitleScreenData(title, videos, episodes, progress, syncedPref)
 }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 internal fun PhoneTitleScreen(
     titleId: String,
