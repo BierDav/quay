@@ -1,0 +1,249 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/BierDav/quay/server/internal/api"
+	"github.com/BierDav/quay/server/internal/auth"
+	"github.com/BierDav/quay/server/internal/media"
+	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store/sqlcgen"
+	"github.com/BierDav/quay/server/internal/store/storetest"
+)
+
+type memoryMediaBucket struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+	url     string
+}
+
+func (*memoryMediaBucket) Begin(context.Context, string) (string, error) { return "multipart", nil }
+
+func (*memoryMediaBucket) Complete(context.Context, string, string, int64, int64) error { return nil }
+
+func (*memoryMediaBucket) Abort(context.Context, string, string) error { return nil }
+
+func (b *memoryMediaBucket) PutPart(ctx context.Context, key, _ string, _ int, size int64, source io.Reader) error {
+	return b.Put(ctx, key, source, size, "")
+}
+
+func (b *memoryMediaBucket) Put(_ context.Context, key string, source io.Reader, size int64, _ string) error {
+	data, err := io.ReadAll(source)
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) != size {
+		return io.ErrUnexpectedEOF
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objects[key] = data
+	return nil
+}
+
+func (b *memoryMediaBucket) OpenSource(_ context.Context, key string) (*url.URL, error) {
+	return url.Parse(b.url + "/" + key)
+}
+
+type mediaObject struct{ *bytes.Reader }
+
+func (mediaObject) Close() error { return nil }
+
+func (b *memoryMediaBucket) Get(_ context.Context, key string) (io.ReadSeekCloser, int64, time.Time, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	data, ok := b.objects[key]
+	if !ok {
+		return nil, 0, time.Time{}, fs.ErrNotExist
+	}
+	return mediaObject{bytes.NewReader(data)}, int64(len(data)), time.Time{}, nil
+}
+
+func (b *memoryMediaBucket) Remove(_ context.Context, key string, prefix bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if prefix {
+		for object := range b.objects {
+			if strings.HasPrefix(object, key+"/") {
+				delete(b.objects, object)
+			}
+		}
+	} else {
+		delete(b.objects, key)
+	}
+	return nil
+}
+
+func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
+	t.Parallel()
+	for _, executable := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(executable); err != nil {
+			t.Skipf("%s is needed for the packaging integration test", executable)
+		}
+	}
+	ctx := t.Context()
+	scratch := t.TempDir()
+	input := filepath.Join(scratch, "source.mp4")
+	//nolint:gosec // Fixed synthetic fixture and a test-owned path.
+	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-c:a", "aac", input)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("generate synthetic video: %v: %s", err, output)
+	}
+	root, err := os.OpenRoot(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile("source.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db := storetest.OpenTestStore(t)
+	q := db.Queries()
+	profile, err := q.UpsertProfile(ctx, sqlcgen.UpsertProfileParams{OidcSubject: "media-fixture", Username: "media-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	movie, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindMovie, TmdbID: 1, OriginalTitle: "Synthetic clip", OriginalLanguage: "en", Genres: model.LocalizedTextList{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := uuid.NewString()
+	token, err := q.CreateToken(ctx, sqlcgen.CreateTokenParams{ProfileID: profile.ID, Kind: model.TokenKindSession, Name: "fixture", Hash: auth.HashToken(credential)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bucket := &memoryMediaBucket{objects: make(map[string][]byte)}
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		object, _, modified, getErr := bucket.Get(r.Context(), strings.TrimPrefix(r.URL.Path, "/"))
+		if getErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer func() { _ = object.Close() }()
+		http.ServeContent(w, r, "source.mp4", modified, object)
+	}))
+	defer storage.Close()
+	bucket.url = storage.URL
+	service := &media.Service{DB: db, Storage: bucket, Limit: 1 << 30, PublicURL: "https://quay.example.test", StreamKey: []byte(uuid.NewString())}
+	handler, _ := api.New(api.Dependencies{Store: db, Auth: auth.NewTokenAuthenticator(db), Media: service})
+	request := func(method, path, authHeader string, body io.Reader, headers map[string]string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, path, body)
+		if authHeader != "" {
+			req.Header.Set("Authorization", "Bearer "+authHeader)
+		}
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, strings.Split(path, "/")[1], rec.Code, want, rec.Body)
+		}
+		return rec
+	}
+
+	payload := fmt.Sprintf("{\"titleId\":%q,\"fileName\":\"source.mp4\",\"size\":%d,\"clientKey\":\"fixture\"}", movie.ID.String(), len(data))
+	request(http.MethodPost, "/v1/uploads", "", strings.NewReader(payload), nil, http.StatusUnauthorized)
+	created := request(http.MethodPost, "/v1/uploads", credential, strings.NewReader(payload), map[string]string{"Content-Type": "application/json"}, http.StatusCreated)
+	var video struct{ ID uuid.UUID }
+	if decodeErr := json.Unmarshal(created.Body.Bytes(), &video); decodeErr != nil || video.ID == uuid.Nil {
+		t.Fatalf("invalid upload response: %v", decodeErr)
+	}
+	uploadPath := "/v1/uploads/" + video.ID.String()
+	initial := request(http.MethodHead, uploadPath, credential, nil, nil, http.StatusNoContent)
+	if initial.Header().Get("Upload-Offset") != "0" {
+		t.Fatalf("initial upload offset = %q", initial.Header().Get("Upload-Offset"))
+	}
+	appendHeaders := map[string]string{"Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}
+	request(http.MethodPatch, uploadPath, "", bytes.NewReader(data), appendHeaders, http.StatusUnauthorized)
+	queued := request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data), appendHeaders, http.StatusNoContent)
+	if queued.Header().Get("Upload-State") != "queued" {
+		t.Fatalf("upload state = %q", queued.Header().Get("Upload-State"))
+	}
+	request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data), appendHeaders, http.StatusConflict)
+
+	workerContext, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		service.RunWorker(workerContext, scratch, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	defer func() { stopWorker(); <-workerDone }()
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+waitForReady:
+	for {
+		select {
+		case <-deadline.C:
+			t.Fatal("packaging and source cleanup did not complete")
+		case <-ticker.C:
+			stored, readErr := q.GetVideo(ctx, video.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if stored.State == model.VideoStateFailed {
+				t.Fatalf("packaging failed after %d attempts", stored.Attempts)
+			}
+			if stored.State == model.VideoStateReady {
+				bucket.mu.Lock()
+				_, sourceExists := bucket.objects["uploads/"+video.ID.String()]
+				bucket.mu.Unlock()
+				if !sourceExists {
+					break waitForReady
+				}
+			}
+		}
+	}
+
+	playbackPath := "/v1/videos/" + video.ID.String() + "/playback"
+	request(http.MethodPost, playbackPath, "", nil, nil, http.StatusUnauthorized)
+	play := request(http.MethodPost, playbackPath, credential, nil, nil, http.StatusOK)
+	var response struct{ StreamURL string }
+	if decodeErr := json.Unmarshal(play.Body.Bytes(), &response); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	stream, err := url.Parse(response.StreamURL)
+	if err != nil || stream.Host != "quay.example.test" {
+		t.Fatal("invalid playback URL")
+	}
+	master := request(http.MethodGet, stream.Path, "", nil, nil, http.StatusOK)
+	if !strings.Contains(master.Body.String(), "main.m3u8") {
+		t.Fatal("master does not reference its rendition")
+	}
+	segmentPath := strings.TrimSuffix(stream.Path, "master.m3u8") + "segment-000000.m4s"
+	segment := request(http.MethodGet, segmentPath, "", nil, map[string]string{"Range": "bytes=0-15"}, http.StatusPartialContent)
+	if segment.Body.Len() != 16 || !strings.HasPrefix(segment.Header().Get("Content-Range"), "bytes 0-15/") {
+		t.Fatal("incorrect range response")
+	}
+	request(http.MethodGet, "/stream/invalid/segment-000000.m4s", "", nil, nil, http.StatusUnauthorized)
+	if err := q.RevokeSession(ctx, token.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodGet, segmentPath, "", nil, nil, http.StatusUnauthorized)
+}

@@ -82,6 +82,7 @@ var deniedSyncTables = map[string]bool{
 	"pairings":         true,
 	"skip_segments":    true,
 	"sync_applied_ops": true,
+	"media_cleanup":    true,
 	"sto_accounts":     true,
 	"sto_series":       true,
 	"sto_history":      true,

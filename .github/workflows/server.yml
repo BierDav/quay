@@ -53,7 +53,7 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-18
+          sudo apt-get install -y --no-install-recommends postgresql-18 ffmpeg
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
 
       - name: Install sqlc and squawk
