@@ -5,17 +5,18 @@ PostgreSQL, keeps one streamable copy of each video in S3, and serves both to
 its own apps. It does nothing else: no transcoding while playing, no plugins,
 no local accounts, no music or photos.
 
-One Go binary runs in two roles, like Immich's server and microservices:
+One Go binary runs in two roles, like Immich's server and microservices,
+and PowerSync keeps a copy of the library in every app:
 
 ```
- Android / TV / macOS ─┐     quay server                       quay worker
-   (KMP core)          ├──►  /v1 API, /auth, /stream            packages uploads
- downloader ───────────┘      │       │      │                    │      │
-   (API token)                │       │      └─ uploads/<id> ──►──┘      │
-                              │       │         (S3)                     ▼
-                         PostgreSQL ◄─┴──── jobs, state ────────── videos/<id>/ (S3, HLS)
-                              ▲
-              TMDB (metadata) ┘  SkipDB (skip times, daily dump)
+ apps (local SQLite) ◄── PowerSync service ◄── logical replication ──┐
+   │  writes, search, playback, uploads                              │
+   ▼                                                                 │
+ quay server ── /v1 API, /auth, /stream ────────────────────► PostgreSQL ◄── TMDB, SkipDB
+   │  uploads/<id> (S3)                                              ▲
+   ▼                                                                 │
+ quay worker ── packages ─► videos/<id>/ (S3, HLS) ── jobs, state ───┘
+ downloader ── API token ─► quay server
 ```
 
 S3 (SeaweedFS) is reachable only inside the cluster; the server is the only
@@ -39,7 +40,7 @@ and fall back to the other, then to the original title.
 | `credits` | `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `order` | from TMDB with the title ([Cast](#cast)) |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
-| `progress` | `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
+| `progress` | `id`, `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
 
 A *slot* is a film (`title_id`) or an episode (`episode_id`). Slots come from
 TMDB and exist with or without a video; videos fill them. Progress belongs to
@@ -49,18 +50,21 @@ video.
 
 ## API
 
-The contract is [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1). The
+The apps read through PowerSync ([Sync](#sync)); the HTTP API carries their
+writes and everything that needs the server at that moment, and is the whole
+interface for other clients such as the downloader. The contract is [`api/openapi.yaml`](../api/openapi.yaml) (OpenAPI 3.1). The
 server's types and handler interface and the KMP client's models and calls
 are generated from it; CI fails when generated code is out of date.
 
 | Area | Endpoints |
 | --- | --- |
-| Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session` |
+| Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session`, `POST /v1/auth/sync-token`, `GET /.well-known/jwks.json` |
 | Profile | `GET /v1/me`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
 | Catalogue | `GET /v1/home` (continue watching, next up, recently added), `GET /v1/search` (TMDB), `POST /v1/titles` (add by TMDB or IMDb ID), `GET /v1/titles`, `GET`/`DELETE /v1/titles/{id}`, `GET /v1/titles/{id}/seasons/{number}` |
 | Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT /v1/videos/{id}/markers` |
 | People | `GET /v1/people/{id}` (in the library and on TMDB) |
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
+| Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
 | Streaming | `GET /stream/{token}/{file}` |
 
 Every endpoint needs a bearer token except `/healthz`, the browser sign-in
@@ -89,6 +93,12 @@ kind of token, and signing out a device is deleting a row.
   profile is created.
 - **Sessions** expire after 60 days without use. Removing the role does not
   end existing sessions; `DELETE /v1/me/tokens/{id}` (or the database) does.
+- **Profiles on one device:** an app can hold sessions of several accounts
+  and asks "Who's watching?" on start; each profile keeps its own progress,
+  and adding one goes through the normal sign-in or pairing.
+- **PowerSync** gets a short-lived JWT (`POST /v1/auth/sync-token`, 15
+  minutes, `sub` = profile) signed with Quay's key; the service checks it
+  against `/.well-known/jwks.json`.
 - **API tokens** (for the downloader) are created by a signed-in profile,
   shown once, stored only as a hash and act as that profile: what the
   downloader marks watched is that profile's progress. They start with
@@ -126,7 +136,10 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   URL with range requests, so the worker's scratch only holds the output.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
   and Dolby Vision metadata kept). Anything else is encoded to H.264
-  (`libx264 -crf 20`), which should be rare.
+  (`libx264 -crf 20`), which should be rare. Every video also gets a 720p
+  H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
+  switch between the two by bandwidth. It costs about a tenth more storage
+  and some minutes of CPU per film.
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
   - `stereo`: AAC for every track (copied if it already is AAC, otherwise
@@ -227,16 +240,59 @@ rule as the rest.
 
 TMDB, fetched on demand and refreshed daily: [metadata.md](metadata.md).
 
+## Sync
+
+PowerSync replicates PostgreSQL into a SQLite database in every app, so the
+apps work offline and react to every change at once: the UI observes local
+queries (`watch()`), and a change made on any device or by the worker shows
+up everywhere within a second.
+
+- **What every profile gets:** the whole library (titles, seasons,
+  episodes, ready videos with their tracks and markers, people and credits),
+  a few MB, plus its own profile, progress and tokens. Sync rules live in
+  `sync/` next to the migrations.
+- **Writes** (progress, adding or removing a title, deleting a video,
+  markers) go into PowerSync's local upload queue and are sent to
+  `POST /v1/sync/upload` when online. Quay checks each operation against
+  what the profile may do and writes it; the result comes back through sync.
+  Progress made offline therefore arrives when the phone is back online.
+- **Online only:** TMDB search, starting playback, uploads and sign-in.
+  The apps say so when offline instead of failing silently.
+- **Service:** PowerSync runs as one replication process and stateless API
+  replicas; its bucket storage is a schema in the same PostgreSQL. It needs
+  logical replication (`wal_level=logical`, a replication slot capped with
+  `max_slot_wal_keep_size`).
+
 ## Clients
 
-Kotlin Multiplatform for everything that is not UI; the UI is written twice.
+Kotlin Multiplatform with Compose Multiplatform for all UI, on the newest
+libraries: Material 3 adaptive (navigation suite, list-detail panes, window
+size classes), Navigation 3, Compose resources, Ktor, kotlinx.serialization,
+PowerSync's Kotlin SDK. The Android phone app comes first, then Android TV
+and macOS.
 
-| Module | Contents |
-| --- | --- |
-| `client/shared` (KMP: Android, macOS arm64) | generated API client (Ktor, kotlinx.serialization), sign-in and token storage (Android Keystore, macOS Keychain), repositories with a small cache, player state (resume, progress reports, next episode), image URLs |
-| `client/android` | one app for phone (Compose, Material 3) and TV (Compose for TV), Media3 ExoPlayer for HLS; the launcher picks the UI |
-| `client/macos` | SwiftUI app with AVPlayer, using `shared` as an XCFramework |
-
+- **Phone and Mac** share adaptive screens; **Android TV** gets its own
+  10-foot screens with D-pad focus, built from the same components and view
+  models.
+- **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
+  picture-in-picture); on macOS AVPlayer through JNI (ComposeMediaPlayer,
+  macOS 14+ on Apple Silicon), since Compose Desktop has no player.
+- **Downloads** (Android first): Media3's DownloadManager fetches the
+  original rendition with every audio and subtitle track into app-private
+  storage. A data source puts a fresh stream token into each request, so a
+  download outlives the token it started with. Downloads are deleted when
+  their profile signs out or the server rejects its session.
+- **Chromecast:** the phone casts the stream URL; the receiver is still
+  to be decided (Google's Default Media Receiver, or an own receiver page
+  with skip buttons on the TV).
+- **Empty slots:** seasons list every episode and dim the ones without a
+  video; library grids show titles with at least one video, with a filter
+  for the rest.
+- **Languages:** the UI is written in English; translations come at
+  runtime from Schmäh, a translation service, and are cached for offline
+  use.
+- **Releases:** GitHub Actions attaches a signed APK (phone and TV) and an
+  arm64 macOS DMG to each GitHub release.
 ## Repository and builds
 
 ```
@@ -290,16 +346,12 @@ scale and fail over by replica count alone.
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
+| `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
 
 ## Leaving Jellyfin
 
-1. Deploy Quay next to Jellyfin.
-2. `quay import` (a one-off subcommand) walks the existing library
-   (`movies/`, `shows/<Title (Year)>/Season NN/`), matches each title by the
-   IMDb ID in its NFO or by name and year, and uploads every file through the
-   normal upload API. Watched state comes over from Jellyfin's API through
-   the items' TMDB and IMDb IDs.
-3. The downloader uploads to Quay instead of copying into the library, and
-   syncs watched episodes with `GET`/`PUT /v1/progress` and an API token.
-4. Retire Jellyfin once every device uses the Quay apps.
+Quay starts empty; nothing is imported. The downloader uploads to Quay
+instead of copying into the old library and syncs watched episodes with
+`GET`/`PUT /v1/progress` and an API token. The old server is retired once
+every device uses the Quay apps.
