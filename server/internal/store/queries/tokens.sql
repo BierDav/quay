@@ -2,6 +2,7 @@
 SELECT
     t.id AS token_id,
     t.last_used_at,
+    t.kind,
     p.id AS profile_id,
     p.username,
     p.display_name
@@ -12,11 +13,18 @@ WHERE t.hash = $1
 
 -- name: TouchTokenLastUsed :exec
 UPDATE tokens
-SET last_used_at = now()
+SET last_used_at = now(),
+    expires_at = CASE WHEN kind = 'session' AND expires_at IS NOT NULL
+                      THEN GREATEST(expires_at, now() + INTERVAL '60 days')
+                      ELSE expires_at END
 WHERE id = $1
+  AND (expires_at IS NULL OR expires_at > now())
   AND (last_used_at IS NULL OR last_used_at < now() - INTERVAL '15 minutes');
 
 -- name: CreateToken :one
 INSERT INTO tokens (profile_id, kind, name, hash, expires_at)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, profile_id, kind, name, created_at, last_used_at, expires_at;
+
+-- name: RevokeSession :exec
+DELETE FROM tokens WHERE id = $1 AND kind = 'session';

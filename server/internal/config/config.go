@@ -31,6 +31,7 @@ type Server struct {
 	StorageLimit     int64
 	StreamKey        string
 	JWTKey           string
+	SyncEndpoint     string
 	TMDBToken        string
 }
 
@@ -90,6 +91,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		StorageLimit:     limit,
 		StreamKey:        getString(lookup, "QUAY_STREAM_KEY", ""),
 		JWTKey:           getString(lookup, "QUAY_JWT_KEY", ""),
+		SyncEndpoint:     getString(lookup, "QUAY_SYNC_ENDPOINT", ""),
 		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
 	}
 
@@ -106,6 +108,19 @@ func (c Server) Validate() error {
 		u, err := url.Parse(c.PublicURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("QUAY_PUBLIC_URL must be a valid http(s) URL, got %q", c.PublicURL))
+		}
+	}
+	if c.OIDCIssuer != "" {
+		if c.OIDCClientID == "" || c.OIDCClientSecret == "" || c.JWTKey == "" {
+			errs = append(errs, errors.New("OIDC requires QUAY_OIDC_CLIENT_ID, QUAY_OIDC_CLIENT_SECRET and QUAY_JWT_KEY"))
+		}
+		for name, value := range map[string]string{
+			"QUAY_PUBLIC_URL": c.PublicURL, "QUAY_SYNC_ENDPOINT": c.SyncEndpoint, "QUAY_OIDC_ISSUER": c.OIDCIssuer,
+		} {
+			u, err := url.Parse(value)
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+				errs = append(errs, fmt.Errorf("%s must be an HTTPS URL", name))
+			}
 		}
 	}
 	if c.StorageLimit < 0 {

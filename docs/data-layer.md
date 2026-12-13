@@ -172,3 +172,18 @@ core/api
 | **Client data layer** | `kotlin.test` + real PowerSync (`DatabaseDriverFactory` + `PowerSyncDriver`) + SQLDelight SQLite + `Turbine` | Real `.sq` queries, column adapters, reactive `Flow` emissions, `ProfileSyncStore` durable `queueId`, and end-to-end `ps_crud` → `QuayUploadConnector` upload round trips |
 | **Client ViewModels** | `kotlin.test` + `kotlinx-coroutines-test` + `Turbine` + fakes | Reactive state transitions, offline handling, navigation events |
 | **Kotlin static analysis** | `detekt` 2 + `compose-rules` + Spotless (`ktlint` 1.8) + Android Lint | Compose best practices, code smells, uniform Kotlin formatting, Android/TV manifest hygiene |
+
+## Android phone smoke test
+
+Build a debug APK with `cd client && ./gradlew :app:android:assembleDebug`.
+Install it on an Android phone, enter the HTTPS address of a deployed Quay
+server, and sign in through its configured OIDC provider. In Account, the app
+shows the active profile and whether the initial library sync has completed.
+Restart the app to verify that the session and offline library survive, then
+sign out to revoke the session and clear the local profile database.
+
+The server needs `QUAY_PUBLIC_URL`, its OIDC client settings, and
+`QUAY_SYNC_ENDPOINT` with an HTTPS PowerSync origin. Set `QUAY_JWT_KEY` to an
+unpadded base64url Ed25519 seed. Register the server's `/auth/callback` with the
+identity provider. PowerSync verifies the service's tokens using
+`/.well-known/jwks.json` and the audience `quay-sync`.

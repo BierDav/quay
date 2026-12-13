@@ -40,6 +40,8 @@ type Authenticator interface {
 
 // Principal identifies the profile making an authenticated API request.
 type Principal struct {
+	TokenID     uuid.UUID
+	TokenKind   model.TokenKind
 	ProfileID   uuid.UUID
 	Username    string
 	DisplayName *string
@@ -63,6 +65,7 @@ func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 type Dependencies struct {
 	Store   *store.Store
 	Auth    Authenticator
+	SignIn  SignInService
 	Version string
 }
 
@@ -90,6 +93,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	api.UseMiddleware(bearerAuthMiddleware(api, deps.Auth))
 
 	registerSystemRoutes(api, deps)
+	registerSignInRoutes(api, deps.SignIn)
 	registerProfileRoutes(api, deps)
 	registerTitleRoutes(api, deps)
 	registerProgressRoutes(api, deps)
@@ -202,7 +206,7 @@ func registerSystemRoutes(api huma.API, deps Dependencies) {
 // ProfileDTO represents a signed-in user profile.
 type ProfileDTO struct {
 	ID          uuid.UUID `json:"id" format:"uuid" doc:"Profile UUIDv7."`
-	Username    string    `json:"username" doc:"Unique handle from OIDC."`
+	Username    string    `json:"username" doc:"Display handle from the OIDC provider."`
 	DisplayName *string   `json:"displayName,omitempty" doc:"Optional human display name."`
 }
 

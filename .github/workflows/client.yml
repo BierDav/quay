@@ -42,6 +42,13 @@ jobs:
         working-directory: client
         run: ./gradlew check :app:android:assembleDebug :app:desktop:compileKotlin
 
+      - name: Upload Android test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: quay-android-debug
+          path: client/app/android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
   release-macos:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v')

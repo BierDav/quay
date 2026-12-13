@@ -1,0 +1,175 @@
+package auth_test
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/BierDav/quay/server/internal/api"
+	"github.com/BierDav/quay/server/internal/auth"
+	"github.com/BierDav/quay/server/internal/config"
+	"github.com/BierDav/quay/server/internal/store/storetest"
+)
+
+func TestPhoneSignInExchangesOnlyOneCodeAndRevokesSession(t *testing.T) {
+	s := storetest.OpenTestStore(t)
+	ctx := t.Context()
+	identity := newTestIssuer(t)
+	signIn, err := auth.NewSignIn(ctx, config.Server{
+		OIDCIssuer: identity, OIDCClientID: "test-client", OIDCClientSecret: "test-secret", OIDCRole: "media",
+		PublicURL: "https://quay.example.test", SyncEndpoint: "https://sync.example.test",
+		JWTKey: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SeedSize)),
+	}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, _ := api.New(api.Dependencies{Store: s, Auth: auth.NewTokenAuthenticator(s), SignIn: signIn})
+
+	verifier := strings.Repeat("X", 43)
+	digest := sha256.Sum256([]byte(verifier))
+	login := "/auth/login?" + url.Values{
+		"redirect_uri":   {"quay://auth"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])},
+	}.Encode()
+	start := request(t, router, http.MethodGet, login, "", "", http.StatusFound)
+	loginURL, err := url.Parse(start.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := loginURL.Query().Get("nonce")
+	callback := "/auth/callback?" + url.Values{
+		"state": {loginURL.Query().Get("state")},
+		"code":  {nonce},
+	}.Encode()
+	finish := request(t, router, http.MethodGet, callback, "", "", http.StatusFound)
+	request(t, router, http.MethodGet, callback, "", "", http.StatusBadRequest)
+	appURL, err := url.Parse(finish.Header().Get("Location"))
+	if err != nil || appURL.Scheme != "quay" || appURL.Host != "auth" {
+		t.Fatalf("invalid phone redirect: %v", err)
+	}
+
+	code := appURL.Query().Get("code")
+	exchangeBody := func(verifier string) string {
+		body, marshalErr := json.Marshal(map[string]string{"code": code, "codeVerifier": verifier})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		return string(body)
+	}
+	request(t, router, http.MethodPost, "/v1/auth/token", "", exchangeBody(strings.Repeat("Y", 43)), http.StatusBadRequest)
+	exchange := request(t, router, http.MethodPost, "/v1/auth/token", "", exchangeBody(verifier), http.StatusOK)
+	request(t, router, http.MethodPost, "/v1/auth/token", "", exchangeBody(verifier), http.StatusBadRequest)
+	var session api.SessionDTO
+	if err := json.Unmarshal(exchange.Body.Bytes(), &session); err != nil || session.Profile.Username != "test-viewer" {
+		t.Fatalf("unexpected session profile: %v", err)
+	}
+	verifySyncJWT(t, router, session)
+	request(t, router, http.MethodDelete, "/v1/auth/session", session.Token, "", http.StatusNoContent)
+	request(t, router, http.MethodGet, "/v1/me", session.Token, "", http.StatusUnauthorized)
+}
+
+func verifySyncJWT(t *testing.T, router http.Handler, session api.SessionDTO) {
+	t.Helper()
+	response := request(t, router, http.MethodPost, "/v1/auth/sync-token", session.Token, "", http.StatusOK)
+	var sync api.SyncTokenDTO
+	if err := json.Unmarshal(response.Body.Bytes(), &sync); err != nil {
+		t.Fatal(err)
+	}
+	keys := request(t, router, http.MethodGet, "/.well-known/jwks.json", "", "", http.StatusOK)
+	var jwks jose.JSONWebKeySet
+	if err := json.Unmarshal(keys.Body.Bytes(), &jwks); err != nil || len(jwks.Keys) != 1 {
+		t.Fatalf("invalid advertised key: %v", err)
+	}
+	token, err := jwt.ParseSigned(sync.Token, []jose.SignatureAlgorithm{jose.EdDSA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims jwt.Claims
+	if err := token.Claims(jwks.Keys[0].Key, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if err := claims.Validate(jwt.Expected{
+		Subject: session.Profile.ID.String(), AnyAudience: jwt.Audience{"quay-sync"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func request(
+	t *testing.T, router http.Handler, method, path, token, body string, status int,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != status {
+		t.Fatalf("%s %s: got status %d, want %d", method, req.URL.Path, w.Code, status)
+	}
+	return w
+}
+
+func newTestIssuer(t *testing.T) string {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.EdDSA, Key: private}, (&jose.SignerOptions{}).WithHeader("kid", "test"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s := httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{
+			"issuer": s.URL, "authorization_endpoint": s.URL + "/authorize", "token_endpoint": s.URL + "/token",
+			"jwks_uri": s.URL + "/keys", "userinfo_endpoint": s.URL + "/userinfo",
+			"id_token_signing_alg_values_supported": []string{"EdDSA"},
+		})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: public, KeyID: "test", Algorithm: "EdDSA"}}})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		token, signErr := jwt.Signed(signer).Claims(jwt.Claims{
+			Issuer: s.URL, Subject: "test-oidc-subject", Audience: jwt.Audience{"test-client"},
+			Expiry: jwt.NewNumericDate(time.Now().Add(time.Minute)),
+		}).Claims(map[string]any{"nonce": r.FormValue("code")}).Serialize()
+		if signErr != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]string{"id_token": token, "access_token": "fixture", "token_type": "Bearer"})
+	})
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{
+			"sub": "test-oidc-subject", "username": "test-viewer", "roles": []string{"media"},
+		})
+	})
+	return s.URL
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}

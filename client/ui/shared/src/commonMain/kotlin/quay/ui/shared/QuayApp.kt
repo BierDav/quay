@@ -66,12 +66,20 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
 }
 
 @Composable
-fun QuayApp(homeViewModel: HomeViewModel, modifier: Modifier = Modifier, applyTheme: Boolean = true) {
+fun QuayApp(
+    homeViewModel: HomeViewModel,
+    modifier: Modifier = Modifier,
+    applyTheme: Boolean = true,
+    accountContent: @Composable () -> Unit = {
+        PlaceholderPane(title = stringResource(Res.string.nav_account))
+    },
+) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val content: @Composable () -> Unit = {
         QuayAppContent(
             homeState = homeState,
             onSelectFilter = homeViewModel::selectFilter,
+            accountContent = accountContent,
             modifier = modifier,
         )
     }
@@ -87,6 +95,7 @@ private fun QuayAppContent(
     homeState: HomeUiState,
     onSelectFilter: (LibraryFilter) -> Unit,
     modifier: Modifier = Modifier,
+    accountContent: @Composable () -> Unit,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
     val currentRoute = (backStack.lastOrNull() as? QuayRoute) ?: QuayRoute.Home
@@ -155,9 +164,7 @@ private fun QuayAppContent(
                     entry<QuayRoute.Downloads> {
                         PlaceholderPane(title = stringResource(Res.string.downloads_empty))
                     }
-                    entry<QuayRoute.Account> {
-                        PlaceholderPane(title = stringResource(Res.string.nav_account))
-                    }
+                    entry<QuayRoute.Account> { accountContent() }
                     entry<QuayRoute.TitleDetail> { route ->
                         PlaceholderPane(title = route.titleId)
                     }

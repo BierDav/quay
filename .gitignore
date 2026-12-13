@@ -12,6 +12,7 @@ coverage.out
 
 # Gradle / Kotlin / Android
 client/.gradle/
+client/.kotlin/
 client/build/
 client/**/build/
 client/local.properties

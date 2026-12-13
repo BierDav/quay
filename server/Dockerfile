@@ -7,10 +7,10 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=0.1.0-dev
 
-COPY go.mod go.sum ./
+COPY server/go.mod server/go.sum ./
 RUN go mod download
 
-COPY . .
+COPY server/ .
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/quay ./cmd/quay
 
@@ -27,6 +27,7 @@ RUN apt-get update \
     && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin quay
 
 COPY --from=build /out/quay /usr/local/bin/quay
+COPY sync/sync-config.yaml /usr/share/quay/sync-config.yaml
 
 USER 10001:10001
 EXPOSE 8080
