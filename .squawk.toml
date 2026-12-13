@@ -1,0 +1,12 @@
+# Squawk PostgreSQL migration linter configuration
+# https://squawkhq.com/docs/rules
+
+pg_version = "18.0"
+
+# Primary keys are UUIDv7; INTEGER columns hold bounded domain numbers (year,
+# season/episode number, TMDB ID, billing order). Lock-safety and concurrent
+# index rules stay enabled globally for all future migrations; initial
+# greenfield table creation in 00001 uses targeted squawk-ignore annotations.
+excluded_rules = [
+  "prefer-bigint-over-int",
+]

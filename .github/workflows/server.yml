@@ -1,0 +1,149 @@
+name: Server
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "server/**"
+      - "sync/**"
+      - "api/openapi.yaml"
+      - "client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt"
+      - "client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq"
+      - "Makefile"
+      - ".squawk.toml"
+      - ".github/workflows/server.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - "sync/**"
+      - "api/openapi.yaml"
+      - "client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt"
+      - "client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq"
+      - "Makefile"
+      - ".squawk.toml"
+      - ".github/workflows/server.yml"
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Install PostgreSQL 18 binaries for ephemeral store tests and schemagen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+
+      - name: Install sqlc and squawk
+        run: |
+          set -euo pipefail
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+          curl -fsSL "https://github.com/sbdchd/squawk/releases/download/v2.70.0/squawk-linux-x64" -o /tmp/squawk
+          echo "836ba2ab0c0ec30ae02c9f2cec065b341ff853765ceaa3965c22109c2f53eb1c  /tmp/squawk" | sha256sum -c -
+          chmod +x /tmp/squawk
+          sudo mv /tmp/squawk /usr/local/bin/squawk
+
+      - name: Lint PostgreSQL migrations with squawk
+        run: |
+          set -euo pipefail
+          for f in server/internal/store/migrations/*.sql; do
+            awk '/^-- \+goose Down/{exit} {print}' "$f" | squawk --config .squawk.toml
+          done
+
+      - name: Verify sqlc, OpenAPI, and PowerSync/SQLDelight schema drift
+        run: |
+          set -euo pipefail
+          cd server
+          sqlc generate
+          go run ./cmd/quay openapi -o ../api/openapi.yaml
+          go run ./cmd/schemagen --check
+          cd ..
+          GENERATED_PATHS=(
+            server/internal/store/sqlcgen
+            api/openapi.yaml
+            client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt
+            client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq
+          )
+          git diff --exit-code -- "${GENERATED_PATHS[@]}"
+          if [ -n "$(git status --porcelain -- "${GENERATED_PATHS[@]}")" ]; then
+            echo "Untracked or modified generated files detected:"
+            git status --short -- "${GENERATED_PATHS[@]}"
+            exit 1
+          fi
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.16.0
+          working-directory: server
+
+      - name: Run Go tests with race detector
+        working-directory: server
+        run: go test -race -v ./...
+
+  container:
+    needs: verify
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/quay
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+
+      - name: Build and push multi-arch server image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ github.ref_name }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

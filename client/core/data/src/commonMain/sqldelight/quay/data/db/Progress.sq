@@ -1,0 +1,27 @@
+selectByProfile:
+SELECT id, profile_id, title_id, episode_id, position_seconds, duration_seconds, watched, created_at, updated_at
+FROM progress
+WHERE profile_id = ?
+ORDER BY CASE WHEN updated_at GLOB '*[+-][0-9][0-9]' THEN julianday(updated_at || ':00') ELSE julianday(updated_at) END DESC, id DESC;
+
+selectForTitle:
+SELECT id, profile_id, title_id, episode_id, position_seconds, duration_seconds, watched, created_at, updated_at
+FROM progress
+WHERE profile_id = ? AND title_id = ?;
+
+selectSlot:
+SELECT id, profile_id, title_id, episode_id, position_seconds, duration_seconds, duration_updated_at, watched, created_at, updated_at
+FROM progress
+WHERE profile_id = :profileId
+  AND title_id = :titleId
+  AND (
+      (:episodeId IS NULL AND episode_id IS NULL)
+      OR episode_id = :episodeId
+  )
+ORDER BY CASE WHEN updated_at GLOB '*[+-][0-9][0-9]' THEN julianday(updated_at || ':00') ELSE julianday(updated_at) END DESC, id DESC
+LIMIT 1;
+
+upsertProgress:
+INSERT OR REPLACE INTO progress (
+    id, profile_id, title_id, episode_id, position_seconds, duration_seconds, duration_updated_at, watched, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);

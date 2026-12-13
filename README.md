@@ -1,33 +1,46 @@
 # Quay
 
-A small, private media server for films and shows, with its own apps for
+A small, private media server for films and shows, with native apps for
 Android, Android TV and macOS.
 
-Quay keeps the metadata (from TMDB) in PostgreSQL and one web-ready copy of
-each video (HLS, fMP4, every audio and subtitle track) in S3. Skip times for
-intros and outros come from SkipDB. Everyone signs in through OpenID Connect; there
+Quay keeps metadata (from TMDB) in PostgreSQL and one web-ready copy of each
+video (HLS, fMP4, every audio and subtitle track) in S3. Skip times for intros
+and outros come from SkipDB. Everyone signs in through OpenID Connect; there
 are no local accounts and no anonymous access. Nothing is transcoded while
 playing: a video is remuxed once, when it is uploaded.
 
-**Status:** design. Nothing runs yet.
+**Status:** repository skeleton and standardized data layer in place; core
+features under active build.
 
-| | |
+| Document | Contents |
 | --- | --- |
 | [docs/design.md](docs/design.md) | data model, API, sign-in, upload and packaging, playback, clients |
+| [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
-| [docs/design.md#skip-markers](docs/design.md#skip-markers) | skip times from SkipDB |
-| [api/openapi.yaml](api/openapi.yaml) | the API contract between server and clients |
+| [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
+| [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |
 
 ## Layout
 
 ```
-api/       OpenAPI contract
-server/    Go server (planned)
-client/    Kotlin Multiplatform core, Android app, macOS app (planned)
-docs/      design
+api/       Generated OpenAPI 3.1 contract (code-first from Go Huma handlers)
+sync/      PowerSync edition 3 sync streams (sync-config.yaml)
+server/    Go server & worker (`quay server | worker | migrate | openapi`), sqlc, schemagen
+client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, macOS Nucleus)
+docs/      Architecture, data layer, and metadata specifications
 ```
 
-## Data
+## Development
+
+```bash
+make generate        # Regenerate sqlc, api/openapi.yaml, PowerSync/SQLDelight schemas, KMP SDK
+make check           # Drift checks, golangci-lint, squawk, Spotless, Detekt, Go & KMP tests, builds
+```
+
+See [docs/data-layer.md](docs/data-layer.md) for the entity, sync, offline
+write, and testing conventions enforced across `server/` and `client/`.
+
+## Data & Licences
 
 This product uses the TMDB API but is not endorsed or certified by
 [TMDB](https://www.themoviedb.org/). Skip times come from

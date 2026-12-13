@@ -1,0 +1,75 @@
+package config_test
+
+import (
+	"testing"
+
+	"github.com/BierDav/quay/server/internal/config"
+)
+
+func envMap(m map[string]string) config.LookupFunc {
+	return func(key string) (string, bool) {
+		v, ok := m[key]
+		return v, ok
+	}
+}
+
+func TestLoadServerDefaults(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.LoadServer(envMap(map[string]string{
+		"QUAY_DATABASE_URL": "postgres://localhost/quay",
+		"QUAY_PUBLIC_URL":   "https://quay.example.test",
+	}))
+	if err != nil {
+		t.Fatalf("LoadServer failed: %v", err)
+	}
+	if cfg.ListenAddr != ":8080" {
+		t.Errorf("ListenAddr = %q, want :8080", cfg.ListenAddr)
+	}
+	if cfg.OIDCRole != "media" {
+		t.Errorf("OIDCRole = %q, want media", cfg.OIDCRole)
+	}
+	if cfg.PublicURL != "https://quay.example.test" {
+		t.Errorf("PublicURL = %q, want https://quay.example.test", cfg.PublicURL)
+	}
+}
+
+func TestLoadServerRequiresDatabaseURL(t *testing.T) {
+	t.Parallel()
+
+	if _, err := config.LoadServer(envMap(map[string]string{})); err == nil {
+		t.Fatal("expected error when QUAY_DATABASE_URL is missing")
+	}
+}
+
+func TestLoadServerRejectsInvalidURLAndNegativeLimit(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.LoadServer(envMap(map[string]string{
+		"QUAY_DATABASE_URL":  "postgres://localhost/quay",
+		"QUAY_PUBLIC_URL":    "not-a-url",
+		"QUAY_STORAGE_LIMIT": "-10",
+	}))
+	if err == nil {
+		t.Fatal("expected validation error for invalid URL and negative limit")
+	}
+}
+
+func TestLoadWorker(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.LoadWorker(envMap(map[string]string{
+		"QUAY_DATABASE_URL":  "postgres://localhost/quay",
+		"QUAY_SCRATCH_DIR":   "/var/tmp/quay",
+		"QUAY_STORAGE_LIMIT": "1073741824",
+	}))
+	if err != nil {
+		t.Fatalf("LoadWorker failed: %v", err)
+	}
+	if cfg.ScratchDir != "/var/tmp/quay" {
+		t.Errorf("ScratchDir = %q, want /var/tmp/quay", cfg.ScratchDir)
+	}
+	if cfg.StorageLimit != 1073741824 {
+		t.Errorf("StorageLimit = %d, want 1073741824", cfg.StorageLimit)
+	}
+}

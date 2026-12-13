@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=https://unpkg.com/@powersync/service-sync-rules@latest/schema/sync_rules.json
+#
+# PowerSync Sync Streams (edition 3) for Quay.
+# Source of truth for which PostgreSQL tables and columns replicate to client SQLite.
+# Run `make generate` (cmd/schemagen) after modifying migrations or this file.
+#
+# Deployment prerequisite: PostgreSQL logical replication (`wal_level=logical`) with
+# a publication covering these synced tables (e.g.
+#   CREATE PUBLICATION powersync FOR TABLE
+#     titles, seasons, episodes, videos, markers, people, credits,
+#     profiles, progress, tokens;
+# ).
+
+config:
+  edition: 3
+
+streams:
+  library:
+    auto_subscribe: true
+    queries:
+      - SELECT
+          id, kind, tmdb_id, imdb_id, original_title, original_language,
+          name, overview, tagline, genres, year, runtime_minutes,
+          poster, backdrop, logo, status, fetched_at, added_at, updated_at
+        FROM titles
+      - SELECT
+          id, title_id, number, name, overview, poster, air_date, created_at, updated_at
+        FROM seasons
+      - SELECT
+          id, season_id, title_id, number, name, overview, still, air_date,
+          runtime_minutes, created_at, updated_at
+        FROM episodes
+      - SELECT
+          id, title_id, episode_id, state, size_bytes, duration_seconds,
+          video, audio, subtitles, created_at, updated_at
+        FROM videos
+        WHERE state = 'ready'
+      - SELECT
+          id, video_id, kind, start_seconds, end_seconds, source, created_at, updated_at
+        FROM markers
+      - SELECT
+          id, tmdb_id, name, profile_image, fetched_at, updated_at
+        FROM people
+      - SELECT
+          id, person_id, title_id, episode_id, character, kind, billing_order,
+          episode_count, created_at, updated_at
+        FROM credits
+
+  profile:
+    auto_subscribe: true
+    queries:
+      - SELECT
+          id, username, display_name, created_at, updated_at
+        FROM profiles
+        WHERE id = auth.user_id()
+      - SELECT
+          id, profile_id, title_id, episode_id, position_seconds, duration_seconds,
+          duration_updated_at, watched, created_at, updated_at
+        FROM progress
+        WHERE profile_id = auth.user_id()
+      - SELECT
+          id, profile_id, kind, name, created_at, last_used_at, expires_at
+        FROM tokens
+        WHERE profile_id = auth.user_id()
