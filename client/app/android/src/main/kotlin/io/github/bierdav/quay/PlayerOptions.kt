@@ -1,17 +1,36 @@
 package io.github.bierdav.quay
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,7 +40,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -30,46 +52,112 @@ import androidx.media3.common.Tracks
 import java.util.Locale
 
 @Composable
-internal fun PlayerOptions(playback: PhonePlayback, intro: IntroInterval?, onDismiss: () -> Unit) {
-    val player = playback.player
-    val tracks = playback.tracks
-    var speed by remember { mutableStateOf(player.playbackParameters.speed) }
-    var selection by remember(tracks) { mutableStateOf(player.trackSelectionParameters) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Playback settings") },
-        text = {
-            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
-                for ((type, label) in listOf(C.TRACK_TYPE_AUDIO to "Audio", C.TRACK_TYPE_TEXT to "Subtitles")) {
-                    TrackOptions(
-                        label = label,
-                        groups = tracks.groups.filter { it.type == type },
-                        disabled = type in selection.disabledTrackTypes,
-                        override = selection.overrides.values.firstOrNull { it.type == type },
-                        canDisable = type == C.TRACK_TYPE_TEXT,
-                        onChoose = { track, off ->
-                            selection = selection.buildUpon().clearOverridesOfType(type)
-                                .setTrackTypeDisabled(type, off)
-                                .apply { if (track != null) setOverrideForType(track) }
-                                .build()
-                            player.trackSelectionParameters = selection
-                        },
-                    )
-                }
-                Text("Speed", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                Column(Modifier.selectableGroup()) {
-                    for (rate in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
-                        Choice(if (rate == 1f) "Normal" else rate.toString() + "×", speed == rate, onClick = {
-                            player.setPlaybackSpeed(rate)
-                            speed = rate
-                        })
+internal fun PlayerOptionsDrawer(
+    visible: Boolean,
+    playback: PhonePlayback,
+    intro: IntroInterval?,
+    zoom: VideoZoom,
+    onZoom: (VideoZoom) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible,
+            Modifier.matchParentSize(),
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(220)),
+        ) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .46f))
+                    .clickable(onClick = onDismiss).semantics { contentDescription = "Close playback settings" },
+            )
+        }
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = 400.dp).fillMaxWidth(.9f),
+            enter = slideInHorizontally(tween(265)) { it } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(240)) { it } + fadeOut(tween(210)),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF17171A),
+                contentColor = playerInk,
+                shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 18.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Playback settings",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close settings") }
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                        MediaOptions(playback)
+                        Text(
+                            "Video size",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                        Column(Modifier.selectableGroup()) {
+                            for (mode in VideoZoom.entries) {
+                                Choice(mode.label, mode == zoom, onClick = {
+                                    onZoom(mode)
+                                    onDismiss()
+                                })
+                            }
+                        }
+                        SpeedOptions(playback)
+                        IntroOptions(playback, intro)
                     }
                 }
-                IntroOptions(playback, intro)
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun MediaOptions(playback: PhonePlayback, modifier: Modifier = Modifier) {
+    val player = playback.player
+    val tracks = playback.tracks
+    var selection by remember(tracks) { mutableStateOf(player.trackSelectionParameters) }
+    Column(modifier) {
+        for ((type, label) in listOf(C.TRACK_TYPE_TEXT to "Subtitles", C.TRACK_TYPE_AUDIO to "Audio")) {
+            TrackOptions(
+                label = label,
+                groups = tracks.groups.filter { it.type == type },
+                disabled = type in selection.disabledTrackTypes,
+                override = selection.overrides.values.firstOrNull { it.type == type },
+                canDisable = type == C.TRACK_TYPE_TEXT,
+                onChoose = { track, off ->
+                    selection = selection.buildUpon().clearOverridesOfType(type)
+                        .setTrackTypeDisabled(type, off)
+                        .apply { if (track != null) setOverrideForType(track) }
+                        .build()
+                    player.trackSelectionParameters = selection
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedOptions(playback: PhonePlayback, modifier: Modifier = Modifier) {
+    val player = playback.player
+    var speed by remember { mutableStateOf(player.playbackParameters.speed) }
+    Column(modifier.selectableGroup()) {
+        Text("Speed", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+        for (rate in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
+            Choice(if (rate == 1f) "Normal" else rate.toString() + "×", speed == rate, onClick = {
+                player.setPlaybackSpeed(rate)
+                speed = rate
+            })
+        }
+    }
 }
 
 @Composable
