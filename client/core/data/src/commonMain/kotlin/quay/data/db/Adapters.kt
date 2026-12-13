@@ -87,6 +87,10 @@ fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
         created_atAdapter = InstantAdapter,
         updated_atAdapter = InstantAdapter,
     ),
+    title_preferencesAdapter = Title_preferences.Adapter(
+        created_atAdapter = InstantAdapter,
+        updated_atAdapter = InstantAdapter,
+    ),
     titlesAdapter = Titles.Adapter(
         kindAdapter = wireEnumAdapter(TitleKind::wireValue, TitleKind.UNKNOWN),
         nameAdapter = localizedTextAdapter,

@@ -59,6 +59,10 @@ streams:
         FROM progress
         WHERE profile_id = auth.user_id()
       - SELECT
+          id, profile_id, title_id, watchlisted, watched, rating, created_at, updated_at
+        FROM title_preferences
+        WHERE profile_id = auth.user_id()
+      - SELECT
           id, profile_id, kind, name, created_at, last_used_at, expires_at
         FROM tokens
         WHERE profile_id = auth.user_id()

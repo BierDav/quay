@@ -1,6 +1,7 @@
 package quay.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -252,6 +253,7 @@ fun rememberQuayTypography(): Typography {
 fun QuayTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = QuayDarkColorScheme,
+        motionScheme = MotionScheme.expressive(),
         typography = rememberQuayTypography(),
         content = content,
     )

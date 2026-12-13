@@ -85,6 +85,17 @@ CREATE TABLE seasons (
     updated_at TEXT AS kotlin.time.Instant NOT NULL
 );
 
+CREATE TABLE title_preferences (
+    id TEXT NOT NULL PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    title_id TEXT NOT NULL,
+    watchlisted INTEGER AS kotlin.Boolean NOT NULL,
+    watched INTEGER AS kotlin.Boolean NOT NULL,
+    rating INTEGER,
+    created_at TEXT AS kotlin.time.Instant NOT NULL,
+    updated_at TEXT AS kotlin.time.Instant NOT NULL
+);
+
 CREATE TABLE titles (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT AS quay.data.model.TitleKind NOT NULL,

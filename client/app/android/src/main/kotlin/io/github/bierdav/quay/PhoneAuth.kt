@@ -171,7 +171,7 @@ internal class PhoneAuth(
         if (!response.success) throw IOException("Could not unlink the account.")
     }
 
-    private suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
+    internal suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
         withApi(session.server, session.token, block)
     }

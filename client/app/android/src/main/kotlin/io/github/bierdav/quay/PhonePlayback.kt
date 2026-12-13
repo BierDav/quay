@@ -12,6 +12,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
@@ -31,6 +33,7 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlin.time.Instant
 import quay.api.generated.models.IntroInterval as IntroRequest
@@ -39,6 +42,7 @@ internal data class IntroInterval(val startMs: Long, val endMs: Long, val manual
     fun contains(position: Long): Boolean = position in startMs until endMs
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 internal class PhonePlayback(
     private val app: QuayApplication,
     private val store: ProfileSyncStore,
@@ -48,6 +52,11 @@ internal class PhonePlayback(
     private val scope: CoroutineScope,
 ) : Player.Listener {
     val player: ExoPlayer = ExoPlayer.Builder(app)
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBackBuffer(30_000, true)
+                .build(),
+        )
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .build().apply {
@@ -81,9 +90,8 @@ internal class PhonePlayback(
         private set
     var ignoreSyncedManualIntro by mutableStateOf(false)
         private set
-
-    val canEnterPip: Boolean
-        get() = !loading && error == null && player.playbackState in setOf(Player.STATE_READY, Player.STATE_BUFFERING)
+    var pendingSeekFraction by mutableStateOf<Float?>(null)
+        private set
 
     private val sends = Channel<Position>(Channel.CONFLATED)
     private val profile = store.profileId
@@ -132,21 +140,22 @@ internal class PhonePlayback(
         error = null
         loadJob = scope.launch {
             try {
-                val playback = app.phoneAuth.startPlayback(slot.videoId)
+                val localUri = PhoneDownloads.localPlaylistUri(app, slot.videoId)
+                val playback = if (localUri == null) app.phoneAuth.startPlayback(slot.videoId) else null
                 val saved = withContext(Dispatchers.IO) {
                     store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
                         .awaitAsOneOrNull()
                 }
                 watched = watched || saved?.watched == true
                 val localPosition = saved?.position_seconds?.millis()
-                startingPosition = retryPosition ?: localPosition ?: playback.positionSeconds.millis()
+                startingPosition = retryPosition ?: localPosition ?: playback?.positionSeconds?.millis() ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
                 if (retryPosition == null && savedDuration != null && startingPosition >= savedDuration - 1_000) {
                     startingPosition = 0L
                 }
                 val item = MediaItem.Builder()
                     .setMediaId(slot.videoId)
-                    .setUri(playback.streamUrl)
+                    .setUri(localUri ?: android.net.Uri.parse(playback!!.streamUrl))
                     .setMimeType(MimeTypes.APPLICATION_M3U8)
                     .setMediaMetadata(MediaMetadata.Builder().setTitle(episode ?: title).setSubtitle(title).build())
                     .build()
@@ -166,6 +175,25 @@ internal class PhonePlayback(
     override fun onPlaybackStateChanged(state: Int) {
         loading = state == Player.STATE_BUFFERING
         if (state == Player.STATE_ENDED) savePosition()
+    }
+
+    fun seekToFraction(fraction: Float) {
+        pendingSeekFraction = fraction.coerceIn(0f, 1f)
+        applyPendingSeek()
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+            applyPendingSeek()
+        }
+    }
+
+    private fun applyPendingSeek() {
+        val fraction = pendingSeekFraction ?: return
+        val duration = player.duration
+        if (!loaded || duration <= 0 || !player.isCurrentMediaItemSeekable) return
+        pendingSeekFraction = null
+        player.seekTo((duration * fraction.toDouble()).roundToLong())
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -197,6 +225,11 @@ internal class PhonePlayback(
     }
 
     fun clearIntro() = saveIntro(null)
+
+    fun cancelIntro() {
+        introStart = null
+        introMessage = null
+    }
 
     private fun saveIntro(interval: IntroInterval?) {
         if (introSaving) return

@@ -185,6 +185,27 @@ public val QuayPowerSyncSchema: Schema = Schema(
         ),
     ),
     Table(
+        name = "title_preferences",
+        columns = listOf(
+            Column.text("profile_id"),
+            Column.text("title_id"),
+            Column.integer("watchlisted"),
+            Column.integer("watched"),
+            Column.integer("rating"),
+            Column.text("created_at"),
+            Column.text("updated_at"),
+        ),
+        indexes = listOf(
+            Index(
+                name = "title_preferences_profile_title_unique",
+                columns = listOf(
+                    IndexedColumn.ascending("profile_id"),
+                    IndexedColumn.ascending("title_id"),
+                ),
+            ),
+        ),
+    ),
+    Table(
         name = "titles",
         columns = listOf(
             Column.text("kind"),

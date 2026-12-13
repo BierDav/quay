@@ -48,3 +48,12 @@ LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.title_id = ? AND v.state = 'ready'
 ORDER BY s.number, e.number, v.id;
+
+selectShowEpisodes:
+SELECT e.id, s.number AS season_number, e.number AS episode_number, e.name,
+    e.still, e.air_date, e.runtime_minutes, v.id AS video_id
+FROM episodes e
+JOIN seasons s ON s.id = e.season_id
+LEFT JOIN videos v ON v.episode_id = e.id AND v.title_id = e.title_id AND v.state = 'ready'
+WHERE e.title_id = ?
+ORDER BY s.number, e.number, e.id;
