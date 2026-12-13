@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
 import quay.api.generated.models.LinkStatus
+import quay.api.generated.models.PlaybackOutputBody
 import quay.api.generated.models.SessionInputBody
 import quay.api.generated.models.WatchSyncLinkInputBody
 import quay.data.di.ActiveProfileHost
@@ -136,6 +137,12 @@ internal class PhoneAuth(
     suspend fun watchSyncStatus(): LinkStatus = withSignedInApi { client ->
         val response = client.auth.getWatchSyncStatus()
         if (!response.success) throw IOException("Could not load watch sync status.")
+        response.body()
+    }
+
+    suspend fun startPlayback(videoId: String): PlaybackOutputBody = withSignedInApi { client ->
+        val response = client.videos.startPlayback(videoId)
+        if (!response.success) throw IOException("Could not start playback.")
         response.body()
     }
 

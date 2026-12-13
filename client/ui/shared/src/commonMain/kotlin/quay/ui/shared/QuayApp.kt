@@ -70,6 +70,7 @@ fun QuayApp(
     homeViewModel: HomeViewModel,
     modifier: Modifier = Modifier,
     applyTheme: Boolean = true,
+    titleContent: @Composable (String) -> Unit = { titleId -> PlaceholderPane(title = titleId) },
     accountContent: @Composable () -> Unit = {
         PlaceholderPane(title = stringResource(Res.string.nav_account))
     },
@@ -79,6 +80,7 @@ fun QuayApp(
         QuayAppContent(
             homeState = homeState,
             onSelectFilter = homeViewModel::selectFilter,
+            titleContent = titleContent,
             accountContent = accountContent,
             modifier = modifier,
         )
@@ -95,6 +97,7 @@ private fun QuayAppContent(
     homeState: HomeUiState,
     onSelectFilter: (LibraryFilter) -> Unit,
     modifier: Modifier = Modifier,
+    titleContent: @Composable (String) -> Unit,
     accountContent: @Composable () -> Unit,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
@@ -166,7 +169,7 @@ private fun QuayAppContent(
                     }
                     entry<QuayRoute.Account> { accountContent() }
                     entry<QuayRoute.TitleDetail> { route ->
-                        PlaceholderPane(title = route.titleId)
+                        titleContent(route.titleId)
                     }
                 },
             )

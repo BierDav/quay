@@ -40,3 +40,11 @@ SELECT
     END AS slot_count
 FROM titles t
 WHERE t.id = ?;
+
+selectPlayableVideos:
+SELECT v.id, v.episode_id, s.number AS season_number, e.number AS episode_number, e.name AS episode_name
+FROM videos v
+LEFT JOIN episodes e ON e.id = v.episode_id
+LEFT JOIN seasons s ON s.id = e.season_id
+WHERE v.title_id = ? AND v.state = 'ready'
+ORDER BY s.number, e.number, v.id;
