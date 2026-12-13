@@ -264,7 +264,8 @@ fun SharedTitleScreen(
         val progressRefs = episodeProgress.mapValues { (episodeId, row) ->
             EpisodeProgressRef(episodeId, row.watched, row.position_seconds, row.updated_at.toString())
         }
-        val pivot = resolvePlayablePivot(refs, progressRefs)
+        // Caught up with nothing new to play: offer the latest available episode again.
+        val pivot = resolvePlayablePivot(refs, progressRefs) ?: refs.lastOrNull { it.videoId != null }
         episodes.firstOrNull { it.id == pivot?.episodeId }
     }
     var tracked by remember(titleId) { mutableStateOf(platform.isSeriesTracked(titleId)) }
@@ -346,7 +347,7 @@ fun SharedTitleScreen(
                             watchlisted = syncedPref?.watchlisted == true,
                             watched = syncedPref?.watched == true,
                             rating = syncedPref?.rating?.toInt(),
-                            downloadAvailable = downloads.videoIds.isNotEmpty(),
+                            downloadAvailable = downloads.videoIds.isNotEmpty() || downloads.enabled,
                             downloadEnabled = downloads.enabled,
                             downloadProgress = downloads.overallProgress,
                             onToggleDownload = { downloads.toggleAll(nextEpisode?.id) },
