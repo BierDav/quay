@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Quay">
+  <path fill="#0A0A0C" d="M0 112C0 50.1 50.1 0 112 0H400C461.9 0 512 50.1 512 112V400C512 461.9 461.9 512 400 512H112C50.1 512 0 461.9 0 400Z"/>
+  <g fill="#F25C7A" transform="translate(57.6 57.6) scale(6.2)">
+    <path d="M6 29.75A21 21 0 0 1 48 29.75Z"/>
+    <path d="M16 34.25A21 21 0 0 0 58 34.25Z"/>
+  </g>
+</svg>

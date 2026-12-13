@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quay brand identity</title>
+<meta name="description" content="The Quay mark, lockups, monochrome proofs, colour palette and Material 3 tokens.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="png/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400..700&family=Google+Sans+Code:wght@400..500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #0A0A0C;
+    --surface: #141417;
+    --surface-hi: #1E1E22;
+    --border: #2A2A30;
+    --muted: #A1A1AA;
+    --text: #F2F2F5;
+    --paper: #FAFAFA;
+    --paper-muted: #5C5C66;
+    --paper-border: #E6E6EA;
+    --coral: #F25C7A;
+    --coral-light: #FF8FA3;
+    --coral-deep: #C2334F;
+    --sans: "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "Google Sans Code", ui-monospace, "SF Mono", Menlo, monospace;
+    --radius: 20px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--coral-light); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+  @media (min-width: 720px) { .wrap { padding: 0 32px; } }
+  section { padding: 88px 0; border-top: 1px solid var(--border); }
+  .eyebrow {
+    font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--coral); margin: 0 0 12px;
+  }
+  h1, h2, h3 { font-weight: 600; letter-spacing: -0.015em; margin: 0; }
+  h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; margin-bottom: 16px; }
+  h3 { font-size: 18px; margin-bottom: 6px; }
+  p { margin: 0 0 14px; color: var(--muted); max-width: 64ch; }
+  p strong { color: var(--text); font-weight: 600; }
+  code, .mono { font-family: var(--mono); font-size: 13px; }
+
+  /* Hero */
+  .hero { padding: 112px 0 96px; text-align: center; border-top: 0; }
+  .hero svg.mark { width: min(200px, 48vw); height: auto; color: var(--coral); display: block; margin: 0 auto 40px; }
+  .hero h1 { font-size: clamp(48px, 9vw, 88px); line-height: 1; letter-spacing: -0.03em; }
+  .hero .label { margin-top: 20px; color: var(--muted); font-size: 14px; letter-spacing: .14em; text-transform: uppercase; }
+  .hero .tag { margin: 22px auto 0; font-size: 18px; color: var(--text); max-width: 40ch; }
+
+  /* Concept */
+  .concept { display: grid; gap: 48px; align-items: center; }
+  @media (min-width: 860px) { .concept { grid-template-columns: 1fr 1fr; } }
+  .annot { background: var(--surface); border-radius: var(--radius); padding: 24px; }
+  .annot svg { width: 100%; height: auto; display: block; }
+  .annot text { font-family: var(--mono); font-size: 3px; fill: var(--muted); }
+
+  /* Cards */
+  .grid { display: grid; gap: 20px; grid-template-columns: 1fr; }
+  @media (min-width: 720px) { .grid { grid-template-columns: 1fr 1fr; } .span2 { grid-column: span 2; } }
+  .card {
+    position: relative; border-radius: var(--radius); padding: 48px 24px 56px;
+    display: flex; align-items: center; justify-content: center; min-height: 240px;
+    transition: transform .2s ease;
+  }
+  .card:hover { transform: translateY(-3px); }
+  .card.dark { background: var(--surface); }
+  .card.ink { background: var(--ink); border: 1px solid var(--border); }
+  .card.light { background: var(--paper); box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 24px rgba(0,0,0,.18); }
+  .card.coral { background: var(--coral); }
+  .card .tl { position: absolute; top: 16px; left: 20px; font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .card.light .tl, .card.coral .tl { color: var(--paper-muted); }
+  .card.coral .tl { color: rgba(10,10,12,.72); }
+  .card .br { position: absolute; bottom: 14px; right: 20px; left: 20px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .card.light .br { color: var(--paper-muted); }
+  .card.light .br a { color: var(--coral-deep); }
+  .card .br a { margin-left: 10px; }
+  .card img { display: block; max-width: 100%; height: auto; }
+  .w-lock { width: min(520px, 100%); }
+  .w-mark { width: 120px; }
+  .w-icon { width: 160px; }
+  .w-word { width: min(300px, 80%); }
+  .w-fav { width: 64px; image-rendering: auto; }
+
+  /* Mono proofs */
+  .proofs { display: grid; gap: 16px; grid-template-columns: repeat(2, 1fr); }
+  @media (min-width: 860px) { .proofs { grid-template-columns: repeat(4, 1fr); } }
+  .proof { border-radius: 16px; aspect-ratio: 1; display: grid; place-items: center; position: relative; }
+  .proof svg { width: 46%; height: auto; }
+  .proof span { position: absolute; bottom: 10px; left: 12px; right: 12px; font-family: var(--mono); font-size: 11px; opacity: .8; }
+  .p1 { background: #0A0A0C; color: #FFFFFF; border: 1px solid var(--border); }
+  .p2 { background: #FAFAFA; color: #0A0A0C; }
+  .p3 { background: #F25C7A; color: #0A0A0C; }
+  .p4 { background: #2B1A1E; color: #FFB2BB; }
+  .p5 { background: #FFD9DD; color: #72333D; }
+  .p6 { background: #1E1E22; color: #A1A1AA; }
+  .p7 { background: repeating-linear-gradient(135deg, #24242A 0 10px, #1A1A1F 10px 20px); color: #FFFFFF; }
+  .p8 { background: #FFFFFF; color: #F25C7A; border: 1px solid var(--paper-border); }
+
+  .tiny { display: grid; gap: 16px; grid-template-columns: 1fr; margin-top: 16px; }
+  @media (min-width: 860px) { .tiny { grid-template-columns: 1fr 1fr; } }
+  .strip { border-radius: 16px; padding: 24px; display: flex; align-items: flex-end; gap: 28px; flex-wrap: wrap; }
+  .strip.d { background: var(--ink); border: 1px solid var(--border); color: #FFFFFF; }
+  .strip.l { background: var(--paper); color: #0A0A0C; }
+  .strip figure { margin: 0; text-align: center; }
+  .strip figcaption { font-family: var(--mono); font-size: 11px; opacity: .7; margin-top: 8px; }
+  .strip svg { display: block; margin: 0 auto; }
+  .px img { image-rendering: pixelated; display: block; margin: 0 auto; }
+
+  .device { display: grid; gap: 16px; grid-template-columns: 1fr; margin-top: 16px; }
+  @media (min-width: 860px) { .device { grid-template-columns: 1fr 1fr 1fr; } }
+  .dev { background: var(--surface); border-radius: 16px; padding: 20px; }
+  .dev h3 { font-size: 14px; }
+  .dev p { font-size: 13px; margin: 0; }
+  .menubar { margin: 14px 0; height: 28px; border-radius: 8px; background: rgba(236,236,240,.92); display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 12px; color: #0A0A0C; font-size: 12px; }
+  .menubar.dk { background: rgba(30,30,34,.92); color: #FFFFFF; }
+  .themed { display: flex; gap: 14px; margin: 14px 0; }
+  .themed div { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; }
+  .tab { margin: 14px 0; display: flex; align-items: center; gap: 8px; background: #2A2A30; border-radius: 10px 10px 0 0; padding: 8px 12px; width: max-content; max-width: 100%; font-size: 13px; color: var(--text); }
+
+  /* Palette */
+  .palette { display: grid; gap: 16px; grid-template-columns: repeat(2, 1fr); }
+  @media (min-width: 860px) { .palette { grid-template-columns: repeat(4, 1fr); } }
+  .chip { border-radius: 16px; overflow: hidden; background: var(--surface); }
+  .chip .sw { height: 112px; padding: 12px 14px; display: flex; align-items: flex-end; font-family: var(--mono); font-size: 13px; font-weight: 500; }
+  .chip .meta { padding: 12px 14px 16px; }
+  .chip .meta b { display: block; font-weight: 600; font-size: 15px; }
+  .chip .meta small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.45; margin-top: 2px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+  td .dot { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 8px; border: 1px solid rgba(255,255,255,.12); }
+  .pass { color: #8BE3A8; font-weight: 500; }
+  .note { color: var(--coral-light); font-weight: 500; }
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  .m3 { display: grid; gap: 20px; grid-template-columns: 1fr; }
+  @media (min-width: 860px) { .m3 { grid-template-columns: 1fr 1fr; } }
+  .scheme { border-radius: var(--radius); padding: 20px; }
+  .scheme.sd { background: #1a1112; color: #f0dedf; }
+  .scheme.sl { background: #fff8f7; color: #22191a; }
+  .scheme h3 { margin-bottom: 14px; }
+  .roles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .role { border-radius: 12px; padding: 10px 12px; min-height: 64px; display: flex; flex-direction: column; justify-content: space-between; }
+  .role b { font-size: 12.5px; font-weight: 600; }
+  .role code { font-size: 11.5px; opacity: .9; }
+
+  /* Type */
+  .type { background: var(--surface); border-radius: var(--radius); padding: 32px 24px; }
+  .type .big { font-size: clamp(40px, 7vw, 72px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; color: var(--text); }
+  .type .row { display: grid; gap: 16px; margin-top: 28px; grid-template-columns: 1fr; }
+  @media (min-width: 720px) { .type .row { grid-template-columns: repeat(3, 1fr); } }
+  .type .row div { border-top: 1px solid var(--border); padding-top: 14px; }
+  .type .row span { display: block; font-size: 12px; color: var(--muted); font-family: var(--mono); margin-bottom: 6px; }
+
+  pre { margin: 0; background: var(--surface); border-radius: 16px; padding: 20px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.65; color: var(--text); }
+  .k { color: var(--coral-light); } .s { color: #E9BF8F; } .c { color: #6E6E78; }
+  .dev2 { display: grid; gap: 20px; grid-template-columns: 1fr; }
+  @media (min-width: 860px) { .dev2 { grid-template-columns: 1fr 1fr; } }
+
+  .rules { display: grid; gap: 16px; grid-template-columns: 1fr; margin-top: 20px; }
+  @media (min-width: 720px) { .rules { grid-template-columns: repeat(3, 1fr); } }
+  .rule { background: var(--surface); border-radius: 16px; padding: 20px; }
+  .rule p { font-size: 14px; margin: 0; }
+
+  footer { border-top: 1px solid var(--border); padding: 40px 0 56px; color: var(--muted); font-size: 13px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
+  footer svg { width: 22px; height: 22px; color: var(--text); vertical-align: -5px; margin-right: 10px; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg>
+    <h1>Quay</h1>
+    <div class="label">Brand identity</div>
+    <p class="tag">One disc, parted along a horizon. Two flat shapes, one colour, no effects.</p>
+  </div>
+</header>
+
+<section id="concept">
+  <div class="wrap concept">
+    <div class="annot">
+      <svg viewBox="-4 -2 80 72" aria-label="Annotated mark">
+        <g fill="none" stroke="#3A3A42" stroke-width=".2" stroke-dasharray=".8 .8">
+          <circle cx="27" cy="29.75" r="21"/>
+          <circle cx="37" cy="34.25" r="21"/>
+          <line x1="-4" y1="32" x2="68" y2="32"/>
+          <line x1="27" y1="4" x2="27" y2="60"/>
+          <line x1="37" y1="4" x2="37" y2="60"/>
+        </g>
+        <g fill="#F25C7A"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g>
+        <g stroke="#A1A1AA" stroke-width=".25"><line x1="60" y1="29.75" x2="60" y2="34.25"/><line x1="58.8" y1="29.75" x2="61.2" y2="29.75"/><line x1="58.8" y1="34.25" x2="61.2" y2="34.25"/>
+          <line x1="27" y1="63" x2="37" y2="63"/><line x1="27" y1="61.8" x2="27" y2="64.2"/><line x1="37" y1="61.8" x2="37" y2="64.2"/></g>
+        <text x="62" y="33">h = 4.5</text>
+        <text x="27.6" y="67.5">offset 10</text>
+        <text x="-3" y="3">r = 21, both halves</text>
+        <text x="-3" y="35.6">horizon</text>
+      </svg>
+    </div>
+    <div>
+      <p class="eyebrow">Design concept</p>
+      <h2>Slip</h2>
+      <p>A quay is where land meets still water. The mark is one disc cut along that line: the upper half moves left, the lower half moves right. The <strong>horizon channel</strong> between them is the quay edge, and it is the only thing that separates the shapes.</p>
+      <p>It also reads as a <strong>lens or aperture</strong> opening, and as a frame sliding by. You see motion and stillness at once, the way a cinema works, without a play triangle, a film strip or a literal Q.</p>
+      <p>It is built from two equal half-discs (r = 21 on a 64 grid), 10 units apart horizontally, with a 4.5-unit channel. Every edge is either an arc or a straight line. Nothing overlaps, and there are no rims, gradients or transparency, so <strong>one flat colour reproduces the whole mark</strong>: favicon, Android themed icon, macOS template image, embroidery, laser etching.</p>
+    </div>
+  </div>
+</section>
+
+<section id="monochrome">
+  <div class="wrap">
+    <p class="eyebrow">Monochrome first</p>
+    <h2>One colour, any surface</h2>
+    <p>The mark was drawn in a single colour, and the brand colour came afterwards. Each tile below is one <code>fill</code> on one background.</p>
+    <div class="proofs" style="margin-top:28px">
+      <div class="proof p1"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>#FFFFFF on #0A0A0C</span></div>
+      <div class="proof p2"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>#0A0A0C on #FAFAFA</span></div>
+      <div class="proof p3"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>Ink on Coral</span></div>
+      <div class="proof p8"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span style="color:#5C5C66">Coral on white</span></div>
+      <div class="proof p4"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>M3 dark tint</span></div>
+      <div class="proof p5"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>M3 light tint</span></div>
+      <div class="proof p6"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>Muted on surface</span></div>
+      <div class="proof p7"><svg viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><span>White on texture</span></div>
+    </div>
+
+    <div class="tiny">
+      <div class="strip d">
+        <figure><svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg><figcaption>16</figcaption></figure>
+        <figure><svg width="24" height="24" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="32" height="32" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="48" height="48" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><figcaption>48</figcaption></figure>
+        <figure class="px"><img src="png/favicon-16.png" width="64" height="64" alt="favicon-16.png enlarged 4×" style="filter:invert(1)"><figcaption>16 px ×4</figcaption></figure>
+      </div>
+      <div class="strip l">
+        <figure><svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg><figcaption>16</figcaption></figure>
+        <figure><svg width="24" height="24" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="32" height="32" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="48" height="48" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg><figcaption>48</figcaption></figure>
+        <figure class="px"><img src="png/favicon-16.png" width="64" height="64" alt="favicon-16.png enlarged 4×"><figcaption>16 px ×4</figcaption></figure>
+      </div>
+    </div>
+
+    <div class="device">
+      <div class="dev">
+        <h3>macOS menu bar (template image)</h3>
+        <div class="menubar"><span>21:30</span><svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg></div>
+        <div class="menubar dk"><span>21:30</span><svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg></div>
+        <p>Black-only with alpha, as <code>isTemplate</code> requires. macOS tints it for light, dark and selected states.</p>
+      </div>
+      <div class="dev">
+        <h3>Android themed icon</h3>
+        <div class="themed">
+          <div style="background:#72333D;color:#FFD9DD"><svg width="30" height="30" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg></div>
+          <div style="background:#D6E3FF;color:#1B3B70"><svg width="30" height="30" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg></div>
+          <div style="background:#2E3A2F;color:#C3EFC3"><svg width="30" height="30" viewBox="0 0 64 64"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg></div>
+        </div>
+        <p>The monochrome layer is the mark at 66% of the safe zone. Android picks the tint from the wallpaper.</p>
+      </div>
+      <div class="dev">
+        <h3>Browser tab</h3>
+        <div class="tab"><svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg>Quay · Library</div>
+        <div class="tab" style="background:#ECECF0;color:#0A0A0C"><svg width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg>Quay · Library</div>
+        <p>Drawn here inline. <code>favicon.svg</code> itself switches between ink and white with <code>prefers-color-scheme</code>. <code>favicon.ico</code> covers older browsers.</p>
+      </div>
+    </div>
+
+    <div class="rules">
+      <div class="rule"><h3>Clear space</h3><p>Keep a margin of at least half the radius (r/2) on every side of the mark. In the lockup, the gap between mark and wordmark is 14 units, about two channel heights.</p></div>
+      <div class="rule"><h3>Minimum size</h3><p>From 24 px up, use the 64-grid mark. Below 24 px, use the pixel-tuned 16-grid geometry in <code>favicon.svg</code>: it has a wider channel, and its flat edges sit on whole pixels.</p></div>
+      <div class="rule"><h3>Don’t</h3><p>Don’t add outlines, gradients, shadows or transparency. Don’t close the channel, rotate the halves or change the offset. Don’t give the two halves different colours.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="variants">
+  <div class="wrap">
+    <p class="eyebrow">Logo variants</p>
+    <h2>Seven files, one geometry</h2>
+    <p>Every variant uses the same two path strings from <code>logo-mark.svg</code>, moved into place with a <code>transform</code>. The wordmark is Google Sans at weight 560, converted to outlines, so nothing depends on an installed font.</p>
+    <div class="grid" style="margin-top:28px">
+      <div class="card light span2"><span class="tl">Full lockup</span><img class="w-lock" src="logo-full.svg" alt="Quay full lockup"><span class="br">logo-full.svg <a href="png/logo-full.png" download>PNG 1280</a></span></div>
+      <div class="card ink span2"><span class="tl">White</span><img class="w-lock" src="logo-white.svg" alt="Quay white lockup"><span class="br">logo-white.svg <a href="png/logo-white.png" download>PNG 1280</a></span></div>
+      <div class="card dark"><span class="tl">Mark</span><img class="w-mark" src="logo-mark.svg" alt="Quay mark"><span class="br">logo-mark.svg <a href="png/logo-mark-512.png" download>PNG 512</a></span></div>
+      <div class="card light"><span class="tl">App icon</span><img class="w-icon" src="logo-icon.svg" alt="Quay app icon"><span class="br">logo-icon.svg <a href="png/logo-icon-512.png" download>PNG 512</a><a href="png/logo-icon-1024.png" download>PNG 1024</a></span></div>
+      <div class="card light"><span class="tl">Wordmark</span><img class="w-word" src="logo-wordmark.svg" alt="Quay wordmark"><span class="br">logo-wordmark.svg <a href="png/logo-wordmark.png" download>PNG 720</a></span></div>
+      <div class="card dark"><span class="tl">Favicon · 16×16 px</span><svg width="64" height="64" viewBox="0 0 16 16" role="img" aria-label="Quay favicon" style="color:#FFFFFF"><g fill="currentColor"><path d="M0.5 7A6 6 0 0 1 12.5 7Z"/><path d="M3.5 9A6 6 0 0 0 15.5 9Z"/></g></svg><span class="br">favicon.svg <a href="png/favicon-16.png" download>16</a><a href="png/favicon-32.png" download>32</a><a href="png/favicon-48.png" download>48</a><a href="png/favicon.ico" download>ICO</a></span></div>
+      <div class="card light span2"><span class="tl">Black</span><img class="w-lock" src="logo-black.svg" alt="Quay black lockup"><span class="br">logo-black.svg <a href="png/logo-black.png" download>PNG 1280</a></span></div>
+    </div>
+  </div>
+</section>
+
+<section id="colour">
+  <div class="wrap">
+    <p class="eyebrow">Colour</p>
+    <h2>Ink, paper and one coral</h2>
+    <p>The surfaces are near-black so artwork stays the brightest thing on the screen. <strong>Quay Coral</strong> is a warm marquee rose: it stays clear of Plex amber, Jellyfin’s violet-to-cyan, Netflix red and Emby green, and it gives Material 3 a usable hue. Use it for the mark, focus rings and the primary action, and nowhere else.</p>
+    <div class="palette" style="margin-top:28px">
+      <div class="chip"><div class="sw" style="background:#F25C7A;color:#0A0A0C">#F25C7A</div><div class="meta"><b>Quay Coral</b><small>Brand, mark, M3 seed. 6.20:1 on Ink.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#FF8FA3;color:#0A0A0C">#FF8FA3</div><div class="meta"><b>Coral Light</b><small>Links and accent text on dark. 9.15:1.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#C2334F;color:#FFFFFF">#C2334F</div><div class="meta"><b>Coral Deep</b><small>Accent text on light. 5.19:1 on Paper.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#0A0A0C;color:#F2F2F5;box-shadow:inset 0 0 0 1px #2A2A30">#0A0A0C</div><div class="meta"><b>Ink</b><small>OLED background, single-colour mark on light.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#141417;color:#F2F2F5">#141417</div><div class="meta"><b>Surface</b><small>Cards and sheets.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#2A2A30;color:#F2F2F5">#2A2A30</div><div class="meta"><b>Border</b><small>Hairlines, dividers.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#A1A1AA;color:#0A0A0C">#A1A1AA</div><div class="meta"><b>Muted</b><small>Secondary text. 7.72:1 on Ink.</small></div></div>
+      <div class="chip"><div class="sw" style="background:#FAFAFA;color:#0A0A0C">#FAFAFA</div><div class="meta"><b>Paper</b><small>Light background. Ink on it is 18.95:1.</small></div></div>
+    </div>
+
+    <h3 style="margin-top:48px">WCAG contrast</h3>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Foreground</th><th>Background</th><th>Ratio</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td><span class="dot" style="background:#FFFFFF"></span>#FFFFFF</td><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td>19.78:1</td><td class="pass">AAA, single-colour mark</td></tr>
+        <tr><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td><span class="dot" style="background:#FAFAFA"></span>#FAFAFA</td><td>18.95:1</td><td class="pass">AAA, single-colour mark</td></tr>
+        <tr><td><span class="dot" style="background:#F2F2F5"></span>#F2F2F5</td><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td>17.70:1</td><td class="pass">AAA body text</td></tr>
+        <tr><td><span class="dot" style="background:#FF8FA3"></span>#FF8FA3</td><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td>9.15:1</td><td class="pass">AAA accent text</td></tr>
+        <tr><td><span class="dot" style="background:#A1A1AA"></span>#A1A1AA</td><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td>7.72:1</td><td class="pass">AAA secondary text</td></tr>
+        <tr><td><span class="dot" style="background:#F25C7A"></span>#F25C7A</td><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td>6.20:1</td><td class="pass">AA text, mark, focus ring</td></tr>
+        <tr><td><span class="dot" style="background:#0A0A0C"></span>#0A0A0C</td><td><span class="dot" style="background:#F25C7A"></span>#F25C7A</td><td>6.20:1</td><td class="pass">AA, label on coral button</td></tr>
+        <tr><td><span class="dot" style="background:#5C5C66"></span>#5C5C66</td><td><span class="dot" style="background:#FAFAFA"></span>#FAFAFA</td><td>6.33:1</td><td class="pass">AA secondary text on light</td></tr>
+        <tr><td><span class="dot" style="background:#C2334F"></span>#C2334F</td><td><span class="dot" style="background:#FAFAFA"></span>#FAFAFA</td><td>5.19:1</td><td class="pass">AA accent text on light</td></tr>
+        <tr><td><span class="dot" style="background:#F25C7A"></span>#F25C7A</td><td><span class="dot" style="background:#FAFAFA"></span>#FAFAFA</td><td>3.05:1</td><td class="note">Graphics only (≥ 3:1). Not for text.</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<section id="material">
+  <div class="wrap">
+    <p class="eyebrow">Material 3</p>
+    <h2>Seed tokens</h2>
+    <p>Seed <code>#F25C7A</code>, <code>SchemeTonalSpot</code>, contrast 0, generated with <code>material-color-utilities</code> 0.3.0. On detail screens the apps derive the scheme from the backdrop instead, and fall back to this one. The app surface stays Ink (<code>#0A0A0C</code>) in place of the tinted M3 surface.</p>
+    <div class="m3" style="margin-top:28px">
+      <div class="scheme sd">
+        <h3>Dark</h3>
+        <div class="roles">
+          <div class="role" style="background:#ffb2bb;color:#561d28"><b>primary</b><code>#FFB2BB</code></div>
+          <div class="role" style="background:#561d28;color:#ffb2bb"><b>onPrimary</b><code>#561D28</code></div>
+          <div class="role" style="background:#72333d;color:#ffd9dd"><b>primaryContainer</b><code>#72333D</code></div>
+          <div class="role" style="background:#ffd9dd;color:#72333d"><b>onPrimaryContainer</b><code>#FFD9DD</code></div>
+          <div class="role" style="background:#e5bdc0;color:#43292d"><b>secondary</b><code>#E5BDC0</code></div>
+          <div class="role" style="background:#5c3f43;color:#ffd9dd"><b>secondaryContainer</b><code>#5C3F43</code></div>
+          <div class="role" style="background:#e9bf8f;color:#452b07"><b>tertiary</b><code>#E9BF8F</code></div>
+          <div class="role" style="background:#5e411c;color:#ffddb8"><b>tertiaryContainer</b><code>#5E411C</code></div>
+          <div class="role" style="background:#1a1112;color:#f0dedf;box-shadow:inset 0 0 0 1px #524344"><b>surface</b><code>#1A1112</code></div>
+          <div class="role" style="background:#261d1e;color:#f0dedf"><b>surfaceContainer</b><code>#261D1E</code></div>
+          <div class="role" style="background:#f0dedf;color:#22191a"><b>onSurface</b><code>#F0DEDF</code></div>
+          <div class="role" style="background:#9f8c8e;color:#1a1112"><b>outline</b><code>#9F8C8E</code></div>
+        </div>
+      </div>
+      <div class="scheme sl">
+        <h3>Light</h3>
+        <div class="roles">
+          <div class="role" style="background:#8e4954;color:#ffffff"><b>primary</b><code>#8E4954</code></div>
+          <div class="role" style="background:#ffffff;color:#8e4954;box-shadow:inset 0 0 0 1px #d7c1c3"><b>onPrimary</b><code>#FFFFFF</code></div>
+          <div class="role" style="background:#ffd9dd;color:#72333d"><b>primaryContainer</b><code>#FFD9DD</code></div>
+          <div class="role" style="background:#72333d;color:#ffd9dd"><b>onPrimaryContainer</b><code>#72333D</code></div>
+          <div class="role" style="background:#76565a;color:#ffffff"><b>secondary</b><code>#76565A</code></div>
+          <div class="role" style="background:#ffd9dd;color:#5c3f43"><b>secondaryContainer</b><code>#FFD9DD</code></div>
+          <div class="role" style="background:#785831;color:#ffffff"><b>tertiary</b><code>#785831</code></div>
+          <div class="role" style="background:#ffddb8;color:#5e411c"><b>tertiaryContainer</b><code>#FFDDB8</code></div>
+          <div class="role" style="background:#fff8f7;color:#22191a;box-shadow:inset 0 0 0 1px #d7c1c3"><b>surface</b><code>#FFF8F7</code></div>
+          <div class="role" style="background:#fbeaeb;color:#22191a"><b>surfaceContainer</b><code>#FBEAEB</code></div>
+          <div class="role" style="background:#22191a;color:#f0dedf"><b>onSurface</b><code>#22191A</code></div>
+          <div class="role" style="background:#847374;color:#ffffff"><b>outline</b><code>#847374</code></div>
+        </div>
+      </div>
+    </div>
+    <div class="scroll" style="margin-top:20px">
+    <table>
+      <thead><tr><th>Pair</th><th>Dark</th><th>Light</th></tr></thead>
+      <tbody>
+        <tr><td>onPrimary / primary</td><td class="pass">7.70:1</td><td class="pass">6.50:1</td></tr>
+        <tr><td>onSurface / surface</td><td class="pass">14.32:1</td><td class="pass">16.38:1</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<section id="type">
+  <div class="wrap">
+    <p class="eyebrow">Typography</p>
+    <h2>Google Sans, upright</h2>
+    <p>The apps bundle Google Sans (OFL 1.1, variable weight, optical size and grade), upright only. The wordmark uses weight 560 at optical size 18 with −12 units of tracking, converted to outlines.</p>
+    <div class="type" style="margin-top:28px">
+      <div class="big">Continue watching</div>
+      <div class="row">
+        <div><span>600 · Title</span><div style="font-weight:600;font-size:22px">Next up</div></div>
+        <div><span>500 · Label</span><div style="font-weight:500;font-size:18px">2024 · 2 h 46 min · Drama</div></div>
+        <div><span>400 · Body</span><div style="font-weight:400;font-size:16px;color:var(--muted)">Remuxed once at upload. Nothing transcodes while it plays.</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="dev">
+  <div class="wrap">
+    <p class="eyebrow">Developer reference</p>
+    <h2>Tokens and files</h2>
+    <div class="dev2" style="margin-top:28px">
+<pre><span class="c">// Compose: core/ui theme seed</span>
+<span class="k">val</span> QuayCoral   = Color(<span class="s">0xFFF25C7A</span>)
+<span class="k">val</span> CoralLight  = Color(<span class="s">0xFFFF8FA3</span>)
+<span class="k">val</span> CoralDeep   = Color(<span class="s">0xFFC2334F</span>)
+<span class="k">val</span> Ink         = Color(<span class="s">0xFF0A0A0C</span>)
+<span class="k">val</span> Surface     = Color(<span class="s">0xFF141417</span>)
+<span class="k">val</span> Border      = Color(<span class="s">0xFF2A2A30</span>)
+<span class="k">val</span> Muted       = Color(<span class="s">0xFFA1A1AA</span>)
+<span class="k">val</span> Paper       = Color(<span class="s">0xFFFAFAFA</span>)
+
+<span class="c">/* CSS */</span>
+:root {
+  --quay-coral: <span class="s">#F25C7A</span>;
+  --quay-ink:   <span class="s">#0A0A0C</span>;
+  --quay-paper: <span class="s">#FAFAFA</span>;
+}
+
+<span class="c">// tailwind.config.js</span>
+colors: { quay: {
+  coral: <span class="s">'#F25C7A'</span>, light: <span class="s">'#FF8FA3'</span>, deep: <span class="s">'#C2334F'</span>,
+  ink: <span class="s">'#0A0A0C'</span>, surface: <span class="s">'#141417'</span>, border: <span class="s">'#2A2A30'</span>,
+  muted: <span class="s">'#A1A1AA'</span>, paper: <span class="s">'#FAFAFA'</span> } }</pre>
+<pre>assets/logo/
+├── logo-mark.svg       <span class="c">64×64 canonical mark</span>
+├── logo-full.svg       <span class="c">320×72 colour lockup</span>
+├── logo-wordmark.svg   <span class="c">180×40 outlined wordmark</span>
+├── logo-icon.svg       <span class="c">512×512 app icon</span>
+├── favicon.svg         <span class="c">16×16 pixel-tuned</span>
+├── logo-white.svg      <span class="c">320×72 single colour, dark</span>
+├── logo-black.svg      <span class="c">320×72 single colour, light</span>
+├── png/
+│   ├── logo-icon-512.png · logo-icon-1024.png
+│   ├── logo-mark-512.png
+│   ├── logo-full.png · logo-white.png · logo-black.png
+│   ├── logo-wordmark.png
+│   ├── favicon-16.png · favicon-32.png · favicon-48.png
+│   └── favicon.ico
+└── brand-showcase.html
+
+<span class="c">Mark paths (64 grid), verbatim in every file:</span>
+<span class="s">M6 29.75A21 21 0 0 1 48 29.75Z</span>
+<span class="s">M16 34.25A21 21 0 0 0 58 34.25Z</span></pre>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="currentColor"><path d="M6 29.75A21 21 0 0 1 48 29.75Z"/><path d="M16 34.25A21 21 0 0 0 58 34.25Z"/></g></svg>Quay · Brand identity</span>
+    <span>MIT licensed. Google Sans is used under OFL 1.1; Quay is not affiliated with Google.</span>
+  </div>
+</footer>
+
+</body>
+</html>
