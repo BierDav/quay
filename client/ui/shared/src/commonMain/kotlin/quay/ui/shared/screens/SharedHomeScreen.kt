@@ -10,18 +10,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,24 +36,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.async.coroutines.awaitAsList
-import coil3.compose.AsyncImage
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.api.generated.models.CatalogItemDTO
-import quay.api.generated.models.ImportTMDBInputBody
+import quay.data.db.SelectByProfile
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
 import quay.data.model.TitleKind
@@ -55,8 +61,8 @@ import quay.data.model.TitleSummary
 import quay.data.model.resolveNextEpisodePivot
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.TitleArtwork
 import quay.ui.shared.home.HomeUiState
-import quay.ui.shared.tmdbArtworkUrl
 
 private enum class HomeTab(val label: String) {
     FOR_YOU("For you"),
@@ -67,11 +73,123 @@ private enum class HomeTab(val label: String) {
 
 private data class ContinueWatchingItem(
     val title: TitleSummary,
-    val progressFraction: Float,
+    val progressFraction: Float?,
     val nextEpisodeHint: String?,
 )
 
-@Suppress("CyclomaticComplexMethod", "LongMethod")
+private data class HomeFeeds(
+    val continueWatching: List<ContinueWatchingItem>,
+    val trending: List<CatalogItemDTO>,
+    val becauseYouWatched: Pair<String, List<CatalogItemDTO>>?,
+    val watchlistedIds: Set<String>,
+)
+
+@Composable
+private fun rememberHomeFeeds(
+    titles: List<TitleSummary>,
+    store: ProfileSyncStore,
+    platform: QuayPlatformBridge,
+    language: String,
+): HomeFeeds {
+    val progressRows by remember(store) {
+        store.session.database.progressQueries.selectByProfile(store.profileId.value)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val watchlistedIds by remember(store) {
+        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var trending by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    var becauseYouWatched by remember { mutableStateOf<Pair<String, List<CatalogItemDTO>>?>(null) }
+    var continueWatching by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
+
+    LaunchedEffect(platform) {
+        trending = runCatching {
+            platform.withApi { it.catalog.listTrendingCatalog().body().items }
+        }.getOrDefault(emptyList())
+    }
+    val seedTitle = remember(titles, progressRows) {
+        val recentId = progressRows.firstOrNull()?.title_id
+        titles.firstOrNull { it.id.value == recentId } ?: titles.firstOrNull()
+    }
+    LaunchedEffect(seedTitle?.id?.value) {
+        val target = seedTitle ?: return@LaunchedEffect
+        val recs = runCatching {
+            platform.withApi { it.catalog.listTitleRecommendations(target.id.value).body().items }
+        }.getOrDefault(emptyList())
+        becauseYouWatched =
+            recs.takeIf { it.isNotEmpty() }?.let { target.name.resolve(language, target.originalTitle) to it }
+    }
+    LaunchedEffect(titles, progressRows, language) {
+        continueWatching = resolveContinueWatching(store, titles, progressRows, language)
+    }
+    return HomeFeeds(continueWatching, trending, becauseYouWatched, watchlistedIds.toSet())
+}
+
+/**
+ * Orders titles by their most recent progress. Shows resume at the next-episode pivot (and drop out once the
+ * finale is watched); movies drop out once watched.
+ */
+private suspend fun resolveContinueWatching(
+    store: ProfileSyncStore,
+    titles: List<TitleSummary>,
+    progressRows: List<SelectByProfile>,
+    language: String,
+): List<ContinueWatchingItem> = withContext(Dispatchers.IO) {
+    val db = store.session.database
+    val byId = titles.associateBy { it.id.value }
+    progressRows.groupBy { it.title_id }.mapNotNull { (titleId, rows) ->
+        val summary = byId[titleId] ?: return@mapNotNull null
+        if (summary.kind == TitleKind.SHOW) {
+            val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
+                .getOrDefault(emptyList())
+            val refs = episodes.map {
+                EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
+            }
+            val progress = rows.mapNotNull { row ->
+                row.episode_id?.let {
+                    EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
+                }
+            }.associateBy { it.episodeId }
+            val pivot = resolveNextEpisodePivot(refs, progress) ?: return@mapNotNull null
+            val pivotProgress = rows.firstOrNull { it.episode_id == pivot.episodeId }
+            if (pivotProgress?.watched == true) return@mapNotNull null
+            val episodeName = episodes.firstOrNull { it.id == pivot.episodeId }?.name?.resolve(language).orEmpty()
+            val code = "S${pivot.seasonNumber} E${pivot.episodeNumber}"
+            ContinueWatchingItem(
+                title = summary,
+                progressFraction = pivotProgress?.fraction(),
+                nextEpisodeHint = if (episodeName.isNotBlank()) "$code · $episodeName" else code,
+            )
+        } else {
+            val latest = rows.first()
+            if (latest.watched || latest.position_seconds <= 0.0) return@mapNotNull null
+            ContinueWatchingItem(summary, latest.fraction(), null)
+        }
+    }
+}
+
+private fun SelectByProfile.fraction(): Float? = duration_seconds?.takeIf { it > 0.0 }
+    ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
+    ?.takeIf { it > 0f }
+
+private fun filterLibrary(titles: List<TitleSummary>, tab: HomeTab, watchlistedIds: Set<String>) = when (tab) {
+    HomeTab.FOR_YOU -> titles
+    HomeTab.MOVIES -> titles.filter { it.kind == TitleKind.MOVIE }
+    HomeTab.SHOWS -> titles.filter { it.kind == TitleKind.SHOW }
+    HomeTab.WATCHLIST -> titles.filter { it.id.value in watchlistedIds }
+}
+
+private fun filterTrending(items: List<CatalogItemDTO>, tab: HomeTab) = when (tab) {
+    HomeTab.FOR_YOU -> items
+    HomeTab.MOVIES -> items.filter { it.kind == CatalogItemDTO.Kind.MOVIE }
+    HomeTab.SHOWS -> items.filter { it.kind == CatalogItemDTO.Kind.SHOW }
+    HomeTab.WATCHLIST -> emptyList()
+}
+
+@Suppress("LongMethod")
 @Composable
 fun SharedHomeScreen(
     homeState: HomeUiState,
@@ -79,360 +197,231 @@ fun SharedHomeScreen(
     platform: QuayPlatformBridge,
     onSelectTitle: (String) -> Unit,
     modifier: Modifier = Modifier,
-    language: String = "en",
 ) {
+    val language = contentLanguage()
+    var tab by rememberSaveable { mutableStateOf(HomeTab.FOR_YOU) }
+    val feeds = rememberHomeFeeds(homeState.titles, store, platform, language)
     val scope = rememberCoroutineScope()
-    var selectedTab by remember { mutableStateOf(HomeTab.FOR_YOU) }
-    var trending by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
-    var continueItems by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
-    var watchlistedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-
-    LaunchedEffect(store.profileId, homeState.titles) {
-        val db = store.session.database
-        val pid = store.profileId.value
-        val byId = homeState.titles.associateBy { it.id.value }
-        val (cw, wl) = withContext(Dispatchers.IO) {
-            val allProgress = runCatching { db.progressQueries.selectByProfile(pid).awaitAsList() }
-                .getOrDefault(emptyList())
-            val byTitle = allProgress.groupBy { it.title_id }
-            val items = byTitle.mapNotNull { (tid, rows) ->
-                val summary = byId[tid] ?: return@mapNotNull null
-                if (summary.kind == TitleKind.SHOW) {
-                    val eps = runCatching { db.titlesQueries.selectShowEpisodes(tid).awaitAsList() }
-                        .getOrDefault(emptyList())
-                    val refs = eps.map {
-                        EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
-                    }
-                    val progRefs = rows.mapNotNull { r ->
-                        r.episode_id?.let { eid ->
-                            eid to EpisodeProgressRef(eid, r.watched, r.position_seconds, r.updated_at.toString())
-                        }
-                    }.toMap()
-                    val pivot = resolveNextEpisodePivot(refs, progRefs)
-                    val pivotRow = pivot?.let { p -> eps.firstOrNull { it.id == p.episodeId } }
-                    val pivotProg = pivot?.let { p -> rows.firstOrNull { it.episode_id == p.episodeId } }
-                    val frac = pivotProg?.duration_seconds?.takeIf { it > 0.0 }
-                        ?.let { (pivotProg.position_seconds / it).toFloat().coerceIn(0f, 1f) } ?: 0f
-                    val epTitle = pivotRow?.name?.resolve(language).orEmpty()
-                    val hint = pivot?.let { p ->
-                        val code = "S${p.seasonNumber} E${p.episodeNumber}"
-                        if (epTitle.isNotBlank()) "$code • $epTitle" else code
-                    }
-                    ContinueWatchingItem(summary, frac, hint)
-                } else {
-                    val latest = rows.maxByOrNull { it.updated_at } ?: return@mapNotNull null
-                    if (latest.watched) return@mapNotNull null
-                    val frac = latest.duration_seconds?.takeIf { it > 0.0 }
-                        ?.let { (latest.position_seconds / it).toFloat().coerceIn(0f, 1f) } ?: 0f
-                    ContinueWatchingItem(summary, frac, null)
-                }
-            }
-            val wlRows = runCatching { db.preferencesQueries.selectWatchlisted(pid).awaitAsList() }
-                .getOrDefault(emptyList())
-                .toSet()
-            items to wlRows
-        }
-        continueItems = cw
-        watchlistedIds = wl
-        trending = runCatching {
-            platform.withApi { it.catalog.listTrendingCatalog().body().items }
-        }.getOrDefault(emptyList())
+    val library = remember(homeState.titles, tab, feeds.watchlistedIds) {
+        filterLibrary(homeState.titles, tab, feeds.watchlistedIds)
+    }
+    val trending = remember(feeds.trending, tab) { filterTrending(feeds.trending, tab) }
+    val openCatalogItem: (CatalogItemDTO) -> Unit = { item ->
+        scope.launch { importCatalogItem(platform, item)?.let(onSelectTitle) }
     }
 
-    fun openCatalogItem(item: CatalogItemDTO) {
-        scope.launch {
-            val importKind = when (item.kind) {
-                CatalogItemDTO.Kind.MOVIE -> ImportTMDBInputBody.Kind.MOVIE
-                CatalogItemDTO.Kind.SHOW -> ImportTMDBInputBody.Kind.SHOW
-            }
-            val imported = runCatching {
-                platform.withApi {
-                    it.catalog.importTMDBTitle(
-                        ImportTMDBInputBody(kind = importKind, tmdbId = item.tmdbId),
-                    ).body()
-                }
-            }.getOrNull()
-            if (imported != null) onSelectTitle(imported.titleId)
-        }
-    }
-
-    val filteredLibrary = remember(homeState.titles, selectedTab, watchlistedIds) {
-        when (selectedTab) {
-            HomeTab.FOR_YOU -> homeState.titles
-            HomeTab.MOVIES -> homeState.titles.filter { it.kind == TitleKind.MOVIE }
-            HomeTab.SHOWS -> homeState.titles.filter { it.kind == TitleKind.SHOW }
-            HomeTab.WATCHLIST -> homeState.titles.filter { it.id.value in watchlistedIds }
-        }
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalPad = if (maxWidth >= 840.dp) 28.dp else 16.dp
-        val gridCols = when {
-            maxWidth >= 1100.dp -> 6
-            maxWidth >= 840.dp -> 5
-            maxWidth >= 600.dp -> 4
-            else -> 3
-        }
-        val posterWidth = when {
-            maxWidth >= 840.dp -> 152.dp
-            maxWidth >= 600.dp -> 136.dp
-            else -> 116.dp
-        }
-        val cwWidth = when {
-            maxWidth >= 840.dp -> 308.dp
-            maxWidth >= 600.dp -> 276.dp
-            else -> 244.dp
-        }
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+    ) {
+        val pad = adaptiveHorizontalPadding(maxWidth)
+        val columns = adaptiveColumns(maxWidth, compact = 2)
+        val posterWidth = if (maxWidth >= 840.dp) 152.dp else 128.dp
+        val cardWidth = if (maxWidth >= 840.dp) 300.dp else 232.dp
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = horizontalPad, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(vertical = 12.dp),
         ) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HomeTab.entries.forEach { tab ->
-                        FilterChip(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            label = { Text(tab.label) },
-                        )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = pad),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(HomeTab.entries) { entry ->
+                        FilterChip(selected = tab == entry, onClick = { tab = entry }, label = { Text(entry.label) })
                     }
                 }
             }
-
-            if (selectedTab == HomeTab.FOR_YOU && continueItems.isNotEmpty()) {
+            if (tab == HomeTab.FOR_YOU && feeds.continueWatching.isNotEmpty()) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Continue watching",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(continueItems, key = { "cw-${it.title.id.value}" }) { entry ->
-                                ContinueWatchingCard(
-                                    entry = entry,
-                                    lang = language,
-                                    cardWidth = cwWidth,
-                                    onClick = { onSelectTitle(entry.title.id.value) },
-                                )
-                            }
-                        }
-                    }
+                    ContinueWatchingRow(
+                        items = feeds.continueWatching,
+                        cardWidth = cardWidth,
+                        horizontalPadding = pad,
+                        language = language,
+                        onSelect = onSelectTitle,
+                    )
                 }
             }
-
-            if (selectedTab == HomeTab.FOR_YOU && trending.isNotEmpty()) {
+            if (trending.isNotEmpty()) {
                 item {
                     CatalogShelf(
                         title = "Trending now",
                         items = trending,
                         posterWidth = posterWidth,
-                        onSelect = ::openCatalogItem,
+                        horizontalPadding = pad,
+                        onSelect = openCatalogItem,
                     )
                 }
             }
-
-            if (filteredLibrary.isNotEmpty()) {
-                item {
-                    Text(
-                        text = if (selectedTab == HomeTab.WATCHLIST) "Your watchlist" else "Your library",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                val rows = filteredLibrary.chunked(gridCols)
-                items(rows, key = { row -> row.joinToString("-") { it.id.value } }) { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        row.forEach { summary ->
-                            LibraryPosterCard(
-                                summary = summary,
-                                lang = language,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onSelectTitle(summary.id.value) },
-                            )
-                        }
-                        repeat(gridCols - row.size) { Spacer(Modifier.weight(1f)) }
+            if (tab == HomeTab.FOR_YOU) {
+                feeds.becauseYouWatched?.let { (seedName, recs) ->
+                    item {
+                        CatalogShelf(
+                            title = "Because you watched $seedName",
+                            items = recs,
+                            posterWidth = posterWidth,
+                            horizontalPadding = pad,
+                            onSelect = openCatalogItem,
+                        )
                     }
                 }
             }
+            item {
+                Text(
+                    text = if (tab == HomeTab.WATCHLIST) "Your watchlist" else "Your library",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = pad),
+                )
+            }
+            when {
+                homeState.isLoading -> item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
 
+                library.isEmpty() -> item {
+                    Text(
+                        text = if (tab == HomeTab.WATCHLIST) {
+                            "Titles you add to your watchlist appear here."
+                        } else {
+                            "Search for films or shows to add them to your library."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = pad),
+                    )
+                }
+
+                else -> items(library.chunked(columns), key = { row -> row.joinToString("-") { it.id.value } }) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = pad),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        for (title in row) {
+                            LibraryThumbnailCard(
+                                title = title,
+                                language = language,
+                                onClick = { onSelectTitle(title.id.value) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
             item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
 
 @Composable
-private fun ContinueWatchingCard(entry: ContinueWatchingItem, lang: String, cardWidth: Dp, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    val image = entry.title.backdrop?.let { tmdbArtworkUrl(it, "w780") }
-        ?: entry.title.poster.resolve(lang)?.let { tmdbArtworkUrl(it, "w500") }
-    Column(
-        modifier = Modifier
-            .width(cardWidth)
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape),
-        ) {
-            if (image != null) {
-                AsyncImage(
-                    model = image,
-                    contentDescription = entry.title.originalTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))),
-            )
-            if (entry.progressFraction > 0f) {
-                LinearProgressIndicator(
-                    progress = { entry.progressFraction },
-                    modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomCenter),
-                )
-            }
-        }
-        Text(
-            text = entry.title.name.resolve(lang, entry.title.originalTitle),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        entry.nextEpisodeHint?.let { hint ->
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun CatalogShelf(
-    title: String,
-    items: List<CatalogItemDTO>,
-    posterWidth: Dp,
-    onSelect: (CatalogItemDTO) -> Unit,
+private fun ContinueWatchingRow(
+    items: List<ContinueWatchingItem>,
+    cardWidth: Dp,
+    horizontalPadding: Dp,
+    language: String,
+    onSelect: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(items, key = { "${it.kind}-${it.tmdbId}" }) { item ->
-                CatalogPosterCard(
-                    item = item,
-                    modifier = Modifier.width(posterWidth),
-                    onClick = { onSelect(item) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun CatalogPosterCard(item: CatalogItemDTO, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(12.dp)
-    val posterUrl = item.poster?.let { tmdbArtworkUrl(it, "w342") }
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape),
-        ) {
-            if (posterUrl != null) {
-                AsyncImage(
-                    model = posterUrl,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
         Text(
-            text = item.name,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            text = "Continue watching",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = horizontalPadding),
         )
-        item.year?.let { year ->
-            Text(
-                text = year.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(items, key = { it.title.id.value }) { entry ->
+                val shape = RoundedCornerShape(20.dp)
+                Column(
+                    modifier = Modifier.width(cardWidth).clip(shape).clickable { onSelect(entry.title.id.value) },
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            .clip(shape)
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
+                    ) {
+                        TitleArtwork(
+                            title = entry.title,
+                            modifier = Modifier.fillMaxSize(),
+                            shape = shape,
+                            shared = false,
+                        )
+                        entry.progressFraction?.let { fraction ->
+                            WatchProgressBar(fraction, Modifier.align(Alignment.BottomStart))
+                        }
+                    }
+                    Column(Modifier.padding(horizontal = 4.dp)) {
+                        Text(
+                            text = entry.title.name.resolve(language, entry.title.originalTitle),
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        entry.nextEpisodeHint?.let { hint ->
+                            Text(
+                                text = hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LibraryPosterCard(
-    summary: TitleSummary,
-    lang: String,
+internal fun WatchProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f))) {
+        Box(Modifier.fillMaxWidth(fraction).height(3.dp).background(Color.White))
+    }
+}
+
+@Composable
+private fun LibraryThumbnailCard(
+    title: TitleSummary,
+    language: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    val posterUrl = summary.poster.resolve(lang)?.let { tmdbArtworkUrl(it, "w342") }
+    val shape = RoundedCornerShape(20.dp)
     Column(
-        modifier = modifier
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.clip(shape).clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+        TitleArtwork(
+            title = title,
+            modifier = Modifier.fillMaxWidth()
+                .aspectRatio(16f / 10f)
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape),
-        ) {
-            if (posterUrl != null) {
-                AsyncImage(
-                    model = posterUrl,
-                    contentDescription = summary.originalTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
+            shape = shape,
+        )
+        Column(Modifier.padding(horizontal = 4.dp)) {
+            Text(
+                text = title.name.resolve(language, fallback = title.originalTitle),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            title.year?.let { year ->
+                Text(
+                    text = year.toString(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        Text(
-            text = summary.name.resolve(lang, summary.originalTitle),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
