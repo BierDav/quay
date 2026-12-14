@@ -43,9 +43,15 @@ type Querier interface {
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
+	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
+	// the first available episode of a show.
+	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
 	ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, error)
 	ListMediaCleanup(ctx context.Context) ([]MediaCleanup, error)
 	ListProfileAPITokens(ctx context.Context, profileID uuid.UUID) ([]ListProfileAPITokensRow, error)
+	// Every library title with what one profile did with it: the inputs for personalized home rows.
+	// last_watched_at is the Unix epoch for titles the profile never played.
+	ListProfileTitleSignals(ctx context.Context, profileID uuid.UUID) ([]ListProfileTitleSignalsRow, error)
 	ListProgressByProfile(ctx context.Context, arg ListProgressByProfileParams) ([]ListProgressByProfileRow, error)
 	ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) ([]ListReadyTitleVideosRow, error)
 	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
