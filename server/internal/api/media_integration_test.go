@@ -83,6 +83,18 @@ func (b *memoryMediaBucket) Get(_ context.Context, key string) (io.ReadSeekClose
 	return mediaObject{bytes.NewReader(data)}, int64(len(data)), time.Time{}, nil
 }
 
+func (b *memoryMediaBucket) List(_ context.Context, prefix string) (map[string]int64, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	objects := map[string]int64{}
+	for key, data := range b.objects {
+		if strings.HasPrefix(key, prefix+"/") {
+			objects[key] = int64(len(data))
+		}
+	}
+	return objects, nil
+}
+
 func (b *memoryMediaBucket) Remove(_ context.Context, key string, prefix bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

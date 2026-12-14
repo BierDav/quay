@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +26,12 @@ const (
 
 // RunWorker packages queued uploads and retries object cleanup until ctx ends.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
+	if s.Archive != nil {
+		var tiers sync.WaitGroup
+		tiers.Go(func() { s.runArchive(ctx, logger) })
+		tiers.Go(func() { s.runCache(ctx, logger) })
+		defer tiers.Wait()
+	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -300,13 +307,10 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 	if _, err := os.Stat(filepath.Join(dir, "master.m3u8")); err != nil {
 		return 0, errors.New("HLS master playlist was not produced")
 	}
-	contentTypes := map[string]string{
-		".m3u8": "application/vnd.apple.mpegurl", ".mp4": "video/mp4", ".m4s": "video/iso.segment", ".vtt": "text/vtt",
-	}
 	var total int64
 	files := make([]os.FileInfo, 0, len(entries))
 	for _, entry := range entries {
-		contentType := contentTypes[filepath.Ext(entry.Name())]
+		contentType := packageContentType(entry.Name())
 		if !entry.Type().IsRegular() || contentType == "" {
 			return 0, errors.New("unexpected packaging output")
 		}
@@ -324,7 +328,7 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 			break
 		}
 		writes.Go(func() error {
-			return s.publishFile(writeCtx, root, prefix, info, contentTypes[filepath.Ext(info.Name())])
+			return s.publishFile(writeCtx, root, prefix, info, packageContentType(info.Name()))
 		})
 	}
 	if err := writes.Wait(); err != nil {

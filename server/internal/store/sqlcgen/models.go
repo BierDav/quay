@@ -12,6 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ArchiveCleanup struct {
+	ArchiveFileID string
+	CreatedAt     time.Time
+}
+
 type Credit struct {
 	ID        uuid.UUID
 	PersonID  uuid.UUID
@@ -263,4 +268,21 @@ type Video struct {
 	PackagingID  *uuid.UUID
 	S3Prefix     *string
 	PackageBytes int64
+}
+
+type VideoArchive struct {
+	VideoID            uuid.UUID
+	ArchiveFileID      string
+	SizeBytes          int64
+	ArchivedAt         time.Time
+	EvictedAt          *time.Time
+	LastPlayedAt       *time.Time
+	RestoreRequestedAt *time.Time
+}
+
+type VideoArchiveEntry struct {
+	VideoID    uuid.UUID
+	Name       string
+	ByteOffset int64
+	SizeBytes  int64
 }

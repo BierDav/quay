@@ -1,0 +1,87 @@
+-- name: HotMediaBytes :one
+-- Bytes in S3 now: packages not evicted, plus source and package room for
+-- every unfinished upload.
+SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.evicted_at IS NULL THEN v.package_bytes
+                         WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
+                         ELSE 0 END), 0)::bigint
+FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id;
+
+-- name: FindUnarchivedVideo :one
+SELECT v.* FROM videos v
+WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM video_archives a WHERE a.video_id = v.id)
+  AND NOT (v.id = ANY(COALESCE(sqlc.arg(skip)::uuid[], '{}')))
+ORDER BY v.updated_at
+LIMIT 1;
+
+-- name: InsertVideoArchive :execrows
+INSERT INTO video_archives (video_id, archive_file_id, size_bytes)
+VALUES ($1, $2, $3)
+ON CONFLICT (video_id) DO NOTHING;
+
+-- name: InsertArchiveEntries :exec
+INSERT INTO video_archive_entries (video_id, name, byte_offset, size_bytes)
+SELECT sqlc.arg(video_id)::uuid, unnest(sqlc.arg(names)::text[]),
+       unnest(sqlc.arg(offsets)::bigint[]), unnest(sqlc.arg(sizes)::bigint[]);
+
+-- name: FindEvictionCandidate :one
+-- The archived package played longest ago, other than the one being restored.
+SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
+JOIN videos v ON v.id = a.video_id
+WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid
+ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
+LIMIT 1;
+
+-- name: MarkVideoEvicted :exec
+UPDATE video_archives SET evicted_at = now() WHERE video_id = $1 AND evicted_at IS NULL;
+
+-- name: FindRestoreRequest :one
+SELECT a.video_id, a.archive_file_id, a.restore_requested_at, v.s3_prefix, v.package_bytes
+FROM video_archives a JOIN videos v ON v.id = a.video_id
+WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
+ORDER BY a.restore_requested_at DESC
+LIMIT 1;
+
+-- name: ListArchiveEntries :many
+SELECT name, byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 ORDER BY name;
+
+-- name: MarkVideoRestored :execrows
+UPDATE video_archives SET evicted_at = NULL, restore_requested_at = NULL WHERE video_id = $1;
+
+-- name: ClearRestoreRequest :exec
+UPDATE video_archives SET restore_requested_at = NULL
+WHERE video_id = $1 AND restore_requested_at = sqlc.arg(requested_at)::timestamptz;
+
+-- name: MarkVideoPlayed :exec
+-- Playing keeps a cached package; an evicted one is restored.
+UPDATE video_archives
+SET last_played_at = now(),
+    restore_requested_at = CASE WHEN evicted_at IS NULL THEN restore_requested_at ELSE now() END
+WHERE video_id = $1;
+
+-- name: PrefetchVideo :exec
+-- Restores the next episode too, after the one being played.
+UPDATE video_archives
+SET last_played_at = now(), restore_requested_at = now() - interval '1 second'
+WHERE video_id = $1 AND evicted_at IS NOT NULL AND restore_requested_at IS NULL;
+
+-- name: GetStreamArchive :one
+SELECT archive_file_id, evicted_at, archived_at FROM video_archives WHERE video_id = $1;
+
+-- name: GetArchiveEntry :one
+SELECT byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 AND name = $2;
+
+-- name: ScheduleArchiveCleanup :exec
+INSERT INTO archive_cleanup (archive_file_id)
+SELECT archive_file_id FROM video_archives WHERE video_id = $1
+ON CONFLICT (archive_file_id) DO NOTHING;
+
+-- name: ScheduleArchiveFileCleanup :exec
+INSERT INTO archive_cleanup (archive_file_id) VALUES ($1)
+ON CONFLICT (archive_file_id) DO NOTHING;
+
+-- name: ListArchiveCleanup :many
+SELECT * FROM archive_cleanup ORDER BY created_at, archive_file_id LIMIT 20;
+
+-- name: RemoveArchiveCleanup :exec
+DELETE FROM archive_cleanup WHERE archive_file_id = $1;

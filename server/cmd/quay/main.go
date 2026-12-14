@@ -27,6 +27,7 @@ import (
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/catalog"
 	"github.com/BierDav/quay/server/internal/config"
+	"github.com/BierDav/quay/server/internal/drive"
 	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/ratings"
@@ -117,6 +118,9 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 			DB: s, Storage: bucket, Limit: cfg.StorageLimit,
 			StreamKey: []byte(cfg.StreamKey), PublicURL: cfg.PublicURL,
 		}
+		if cfg.Drive.Enabled() {
+			videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
+		}
 	}
 
 	if key := os.Getenv("QUAY_STO_CREDENTIAL_KEY"); key != "" {
@@ -201,7 +205,10 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
-	logger.Info("quay worker ready", "scratch_dir", cfg.ScratchDir, "version", version)
+	if cfg.Drive.Enabled() {
+		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
+	}
+	logger.Info("quay worker ready", "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
 	skipDone := make(chan struct{})
 	go func() {
 		defer close(skipDone)

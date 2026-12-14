@@ -132,6 +132,8 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   server completes the object and queues the video. Quay refuses an upload
   that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`, summed
   from `videos.size_bytes`; an upload counts twice until it is packaged).
+  With the archive ([Archive](#archive)), packages already on Google Drive
+  do not count: the worker evicts them from S3 to make room.
 - **Worker:** `quay worker`, the same image as a second Deployment, so
   packaging never slows the API and can run on the node with the most CPU.
   It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
@@ -167,8 +169,45 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
 - **Done:** the worker uploads the package to `videos/<video id>/`, marks the
   video `ready`, deletes the upload and an older video of the slot, and sets
   the skip markers ([Skip markers](#skip-markers)).
-- **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix and the row;
-  the slot stays.
+- **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
+  pack and the row; the slot stays.
+
+## Archive
+
+With `QUAY_DRIVE_*` set, every package also goes to Google Drive, and S3
+becomes a cache of the packages played most recently, within
+`QUAY_STORAGE_LIMIT`. Drive has terabytes; the cluster's disks do not.
+
+```
+ready package in S3 ── worker ──► Drive: <video id>.pack (files back to back)
+                                   video_archives, video_archive_entries (name, offset, size)
+over the limit ── worker evicts the least recently played archived package from S3
+playback of an evicted package ── each file is a ranged read of the pack
+                               └─ worker restores the package to S3 (and the next episode)
+```
+
+- **Pack:** one Drive file per package, its files in name order, so an
+  episode is one Drive object instead of a thousand segments. The worker
+  streams it from S3 to a resumable upload in 32 MiB chunks, resumes a
+  dropped chunk from what Drive kept, and checks Drive's size and MD5
+  against what it sent. Playlists and URIs do not change, so apps and their
+  downloads see the same package.
+- **Drive API, not rclone:** Quay reads by file ID with one ranged GET
+  (`supportsAllDrives`, an OAuth refresh token), about 0.5-2 s to the first
+  byte and a 6 s segment in 2-3 s. Through rclone's union and `serve s3`
+  the same read took 11-36 s, too slow for playback.
+- **Evict:** whenever S3 (packages not evicted, plus twice every unfinished
+  upload) is over the limit, the worker deletes the archived package played
+  longest ago from S3. Packages not archived yet are never evicted; they
+  still count against the limit for new uploads.
+- **Play:** `POST /v1/videos/{id}/playback` marks the package played. If it
+  is evicted, `/stream` serves each file as a ranged read of the pack (the
+  player's `Range` maps into it) and the worker restores the package to S3
+  with 16 parallel reads, after evicting others if needed; without room it
+  keeps playing from Drive. For an episode it restores the next episode as
+  well. A file evicted while a stream looks it up is read from Drive.
+- **Delete:** a removed video's pack goes into `archive_cleanup`, which the
+  worker deletes from Drive.
 
 ## Playback
 
@@ -439,7 +478,8 @@ scale and fail over by replica count alone.
 | `QUAY_DATABASE_URL` | PostgreSQL connection |
 | `QUAY_OIDC_ISSUER`, `QUAY_OIDC_CLIENT_ID`, `QUAY_OIDC_CLIENT_SECRET`, `QUAY_OIDC_ROLE` | sign-in (`QUAY_OIDC_ROLE` defaults to `media`) |
 | `QUAY_S3_ENDPOINT`, `QUAY_S3_BUCKET`, `QUAY_S3_ACCESS_KEY`, `QUAY_S3_SECRET_KEY` | video storage |
-| `QUAY_STORAGE_LIMIT` | refuse uploads past this size |
+| `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
+| `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |

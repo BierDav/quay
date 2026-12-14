@@ -42,6 +42,8 @@ type Storage interface {
 	OpenSource(ctx context.Context, key string) (*url.URL, error)
 	Get(ctx context.Context, key string) (io.ReadSeekCloser, int64, time.Time, error)
 	Remove(ctx context.Context, key string, prefix bool) error
+	// List returns the size of every object under a package prefix, by key.
+	List(ctx context.Context, prefix string) (map[string]int64, error)
 }
 
 // Service handles uploads, packages and playback.
@@ -51,6 +53,9 @@ type Service struct {
 	Limit     int64
 	StreamKey []byte
 	PublicURL string
+	// Archive, when set, keeps every package on Google Drive as well; S3
+	// then holds a cache of them within Limit.
+	Archive Archive
 }
 
 // UploadRequest identifies one video file and its catalogue slot.
@@ -250,6 +255,9 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 func scheduleDelete(ctx context.Context, q *sqlcgen.Queries, video sqlcgen.Video) error {
+	if err := q.ScheduleArchiveCleanup(ctx, video.ID); err != nil {
+		return fmt.Errorf("schedule archive cleanup: %w", err)
+	}
 	if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{
 		ObjectKey: sourceKey(video.ID), UploadID: video.S3UploadID,
 	}); err != nil {
