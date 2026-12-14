@@ -10,6 +10,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -107,14 +108,53 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = block(client)
 }
 
-private fun mockApi(): QuayApiClient {
+private fun mockApi(retryHomePage: Boolean = false, onHomeFeed: () -> Unit = {}): QuayApiClient {
     val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
     val catalog = """
         {"items":[
-          {"tmdbId":1,"kind":"show","name":"Catalog Show","originalTitle":"Catalog Show","overview":"","voteAverage":7.5,"year":2024},
-          {"tmdbId":2,"kind":"movie","name":"Catalog Movie","originalTitle":"Catalog Movie","overview":"","voteAverage":6.1,"year":2023}
+          {"tmdbId":1,"kind":"show","name":"Catalog Show","originalTitle":"Catalog Show","overview":"A thrilling drama about quiet choices.","voteAverage":7.5,"year":2024},
+          {"tmdbId":2,"kind":"movie","name":"Catalog Movie","originalTitle":"Catalog Movie","overview":"A sharp comedy set on the coast.","voteAverage":6.1,"year":2023}
         ]}
     """.trimIndent()
+    val hero = """
+        {"items":[
+          {"tmdbId":10,"kind":"show","name":"Test Show","originalTitle":"Test Show","overview":"A show used by the shared screen tests.","tagline":"Every signal leaves a trace.","genres":["Drama","Thriller"],"year":2024,"voteAverage":8.4,"rottenTomatoes":94,"titleId":"$SHOW","previewVideoId":"${episodeVideo(
+        1,
+    )}","previewStartSeconds":60.0},
+          {"tmdbId":20,"kind":"movie","name":"Test Movie","originalTitle":"Test Movie","overview":"A movie used by the shared screen tests.","genres":["Comedy"],"year":2023,"voteAverage":7.2,"rottenTomatoes":52,"titleId":"$MOVIE","previewStartSeconds":0.0}
+        ]}
+    """.trimIndent()
+    val feed = """
+        {"rows":[
+          {"title":"Top 10 series today","style":"top10","source":"trending/tv/day","items":[
+            {"tmdbId":1,"kind":"show","name":"Catalog Show","originalTitle":"Catalog Show","overview":"A thrilling drama.","voteAverage":7.5,"year":2024},
+            {"tmdbId":3,"kind":"show","name":"Harbour Line","originalTitle":"Harbour Line","overview":"Crime along the docks.","voteAverage":8.1,"year":2025},
+            {"tmdbId":10,"kind":"show","name":"Test Show recommendation","originalTitle":"Test Show","overview":"","voteAverage":8.4,"year":2024}
+          ]},
+          {"title":"Because you watched Test Show","style":"poster","source":"recs/tv/10","items":[
+            {"tmdbId":2,"kind":"movie","name":"Catalog Movie","originalTitle":"Catalog Movie","overview":"A sharp comedy.","voteAverage":6.1,"year":2023}
+          ]},
+          {"title":"New episodes this week","style":"landscape","source":"chart/tv/on_the_air","items":[
+            {"tmdbId":4,"kind":"show","name":"Night Watch","originalTitle":"Night Watch","overview":"After midnight.","voteAverage":7.9,"year":2026}
+          ]},
+          {"title":"Hidden gems","style":"spotlight","source":"discover/movie?sort_by=vote_average.desc","items":[
+            {"tmdbId":5,"kind":"movie","name":"Quiet Tide","originalTitle":"Quiet Tide","overview":"A slow-burn coastal mystery that rewards attention.","voteAverage":8.2,"year":2022}
+          ]}
+        ]}
+    """.trimIndent()
+    val categoryPage = """
+        {"items":[
+          {"tmdbId":1,"kind":"show","name":"Catalog Show","originalTitle":"Catalog Show","overview":"","voteAverage":7.5,"year":2024},
+          {"tmdbId":3,"kind":"show","name":"Harbour Line","originalTitle":"Harbour Line","overview":"","voteAverage":8.1,"year":2025}
+        ],"page":1,"totalPages":3}
+    """.trimIndent()
+    val lastCategoryPage = """
+        {"items":[
+          {"tmdbId":6,"kind":"show","name":"Full List Entry","originalTitle":"Full List Entry","overview":"","voteAverage":7.8,"year":2026}
+        ],"page":3,"totalPages":3}
+    """.trimIndent()
+    val homeFeedReply = homeFeedReplies(feed, retryHomePage)
+    val laterCategoryPages = mapOf("2" to """{"items":[],"page":2,"totalPages":3}""", "3" to lastCategoryPage)
     // Answer inline on the caller's thread so responses resume under the UI test's virtual clock.
     val engine = MockEngine.create {
         dispatcher = Dispatchers.Unconfined
@@ -122,14 +162,51 @@ private fun mockApi(): QuayApiClient {
             val path = request.url.encodedPath
             when {
                 path.endsWith("/v1/me/watch-sync") -> respond("""{"linked":false}""", HttpStatusCode.OK, json)
+
                 path.endsWith("/sync-seasons") -> respond("{}", HttpStatusCode.OK, json)
+
+                path.endsWith("/v1/home/hero") -> respond(hero, HttpStatusCode.OK, json)
+
+                path.endsWith("/v1/home/feed") -> {
+                    onHomeFeed()
+                    val (body, status) = homeFeedReply(request.url.parameters["page"])
+                    respond(body, status, json)
+                }
+
+                path.endsWith("/v1/catalog/list") -> respond(
+                    laterCategoryPages[request.url.parameters["page"]] ?: categoryPage,
+                    headers = json,
+                )
+
+                path.endsWith("/ratings") -> respond("""{"rottenTomatoes":87}""", HttpStatusCode.OK, json)
+
                 path.contains("/v1/catalog/") -> respond(catalog, HttpStatusCode.OK, json)
+
                 path.contains("/v1/preferences/") -> respond("{}", HttpStatusCode.OK, json)
+
                 else -> respond("{}", HttpStatusCode.NotFound, json)
             }
         }
     }
     return QuayApiClient("https://quay.test", { "token" }, engine)
+}
+
+private fun homeFeedReplies(feed: String, retry: Boolean): (String?) -> Pair<String, HttpStatusCode> {
+    var failedOnce = false
+    return { page ->
+        when {
+            !retry -> feed to HttpStatusCode.OK
+
+            page == null || page == "0" -> """{"rows":[],"nextPage":1}""" to HttpStatusCode.OK
+
+            !failedOnce -> {
+                failedOnce = true
+                "{}" to HttpStatusCode.ServiceUnavailable
+            }
+
+            else -> feed to HttpStatusCode.OK
+        }
+    }
 }
 
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
@@ -174,8 +251,8 @@ class SharedScreensRenderTest {
 
     @Test
     fun `phone and desktop shells render the same shared home`() {
-        for ((name, size) in listOf("phone" to (412 to 1400), "desktop" to (1280 to 1000))) {
-            render("home-$name", size.first, size.second, waitFor = "Because you watched Test Show", content = {
+        for ((name, size) in listOf("phone" to (412 to 2000), "desktop" to (1280 to 1600))) {
+            render("home-$name", size.first, size.second, waitFor = "Top 10 series today", content = {
                 val viewModel = remember { HomeViewModel(session.library) }
                 if (name == "phone") {
                     QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
@@ -183,8 +260,102 @@ class SharedScreensRenderTest {
                     QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, railWidth = 92.dp)
                 }
             }) {
-                expect("Continue watching", "S1 E2 · Second", "Trending now", "Your library", "Search", "Downloads")
+                expect(
+                    "94%",
+                    "Continue watching",
+                    "S1 E2 · Second",
+                    "Your library",
+                    "Top 10 series today",
+                    "Search",
+                    "Downloads",
+                )
+                assertTrue(
+                    onAllNodesWithText("For you", useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+                    "top filter chips should be removed",
+                )
             }
+        }
+    }
+
+    @Test
+    fun `home continues past an empty page and retries a failed request`() {
+        platform = FakePlatform(mockApi(retryHomePage = true))
+        render("home-feed-retry", 412, 1600, waitFor = "Retry suggestions", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+        }) {
+            onNodeWithText("Retry suggestions").performClick()
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Top 10 series today").fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun `category arrow opens the full paginated list`() {
+        var feedLoads = 0
+        platform = FakePlatform(mockApi(onHomeFeed = { feedLoads++ }))
+        render("category-list", 412, 1600, waitFor = "Top 10 series today", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Top 10 series today").performClick()
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Full List Entry", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            expect("Top 10 series today", "Catalog Show", "Harbour Line", "Full List Entry")
+            captureScreenshot("category-list")
+            onNodeWithContentDescription("Back").performClick()
+            waitForIdle()
+            expect("Top 10 series today")
+            assertEquals(1, feedLoads)
+        }
+    }
+
+    @Test
+    fun `a newly synced dislike hides a hero and recommendation without refetching Home`() {
+        var feedLoads = 0
+        platform = FakePlatform(mockApi(onHomeFeed = { feedLoads++ }))
+        render("home-after-dislike", 1280, 1600, waitFor = "Test Show recommendation", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, railWidth = 92.dp)
+        }) {
+            expect("94%")
+            onNodeWithText("Details").performClick()
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
+            }
+            runBlocking {
+                store.powerSync.execute(
+                    """
+                    INSERT INTO title_preferences (id, profile_id, title_id, watchlisted, watched, rating, created_at, updated_at)
+                    VALUES ('dislike-show', '$PROFILE', '$SHOW', 0, 0, -1, '$TS', '$TS')
+                    """.trimIndent(),
+                )
+            }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("52%").fetchSemanticsNodes().isNotEmpty()
+            }
+            expect("Top 10 series today")
+            assertTrue(onAllNodesWithText("Test Show recommendation").fetchSemanticsNodes().isEmpty())
+            assertEquals(1, feedLoads)
+        }
+    }
+
+    @Test
+    fun `featured show waits for episode metadata before starting normal playback`() {
+        runBlocking { store.powerSync.execute("DELETE FROM episodes WHERE title_id = '$SHOW'") }
+        render("home-hero-before-episode-sync", 412, 1600, waitFor = "Watch now", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+        }) {
+            onNodeWithText("Watch now").performClick()
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(platform.played.isEmpty())
         }
     }
 
@@ -249,10 +420,13 @@ class SharedScreensRenderTest {
 
     @Test
     fun `movie title screen offers download and trailer`() {
-        render("title-movie", 412, 1300, waitFor = "Test Movie", content = {
+        render("title-movie", 412, 1300, waitFor = "87%", content = {
             SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
-            expect("Continue watching", "Watchlisted", "Trailer")
+            expect("Continue watching", "Watchlisted", "Trailer", "87%", "Like")
+            onNodeWithContentDescription("Like").performClick()
+            waitForIdle()
+            expect("Liked")
             onNodeWithContentDescription("Download").performClick()
             onAllNodesWithText("Trailer")[0].performClick()
             waitForIdle()
@@ -316,11 +490,15 @@ class SharedScreensRenderTest {
             }
             waitForIdle()
         } finally {
-            val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-                .encodeToData(EncodedImageFormat.PNG)
-            File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
+            captureScreenshot(name)
         }
         checks()
+    }
+
+    private fun ComposeUiTest.captureScreenshot(name: String) {
+        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+            .encodeToData(EncodedImageFormat.PNG)
+        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 
     private fun ComposeUiTest.expect(vararg texts: String) {

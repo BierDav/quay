@@ -61,6 +61,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
 import quay.ui.shared.screens.SharedAccountScreen
+import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
@@ -75,6 +76,7 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
             subclass(QuayRoute.Downloads::class, QuayRoute.Downloads.serializer())
             subclass(QuayRoute.Account::class, QuayRoute.Account.serializer())
             subclass(QuayRoute.TitleDetail::class, QuayRoute.TitleDetail.serializer())
+            subclass(QuayRoute.CategoryList::class, QuayRoute.CategoryList.serializer())
         }
     }
 }
@@ -136,7 +138,7 @@ private fun QuayAppContent(
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
     val currentRoute = (backStack.lastOrNull() as? QuayRoute) ?: QuayRoute.Home
     val activeDestination = when (currentRoute) {
-        QuayRoute.Home, is QuayRoute.TitleDetail -> TopLevelDestination.HOME
+        QuayRoute.Home, is QuayRoute.TitleDetail, is QuayRoute.CategoryList -> TopLevelDestination.HOME
         QuayRoute.Search -> TopLevelDestination.SEARCH
         QuayRoute.Downloads -> TopLevelDestination.DOWNLOADS
         QuayRoute.Account -> TopLevelDestination.ACCOUNT
@@ -297,8 +299,32 @@ private fun QuayNavHost(
                 ),
                 entryProvider = entryProvider {
                     val openTitle: (String) -> Unit = { id -> backStack.add(QuayRoute.TitleDetail(id)) }
+                    val openCategory: (String, String) -> Unit = { title, source ->
+                        backStack.add(QuayRoute.CategoryList(title, source))
+                    }
                     entry<QuayRoute.Home> {
-                        SharedHomeScreen(homeState, session.store, platform, onSelectTitle = openTitle)
+                        SharedHomeScreen(
+                            homeState = homeState,
+                            store = session.store,
+                            platform = platform,
+                            onSelectTitle = openTitle,
+                            onOpenCategory = openCategory,
+                        )
+                    }
+                    entry<QuayRoute.CategoryList> { route ->
+                        SharedCategoryScreen(
+                            title = route.title,
+                            source = route.source,
+                            libraryTitles = homeState.titles,
+                            store = session.store,
+                            platform = platform,
+                            onOpenTitle = openTitle,
+                            onBack = {
+                                if (backStack.lastOrNull() == route) {
+                                    backStack.removeAt(backStack.lastIndex)
+                                }
+                            },
+                        )
                     }
                     entry<QuayRoute.Search> {
                         SharedSearchScreen(platform, onOpenTitle = openTitle)

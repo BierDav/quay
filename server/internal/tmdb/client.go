@@ -9,21 +9,47 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
 // ErrNotFound indicates that TMDB has no matching title or season.
 var ErrNotFound = errors.New("TMDB record not found")
 
+// DefaultBaseURL is TMDB's v3 API root.
+const DefaultBaseURL = "https://api.themoviedb.org/3"
+
+// listCacheTTL bounds how long catalog lists (trending, discover, recommendations) are reused. Home feeds call
+// many lists per page; caching keeps them fast and well inside TMDB's rate limits.
+const (
+	listCacheTTL   = 30 * time.Minute
+	listCacheLimit = 2048
+)
+
 // Client reads television metadata from TMDB.
 type Client struct {
-	token string
-	http  *http.Client
+	token   string
+	baseURL string
+	http    *http.Client
+
+	mu    sync.Mutex
+	cache map[string]cacheEntry
+}
+
+type cacheEntry struct {
+	data    []byte
+	expires time.Time
 }
 
 // New creates a TMDB client using a read access token.
 func New(token string) *Client {
-	return &Client{token: token, http: &http.Client{
+	return NewWithBaseURL(token, DefaultBaseURL)
+}
+
+// NewWithBaseURL creates a TMDB client against another API root (used by tests).
+func NewWithBaseURL(token, baseURL string) *Client {
+	return &Client{token: token, baseURL: baseURL, cache: map[string]cacheEntry{}, http: &http.Client{
 		Timeout:       15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -90,6 +116,17 @@ type CatalogItem struct {
 	ReleaseDate   string  `json:"release_date"`
 	FirstAirDate  string  `json:"first_air_date"`
 	VoteAverage   float64 `json:"vote_average"`
+	VoteCount     int32   `json:"vote_count"`
+	Popularity    float64 `json:"popularity"`
+	GenreIDs      []int32 `json:"genre_ids"`
+	Language      string  `json:"original_language"`
+}
+
+// Page is one page of a paginated TMDB list.
+type Page struct {
+	Page       int32         `json:"page"`
+	TotalPages int32         `json:"total_pages"`
+	Results    []CatalogItem `json:"results"`
 }
 
 // Season includes the localized metadata for its episodes.
@@ -185,32 +222,195 @@ func (c *Client) Recommendations(ctx context.Context, mediaType string, id int32
 	return result.Results, err
 }
 
-func (c *Client) get(ctx context.Context, path string, query url.Values, dst any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.themoviedb.org/3"+path+"?"+query.Encode(), nil)
+// List fetches one page of a TMDB list endpoint (for example "/trending/tv/day", "/discover/movie" or
+// "/tv/1396/recommendations"). mediaType ("movie" or "tv") fills in results that omit their media type.
+// Responses are cached for listCacheTTL.
+func (c *Client) List(ctx context.Context, path string, query url.Values, mediaType string, page int32) (Page, error) {
+	q := url.Values{}
+	for k, v := range query {
+		q[k] = v
+	}
+	if page > 1 {
+		q.Set("page", strconv.Itoa(int(page)))
+	}
+	q.Set("include_adult", "false")
+	var result Page
+	if err := c.cachedGet(ctx, path, q, &result); err != nil {
+		return Page{}, err
+	}
+	if result.TotalPages > 500 {
+		result.TotalPages = 500 // TMDB refuses pages beyond 500.
+	}
+	for i := range result.Results {
+		if result.Results[i].MediaType == "" {
+			result.Results[i].MediaType = mediaType
+		}
+	}
+	return result, nil
+}
+
+// Genres lists TMDB's genres for "movie" or "tv" in the requested language.
+func (c *Client) Genres(ctx context.Context, mediaType, language string) ([]Genre, error) {
+	var result struct {
+		Genres []Genre `json:"genres"`
+	}
+	err := c.cachedGet(ctx, "/genre/"+mediaType+"/list", url.Values{"language": {language}}, &result)
+	return result.Genres, err
+}
+
+// Image is one artwork entry from a TMDB images response.
+type Image struct {
+	FilePath    string  `json:"file_path"`
+	Language    string  `json:"iso_639_1"`
+	VoteAverage float64 `json:"vote_average"`
+}
+
+// Logo returns the best title logo for a movie or show, preferring the requested language, then English, then a
+// language-neutral logo. It returns "" when TMDB has none.
+func (c *Client) Logo(ctx context.Context, mediaType string, id int32, language string) (string, error) {
+	lang, _, _ := strings.Cut(strings.ToLower(language), "-")
+	if lang == "" {
+		lang = "en"
+	}
+	var result struct {
+		Logos []Image `json:"logos"`
+	}
+	path := fmt.Sprintf("/%s/%d/images", mediaType, id)
+	err := c.cachedGet(ctx, path, url.Values{"include_image_language": {lang + ",en,null"}}, &result)
+	if err != nil {
+		return "", err
+	}
+	for _, want := range []string{lang, "en", ""} {
+		for _, logo := range result.Logos {
+			if logo.Language == want && logo.FilePath != "" {
+				return logo.FilePath, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// Person is a cast or crew member credited on a title.
+type Person struct {
+	ID         int32   `json:"id"`
+	Name       string  `json:"name"`
+	Job        string  `json:"job"`
+	Order      int32   `json:"order"`
+	Popularity float64 `json:"popularity"`
+}
+
+// Credits lists the billed cast and the directors of a movie or show.
+func (c *Client) Credits(ctx context.Context, mediaType string, id int32) (cast, directors []Person, err error) {
+	var result struct {
+		Cast []Person `json:"cast"`
+		Crew []Person `json:"crew"`
+	}
+	path := fmt.Sprintf("/%s/%d/credits", mediaType, id)
+	if err := c.cachedGet(ctx, path, url.Values{}, &result); err != nil {
+		return nil, nil, err
+	}
+	for _, p := range result.Crew {
+		if p.Job == "Director" {
+			directors = append(directors, p)
+		}
+	}
+	return result.Cast, directors, nil
+}
+
+// PersonCredits lists the movies and shows a person appeared in or directed.
+func (c *Client) PersonCredits(ctx context.Context, personID int32, language string) (name string, items []CatalogItem, err error) {
+	var person struct {
+		Name string `json:"name"`
+	}
+	if err := c.cachedGet(ctx, fmt.Sprintf("/person/%d", personID), url.Values{"language": {language}}, &person); err != nil {
+		return "", nil, err
+	}
+	var result struct {
+		Cast []CatalogItem `json:"cast"`
+		Crew []struct {
+			CatalogItem
+			Job string `json:"job"`
+		} `json:"crew"`
+	}
+	path := fmt.Sprintf("/person/%d/combined_credits", personID)
+	if err := c.cachedGet(ctx, path, url.Values{"language": {language}}, &result); err != nil {
+		return "", nil, err
+	}
+	items = append(items, result.Cast...)
+	for _, crew := range result.Crew {
+		if crew.Job == "Director" {
+			items = append(items, crew.CatalogItem)
+		}
+	}
+	return person.Name, items, nil
+}
+
+func (c *Client) cachedGet(ctx context.Context, path string, query url.Values, dst any) error {
+	key := path + "?" + query.Encode()
+	now := time.Now()
+	c.mu.Lock()
+	entry, ok := c.cache[key]
+	c.mu.Unlock()
+	if ok && now.Before(entry.expires) {
+		return json.Unmarshal(entry.data, dst)
+	}
+	data, err := c.fetch(ctx, path, query)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
+	if err := json.Unmarshal(data, dst); err != nil {
+		return errors.New("TMDB returned invalid JSON")
+	}
+	c.mu.Lock()
+	if len(c.cache) >= listCacheLimit {
+		for k, e := range c.cache {
+			if now.After(e.expires) {
+				delete(c.cache, k)
+			}
+		}
+		if len(c.cache) >= listCacheLimit {
+			clear(c.cache)
+		}
+	}
+	c.cache[key] = cacheEntry{data: data, expires: now.Add(listCacheTTL)}
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Client) get(ctx context.Context, path string, query url.Values, dst any) error {
+	data, err := c.fetch(ctx, path, query)
 	if err != nil {
-		return errors.New("TMDB request failed")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return ErrNotFound
-	default:
-		return fmt.Errorf("TMDB returned HTTP %d", resp.StatusCode)
-	}
-	const limit = 8 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit {
-		return errors.New("could not read TMDB response")
+		return err
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
 		return errors.New("TMDB returned invalid JSON")
 	}
 	return nil
+}
+
+func (c *Client) fetch(ctx context.Context, path string, query url.Values) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, errors.New("TMDB request failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return nil, ErrNotFound
+	default:
+		return nil, fmt.Errorf("TMDB returned HTTP %d", resp.StatusCode)
+	}
+	const limit = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, errors.New("could not read TMDB response")
+	}
+	return data, nil
 }

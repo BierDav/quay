@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BierDav/quay/server/internal/catalog"
+	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
@@ -72,6 +73,7 @@ type Dependencies struct {
 	WatchSync *watchsync.Service
 	Media     *media.Service
 	Episodes  *catalog.Episodes
+	Home      *home.Service
 	Version   string
 }
 
@@ -105,6 +107,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerWatchSyncRoutes(api, deps.WatchSync)
 	registerTitleRoutes(api, deps)
 	registerCatalogRoutes(api, deps)
+	registerHomeRoutes(api, deps)
 	registerEpisodeRoutes(api, deps.Episodes)
 	registerMediaRoutes(api, deps.Media)
 	registerPlaybackRoutes(api, deps.Media)

@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import quay.api.generated.apis.AuthApi
 import quay.api.generated.apis.CatalogApi
+import quay.api.generated.apis.HomeApi
 import quay.api.generated.apis.ProgressApi
 import quay.api.generated.apis.SyncApi
 import quay.api.generated.apis.SystemApi
@@ -80,6 +81,7 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
     val system: SystemApi = SystemApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val auth: AuthApi = AuthApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val catalog: CatalogApi = CatalogApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
+    val home: HomeApi = HomeApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val progress: ProgressApi = ProgressApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val sync: SyncApi = SyncApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val videos: VideosApi = VideosApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)

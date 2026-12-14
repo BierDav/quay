@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -23,36 +22,46 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.api.generated.models.CatalogItemDTO
+import quay.api.generated.models.HeroItemDTO
+import quay.api.generated.models.HomeRowDTO
 import quay.data.db.SelectByProfile
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
@@ -60,16 +69,10 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.home.HomeUiState
-
-private enum class HomeTab(val label: String) {
-    FOR_YOU("For you"),
-    MOVIES("Movies"),
-    SHOWS("Shows"),
-    WATCHLIST("Watchlist"),
-}
 
 private data class ContinueWatchingItem(
     val title: TitleSummary,
@@ -77,56 +80,152 @@ private data class ContinueWatchingItem(
     val nextEpisodeHint: String?,
 )
 
-private data class HomeFeeds(
-    val continueWatching: List<ContinueWatchingItem>,
-    val trending: List<CatalogItemDTO>,
-    val becauseYouWatched: Pair<String, List<CatalogItemDTO>>?,
-    val watchlistedIds: Set<String>,
+private const val NO_NEXT_PAGE = -1L
+
+private data class HomeFeedState(
+    val heroes: List<HeroItemDTO>,
+    val rows: List<HomeRowDTO>,
+    val nextPage: Long?,
+    val loadingMore: Boolean,
+    val failed: Boolean,
+    val loadNextPage: () -> Unit,
 )
 
+private fun feedPageKey(page: Long) = "feed-page-$page"
+
+private class HomePages : ViewModel() {
+    val heroes = mutableStateOf<List<HeroItemDTO>>(emptyList())
+    val rows = mutableStateOf<List<HomeRowDTO>>(emptyList())
+    val nextPage = mutableLongStateOf(0L)
+    val failed = mutableStateOf(false)
+}
+
 @Composable
-private fun rememberHomeFeeds(
+private fun rememberHomeFeedState(
+    listState: LazyListState,
     titles: List<TitleSummary>,
-    store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     language: String,
-): HomeFeeds {
-    val progressRows by remember(store) {
-        store.session.database.progressQueries.selectByProfile(store.profileId.value)
-            .asFlow()
-            .mapToList(Dispatchers.IO)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val watchlistedIds by remember(store) {
-        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
-            .asFlow()
-            .mapToList(Dispatchers.IO)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    var trending by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
-    var becauseYouWatched by remember { mutableStateOf<Pair<String, List<CatalogItemDTO>>?>(null) }
-    var continueWatching by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
+    langTag: String,
+    disliked: DislikedTitles,
+    pages: HomePages = viewModel(key = langTag) { HomePages() },
+): HomeFeedState {
+    val scope = rememberCoroutineScope()
+    var heroes by pages.heroes
+    var rows by pages.rows
+    var nextPage by pages.nextPage
+    var loadingMore by remember(platform, langTag) { mutableStateOf(false) }
+    var failed by pages.failed
 
-    LaunchedEffect(platform) {
-        trending = runCatching {
-            platform.withApi { it.catalog.listTrendingCatalog().body().items }
-        }.getOrDefault(emptyList())
+    LaunchedEffect(platform, langTag) {
+        if (heroes.isEmpty()) {
+            heroes = runCatching {
+                platform.withApi { it.home.listHomeHero(lang = langTag).body().items }
+            }.getOrDefault(emptyList())
+        }
     }
-    val seedTitle = remember(titles, progressRows) {
-        val recentId = progressRows.firstOrNull()?.title_id
-        titles.firstOrNull { it.id.value == recentId } ?: titles.firstOrNull()
+
+    suspend fun loadNextPage() {
+        val page = nextPage
+        if (page == NO_NEXT_PAGE || loadingMore) return
+        loadingMore = true
+        try {
+            val response = platform.withApi { it.home.listHomeFeed(page = page, lang = langTag).body() }
+            val previousRows = if (page == 0L) emptyList() else rows
+            val seen = previousRows.map { it.source to it.title }.toHashSet()
+            rows = previousRows + response.rows.filter { seen.add(it.source to it.title) }
+            nextPage = response.nextPage?.takeIf { it > page } ?: NO_NEXT_PAGE
+            failed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (page == 0L && rows.isEmpty()) {
+                rows = fallbackTrendingRow(platform, langTag)
+            }
+            failed = true
+        } finally {
+            loadingMore = false
+        }
     }
-    LaunchedEffect(seedTitle?.id?.value) {
-        val target = seedTitle ?: return@LaunchedEffect
-        val recs = runCatching {
-            platform.withApi { it.catalog.listTitleRecommendations(target.id.value).body().items }
-        }.getOrDefault(emptyList())
-        becauseYouWatched =
-            recs.takeIf { it.isNotEmpty() }?.let { target.name.resolve(language, target.originalTitle) to it }
+
+    LaunchedEffect(listState, platform, langTag, nextPage, failed) {
+        if (failed || nextPage == NO_NEXT_PAGE) return@LaunchedEffect
+        if (nextPage != 0L) {
+            val key = feedPageKey(nextPage)
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
+        }
+        loadNextPage()
     }
-    LaunchedEffect(titles, progressRows, language) {
-        continueWatching = resolveContinueWatching(store, titles, progressRows, language)
+
+    val effectiveHeroes = remember(heroes, titles, language, disliked) {
+        visibleHomeHeroes(heroes, titles, language, disliked)
     }
-    return HomeFeeds(continueWatching, trending, becauseYouWatched, watchlistedIds.toSet())
+    val effectiveRows = remember(rows, disliked) { filterHomeRows(rows, disliked.catalogIds) }
+
+    return HomeFeedState(
+        heroes = effectiveHeroes,
+        rows = effectiveRows,
+        nextPage = nextPage.takeIf { it >= 0L },
+        loadingMore = loadingMore,
+        failed = failed,
+        loadNextPage = { scope.launch { loadNextPage() } },
+    )
 }
+
+private fun visibleHomeHeroes(
+    heroes: List<HeroItemDTO>,
+    titles: List<TitleSummary>,
+    language: String,
+    disliked: DislikedTitles,
+): List<HeroItemDTO> =
+    heroes.filterNot { it.titleId in disliked.libraryIds || (it.kind.value to it.tmdbId) in disliked.catalogIds }
+        .ifEmpty { fallbackLibraryHeroes(titles.filterNot { it.id.value in disliked.libraryIds }, language) }
+
+private fun filterHomeRows(rows: List<HomeRowDTO>, disliked: Set<Pair<String, Int>>): List<HomeRowDTO> =
+    rows.mapNotNull { row ->
+        val items = row.items.filterNot { (it.kind.value to it.tmdbId) in disliked }
+        items.takeIf { it.isNotEmpty() }?.let { row.copy(items = it) }
+    }
+
+private suspend fun fallbackTrendingRow(platform: QuayPlatformBridge, langTag: String): List<HomeRowDTO> {
+    val items = try {
+        platform.withApi { it.catalog.listTrendingCatalog(lang = langTag).body().items }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
+    }
+    if (items.isEmpty()) return emptyList()
+    return listOf(
+        HomeRowDTO(
+            title = "Trending now",
+            style = HomeRowDTO.Style.POSTER,
+            source = "trending/all/week",
+            items = items,
+        ),
+    )
+}
+
+private fun fallbackLibraryHeroes(titles: List<TitleSummary>, language: String): List<HeroItemDTO> =
+    titles.filter { !it.backdrop.isNullOrBlank() || it.poster.resolve(language).isNotBlank() }
+        .take(5)
+        .map { title ->
+            HeroItemDTO(
+                genres = emptyList(),
+                kind = if (title.kind == TitleKind.SHOW) HeroItemDTO.Kind.SHOW else HeroItemDTO.Kind.MOVIE,
+                name = title.name.resolve(language, title.originalTitle),
+                originalTitle = title.originalTitle,
+                overview = "",
+                previewStartSeconds = 0.0,
+                tmdbId = 0,
+                voteAverage = 0.0,
+                backdrop = title.backdrop,
+                logo = title.logo.resolve(language).takeIf { it.isNotBlank() },
+                poster = title.poster.resolve(language).takeIf { it.isNotBlank() },
+                titleId = title.id.value,
+                year = title.year,
+            )
+        }
 
 /**
  * Orders titles by their most recent progress. Shows resume at the next-episode pivot (and drop out once the
@@ -175,146 +274,225 @@ private fun SelectByProfile.fraction(): Float? = duration_seconds?.takeIf { it >
     ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
     ?.takeIf { it > 0f }
 
-private fun filterLibrary(titles: List<TitleSummary>, tab: HomeTab, watchlistedIds: Set<String>) = when (tab) {
-    HomeTab.FOR_YOU -> titles
-    HomeTab.MOVIES -> titles.filter { it.kind == TitleKind.MOVIE }
-    HomeTab.SHOWS -> titles.filter { it.kind == TitleKind.SHOW }
-    HomeTab.WATCHLIST -> titles.filter { it.id.value in watchlistedIds }
+private suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemDTO): PlaybackRequest? {
+    val titleId = hero.titleId ?: return null
+    val fallbackVideoId = hero.previewVideoId ?: return null
+    if (hero.kind != HeroItemDTO.Kind.SHOW) {
+        return PlaybackRequest(titleId, null, fallbackVideoId, hero.name, null)
+    }
+    return withContext(Dispatchers.IO) {
+        val db = store.session.database
+        val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
+            .getOrDefault(emptyList())
+        val progressRows = runCatching {
+            db.progressQueries.selectForTitle(store.profileId.value, titleId).awaitAsList()
+        }.getOrDefault(emptyList())
+        val refs = episodes.map {
+            EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
+        }
+        val progress = progressRows.mapNotNull { row ->
+            row.episode_id?.let {
+                EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
+            }
+        }.associateBy { it.episodeId }
+        val pivot = resolvePlayablePivot(refs, progress) ?: return@withContext null
+        val videoId = pivot.videoId ?: return@withContext null
+        val subtitle = "S" + pivot.seasonNumber.toString().padStart(2, '0') +
+            "E" + pivot.episodeNumber.toString().padStart(2, '0')
+        PlaybackRequest(titleId, pivot.episodeId, videoId, hero.name, subtitle)
+    }
 }
 
-private fun filterTrending(items: List<CatalogItemDTO>, tab: HomeTab) = when (tab) {
-    HomeTab.FOR_YOU -> items
-    HomeTab.MOVIES -> items.filter { it.kind == CatalogItemDTO.Kind.MOVIE }
-    HomeTab.SHOWS -> items.filter { it.kind == CatalogItemDTO.Kind.SHOW }
-    HomeTab.WATCHLIST -> emptyList()
-}
+private data class HomeScreenCallbacks(
+    val onSelectTitle: (String) -> Unit,
+    val onOpenCategory: (title: String, source: String) -> Unit,
+    val onOpenCatalogItem: (CatalogItemDTO) -> Unit,
+    val onOpenHeroDetails: (HeroItemDTO) -> Unit,
+    val onPlayHeroTitle: (HeroItemDTO) -> Unit,
+)
 
-@Suppress("LongMethod")
 @Composable
 fun SharedHomeScreen(
     homeState: HomeUiState,
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onSelectTitle: (String) -> Unit,
+    onOpenCategory: (title: String, source: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
-    var tab by rememberSaveable { mutableStateOf(HomeTab.FOR_YOU) }
-    val feeds = rememberHomeFeeds(homeState.titles, store, platform, language)
+    val langTag = tmdbLanguageTag()
     val scope = rememberCoroutineScope()
-    val library = remember(homeState.titles, tab, feeds.watchlistedIds) {
-        filterLibrary(homeState.titles, tab, feeds.watchlistedIds)
-    }
-    val trending = remember(feeds.trending, tab) { filterTrending(feeds.trending, tab) }
-    val openCatalogItem: (CatalogItemDTO) -> Unit = { item ->
-        scope.launch { importCatalogItem(platform, item)?.let(onSelectTitle) }
+    val listState = rememberLazyListState()
+
+    val progressRows by remember(store) {
+        store.session.database.progressQueries.selectByProfile(store.profileId.value)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val watchlistedIds by remember(store) {
+        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var continueWatching by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
+    LaunchedEffect(homeState.titles, progressRows, language) {
+        continueWatching = resolveContinueWatching(store, homeState.titles, progressRows, language)
     }
 
-    BoxWithConstraints(
-        modifier = modifier.fillMaxSize()
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
-    ) {
-        val pad = adaptiveHorizontalPadding(maxWidth)
-        val columns = adaptiveColumns(maxWidth, compact = 2)
-        val posterWidth = if (maxWidth >= 840.dp) 152.dp else 128.dp
-        val cardWidth = if (maxWidth >= 840.dp) 300.dp else 232.dp
+    val watchlisted = remember(homeState.titles, watchlistedIds) {
+        val ids = watchlistedIds.toSet()
+        homeState.titles.filter { it.id.value in ids }
+    }
+    val feed = rememberHomeFeedState(listState, homeState.titles, platform, language, langTag, dislikedTitles(store))
+    val heroVisible by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            contentPadding = PaddingValues(vertical = 12.dp),
-        ) {
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = pad),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(HomeTab.entries) { entry ->
-                        FilterChip(selected = tab == entry, onClick = { tab = entry }, label = { Text(entry.label) })
-                    }
+    val callbacks = HomeScreenCallbacks(
+        onSelectTitle = onSelectTitle,
+        onOpenCategory = onOpenCategory,
+        onOpenCatalogItem = { item ->
+            scope.launch { importCatalogItem(platform, item)?.let(onSelectTitle) }
+        },
+        onOpenHeroDetails = { hero ->
+            scope.launch { resolveHeroTitleId(platform, hero)?.let(onSelectTitle) }
+        },
+        onPlayHeroTitle = { hero ->
+            scope.launch {
+                val request = resolveHeroPlayback(store, hero)
+                if (request != null) {
+                    platform.play(request)
+                } else {
+                    resolveHeroTitleId(platform, hero)?.let(onSelectTitle)
                 }
             }
-            if (tab == HomeTab.FOR_YOU && feeds.continueWatching.isNotEmpty()) {
-                item {
+        },
+    )
+
+    HomeScreenBody(
+        homeState = homeState,
+        continueWatching = continueWatching,
+        watchlisted = watchlisted,
+        feed = feed,
+        heroVisible = heroVisible,
+        listState = listState,
+        language = language,
+        platform = platform,
+        callbacks = callbacks,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun HomeScreenBody(
+    homeState: HomeUiState,
+    continueWatching: List<ContinueWatchingItem>,
+    watchlisted: List<TitleSummary>,
+    feed: HomeFeedState,
+    heroVisible: Boolean,
+    listState: LazyListState,
+    language: String,
+    platform: QuayPlatformBridge,
+    callbacks: HomeScreenCallbacks,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+    ) {
+        val wide = maxWidth >= 840.dp
+        val pad = adaptiveHorizontalPadding(maxWidth)
+        val posterWidth = if (wide) 152.dp else 128.dp
+        val cardWidth = if (wide) 300.dp else 232.dp
+        val libraryCardWidth = if (wide) 248.dp else 188.dp
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            if (feed.heroes.isNotEmpty()) {
+                item(key = "hero") {
+                    HomeHeroCarousel(
+                        items = feed.heroes,
+                        heroVisible = heroVisible,
+                        wideLayout = wide,
+                        horizontalPadding = pad,
+                        platform = platform,
+                        onOpenDetails = callbacks.onOpenHeroDetails,
+                        onPlayPreviewTitle = callbacks.onPlayHeroTitle,
+                    )
+                }
+            } else {
+                item(key = "top-spacer") {
+                    Spacer(Modifier.statusBarsPadding().height(8.dp))
+                }
+            }
+
+            if (continueWatching.isNotEmpty()) {
+                item(key = "continue-watching") {
                     ContinueWatchingRow(
-                        items = feeds.continueWatching,
+                        items = continueWatching,
                         cardWidth = cardWidth,
                         horizontalPadding = pad,
                         language = language,
-                        onSelect = onSelectTitle,
+                        onSelect = callbacks.onSelectTitle,
                     )
                 }
             }
-            if (trending.isNotEmpty()) {
-                item {
-                    CatalogShelf(
-                        title = "Trending now",
-                        items = trending,
-                        posterWidth = posterWidth,
+
+            if (watchlisted.isNotEmpty()) {
+                item(key = "watchlist") {
+                    LibraryShelfRow(
+                        title = "Your watchlist",
+                        titles = watchlisted,
+                        cardWidth = libraryCardWidth,
                         horizontalPadding = pad,
-                        onSelect = openCatalogItem,
+                        language = language,
+                        onSelect = callbacks.onSelectTitle,
+                        onSeeAll = { callbacks.onOpenCategory("Your watchlist", LOCAL_WATCHLIST_SOURCE) },
                     )
                 }
             }
-            if (tab == HomeTab.FOR_YOU) {
-                feeds.becauseYouWatched?.let { (seedName, recs) ->
-                    item {
-                        CatalogShelf(
-                            title = "Because you watched $seedName",
-                            items = recs,
-                            posterWidth = posterWidth,
-                            horizontalPadding = pad,
-                            onSelect = openCatalogItem,
-                        )
-                    }
-                }
-            }
-            item {
-                Text(
-                    text = if (tab == HomeTab.WATCHLIST) "Your watchlist" else "Your library",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = pad),
-                )
-            }
+
             when {
-                homeState.isLoading -> item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                homeState.isLoading -> item(key = "library-loading") {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 }
 
-                library.isEmpty() -> item {
-                    Text(
-                        text = if (tab == HomeTab.WATCHLIST) {
-                            "Titles you add to your watchlist appear here."
-                        } else {
-                            "Search for films or shows to add them to your library."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = pad),
+                homeState.titles.isNotEmpty() -> item(key = "library") {
+                    LibraryShelfRow(
+                        title = "Your library",
+                        titles = homeState.titles,
+                        cardWidth = libraryCardWidth,
+                        horizontalPadding = pad,
+                        language = language,
+                        onSelect = callbacks.onSelectTitle,
+                        onSeeAll = { callbacks.onOpenCategory("Your library", LOCAL_LIBRARY_SOURCE) },
                     )
                 }
+            }
 
-                else -> items(library.chunked(columns), key = { row -> row.joinToString("-") { it.id.value } }) { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = pad),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        for (title in row) {
-                            LibraryThumbnailCard(
-                                title = title,
-                                language = language,
-                                onClick = { onSelectTitle(title.id.value) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
+            items(feed.rows, key = { row -> "${row.source}|${row.title}" }) { row ->
+                HomeFeedRow(
+                    row = row,
+                    posterWidth = posterWidth,
+                    cardWidth = cardWidth,
+                    horizontalPadding = pad,
+                    onSelect = callbacks.onOpenCatalogItem,
+                    onSeeAll = { callbacks.onOpenCategory(row.title, row.source) },
+                )
+            }
+
+            feed.nextPage?.let { page ->
+                item(key = feedPageKey(page)) {
+                    PaginationFooter(feed.loadingMore, feed.failed, "Retry suggestions", feed.loadNextPage)
                 }
             }
-            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -330,7 +508,7 @@ private fun ContinueWatchingRow(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             text = "Continue watching",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             modifier = Modifier.padding(horizontal = horizontalPadding),
         )
         LazyRow(
@@ -385,43 +563,5 @@ private fun ContinueWatchingRow(
 internal fun WatchProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f))) {
         Box(Modifier.fillMaxWidth(fraction).height(3.dp).background(Color.White))
-    }
-}
-
-@Composable
-private fun LibraryThumbnailCard(
-    title: TitleSummary,
-    language: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier = modifier.clip(shape).clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TitleArtwork(
-            title = title,
-            modifier = Modifier.fillMaxWidth()
-                .aspectRatio(16f / 10f)
-                .clip(shape)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
-            shape = shape,
-        )
-        Column(Modifier.padding(horizontal = 4.dp)) {
-            Text(
-                text = title.name.resolve(language, fallback = title.originalTitle),
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            title.year?.let { year ->
-                Text(
-                    text = year.toString(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }
