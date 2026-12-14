@@ -303,6 +303,16 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 		return true, clear()
 	}
 	prefix := *request.S3Prefix
+	// abandon removes a partial copy before it stops counting against the
+	// limit; if removal fails, the restore stays marked and is tried again.
+	abandon := func() error {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if removeErr := s.Storage.Remove(cleanupCtx, prefix, true); removeErr != nil {
+			return fmt.Errorf("remove partial restore: %w", removeErr)
+		}
+		return clear()
+	}
 	need := request.PackageBytes
 	if request.RestoreStartedAt != nil { // already counted as in S3
 		need = 0
@@ -313,6 +323,9 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 	}
 	if !fits {
 		logger.Info("no room to restore package; it plays from the archive", "video_id", request.VideoID)
+		if request.RestoreStartedAt != nil { // an interrupted copy may have left objects
+			return true, abandon()
+		}
 		return true, clear()
 	}
 	// From here the copy counts against the limit, for uploads and eviction alike.
@@ -337,10 +350,7 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 		})
 	}
 	if copyErr := copies.Wait(); copyErr != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		_ = s.Storage.Remove(cleanupCtx, prefix, true)
-		return true, errors.Join(fmt.Errorf("restore %s: %w", request.VideoID, copyErr), clear())
+		return true, errors.Join(fmt.Errorf("restore %s: %w", request.VideoID, copyErr), abandon())
 	}
 	count, err := q.MarkVideoRestored(ctx, request.VideoID)
 	if err != nil {
