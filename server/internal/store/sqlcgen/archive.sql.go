@@ -13,7 +13,7 @@ import (
 )
 
 const clearRestoreRequest = `-- name: ClearRestoreRequest :exec
-UPDATE video_archives SET restore_requested_at = NULL
+UPDATE video_archives SET restore_requested_at = NULL, restore_started_at = NULL
 WHERE video_id = $1 AND restore_requested_at = $2::timestamptz
 `
 
@@ -63,7 +63,7 @@ func (q *Queries) FindEvictionCandidate(ctx context.Context, keep uuid.UUID) (Fi
 }
 
 const findRestoreRequest = `-- name: FindRestoreRequest :one
-SELECT a.video_id, a.archive_file_id, a.restore_requested_at, v.s3_prefix, v.package_bytes
+SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
 ORDER BY a.restore_requested_at DESC
@@ -74,6 +74,7 @@ type FindRestoreRequestRow struct {
 	VideoID            uuid.UUID
 	ArchiveFileID      string
 	RestoreRequestedAt *time.Time
+	RestoreStartedAt   *time.Time
 	S3Prefix           *string
 	PackageBytes       int64
 }
@@ -85,6 +86,7 @@ func (q *Queries) FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow
 		&i.VideoID,
 		&i.ArchiveFileID,
 		&i.RestoreRequestedAt,
+		&i.RestoreStartedAt,
 		&i.S3Prefix,
 		&i.PackageBytes,
 	)
@@ -169,14 +171,15 @@ func (q *Queries) GetStreamArchive(ctx context.Context, videoID uuid.UUID) (GetS
 }
 
 const hotMediaBytes = `-- name: HotMediaBytes :one
-SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.evicted_at IS NULL THEN v.package_bytes
+SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
+                         THEN v.package_bytes
                          WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
 `
 
-// Bytes in S3 now: packages not evicted, plus source and package room for
-// every unfinished upload.
+// Bytes in S3 now: packages not evicted or being restored, plus source and
+// package room for every unfinished upload.
 func (q *Queries) HotMediaBytes(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, hotMediaBytes)
 	var column_1 int64
@@ -281,6 +284,15 @@ func (q *Queries) ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]
 	return items, nil
 }
 
+const markRestoreStarted = `-- name: MarkRestoreStarted :exec
+UPDATE video_archives SET restore_started_at = now() WHERE video_id = $1
+`
+
+func (q *Queries) MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markRestoreStarted, videoID)
+	return err
+}
+
 const markVideoEvicted = `-- name: MarkVideoEvicted :exec
 UPDATE video_archives SET evicted_at = now() WHERE video_id = $1 AND evicted_at IS NULL
 `
@@ -304,7 +316,8 @@ func (q *Queries) MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error 
 }
 
 const markVideoRestored = `-- name: MarkVideoRestored :execrows
-UPDATE video_archives SET evicted_at = NULL, restore_requested_at = NULL WHERE video_id = $1
+UPDATE video_archives SET evicted_at = NULL, restore_requested_at = NULL, restore_started_at = NULL
+WHERE video_id = $1
 `
 
 func (q *Queries) MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error) {

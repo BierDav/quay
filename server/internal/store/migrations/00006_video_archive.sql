@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS video_archives (
     archived_at timestamptz NOT NULL DEFAULT now(),
     evicted_at timestamptz,
     last_played_at timestamptz,
-    restore_requested_at timestamptz
+    restore_requested_at timestamptz,
+    restore_started_at timestamptz
 );
 
 -- Where each package file lies in the pack.

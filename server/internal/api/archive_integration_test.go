@@ -216,9 +216,13 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 			t.Fatalf("%s from Drive differs from the package", name)
 		}
 	}
+	readsBeforeRange := fake.Reads.Load()
 	ranged := request(http.MethodGet, base+segments[0], nil, map[string]string{"Range": "bytes=10-41"}, http.StatusPartialContent)
 	if !bytes.Equal(ranged.Body.Bytes(), original[segments[0]][10:42]) {
 		t.Fatal("a range of an evicted segment differs from the package")
+	}
+	if reads := fake.Reads.Load() - readsBeforeRange; reads != 1 {
+		t.Fatalf("a ranged request read Drive %d times, want once at its start", reads)
 	}
 	if fake.Reads.Load() < readsBefore+4 {
 		t.Fatal("evicted files were not read from Drive")
@@ -226,6 +230,7 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	request(http.MethodGet, base+"missing-000000.m4s", nil, nil, http.StatusNotFound)
 	fake.HideFiles.Store(true) // a pack missing from Drive is an error, not a truncated 200
 	request(http.MethodGet, base+segments[1], nil, nil, http.StatusNotFound)
+	request(http.MethodGet, base+segments[1], nil, map[string]string{"Range": "bytes=100-"}, http.StatusNotFound)
 	fake.HideFiles.Store(false)
 	if s, _ := state(video.ID); !s.requested {
 		t.Fatal("playing an evicted package did not request its restore")
