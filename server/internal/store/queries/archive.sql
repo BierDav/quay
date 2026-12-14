@@ -1,7 +1,8 @@
 -- name: HotMediaBytes :one
--- Bytes in S3 now: packages not evicted, plus source and package room for
--- every unfinished upload.
-SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.evicted_at IS NULL THEN v.package_bytes
+-- Bytes in S3 now: packages not evicted or being restored, plus source and
+-- package room for every unfinished upload.
+SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
+                         THEN v.package_bytes
                          WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id;
@@ -36,7 +37,7 @@ LIMIT 1;
 UPDATE video_archives SET evicted_at = now() WHERE video_id = $1 AND evicted_at IS NULL;
 
 -- name: FindRestoreRequest :one
-SELECT a.video_id, a.archive_file_id, a.restore_requested_at, v.s3_prefix, v.package_bytes
+SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
 ORDER BY a.restore_requested_at DESC
@@ -45,11 +46,15 @@ LIMIT 1;
 -- name: ListArchiveEntries :many
 SELECT name, byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 ORDER BY name;
 
+-- name: MarkRestoreStarted :exec
+UPDATE video_archives SET restore_started_at = now() WHERE video_id = $1;
+
 -- name: MarkVideoRestored :execrows
-UPDATE video_archives SET evicted_at = NULL, restore_requested_at = NULL WHERE video_id = $1;
+UPDATE video_archives SET evicted_at = NULL, restore_requested_at = NULL, restore_started_at = NULL
+WHERE video_id = $1;
 
 -- name: ClearRestoreRequest :exec
-UPDATE video_archives SET restore_requested_at = NULL
+UPDATE video_archives SET restore_requested_at = NULL, restore_started_at = NULL
 WHERE video_id = $1 AND restore_requested_at = sqlc.arg(requested_at)::timestamptz;
 
 -- name: MarkVideoPlayed :exec

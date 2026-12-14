@@ -49,8 +49,8 @@ type Querier interface {
 	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
-	// Bytes in S3 now: packages not evicted, plus source and package room for
-	// every unfinished upload.
+	// Bytes in S3 now: packages not evicted or being restored, plus source and
+	// package room for every unfinished upload.
 	HotMediaBytes(ctx context.Context) (int64, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
@@ -83,6 +83,7 @@ type Querier interface {
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
+	MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error
 	// Playing keeps a cached package; an evicted one is restored.
 	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error

@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -198,14 +199,9 @@ func (s *Service) archiveNext(ctx context.Context, skip []uuid.UUID, logger *slo
 		return q.ScheduleArchiveFileCleanup(ctx, fileID)
 	})
 	if err != nil {
-		// COMMIT can succeed with its acknowledgement lost. Delete the pack only
-		// if no archive row refers to it; when unsure, leave it in Drive.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if _, lookupErr := s.DB.Queries().GetStreamArchive(cleanupCtx, video.ID); store.IsNotFound(lookupErr) {
-			_ = s.Archive.Delete(cleanupCtx, fileID)
-		}
-		return video.ID, true, fmt.Errorf("record archive: %w", err)
+		// COMMIT can succeed with its acknowledgement lost, so the pack may be
+		// recorded. Leave it in Drive rather than risk deleting the only copy.
+		return video.ID, true, fmt.Errorf("record archive (pack %s kept in Drive): %w", fileID, err)
 	}
 	logger.Info("archived package", "video_id", video.ID, "bytes", total, "files", len(entries),
 		"archive_ms", time.Since(started).Milliseconds())
@@ -235,12 +231,18 @@ func (s *Service) writePack(ctx context.Context, prefix string, entries []packEn
 	return err
 }
 
+var evictMu sync.Mutex
+
 // evictFor removes archived packages from S3, least recently played first,
 // until need more bytes fit within the storage limit. keep is never evicted.
 func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logger *slog.Logger) (bool, error) {
 	if s.Limit <= 0 {
 		return true, nil
 	}
+	// The restore and eviction loops both evict; one at a time, so neither
+	// removes a package the other has just restored.
+	evictMu.Lock()
+	defer evictMu.Unlock()
 	used, err := s.DB.Queries().HotMediaBytes(ctx)
 	if err != nil {
 		return false, err
@@ -301,13 +303,21 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 		return true, clear()
 	}
 	prefix := *request.S3Prefix
-	fits, err := s.evictFor(ctx, request.PackageBytes, request.VideoID, logger)
+	need := request.PackageBytes
+	if request.RestoreStartedAt != nil { // already counted as in S3
+		need = 0
+	}
+	fits, err := s.evictFor(ctx, need, request.VideoID, logger)
 	if err != nil {
 		return true, err
 	}
 	if !fits {
 		logger.Info("no room to restore package; it plays from the archive", "video_id", request.VideoID)
 		return true, clear()
+	}
+	// From here the copy counts against the limit, for uploads and eviction alike.
+	if startErr := q.MarkRestoreStarted(ctx, request.VideoID); startErr != nil {
+		return true, startErr
 	}
 	started := time.Now()
 	entries, err := q.ListArchiveEntries(ctx, request.VideoID)
@@ -390,7 +400,7 @@ func (s *Service) markPlayed(ctx context.Context, video sqlcgen.Video) error {
 
 // openStreamFile reads one package file from S3, or from the archive while
 // the package is evicted (or was evicted after the lookup).
-func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name string) (io.ReadSeekCloser, time.Time, error) {
+func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name string, start int64) (io.ReadSeekCloser, time.Time, error) {
 	key := *video.S3Prefix + "/" + name
 	var archived *sqlcgen.GetStreamArchiveRow
 	if s.Archive != nil {
@@ -416,8 +426,11 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 		return nil, time.Time{}, err
 	}
 	file := &archiveFile{ctx: ctx, archive: s.Archive, id: archived.ArchiveFileID, base: entry.ByteOffset, size: entry.SizeBytes}
-	// Open the read before the response starts, so a Drive failure is an
-	// error status rather than a truncated body. Most requests read it whole.
+	// Open the read where the response starts, before its headers go out, so
+	// a Drive failure is an error status rather than a truncated body.
+	if start > 0 && start < file.size {
+		file.pos = start
+	}
 	if err := file.open(); err != nil {
 		return nil, time.Time{}, err
 	}

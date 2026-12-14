@@ -57,13 +57,14 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 }
 
 // OpenStream authenticates a playback URL and opens one file of its package,
-// from S3 or, while the package is evicted, from the archive.
-func (s *Service) OpenStream(ctx context.Context, token, name string) (io.ReadSeekCloser, time.Time, error) {
+// from S3 or, while the package is evicted, from the archive. start is where
+// the response will begin (the start of a byte range request).
+func (s *Service) OpenStream(ctx context.Context, token, name string, start int64) (io.ReadSeekCloser, time.Time, error) {
 	v, err := s.streamVideo(ctx, token)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	return s.openStreamFile(ctx, v, name)
+	return s.openStreamFile(ctx, v, name, start)
 }
 
 func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video, error) {

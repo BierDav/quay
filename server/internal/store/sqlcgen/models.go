@@ -278,6 +278,7 @@ type VideoArchive struct {
 	EvictedAt          *time.Time
 	LastPlayedAt       *time.Time
 	RestoreRequestedAt *time.Time
+	RestoreStartedAt   *time.Time
 }
 
 type VideoArchiveEntry struct {
