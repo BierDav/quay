@@ -236,10 +236,21 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 		t.Fatal("playing an evicted package did not request its restore")
 	}
 
-	// Without room, the restore is dropped and the package keeps playing from Drive.
+	// Without room, the restore is dropped and the package keeps playing from
+	// Drive. What an interrupted copy left in S3 is removed with it.
+	partial := prefix + "/" + segments[0]
+	if err := bucket.Put(ctx, partial, bytes.NewReader([]byte("partial")), 7, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, "UPDATE video_archives SET restore_started_at = now() WHERE video_id = $1", video.ID); err != nil {
+		t.Fatal(err)
+	}
 	stop = startWorker(&tight)
 	waitFor("the restore without room is dropped", func() bool { s, _ := state(video.ID); return !s.requested })
 	stop()
+	if objects, _ := bucket.List(ctx, prefix); len(objects) != 0 {
+		t.Fatalf("a dropped restore left %d objects in S3", len(objects))
+	}
 	if s, _ := state(video.ID); !s.evicted {
 		t.Fatal("a package was restored past the storage limit")
 	}
