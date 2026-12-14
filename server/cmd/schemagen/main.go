@@ -78,16 +78,19 @@ var deniedSyncColumns = map[string]bool{
 }
 
 var deniedSyncTables = map[string]bool{
-	"oidc_states":      true,
-	"pairings":         true,
-	"skip_segments":    true,
-	"sync_applied_ops": true,
-	"media_cleanup":    true,
-	"sto_accounts":     true,
-	"sto_series":       true,
-	"sto_history":      true,
-	"sto_scan":         true,
-	"sto_title_lookup": true,
+	"oidc_states":           true,
+	"pairings":              true,
+	"skip_segments":         true,
+	"sync_applied_ops":      true,
+	"media_cleanup":         true,
+	"video_archives":        true,
+	"video_archive_entries": true,
+	"archive_cleanup":       true,
+	"sto_accounts":          true,
+	"sto_series":            true,
+	"sto_history":           true,
+	"sto_scan":              true,
+	"sto_title_lookup":      true,
 }
 
 // knownQuayTypes maps `COMMENT ON COLUMN ... IS 'quay:type=<Name>'` values

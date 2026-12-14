@@ -33,6 +33,38 @@ type Server struct {
 	JWTKey           string
 	SyncEndpoint     string
 	TMDBToken        string
+	Drive            Drive
+}
+
+// Drive is the Google Drive folder that archives packaged videos. All fields
+// are set or none is.
+type Drive struct {
+	ClientID     string
+	ClientSecret string
+	RefreshToken string
+	FolderID     string
+}
+
+// Enabled reports whether packages are archived to Google Drive.
+func (d Drive) Enabled() bool { return d.FolderID != "" }
+
+func loadDrive(lookup LookupFunc) (Drive, error) {
+	d := Drive{
+		ClientID:     getString(lookup, "QUAY_DRIVE_CLIENT_ID", ""),
+		ClientSecret: getString(lookup, "QUAY_DRIVE_CLIENT_SECRET", ""),
+		RefreshToken: getString(lookup, "QUAY_DRIVE_REFRESH_TOKEN", ""),
+		FolderID:     getString(lookup, "QUAY_DRIVE_FOLDER_ID", ""),
+	}
+	set := 0
+	for _, value := range []string{d.ClientID, d.ClientSecret, d.RefreshToken, d.FolderID} {
+		if value != "" {
+			set++
+		}
+	}
+	if set != 0 && set != 4 {
+		return Drive{}, errors.New("QUAY_DRIVE_CLIENT_ID, QUAY_DRIVE_CLIENT_SECRET, QUAY_DRIVE_REFRESH_TOKEN and QUAY_DRIVE_FOLDER_ID must be set together")
+	}
+	return d, nil
 }
 
 // Worker holds configuration for the `quay worker` packaging role.
@@ -44,6 +76,7 @@ type Worker struct {
 	S3SecretKey  string
 	ScratchDir   string
 	StorageLimit int64
+	Drive        Drive
 }
 
 // LookupFunc resolves an environment variable by key (default os.LookupEnv).
@@ -75,6 +108,10 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
+	drive, err := loadDrive(lookup)
+	if err != nil {
+		return Server{}, err
+	}
 
 	cfg := Server{
 		Common:           common,
@@ -93,6 +130,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		JWTKey:           getString(lookup, "QUAY_JWT_KEY", ""),
 		SyncEndpoint:     getString(lookup, "QUAY_SYNC_ENDPOINT", ""),
 		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
+		Drive:            drive,
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -142,6 +180,10 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	drive, err := loadDrive(lookup)
+	if err != nil {
+		return Worker{}, err
+	}
 	cfg := Worker{
 		Common:       common,
 		S3Endpoint:   getString(lookup, "QUAY_S3_ENDPOINT", ""),
@@ -150,6 +192,7 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 		S3SecretKey:  getString(lookup, "QUAY_S3_SECRET_KEY", ""),
 		ScratchDir:   getString(lookup, "QUAY_SCRATCH_DIR", os.TempDir()),
 		StorageLimit: limit,
+		Drive:        drive,
 	}
 	if cfg.StorageLimit < 0 {
 		return Worker{}, fmt.Errorf("QUAY_STORAGE_LIMIT must be non-negative, got %d", cfg.StorageLimit)

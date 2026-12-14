@@ -15,6 +15,7 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
 	ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimVideoRow, error)
+	ClearRestoreRequest(ctx context.Context, arg ClearRestoreRequestParams) error
 	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
@@ -24,10 +25,15 @@ type Querier interface {
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteVideo(ctx context.Context, id uuid.UUID) error
 	FindAbandonedUpload(ctx context.Context) (Video, error)
+	// The archived package played longest ago, other than the one being restored.
+	FindEvictionCandidate(ctx context.Context, keep uuid.UUID) (FindEvictionCandidateRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
+	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
+	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
 	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
+	GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams) (GetArchiveEntryRow, error)
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
@@ -35,14 +41,22 @@ type Querier interface {
 	GetProgressByID(ctx context.Context, arg GetProgressByIDParams) (Progress, error)
 	GetStoLink(ctx context.Context, profileID uuid.UUID) (GetStoLinkRow, error)
 	GetStoScan(ctx context.Context, accountID uuid.UUID) (GetStoScanRow, error)
+	GetStreamArchive(ctx context.Context, videoID uuid.UUID) (GetStreamArchiveRow, error)
 	GetTitleByID(ctx context.Context, id uuid.UUID) (GetTitleByIDRow, error)
 	GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKind, error)
 	GetTitlePreference(ctx context.Context, arg GetTitlePreferenceParams) (TitlePreference, error)
 	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
+	// Bytes in S3 now: packages not evicted, plus source and package room for
+	// every unfinished upload.
+	HotMediaBytes(ctx context.Context) (int64, error)
+	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
+	InsertVideoArchive(ctx context.Context, arg InsertVideoArchiveParams) (int64, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
+	ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, error)
+	ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]ListArchiveEntriesRow, error)
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.
 	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
@@ -68,6 +82,12 @@ type Querier interface {
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
+	MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error
+	// Playing keeps a cached package; an evicted one is restored.
+	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error
+	MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error)
+	// Restores the next episode too, after the one being played.
+	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
@@ -75,13 +95,17 @@ type Querier interface {
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
+	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
 	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
+	// Archived packages do not count: the worker evicts them from S3 for room.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
+	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
+	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error

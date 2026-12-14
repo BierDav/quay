@@ -126,6 +126,22 @@ func (b *Bucket) Get(ctx context.Context, key string) (io.ReadSeekCloser, int64,
 	return object, info.Size, info.LastModified, nil
 }
 
+// List returns the size of every object under a package prefix, by key.
+func (b *Bucket) List(ctx context.Context, prefix string) (map[string]int64, error) {
+	listCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	objects := map[string]int64{}
+	for object := range b.client.Client.ListObjects(listCtx, b.name, minio.ListObjectsOptions{
+		Prefix: strings.TrimRight(prefix, "/") + "/", Recursive: true,
+	}) {
+		if object.Err != nil {
+			return nil, object.Err
+		}
+		objects[object.Key] = object.Size
+	}
+	return objects, nil
+}
+
 // Remove removes one object or all objects under a package prefix.
 func (b *Bucket) Remove(ctx context.Context, key string, prefix bool) error {
 	if !prefix {

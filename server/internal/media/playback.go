@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -35,6 +36,11 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 	if err != nil {
 		return "", 0, err
 	}
+	if s.Archive != nil {
+		if playErr := s.markPlayed(ctx, v); playErr != nil {
+			return "", 0, playErr
+		}
+	}
 	progress, err := s.DB.Queries().GetProgressByID(ctx, sqlcgen.GetProgressByIDParams{
 		ID: model.ProgressSlotID(profileID, v.TitleID, v.EpisodeID), ProfileID: profileID,
 	})
@@ -50,32 +56,37 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 	return strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8", progress.PositionSeconds, nil
 }
 
-// StreamPrefix authenticates a playback URL and resolves its private package prefix.
-func (s *Service) StreamPrefix(ctx context.Context, token string) (string, error) {
+// OpenStream authenticates a playback URL and opens one file of its package,
+// from S3 or, while the package is evicted, from the archive.
+func (s *Service) OpenStream(ctx context.Context, token, name string) (io.ReadSeekCloser, time.Time, error) {
+	v, err := s.streamVideo(ctx, token)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return s.openStreamFile(ctx, v, name)
+}
+
+func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video, error) {
 	if len(s.StreamKey) < 32 || len(token) != base64.RawURLEncoding.EncodedLen(streamClaimsSize+sha256.Size) {
-		return "", ErrStreamUnauthorized
+		return sqlcgen.Video{}, ErrStreamUnauthorized
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	now := uint64(time.Now().Unix()) //nolint:gosec // Current Unix time is positive.
 	if err != nil || len(raw) != streamClaimsSize+sha256.Size ||
 		!hmac.Equal(raw[streamClaimsSize:], s.streamMAC(raw[:streamClaimsSize])) ||
 		binary.BigEndian.Uint64(raw[48:56]) <= now {
-		return "", ErrStreamUnauthorized
+		return sqlcgen.Video{}, ErrStreamUnauthorized
 	}
 	valid, err := s.DB.Queries().TokenStillValid(ctx, sqlcgen.TokenStillValidParams{
 		ID: uuid.UUID(raw[32:48]), ProfileID: uuid.UUID(raw[16:32]),
 	})
 	if err != nil {
-		return "", err
+		return sqlcgen.Video{}, err
 	}
 	if !valid {
-		return "", ErrStreamUnauthorized
+		return sqlcgen.Video{}, ErrStreamUnauthorized
 	}
-	v, err := s.readyVideo(ctx, uuid.UUID(raw[0:16]))
-	if err != nil {
-		return "", err
-	}
-	return *v.S3Prefix, nil
+	return s.readyVideo(ctx, uuid.UUID(raw[0:16]))
 }
 
 func (s *Service) readyVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Video, error) {

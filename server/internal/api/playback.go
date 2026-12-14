@@ -77,28 +77,21 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 			_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "media storage is unavailable")
 			return
 		}
-		prefix, err := service.StreamPrefix(ctx.Context(), ctx.Param("token"))
+		file := ctx.Param("file")
+		if !streamFilePattern.MatchString(file) {
+			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
+			return
+		}
+		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file)
 		if err != nil {
 			switch {
 			case errors.Is(err, media.ErrStreamUnauthorized):
 				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "invalid or expired playback token")
 			case store.IsNotFound(err):
 				_ = huma.WriteErr(api, ctx, http.StatusNotFound, "video is unavailable")
-			default:
-				_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "playback is unavailable")
-			}
-			return
-		}
-		file := ctx.Param("file")
-		if !streamFilePattern.MatchString(file) {
-			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
-			return
-		}
-		object, _, modified, err := service.Storage.Get(ctx.Context(), prefix+"/"+file)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
+			case errors.Is(err, fs.ErrNotExist):
 				_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
-			} else {
+			default:
 				_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "stream file is unavailable")
 			}
 			return
