@@ -85,3 +85,8 @@ SELECT * FROM archive_cleanup ORDER BY created_at, archive_file_id LIMIT 20;
 
 -- name: RemoveArchiveCleanup :exec
 DELETE FROM archive_cleanup WHERE archive_file_id = $1;
+
+-- name: EvictableMediaBytes :one
+SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
+JOIN videos v ON v.id = a.video_id
+WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid;

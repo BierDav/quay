@@ -148,6 +148,9 @@ func (c *Client) Upload(ctx context.Context, name string, size int64, source io.
 			}
 			return done.ID, nil
 		}
+		if received-sent > int64(len(buffer)) {
+			return "", errors.New("drive confirmed bytes that were not sent")
+		}
 		if received == sent {
 			if stalls++; stalls >= attempts {
 				return "", errors.New("drive upload made no progress")
@@ -246,7 +249,7 @@ func (c *Client) sendRange(ctx context.Context, session string, offset int64, bu
 		drain(response)
 		received := int64(0)
 		if value := response.Header.Get("Range"); value != "" {
-			end, parseErr := strconv.ParseInt(strings.TrimPrefix(value[strings.LastIndexByte(value, '-'):], "-"), 10, 64)
+			end, parseErr := strconv.ParseInt(strings.TrimPrefix(value, "bytes=0-"), 10, 64)
 			if parseErr != nil || !strings.HasPrefix(value, "bytes=0-") {
 				return 0, nil, errors.New("drive returned an invalid upload range")
 			}

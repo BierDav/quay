@@ -29,7 +29,8 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 	if s.Archive != nil {
 		var tiers sync.WaitGroup
 		tiers.Go(func() { s.runArchive(ctx, logger) })
-		tiers.Go(func() { s.runCache(ctx, logger) })
+		tiers.Go(func() { s.runRestore(ctx, logger) })
+		tiers.Go(func() { s.runEvict(ctx, logger) })
 		defer tiers.Wait()
 	}
 	ticker := time.NewTicker(5 * time.Second)
@@ -112,6 +113,10 @@ func (s *Service) finishPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, 
 		previous, err := q.FindReadyVideoForSlot(ctx, sqlcgen.FindReadyVideoForSlotParams{TitleID: job.TitleID, EpisodeID: job.EpisodeID})
 		switch {
 		case err == nil:
+			// Wait for an archive of the previous video to commit, so its pack is cleaned up too.
+			if _, lockErr := q.LockVideo(ctx, previous.ID); lockErr != nil {
+				return lockErr
+			}
 			if cleanupErr := scheduleDelete(ctx, q, previous); cleanupErr != nil {
 				return cleanupErr
 			}
