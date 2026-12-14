@@ -27,7 +27,9 @@ import (
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/catalog"
 	"github.com/BierDav/quay/server/internal/config"
+	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/media"
+	"github.com/BierDav/quay/server/internal/ratings"
 	"github.com/BierDav/quay/server/internal/s3"
 	"github.com/BierDav/quay/server/internal/skipdb"
 	"github.com/BierDav/quay/server/internal/store"
@@ -95,8 +97,15 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 
 	var stoSync *watchsync.Service
 	var episodes *catalog.Episodes
+	var homeFeed *home.Service
 	if cfg.TMDBToken != "" {
-		episodes = &catalog.Episodes{DB: s, TMDB: tmdb.New(cfg.TMDBToken)}
+		tmdbClient := tmdb.New(cfg.TMDBToken)
+		episodes = &catalog.Episodes{DB: s, TMDB: tmdbClient}
+		homeFeed = &home.Service{
+			Queries: s.Queries(),
+			TMDB:    tmdbClient,
+			Ratings: ratings.New(ratings.DefaultEndpoint, "Quay/"+version+" (self-hosted media server)"),
+		}
 	}
 	var videos *media.Service
 	if cfg.S3Endpoint != "" {
@@ -124,6 +133,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		WatchSync: stoSync,
 		Media:     videos,
 		Episodes:  episodes,
+		Home:      homeFeed,
 		Version:   version,
 	})
 

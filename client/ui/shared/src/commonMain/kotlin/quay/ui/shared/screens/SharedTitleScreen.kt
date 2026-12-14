@@ -34,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -42,9 +44,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
@@ -285,10 +285,16 @@ fun SharedTitleScreen(
         if (artwork?.kind == TitleKind.SHOW) runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
     }
     var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    var rottenTomatoes by remember(titleId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(titleId) {
         recommendations = runCatching {
             platform.withApi { it.catalog.listTitleRecommendations(titleId).body().items }
         }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(titleId) {
+        rottenTomatoes = runCatching {
+            platform.withApi { it.catalog.getTitleRatings(titleId).body().rottenTomatoes }
+        }.getOrNull()
     }
     val artworkUrl = remember(artwork) {
         artwork?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780") }
@@ -341,6 +347,7 @@ fun SharedTitleScreen(
                         TitleSummaryHeader(
                             name = name,
                             metadata = listOfNotNull(artwork?.year?.toString()) + genres,
+                            rottenTomatoes = rottenTomatoes,
                             overview = title?.overview?.resolve(language).orEmpty(),
                             watchNowLabel = if (hasInProgress) "Continue watching" else "Watch now",
                             watchNow = watchNow,
@@ -543,10 +550,12 @@ private fun TitleHero(artwork: TitleSummary?, onOpenTrailer: (() -> Unit)?) {
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun TitleSummaryHeader(
     name: String,
     metadata: List<String>,
+    rottenTomatoes: Int?,
     overview: String,
     watchNowLabel: String,
     watchNow: Pair<String, () -> Unit>?,
@@ -573,13 +582,27 @@ private fun TitleSummaryHeader(
             ),
             textAlign = TextAlign.Center,
         )
-        if (metadata.isNotEmpty()) {
-            Text(
-                metadata.joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+        if (metadata.isNotEmpty() || rottenTomatoes != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            ) {
+                if (metadata.isNotEmpty()) {
+                    Text(
+                        metadata.joinToString(" · "),
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                rottenTomatoes?.let { score ->
+                    RottenTomatoesBadge(
+                        score = score,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
         }
         if (overview.isNotBlank()) {
             val expandable = overview.length > 140
@@ -705,16 +728,18 @@ private fun ActionIconRow(
             )
         }
         ActionIconButton(
-            icon = if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+            icon = if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
             label = if (liked) "Liked" else "Like",
+            active = liked,
             onClick = {
                 localRating = if (liked) null else 1
                 onUpdate(localWatchlisted, watched, localRating)
             },
         )
         ActionIconButton(
-            icon = if (disliked) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+            icon = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
             label = if (disliked) "Disliked" else "Dislike",
+            active = disliked,
             onClick = {
                 localRating = if (disliked) null else -1
                 onUpdate(localWatchlisted, watched, localRating)
@@ -724,7 +749,14 @@ private fun ActionIconRow(
 }
 
 @Composable
-private fun ActionIconButton(icon: ImageVector, label: String, onClick: () -> Unit, progress: Float? = null) {
+private fun ActionIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    progress: Float? = null,
+) {
+    val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
@@ -735,18 +767,18 @@ private fun ActionIconButton(icon: ImageVector, label: String, onClick: () -> Un
                     progress = { progress.coerceIn(0f, 1f) },
                     modifier = Modifier.size(36.dp),
                     strokeWidth = 2.5.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                    color = tint,
+                    trackColor = tint.copy(alpha = 0.25f),
                 )
             }
             Icon(
                 icon,
                 contentDescription = label,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tint,
                 modifier = Modifier.size(24.dp),
             )
         }
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = tint)
     }
 }
 
