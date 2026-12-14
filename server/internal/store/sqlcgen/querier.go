@@ -24,6 +24,7 @@ type Querier interface {
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteVideo(ctx context.Context, id uuid.UUID) error
+	EvictableMediaBytes(ctx context.Context, keep uuid.UUID) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored.
 	FindEvictionCandidate(ctx context.Context, keep uuid.UUID) (FindEvictionCandidateRow, error)

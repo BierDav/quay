@@ -31,6 +31,8 @@ type Server struct {
 	CorruptUploads atomic.Bool
 	// Reads counts ranged reads.
 	Reads atomic.Int64
+	// HideFiles answers every read with 404.
+	HideFiles atomic.Bool
 }
 
 type session struct {
@@ -169,7 +171,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, id string) {
 	s.mu.Lock()
 	data, ok := s.files[id]
 	s.mu.Unlock()
-	if !ok {
+	if !ok || s.HideFiles.Load() {
 		http.NotFound(w, r)
 		return
 	}

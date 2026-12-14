@@ -27,6 +27,19 @@ func (q *Queries) ClearRestoreRequest(ctx context.Context, arg ClearRestoreReque
 	return err
 }
 
+const evictableMediaBytes = `-- name: EvictableMediaBytes :one
+SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
+JOIN videos v ON v.id = a.video_id
+WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
+`
+
+func (q *Queries) EvictableMediaBytes(ctx context.Context, keep uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, evictableMediaBytes, keep)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const findEvictionCandidate = `-- name: FindEvictionCandidate :one
 SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
 JOIN videos v ON v.id = a.video_id

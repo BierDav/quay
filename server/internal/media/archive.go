@@ -78,9 +78,8 @@ func (s *Service) runArchive(ctx context.Context, logger *slog.Logger) {
 	}
 }
 
-// runCache restores packages someone plays and evicts archived ones, least
-// recently played first, to keep S3 within the storage limit.
-func (s *Service) runCache(ctx context.Context, logger *slog.Logger) {
+// runRestore restores evicted packages someone plays.
+func (s *Service) runRestore(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(cachePollInterval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -88,11 +87,26 @@ func (s *Service) runCache(ctx context.Context, logger *slog.Logger) {
 		if err != nil && ctx.Err() == nil {
 			logger.Warn("could not restore package", "error", err)
 		}
-		if _, evictErr := s.evictFor(ctx, 0, uuid.Nil, logger); evictErr != nil && ctx.Err() == nil {
-			logger.Warn("could not evict packages", "error", evictErr)
-		}
 		if restored && err == nil {
 			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// runEvict evicts archived packages, least recently played first, to keep
+// S3 within the storage limit. It runs apart from restores, which can take
+// minutes, so uploads never wait on one.
+func (s *Service) runEvict(ctx context.Context, logger *slog.Logger) {
+	ticker := time.NewTicker(cachePollInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if _, err := s.evictFor(ctx, 0, uuid.Nil, logger); err != nil && ctx.Err() == nil {
+			logger.Warn("could not evict packages", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -184,9 +198,13 @@ func (s *Service) archiveNext(ctx context.Context, skip []uuid.UUID, logger *slo
 		return q.ScheduleArchiveFileCleanup(ctx, fileID)
 	})
 	if err != nil {
+		// COMMIT can succeed with its acknowledgement lost. Delete the pack only
+		// if no archive row refers to it; when unsure, leave it in Drive.
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		_ = s.Archive.Delete(cleanupCtx, fileID)
+		if _, lookupErr := s.DB.Queries().GetStreamArchive(cleanupCtx, video.ID); store.IsNotFound(lookupErr) {
+			_ = s.Archive.Delete(cleanupCtx, fileID)
+		}
 		return video.ID, true, fmt.Errorf("record archive: %w", err)
 	}
 	logger.Info("archived package", "video_id", video.ID, "bytes", total, "files", len(entries),
@@ -223,15 +241,26 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logg
 	if s.Limit <= 0 {
 		return true, nil
 	}
-	for {
-		used, err := s.DB.Queries().HotMediaBytes(ctx)
+	used, err := s.DB.Queries().HotMediaBytes(ctx)
+	if err != nil {
+		return false, err
+	}
+	if need > 0 && used+need > s.Limit {
+		// Evict nothing for a restore that cannot fit even then.
+		evictable, evictableErr := s.DB.Queries().EvictableMediaBytes(ctx, keep)
+		if evictableErr != nil {
+			return false, evictableErr
+		}
+		if used-evictable+need > s.Limit {
+			return false, nil
+		}
+	}
+	for ; used+need > s.Limit; used, err = s.DB.Queries().HotMediaBytes(ctx) {
 		if err != nil {
 			return false, err
 		}
-		if used+need <= s.Limit {
-			return true, nil
-		}
-		candidate, err := s.DB.Queries().FindEvictionCandidate(ctx, keep)
+		var candidate sqlcgen.FindEvictionCandidateRow
+		candidate, err = s.DB.Queries().FindEvictionCandidate(ctx, keep)
 		if store.IsNotFound(err) {
 			return false, nil
 		}
@@ -239,16 +268,17 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logg
 			return false, err
 		}
 		if candidate.S3Prefix != nil {
-			if err := s.Storage.Remove(ctx, *candidate.S3Prefix, true); err != nil {
-				return false, fmt.Errorf("evict %s: %w", candidate.ID, err)
+			if removeErr := s.Storage.Remove(ctx, *candidate.S3Prefix, true); removeErr != nil {
+				return false, fmt.Errorf("evict %s: %w", candidate.ID, removeErr)
 			}
 		}
-		if err := s.DB.Queries().MarkVideoEvicted(ctx, candidate.ID); err != nil {
-			return false, err
+		if markErr := s.DB.Queries().MarkVideoEvicted(ctx, candidate.ID); markErr != nil {
+			return false, markErr
 		}
 		logger.Info("evicted package to the archive", "video_id", candidate.ID, "bytes", candidate.PackageBytes,
 			"hot_bytes", used-candidate.PackageBytes, "limit", s.Limit)
 	}
+	return err == nil, err
 }
 
 // restoreNext copies the most recently requested evicted package back to S3.
@@ -385,10 +415,13 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	return &archiveFile{
-		ctx: ctx, archive: s.Archive, id: archived.ArchiveFileID,
-		base: entry.ByteOffset, size: entry.SizeBytes,
-	}, archived.ArchivedAt, nil
+	file := &archiveFile{ctx: ctx, archive: s.Archive, id: archived.ArchiveFileID, base: entry.ByteOffset, size: entry.SizeBytes}
+	// Open the read before the response starts, so a Drive failure is an
+	// error status rather than a truncated body. Most requests read it whole.
+	if err := file.open(); err != nil {
+		return nil, time.Time{}, err
+	}
+	return file, archived.ArchivedAt, nil
 }
 
 // archiveFile reads one file of a pack, opening a ranged read lazily so
@@ -400,21 +433,34 @@ type archiveFile struct {
 	base, size int64
 	pos        int64
 	body       io.ReadCloser
+	bodyPos    int64 // where body continues
+}
+
+func (f *archiveFile) open() error {
+	body, err := f.archive.Range(f.ctx, f.id, f.base+f.pos, f.size-f.pos)
+	if err != nil {
+		return err
+	}
+	f.body, f.bodyPos = body, f.pos
+	return nil
 }
 
 func (f *archiveFile) Read(p []byte) (int, error) {
 	if f.pos >= f.size {
 		return 0, io.EOF
 	}
+	if f.body != nil && f.bodyPos != f.pos {
+		_ = f.body.Close()
+		f.body = nil
+	}
 	if f.body == nil {
-		body, err := f.archive.Range(f.ctx, f.id, f.base+f.pos, f.size-f.pos)
-		if err != nil {
+		if err := f.open(); err != nil {
 			return 0, err
 		}
-		f.body = body
 	}
 	n, err := f.body.Read(p)
 	f.pos += int64(n)
+	f.bodyPos = f.pos
 	if errors.Is(err, io.EOF) && f.pos < f.size {
 		err = io.ErrUnexpectedEOF
 	}
@@ -434,10 +480,6 @@ func (f *archiveFile) Seek(offset int64, whence int) (int64, error) {
 	}
 	if next < 0 {
 		return f.pos, errors.New("negative position")
-	}
-	if next != f.pos && f.body != nil {
-		_ = f.body.Close()
-		f.body = nil
 	}
 	f.pos = next
 	return next, nil

@@ -224,6 +224,9 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 		t.Fatal("evicted files were not read from Drive")
 	}
 	request(http.MethodGet, base+"missing-000000.m4s", nil, nil, http.StatusNotFound)
+	fake.HideFiles.Store(true) // a pack missing from Drive is an error, not a truncated 200
+	request(http.MethodGet, base+segments[1], nil, nil, http.StatusNotFound)
+	fake.HideFiles.Store(false)
 	if s, _ := state(video.ID); !s.requested {
 		t.Fatal("playing an evicted package did not request its restore")
 	}
