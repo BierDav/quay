@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -68,6 +70,17 @@ func registerPlaybackRoutes(api huma.API, service *media.Service) {
 	})
 }
 
+// rangeStart is where a "bytes=N-..." request begins, or 0.
+func rangeStart(header string) int64 {
+	value, ok := strings.CutPrefix(header, "bytes=")
+	first, _, found := strings.Cut(value, "-")
+	start, err := strconv.ParseInt(first, 10, 64)
+	if !ok || !found || err != nil || start < 0 {
+		return 0
+	}
+	return start
+}
+
 func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, _ func(huma.Context)) {
 		r, w := humago.Unwrap(ctx)
@@ -77,28 +90,21 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 			_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "media storage is unavailable")
 			return
 		}
-		prefix, err := service.StreamPrefix(ctx.Context(), ctx.Param("token"))
+		file := ctx.Param("file")
+		if !streamFilePattern.MatchString(file) {
+			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
+			return
+		}
+		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file, rangeStart(r.Header.Get("Range")))
 		if err != nil {
 			switch {
 			case errors.Is(err, media.ErrStreamUnauthorized):
 				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "invalid or expired playback token")
 			case store.IsNotFound(err):
 				_ = huma.WriteErr(api, ctx, http.StatusNotFound, "video is unavailable")
-			default:
-				_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "playback is unavailable")
-			}
-			return
-		}
-		file := ctx.Param("file")
-		if !streamFilePattern.MatchString(file) {
-			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
-			return
-		}
-		object, _, modified, err := service.Storage.Get(ctx.Context(), prefix+"/"+file)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
+			case errors.Is(err, fs.ErrNotExist):
 				_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
-			} else {
+			default:
 				_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "stream file is unavailable")
 			}
 			return

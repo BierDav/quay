@@ -73,3 +73,34 @@ func TestLoadWorker(t *testing.T) {
 		t.Errorf("StorageLimit = %d, want 1073741824", cfg.StorageLimit)
 	}
 }
+
+func TestDriveArchiveNeedsEverySetting(t *testing.T) {
+	t.Parallel()
+
+	drive := map[string]string{
+		"QUAY_DATABASE_URL":        "postgres://localhost/quay",
+		"QUAY_DRIVE_CLIENT_ID":     "client",
+		"QUAY_DRIVE_CLIENT_SECRET": "secret",
+		"QUAY_DRIVE_REFRESH_TOKEN": "refresh",
+		"QUAY_DRIVE_FOLDER_ID":     "folder",
+	}
+	cfg, err := config.LoadWorker(envMap(drive))
+	if err != nil || !cfg.Drive.Enabled() || cfg.Drive.FolderID != "folder" {
+		t.Fatalf("LoadWorker with Drive = %+v, %v", cfg.Drive, err)
+	}
+	server, err := config.LoadServer(envMap(drive))
+	if err != nil || !server.Drive.Enabled() {
+		t.Fatalf("LoadServer with Drive = %+v, %v", server.Drive, err)
+	}
+	delete(drive, "QUAY_DRIVE_REFRESH_TOKEN")
+	if _, err = config.LoadWorker(envMap(drive)); err == nil {
+		t.Error("LoadWorker accepted Drive settings without a refresh token")
+	}
+	if _, err = config.LoadServer(envMap(drive)); err == nil {
+		t.Error("LoadServer accepted Drive settings without a refresh token")
+	}
+	cfg, err = config.LoadWorker(envMap(map[string]string{"QUAY_DATABASE_URL": "postgres://localhost/quay"}))
+	if err != nil || cfg.Drive.Enabled() {
+		t.Fatalf("LoadWorker without Drive = %+v, %v", cfg.Drive, err)
+	}
+}
