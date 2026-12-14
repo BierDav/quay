@@ -30,4 +30,7 @@ sealed interface QuayRoute : NavKey {
 
     @Serializable
     data class TitleDetail(val titleId: String) : QuayRoute
+
+    @Serializable
+    data class CategoryList(val title: String, val source: String) : QuayRoute
 }

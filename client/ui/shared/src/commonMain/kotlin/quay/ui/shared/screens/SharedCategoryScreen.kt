@@ -1,0 +1,327 @@
+package quay.ui.shared.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import quay.api.generated.models.CatalogItemDTO
+import quay.data.model.TitleSummary
+import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.QuayPlatformBridge
+
+/**
+ * Full-list grid screen opened from any Home category arrow button. Displays either a local library/watchlist
+ * collection or an endlessly paginated server catalog source (`/v1/catalog/list`).
+ */
+@Composable
+fun SharedCategoryScreen(
+    title: String,
+    source: String,
+    libraryTitles: List<TitleSummary>,
+    store: ProfileSyncStore,
+    platform: QuayPlatformBridge,
+    onOpenTitle: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isLocal = source == LOCAL_LIBRARY_SOURCE || source == LOCAL_WATCHLIST_SOURCE
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+    ) {
+        CategoryTopBar(title = title, onBack = onBack)
+        if (isLocal) {
+            LocalCategoryGrid(
+                source = source,
+                libraryTitles = libraryTitles,
+                store = store,
+                onOpenTitle = onOpenTitle,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            RemoteCategoryGrid(
+                source = source,
+                store = store,
+                platform = platform,
+                onOpenTitle = onOpenTitle,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryTopBar(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = CircleShape,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+            }
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun LocalCategoryGrid(
+    source: String,
+    libraryTitles: List<TitleSummary>,
+    store: ProfileSyncStore,
+    onOpenTitle: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val language = contentLanguage()
+    val watchlistedIds by remember(store) {
+        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val visible = remember(source, libraryTitles, watchlistedIds) {
+        if (source == LOCAL_WATCHLIST_SOURCE) {
+            val ids = watchlistedIds.toSet()
+            libraryTitles.filter { it.id.value in ids }
+        } else {
+            libraryTitles
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val pad = adaptiveHorizontalPadding(maxWidth)
+        val columns = adaptiveColumns(maxWidth, compact = 2)
+        if (visible.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (source == LOCAL_WATCHLIST_SOURCE) {
+                        "Titles you add to your watchlist appear here."
+                    } else {
+                        "Search for films or shows to add them to your library."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(visible.chunked(columns), key = { row -> row.joinToString("-") { it.id.value } }) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (entry in row) {
+                            LibraryThumbnailCard(
+                                title = entry,
+                                language = language,
+                                onClick = { onOpenTitle(entry.id.value) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
+        }
+    }
+}
+
+private data class RemoteCategoryState(
+    val items: List<CatalogItemDTO>,
+    val nextPage: Int?,
+    val loading: Boolean,
+    val failed: Boolean,
+    val loadMore: () -> Unit,
+)
+
+private fun categoryPageKey(page: Int) = "category-page-$page"
+
+private class CategoryPages : ViewModel() {
+    val items = mutableStateOf<List<CatalogItemDTO>>(emptyList())
+    val nextPage = mutableIntStateOf(1)
+    val failed = mutableStateOf(false)
+}
+
+@Composable
+private fun rememberRemoteCategoryState(
+    listState: LazyListState,
+    source: String,
+    lang: String,
+    platform: QuayPlatformBridge,
+    pages: CategoryPages = viewModel(key = "$source/$lang") { CategoryPages() },
+): RemoteCategoryState {
+    val scope = rememberCoroutineScope()
+    var items by pages.items
+    var nextPage by pages.nextPage
+    var loading by remember(source, lang, platform) { mutableStateOf(false) }
+    var failed by pages.failed
+
+    suspend fun loadNextPage() {
+        val page = nextPage
+        if (page == 0 || loading) return
+        loading = true
+        try {
+            val result = platform.withApi {
+                it.catalog.listCatalogSource(source = source, page = page, lang = lang).body()
+            }
+            val existing = items.map { it.kind to it.tmdbId }.toHashSet()
+            items = items + result.items.filter { existing.add(it.kind to it.tmdbId) }
+            nextPage = (result.page + 1).takeIf { it > page && it <= result.totalPages } ?: 0
+            failed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(listState, source, lang, platform, nextPage, failed) {
+        val page = nextPage
+        if (page == 0 || failed) return@LaunchedEffect
+        if (page != 1) {
+            val key = categoryPageKey(page)
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
+        }
+        loadNextPage()
+    }
+
+    return RemoteCategoryState(
+        items = items,
+        nextPage = nextPage.takeIf { it != 0 },
+        loading = loading,
+        failed = failed,
+        loadMore = { scope.launch { loadNextPage() } },
+    )
+}
+
+@Composable
+private fun RemoteCategoryGrid(
+    source: String,
+    store: ProfileSyncStore,
+    platform: QuayPlatformBridge,
+    onOpenTitle: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val lang = tmdbLanguageTag()
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val state = rememberRemoteCategoryState(listState, source, lang, platform)
+    val disliked = dislikedTitles(store).catalogIds
+    val visible = remember(state.items, disliked) {
+        state.items.filterNot { (it.kind.value to it.tmdbId) in disliked }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val pad = adaptiveHorizontalPadding(maxWidth)
+        val columns = adaptiveColumns(maxWidth, compact = 3)
+        val rows = remember(visible, columns) { visible.chunked(columns) }
+        if (visible.isEmpty() && state.nextPage == null) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text("No titles in this category.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(rows, key = { row -> row.joinToString("-") { "${it.kind}-${it.tmdbId}" } }) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (entry in row) {
+                            CatalogPosterCard(
+                                item = entry,
+                                onClick = { scope.launch { importCatalogItem(platform, entry)?.let(onOpenTitle) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                state.nextPage?.let { page ->
+                    item(key = categoryPageKey(page)) {
+                        PaginationFooter(state.loading, state.failed, "Retry category", state.loadMore)
+                    }
+                }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PaginationFooter(loading: Boolean, failed: Boolean, retryLabel: String, onRetry: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
+        when {
+            loading -> CircularProgressIndicator()
+            failed -> TextButton(onClick = onRetry) { Text(retryLabel) }
+        }
+    }
+}

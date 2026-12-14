@@ -4,34 +4,77 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import quay.api.generated.models.CatalogItemDTO
+import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.ImportTMDBInputBody
+import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
 
+internal const val LOCAL_LIBRARY_SOURCE = "local:library"
+internal const val LOCAL_WATCHLIST_SOURCE = "local:watchlist"
+
+internal data class DislikedTitles(val libraryIds: Set<String>, val catalogIds: Set<Pair<String, Int>>)
+
+@Composable
+internal fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
+    val disliked by remember(store) {
+        store.session.database.preferencesQueries.selectDislikedCatalogTitles(store.profileId.value)
+            .asFlow()
+            .mapToList(Dispatchers.IO)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    return remember(disliked) {
+        DislikedTitles(
+            libraryIds = disliked.map { it.title_id }.toSet(),
+            catalogIds = disliked.map { it.kind.wireValue to it.tmdb_id.toInt() }.toSet(),
+        )
+    }
+}
+
 /** The UI language used to resolve localized metadata (titles, overviews, genres). */
 internal fun contentLanguage(): String = Locale.current.language.ifBlank { "en" }
+
+/** TMDB language tag derived from the UI locale (e.g. "de-DE" or "en-US"). */
+internal fun tmdbLanguageTag(): String = when (contentLanguage().lowercase()) {
+    "de" -> "de-DE"
+    else -> "en-US"
+}
 
 /** Imports a TMDB catalog entry into the library and returns the new title id, or null on failure. */
 internal suspend fun importCatalogItem(platform: QuayPlatformBridge, item: CatalogItemDTO): String? = runCatching {
@@ -44,6 +87,65 @@ internal suspend fun importCatalogItem(platform: QuayPlatformBridge, item: Catal
     }
 }.getOrNull()
 
+/** Opens or imports a hero item and returns its Quay title id, or null on failure. */
+internal suspend fun resolveHeroTitleId(platform: QuayPlatformBridge, item: HeroItemDTO): String? {
+    item.titleId?.let { return it }
+    return runCatching {
+        val kind = when (item.kind) {
+            HeroItemDTO.Kind.MOVIE -> ImportTMDBInputBody.Kind.MOVIE
+            HeroItemDTO.Kind.SHOW -> ImportTMDBInputBody.Kind.SHOW
+        }
+        platform.withApi { api ->
+            api.catalog.importTMDBTitle(ImportTMDBInputBody(kind = kind, tmdbId = item.tmdbId)).body().titleId
+        }
+    }.getOrNull()
+}
+
+/**
+ * Category header row with an optional arrow button to open the full paginated list for that category.
+ */
+@Composable
+internal fun CategoryRowHeader(
+    title: String,
+    horizontalPadding: Dp,
+    modifier: Modifier = Modifier,
+    onSeeAll: (() -> Unit)? = null,
+) {
+    val rowModifier = if (onSeeAll != null) {
+        modifier.fillMaxWidth().clickable(onClick = onSeeAll)
+    } else {
+        modifier.fillMaxWidth()
+    }
+    Row(
+        modifier = rowModifier.padding(horizontal = horizontalPadding, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (onSeeAll != null) {
+            Box(
+                modifier = Modifier.size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "See all $title",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun CatalogShelf(
     title: String,
@@ -52,14 +154,11 @@ internal fun CatalogShelf(
     horizontalPadding: Dp,
     onSelect: (CatalogItemDTO) -> Unit,
     modifier: Modifier = Modifier,
+    onSeeAll: (() -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = horizontalPadding),
-        )
+        CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         LazyRow(
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

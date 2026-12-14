@@ -85,6 +85,34 @@ components:
       required:
         - items
       type: object
+    CatalogSourceOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/CatalogSourceOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          description: Titles on this page.
+          items:
+            $ref: "#/components/schemas/CatalogItemDTO"
+          type: array
+        page:
+          description: This page.
+          format: int32
+          type: integer
+        totalPages:
+          description: Number of pages available.
+          format: int32
+          type: integer
+      required:
+        - items
+        - page
+        - totalPages
+      type: object
     CreateAPITokenInputBody:
       additionalProperties: false
       properties:
@@ -230,6 +258,149 @@ components:
           type: string
       required:
         - status
+      type: object
+    HeroItemDTO:
+      additionalProperties: false
+      properties:
+        backdrop:
+          description: TMDB backdrop path.
+          type: string
+        genres:
+          description: Genre names.
+          items:
+            type: string
+          type: array
+        kind:
+          description: Movie or show.
+          enum:
+            - movie
+            - show
+          type: string
+        logo:
+          description: TMDB title logo path.
+          type: string
+        name:
+          description: Localized display title.
+          type: string
+        originalTitle:
+          description: Original title from TMDB.
+          type: string
+        overview:
+          description: Plot synopsis.
+          type: string
+        poster:
+          description: TMDB poster path.
+          type: string
+        previewStartSeconds:
+          description: Where the preview starts, in seconds.
+          format: double
+          type: number
+        previewVideoId:
+          description: Video to play as a muted preview.
+          format: uuid
+          type: string
+        rottenTomatoes:
+          description: Tomatometer percentage.
+          format: int32
+          maximum: 100
+          minimum: 0
+          type: integer
+        tagline:
+          description: Localized tagline.
+          type: string
+        titleId:
+          description: Quay title, when the title is in the library.
+          format: uuid
+          type: string
+        tmdbId:
+          description: TMDB numeric identifier.
+          format: int32
+          type: integer
+        voteAverage:
+          description: TMDB community rating (0-10).
+          format: double
+          type: number
+        year:
+          description: Release or first-air year.
+          format: int32
+          type: integer
+      required:
+        - genres
+        - previewStartSeconds
+        - tmdbId
+        - kind
+        - name
+        - originalTitle
+        - overview
+        - voteAverage
+      type: object
+    HomeFeedOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/HomeFeedOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        nextPage:
+          description: Next page to request, absent at the end of the feed.
+          format: int64
+          type: integer
+        rows:
+          description: Rows of this page; may be empty while more pages follow.
+          items:
+            $ref: "#/components/schemas/HomeRowDTO"
+          type: array
+      required:
+        - rows
+      type: object
+    HomeHeroOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/HomeHeroOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          description: Featured titles.
+          items:
+            $ref: "#/components/schemas/HeroItemDTO"
+          type: array
+      required:
+        - items
+      type: object
+    HomeRowDTO:
+      additionalProperties: false
+      properties:
+        items:
+          description: The first titles of the row.
+          items:
+            $ref: "#/components/schemas/CatalogItemDTO"
+          type: array
+        source:
+          description: Catalog source; pass it to listCatalogSource to page through the whole list.
+          type: string
+        style:
+          description: How the row is drawn.
+          enum:
+            - poster
+            - landscape
+            - top10
+            - spotlight
+          type: string
+        title:
+          description: Row heading.
+          type: string
+      required:
+        - title
+        - style
+        - source
+        - items
       type: object
     ImagesDTO:
       additionalProperties: false
@@ -840,6 +1011,23 @@ components:
         - titleId
         - watchlisted
         - watched
+      type: object
+    TitleRatingsOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/TitleRatingsOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        rottenTomatoes:
+          description: Tomatometer percentage.
+          format: int32
+          maximum: 100
+          minimum: 0
+          type: integer
       type: object
     TitleSummaryDTO:
       additionalProperties: false
@@ -1479,6 +1667,80 @@ paths:
       summary: Import a TMDB movie or show into Quay's catalog
       tags:
         - catalog
+  /v1/catalog/list:
+    get:
+      operationId: listCatalogSource
+      parameters:
+        - description: Catalog source from a home row.
+          explode: false
+          in: query
+          name: source
+          schema:
+            description: Catalog source from a home row.
+            maxLength: 400
+            minLength: 1
+            type: string
+        - description: One-based page.
+          explode: false
+          in: query
+          name: page
+          schema:
+            default: 1
+            description: One-based page.
+            format: int32
+            maximum: 500
+            minimum: 1
+            type: integer
+        - description: TMDB language tag.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogSourceOutputBody"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Page through the whole list behind a home row
+      tags:
+        - catalog
   /v1/catalog/search:
     get:
       operationId: searchCatalog
@@ -1516,6 +1778,60 @@ paths:
       security:
         - bearer: []
       summary: Search all movies and TV shows via TMDB
+      tags:
+        - catalog
+  /v1/catalog/titles/{titleId}/ratings:
+    get:
+      operationId: getTitleRatings
+      parameters:
+        - description: Title UUID.
+          in: path
+          name: titleId
+          required: true
+          schema:
+            description: Title UUID.
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitleRatingsOutputBody"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Get critic scores for a title
       tags:
         - catalog
   /v1/catalog/titles/{titleId}/recommendations:
@@ -1616,6 +1932,78 @@ paths:
       summary: List weekly trending movies and TV shows via TMDB
       tags:
         - catalog
+  /v1/home/feed:
+    get:
+      description: "The feed is nearly endless: keep requesting nextPage while the user scrolls."
+      operationId: listHomeFeed
+      parameters:
+        - description: Zero-based feed page.
+          explode: false
+          in: query
+          name: page
+          schema:
+            default: 0
+            description: Zero-based feed page.
+            format: int64
+            maximum: 1000
+            minimum: 0
+            type: integer
+        - description: TMDB language tag.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeFeedOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: List a page of personalized home rows
+      tags:
+        - home
+  /v1/home/hero:
+    get:
+      operationId: listHomeHero
+      parameters:
+        - description: TMDB language tag.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HomeHeroOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: List featured titles for the home carousel
+      tags:
+        - home
   /v1/me:
     get:
       operationId: getMe
