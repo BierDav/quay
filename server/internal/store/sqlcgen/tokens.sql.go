@@ -65,7 +65,8 @@ SELECT
     t.kind,
     p.id AS profile_id,
     p.username,
-    p.display_name
+    p.display_name,
+    p.avatar_url
 FROM tokens t
 JOIN profiles p ON p.id = t.profile_id
 WHERE t.hash = $1
@@ -79,6 +80,7 @@ type GetAuthPrincipalByTokenHashRow struct {
 	ProfileID   uuid.UUID
 	Username    string
 	DisplayName *string
+	AvatarUrl   *string
 }
 
 func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error) {
@@ -91,6 +93,7 @@ func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) 
 		&i.ProfileID,
 		&i.Username,
 		&i.DisplayName,
+		&i.AvatarUrl,
 	)
 	return i, err
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -33,10 +34,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,12 +48,19 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.ui.shared.QuayPlatformBridge
 
 @Composable
-fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Unit, modifier: Modifier = Modifier) {
+fun SharedSearchScreen(
+    platform: QuayPlatformBridge,
+    onOpenTitle: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequest: Int = 0,
+    onSearchFocus: () -> Unit = {},
+) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val searchFocus = rememberSearchFocus(focusRequest, onSearchFocus)
 
     LaunchedEffect(query) {
         val trimmed = query.trim()
@@ -83,7 +94,7 @@ fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Un
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus),
                 singleLine = true,
                 shape = RoundedCornerShape(28.dp),
                 placeholder = { Text("Search movies and shows") },
@@ -136,4 +147,14 @@ fun SharedSearchScreen(platform: QuayPlatformBridge, onOpenTitle: (String) -> Un
             }
         }
     }
+}
+
+@Composable
+private fun rememberSearchFocus(focusRequest: Int, onSearchFocus: () -> Unit): FocusRequester {
+    val requester = remember { FocusRequester() }
+    val onFocus by rememberUpdatedState(onSearchFocus)
+    LaunchedEffect(focusRequest) {
+        if (focusRequest != 0 && requester.requestFocus()) onFocus()
+    }
+    return requester
 }

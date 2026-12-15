@@ -1,5 +1,6 @@
 package quay.desktop
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -31,6 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.di.ActiveProfileHost
@@ -88,10 +99,17 @@ fun main(args: Array<String>) {
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
 
+        val searchRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         QuayTheme {
             val baseTitleBarStyle = rememberMaterialTitleBarStyle(MaterialTheme.colorScheme)
             val titleBarStyle = remember(baseTitleBarStyle) {
-                baseTitleBarStyle.copy(metrics = baseTitleBarStyle.metrics.copy(height = 52.dp))
+                baseTitleBarStyle.copy(
+                    metrics = baseTitleBarStyle.metrics.copy(height = 52.dp),
+                    colors = baseTitleBarStyle.colors.copy(
+                        background = Color.Transparent,
+                        inactiveBackground = Color.Transparent,
+                    ),
+                )
             }
             MaterialDecoratedWindow(
                 onCloseRequest = {
@@ -110,13 +128,19 @@ fun main(args: Array<String>) {
                 title = "Quay",
                 minimumSize = DpSize(960.dp, 600.dp),
                 titleBarStyle = titleBarStyle,
+                onPreviewKeyEvent = { event ->
+                    val search = desktopAuth.state.value is DesktopAuthState.SignedIn && event.key == Key.F &&
+                        event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed
+                    if (search && event.type == KeyEventType.KeyDown) searchRequests.tryEmit(Unit)
+                    search
+                },
             ) {
                 val authState by desktopAuth.state.collectAsStateWithLifecycle()
                 val scope = rememberCoroutineScope()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val startWindowDrag: () -> Unit = { nucleusWindow.unsafe.taoWindow?.dragWindow() }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     when (val auth = authState) {
                         DesktopAuthState.Starting -> SharedLoadingScreen()
 
@@ -143,16 +167,27 @@ fun main(args: Array<String>) {
                                     snackbarHostState.showSnackbar(message)
                                 }
                             }
-                            QuayApp(
-                                homeViewModel = viewModel,
-                                session = session,
-                                platform = platform,
-                                onSignOut = { scope.launch { desktopAuth.signOut() } },
-                                applyTheme = false,
-                                railWidth = 92.dp,
-                                railTopPadding = 56.dp,
-                                railModifier = Modifier.windowDragArea(startWindowDrag),
-                            )
+                            DesktopOverscroll { overscroll, endPan ->
+                                DesktopBack(
+                                    nucleusWindow.unsafe.taoWindow?.nsWindowHandle,
+                                    edgeWidth = 128f,
+                                    onTrackpadCapture = endPan,
+                                ) { backInput ->
+                                    QuayApp(
+                                        homeViewModel = viewModel,
+                                        session = session,
+                                        platform = platform,
+                                        onSignOut = { scope.launch { desktopAuth.signOut() } },
+                                        modifier = backInput,
+                                        applyTheme = false,
+                                        railWidth = 92.dp,
+                                        railTopPadding = 56.dp,
+                                        railModifier = Modifier.windowDragArea(startWindowDrag),
+                                        searchRequests = searchRequests,
+                                        desktopContentModifier = overscroll,
+                                    )
+                                }
+                            }
                         }
                     }
                     MaterialTitleBar(

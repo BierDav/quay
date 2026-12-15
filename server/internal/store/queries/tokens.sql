@@ -5,7 +5,8 @@ SELECT
     t.kind,
     p.id AS profile_id,
     p.username,
-    p.display_name
+    p.display_name,
+    p.avatar_url
 FROM tokens t
 JOIN profiles p ON p.id = t.profile_id
 WHERE t.hash = $1
