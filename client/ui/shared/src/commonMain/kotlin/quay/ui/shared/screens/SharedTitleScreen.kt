@@ -155,7 +155,8 @@ import quay.ui.shared.tmdbArtworkUrl
 
 private const val SMART_DOWNLOAD_WINDOW = 5
 
-private data class TitleScreenData(
+/** Everything a title page shows from the local database: details, videos, episodes, progress, preferences. */
+data class TitleScreenData(
     val title: TitleDetail?,
     val videos: List<SelectPlayableVideos>?,
     val episodes: List<SelectShowEpisodes>,
@@ -163,12 +164,9 @@ private data class TitleScreenData(
     val syncedPref: Title_preferences?,
 )
 
+/** Observes [TitleScreenData] for [titleId]. */
 @Composable
-private fun rememberTitleScreenData(
-    titleId: String,
-    store: ProfileSyncStore,
-    library: LibraryRepository,
-): TitleScreenData {
+fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: LibraryRepository): TitleScreenData {
     val title by remember(library, titleId) { library.watchTitle(TitleId(titleId)) }
         .collectAsStateWithLifecycle(initialValue = null)
     val videos by remember(store, titleId) {
@@ -192,7 +190,25 @@ private fun rememberTitleScreenData(
 
 private fun SelectShowEpisodes.ref() = EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id)
 
-private fun episodeCode(season: Long?, episode: Long?): String? {
+/**
+ * The episode Watch now plays: the next unwatched or in-progress one, or the latest available episode once the
+ * profile has caught up.
+ */
+fun resolveNextEpisode(
+    episodes: List<SelectShowEpisodes>,
+    episodeProgress: Map<String, SelectForTitle>,
+): SelectShowEpisodes? {
+    val refs = episodes.map { it.ref() }
+    val progressRefs = episodeProgress.mapValues { (episodeId, row) ->
+        EpisodeProgressRef(episodeId, row.watched, row.position_seconds, row.updated_at.toString())
+    }
+    // Caught up with nothing new to play: offer the latest available episode again.
+    val pivot = resolvePlayablePivot(refs, progressRefs) ?: refs.lastOrNull { it.videoId != null }
+    return episodes.firstOrNull { it.id == pivot?.episodeId }
+}
+
+/** "S01E02" for a season and episode number, or null when either is unknown. */
+fun episodeCode(season: Long?, episode: Long?): String? {
     if (season == null || episode == null) return null
     return "S" + season.toString().padStart(2, '0') + "E" + episode.toString().padStart(2, '0')
 }
@@ -305,15 +321,7 @@ fun SharedTitleScreen(
     val artwork = title?.summary ?: summary
     val name = artwork?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
     val movieVideoId = remember(videos) { videos?.firstOrNull { it.episode_id == null }?.id }
-    val nextEpisode = remember(episodes, episodeProgress) {
-        val refs = episodes.map { it.ref() }
-        val progressRefs = episodeProgress.mapValues { (episodeId, row) ->
-            EpisodeProgressRef(episodeId, row.watched, row.position_seconds, row.updated_at.toString())
-        }
-        // Caught up with nothing new to play: offer the latest available episode again.
-        val pivot = resolvePlayablePivot(refs, progressRefs) ?: refs.lastOrNull { it.videoId != null }
-        episodes.firstOrNull { it.id == pivot?.episodeId }
-    }
+    val nextEpisode = remember(episodes, episodeProgress) { resolveNextEpisode(episodes, episodeProgress) }
     var tracked by remember(titleId) { mutableStateOf(platform.isSeriesTracked(titleId)) }
     val downloads = TitleDownloads(
         titleId = titleId,
