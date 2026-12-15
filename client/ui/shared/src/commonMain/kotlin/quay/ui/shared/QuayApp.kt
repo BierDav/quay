@@ -55,7 +55,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
-import org.jetbrains.compose.resources.stringResource
+import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.nav_account
 import quay.ui.resources.nav_downloads
@@ -211,14 +211,14 @@ private fun QuayAppContent(
                     selected = activeDestination == TopLevelDestination.HOME,
                     onClick = { switchTab(backStack, QuayRoute.Home) },
                     icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_home)) },
+                    label = { Text(quayString(Res.string.nav_home)) },
                 )
                 NavigationRailItem(
                     colors = railItemColors,
                     selected = activeDestination == TopLevelDestination.SEARCH,
                     onClick = { switchTab(backStack, QuayRoute.Search) },
                     icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_search)) },
+                    label = { Text(quayString(Res.string.nav_search)) },
                 )
                 if (platform.supportsDownloads) {
                     NavigationRailItem(
@@ -226,7 +226,7 @@ private fun QuayAppContent(
                         selected = activeDestination == TopLevelDestination.DOWNLOADS,
                         onClick = { switchTab(backStack, QuayRoute.Downloads) },
                         icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                        label = { Text(stringResource(Res.string.nav_downloads)) },
+                        label = { Text(quayString(Res.string.nav_downloads)) },
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -235,7 +235,7 @@ private fun QuayAppContent(
                     selected = activeDestination == TopLevelDestination.ACCOUNT,
                     onClick = { switchTab(backStack, QuayRoute.Account) },
                     icon = { AccountNavigationIcon(avatarUrl) },
-                    label = { Text(stringResource(Res.string.nav_account)) },
+                    label = { Text(quayString(Res.string.nav_account)) },
                 )
                 Spacer(Modifier.height(12.dp))
             }
@@ -265,14 +265,14 @@ private fun QuayAppContent(
                 selected = activeDestination == TopLevelDestination.HOME,
                 onClick = { switchTab(backStack, QuayRoute.Home) },
                 icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                label = { Text(stringResource(Res.string.nav_home)) },
+                label = { Text(quayString(Res.string.nav_home)) },
             )
             item(
                 colors = suiteItemColors,
                 selected = activeDestination == TopLevelDestination.SEARCH,
                 onClick = { switchTab(backStack, QuayRoute.Search) },
                 icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                label = { Text(stringResource(Res.string.nav_search)) },
+                label = { Text(quayString(Res.string.nav_search)) },
             )
             if (platform.supportsDownloads) {
                 item(
@@ -280,7 +280,7 @@ private fun QuayAppContent(
                     selected = activeDestination == TopLevelDestination.DOWNLOADS,
                     onClick = { switchTab(backStack, QuayRoute.Downloads) },
                     icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_downloads)) },
+                    label = { Text(quayString(Res.string.nav_downloads)) },
                 )
             }
             item(
@@ -288,7 +288,7 @@ private fun QuayAppContent(
                 selected = activeDestination == TopLevelDestination.ACCOUNT,
                 onClick = { switchTab(backStack, QuayRoute.Account) },
                 icon = { AccountNavigationIcon(avatarUrl) },
-                label = { Text(stringResource(Res.string.nav_account)) },
+                label = { Text(quayString(Res.string.nav_account)) },
             )
         },
     ) {
