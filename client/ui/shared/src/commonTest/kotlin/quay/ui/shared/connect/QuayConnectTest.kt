@@ -3,6 +3,7 @@ package quay.ui.shared.connect
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import quay.api.connect.ConnectEvent
@@ -28,11 +29,13 @@ internal class FakeConnectServer : ConnectServer {
     val activated = mutableListOf<String>()
     val transfers = mutableListOf<Pair<String, String>>()
     var refuseSends = false
+    val identities = mutableListOf<ConnectIdentity>()
 
     /** While set, reports wait for it: they are on their way. */
     var reportGate: CompletableDeferred<Unit>? = null
 
     override suspend fun stream(identity: ConnectIdentity, onEvent: suspend (ConnectEvent) -> Unit) {
+        identities += identity
         for (event in events) onEvent(event)
     }
 
@@ -241,7 +244,7 @@ class QuayConnectTest {
         connect.pause(tv)
         runCurrent()
         assertEquals(true, connect.nowPlaying()?.paused)
-        time += 30.seconds
+        time += 3.seconds
         assertEquals(600.0, connect.nowPlaying()?.positionSeconds, "paused, it stays put")
 
         connect.seek(tv, 1200.0)
@@ -256,13 +259,56 @@ class QuayConnectTest {
         server.events.trySend(
             ConnectEvent.Devices(
                 listOf(
-                    device("tv", ConnectDevice.Kind.TV, true, playback(1201.0, paused = true), T0 + 31.seconds),
+                    device("tv", ConnectDevice.Kind.TV, true, playback(1201.0, paused = true), T0 + 4.seconds),
                     device("phone"),
                 ),
             ),
         )
         runCurrent()
         assertEquals(1201.0, connect.nowPlaying()?.positionSeconds)
+    }
+
+    @Test
+    fun `a device that can't play right now reconnects to say so, and again when it can`() = runTest {
+        val connect = connect()
+        connect.canPlay(false)
+        runCurrent()
+        connect.canPlay(false)
+        connect.canPlay(true)
+        runCurrent()
+        assertEquals(listOf(true, false, true), server.identities.map { it.canPlay })
+        assertEquals("phone", server.identities.last().id)
+    }
+
+    @Test
+    fun `a command the device never answers gives way after a few seconds, and at once for another video`() = runTest {
+        val connect = connect()
+        val tv = device("tv", ConnectDevice.Kind.TV, true, playback(600.0, paused = true))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("phone"))))
+        runCurrent()
+
+        connect.seek(tv, 2400.0)
+        runCurrent()
+        assertEquals(2400.0, connect.nowPlaying()?.positionSeconds)
+        // The TV never reports again: past the hold its own state shows, and the timer drops the guess.
+        time += 6.seconds
+        assertEquals(600.0, connect.nowPlaying()?.positionSeconds)
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertTrue(connect.optimistic.value.isEmpty())
+
+        // The TV moves on to another video: the guess for the old one goes at once.
+        connect.seek(tv, 1800.0)
+        runCurrent()
+        val next = playback(12.0, paused = true).copy(videoId = "0195a000-0000-7000-8000-000000000003")
+        server.events.trySend(
+            ConnectEvent.Devices(
+                listOf(device("tv", ConnectDevice.Kind.TV, true, next, T0 + 7.seconds), device("phone")),
+            ),
+        )
+        runCurrent()
+        assertEquals(12.0, connect.nowPlaying()?.positionSeconds)
+        assertTrue(connect.optimistic.value.isEmpty())
     }
 
     @Test

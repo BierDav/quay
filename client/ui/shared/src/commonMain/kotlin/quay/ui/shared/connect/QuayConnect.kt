@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import quay.api.connect.ConnectEvent
@@ -85,6 +86,10 @@ class QuayConnect(
     private var latestLocal: ConnectPlayback? = null
     private var lastSent: Sent? = null
 
+    /** What this device tells the server it is; only whether it can play changes, see [canPlay]. */
+    @Volatile
+    private var streamIdentity = identity
+
     /** Counts the streams opened, so a report the server got over an older one doesn't count for this one. */
     @Volatile
     private var stream = 0
@@ -98,7 +103,7 @@ class QuayConnect(
             var backoff = INITIAL_BACKOFF
             while (isActive) {
                 try {
-                    server.stream(identity) { event ->
+                    server.stream(streamIdentity) { event ->
                         backoff = INITIAL_BACKOFF
                         handle(event)
                     }
@@ -114,6 +119,20 @@ class QuayConnect(
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
             }
+        }
+    }
+
+    /**
+     * Whether this device can start playback now, e.g. false for a TV in the background that Android won't let open
+     * its player. A change reconnects the stream, which is how the server learns it.
+     */
+    fun canPlay(value: Boolean) {
+        if (streamIdentity.canPlay == value) return
+        streamIdentity = identity.copy(canPlay = value)
+        if (job != null) {
+            job?.cancel()
+            job = null
+            start()
         }
     }
 
@@ -150,9 +169,8 @@ class QuayConnect(
         }
         // A command shows until the device's state reflects it: a report sent before the command arrived there
         // (or while it seeks) would otherwise flick the controls back for a moment.
-        val byId = devices.associateBy { it.id }
-        pending.value = pending.value.filter { (id, p) -> seen[id] == p.since || p.awaiting(byId[id]?.playback) }
         devicesState.value = devices
+        prunePending()
     }
 
     private fun apply(command: ConnectCommand) {
@@ -250,10 +268,16 @@ class QuayConnect(
             val current = remoteOf(device)
             pending.value += device.id to Pending(
                 since = device.updatedAt,
+                videoId = device.playback?.videoId,
                 paused = paused ?: current?.paused ?: false,
                 position = position ?: current?.positionSeconds ?: 0.0,
                 at = time.markNow(),
             )
+            // Past its hold it gives way even if the device never reports again.
+            scope.launch {
+                delay(PENDING_HOLD)
+                prunePending()
+            }
         }
         scope.launch {
             val sent = attempt {
@@ -269,7 +293,7 @@ class QuayConnect(
     /** What [device] plays now as the controls show it, with the position advanced to this moment. */
     fun remoteOf(device: ConnectDevice): RemotePlayback? {
         val playback = device.playback ?: return null
-        pending.value[device.id]?.let { optimistic ->
+        pending.value[device.id]?.takeIf { it.holds(device) }?.let { optimistic ->
             val position = optimistic.position + if (optimistic.paused) 0.0 else optimistic.at.elapsedNow().seconds()
             return RemotePlayback(device, playback.copy(paused = optimistic.paused), position.clampTo(playback))
         }
@@ -282,6 +306,12 @@ class QuayConnect(
     fun nowPlaying(): RemotePlayback? = devicesState.value
         .firstOrNull { it.active && it.id != identity.id && it.playback != null }
         ?.let(::remoteOf)
+
+    /** Drops the optimistic states that no longer hold for their device. */
+    private fun prunePending() {
+        val byId = devicesState.value.associateBy { it.id }
+        pending.update { all -> all.filter { (id, p) -> byId[id]?.let(p::holds) == true } }
+    }
 
     /** Whether [pending] changes are waiting; the UI reads it to recompose when they do. */
     val optimistic: StateFlow<Map<String, Pending>> get() = pending
@@ -298,19 +328,27 @@ class QuayConnect(
     }
 
     /**
-     * A command's expected effect on a device, shown until the device reports a state that matches it, or for at
-     * most [PENDING_HOLD] while its reports still show the old one.
+     * A command's expected effect on a device, shown until the device reports a state that matches it, for at most
+     * [PENDING_HOLD], and only while the device plays the same video ([videoId]) it was sent for.
      */
-    data class Pending(val since: kotlin.time.Instant, val paused: Boolean, val position: Double, val at: TimeMark) {
+    data class Pending(
+        val since: kotlin.time.Instant,
+        val videoId: String?,
+        val paused: Boolean,
+        val position: Double,
+        val at: TimeMark,
+    ) {
         /** Where the command expects the device to stand now. */
         fun expected(): Double = position + if (paused) 0.0 else at.elapsedNow().seconds()
 
-        /** Whether [reported] still shows the device's old state, so this should go on showing. */
-        fun awaiting(reported: ConnectPlayback?): Boolean {
-            if (reported == null || at.elapsedNow() >= PENDING_HOLD) return false
+        /** Whether this should still show over what [device] reports. */
+        fun holds(device: ConnectDevice): Boolean {
+            val reported = device.playback ?: return false
+            if (at.elapsedNow() >= PENDING_HOLD || reported.videoId != videoId) return false
+            // No report since the command: keep it. A report that already shows it: the device's word wins.
             val matches = reported.paused == paused &&
                 kotlin.math.abs(reported.positionSeconds - expected()) <= SEEK_SLACK_SECONDS
-            return !matches
+            return device.updatedAt == since || !matches
         }
     }
 
