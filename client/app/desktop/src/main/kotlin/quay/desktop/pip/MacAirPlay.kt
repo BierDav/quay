@@ -29,12 +29,18 @@ internal class MacAirPlay(private val player: VideoPlayerState, private val nsWi
     var isActive by mutableStateOf(false)
         private set
 
+    /** Whether the AirPlay menu is open. Updated while [rememberMacAirPlay] is composed. */
+    var pickerOpen by mutableStateOf(false)
+        private set
+
     /** Opens the AirPlay menu anchored to [anchor] (the button's bounds from the window's top left). */
     fun showPicker(anchor: DpRect): Boolean {
         if (!isSupported) return false
         val window = nsWindow() ?: return false
         // Without a session the menu still opens and routes this Mac's audio; with one it routes the video.
         val session = player.nativeSessionId() ?: NO_SESSION
+        // The menu reports itself open once it shows; until then, count it as opening.
+        pickerOpen = true
         return MacPip.showAirPlayPicker(
             window,
             session,
@@ -42,12 +48,13 @@ internal class MacAirPlay(private val player: VideoPlayerState, private val nsWi
             anchor.top.value.toDouble(),
             (anchor.right - anchor.left).value.toDouble(),
             (anchor.bottom - anchor.top).value.toDouble(),
-        )
+        ).also { opened -> if (!opened) pickerOpen = false }
     }
 
     internal fun refresh() {
         routesAvailable = MacPip.airPlayRoutesAvailable()
         isActive = player.nativeSessionId()?.let(MacPip::airPlayActive) == true
+        if (pickerOpen) pickerOpen = MacPip.airPlayPickerOpen()
     }
 
     internal fun release() {
@@ -68,7 +75,8 @@ internal fun rememberMacAirPlay(player: VideoPlayerState, nsWindow: () -> Long?)
     LaunchedEffect(airPlay) {
         while (true) {
             airPlay.refresh()
-            delay(REFRESH_INTERVAL_MS)
+            // Quick while the menu is open, so the controls follow it closing.
+            delay(if (airPlay.pickerOpen) PICKER_REFRESH_INTERVAL_MS else REFRESH_INTERVAL_MS)
         }
     }
     DisposableEffect(airPlay) {
@@ -78,3 +86,4 @@ internal fun rememberMacAirPlay(player: VideoPlayerState, nsWindow: () -> Long?)
 }
 
 private const val REFRESH_INTERVAL_MS = 1_000L
+private const val PICKER_REFRESH_INTERVAL_MS = 100L

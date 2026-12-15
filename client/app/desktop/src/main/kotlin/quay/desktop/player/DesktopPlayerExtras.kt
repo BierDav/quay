@@ -1,6 +1,9 @@
 package quay.desktop.player
 
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Airplay
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import quay.desktop.pip.AirPlayButton
@@ -9,18 +12,21 @@ import quay.desktop.pip.MacPictureInPicture
 import quay.desktop.pip.PictureInPictureButton
 import quay.desktop.pip.rememberMacAirPlay
 import quay.desktop.pip.rememberMacPictureInPicture
+import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
 
 /** The macOS player's picture in picture and AirPlay, wired to [session]. */
 private class DesktopPlayerExtras(private val pip: MacPictureInPicture, private val airPlay: MacAirPlay) :
     PlayerExtras {
-    override val videoElsewhere: String?
+    override val elsewhere: PlayerElsewhere?
         get() = when {
-            pip.isActive -> "Playing in picture in picture"
-            airPlay.isActive -> "Playing on AirPlay"
+            pip.isActive -> PlayerElsewhere("Playing in picture in picture", Icons.Rounded.PictureInPictureAlt)
+            airPlay.isActive -> PlayerElsewhere("Playing on AirPlay", Icons.Rounded.Airplay)
             else -> null
         }
+
+    override val pinsControls: Boolean get() = airPlay.pickerOpen
 
     @Composable
     override fun RowScope.Actions() {

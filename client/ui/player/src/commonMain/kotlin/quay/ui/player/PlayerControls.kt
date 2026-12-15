@@ -109,6 +109,9 @@ internal fun Modifier.playerBackdrop(shape: Shape, tint: Color = playerControlBa
     return clipped.hazeBlur(input = HazeInput.Sources(source), style = style)
 }
 
+/** The round play button's diameter. */
+internal val PlayPauseSize = 84.dp
+
 @Composable
 internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val progress by animateFloatAsState(
@@ -119,7 +122,7 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
     val label = if (playing) "Pause" else "Play"
     IconButton(
         onClick = onToggle,
-        modifier = modifier.size(84.dp).playerBackdrop(CircleShape)
+        modifier = modifier.size(PlayPauseSize).playerBackdrop(CircleShape)
             .semantics { contentDescription = label },
     ) {
         Canvas(Modifier.size(42.dp)) {

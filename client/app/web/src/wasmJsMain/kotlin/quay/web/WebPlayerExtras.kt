@@ -1,8 +1,12 @@
 package quay.web
 
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
@@ -17,10 +21,17 @@ import kotlin.js.ExperimentalWasmJsInterop
 
 /** The browser player's picture in picture and Cast. */
 private class WebPlayerExtras(private val pip: BrowserPictureInPicture, private val cast: BrowserCast) : PlayerExtras {
-    override val videoElsewhere: String?
+    override val elsewhere: PlayerElsewhere?
         get() = when {
-            cast.isConnected -> cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device"
-            pip.isActive -> "Playing in picture in picture"
+            cast.isConnected -> PlayerElsewhere(
+                label = cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
+                icon = Icons.Rounded.CastConnected,
+                playing = !cast.remotePaused,
+                togglePlay = cast::togglePlay,
+            )
+
+            pip.isActive -> PlayerElsewhere("Playing in picture in picture", Icons.Rounded.PictureInPictureAlt)
+
             else -> null
         }
 
