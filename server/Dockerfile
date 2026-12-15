@@ -31,7 +31,7 @@ COPY --from=build /out/quay /usr/local/bin/quay
 COPY sync/sync-config.yaml /usr/share/quay/sync-config.yaml
 COPY client/app/web/build/dist/wasmJs/productionExecutable/ /usr/share/quay/web/
 RUN find /usr/share/quay/web -name '*.map' -delete \
-    && find /usr/share/quay/web -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' \) -exec gzip -k -9 {} +
+    && find /usr/share/quay/web -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -name '*.ttf' \) -exec gzip -k -9 {} +
 ENV QUAY_WEB_DIR=/usr/share/quay/web
 
 USER 10001:10001
