@@ -126,6 +126,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.PlaybackRequest
@@ -245,6 +246,7 @@ fun PlayerScreen(
     // while the host asks, e.g. with its AirPlay menu open.
     val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls
     val hudVisible = hudPinned || heldWhile(fullscreen.settling, overlay.controls && overlay.panel == null)
+    val loading = rememberSteadyLoading(playback.loading)
     // Back (the swipe, the mouse's back button, the browser's Esc) closes a side card, following the swipe as
     // it goes, and otherwise the player; never the screens underneath.
     val back = rememberNavigationEventState(NavigationEventInfo.None)
@@ -259,7 +261,8 @@ fun PlayerScreen(
             it.hasTrafficLights
         }?.let { TrafficLightLayout(it.trafficLightMetrics() ?: TrafficLightMetrics.Default) }
     }
-    PlayerWindowChrome(window, playback, preview.aspect, lights, hudVisible, pointerInside.value, fullscreen.active)
+    PlayerWindowChrome(window, playback, preview.aspect, lights, fullscreen.active)
+    PlayerCursor(window, hudVisible, pointerInside.value, fullscreen.settling)
 
     Box(
         modifier.fillMaxSize().clipToBounds().background(Color.Black)
@@ -294,6 +297,7 @@ fun PlayerScreen(
                 margin = hudMargin,
                 wideMargin = wideMargin,
                 visible = hudVisible,
+                loading = loading,
                 extras = hostExtras,
                 modifier = Modifier.matchParentSize(),
             )
@@ -309,7 +313,7 @@ fun PlayerScreen(
                 modifier = Modifier.matchParentSize(),
             )
             // Last, so neither the HUD's scrims nor a side card's scrim dim the spinner.
-            PlayerStatus(playback, Modifier.align(Alignment.Center))
+            PlayerStatus(playback, loading, Modifier.align(Alignment.Center))
         }
     }
 }
@@ -330,12 +334,23 @@ private fun rememberPointerInside(
         snapshotFlow { fullscreen.settling }.collect { settling -> if (settling) quiet[0] = !overlay.controls }
     }
     LaunchedEffect(overlay, window) {
-        window.pointer.collect { activity ->
+        // The window also reports a leave when something only briefly takes the pointer, with a move right
+        // after, so a leave hides the HUD unless a move follows at once.
+        window.pointer.collectLatest { activity ->
             inside.value = activity == PointerActivity.MOVED
             when {
-                activity == PointerActivity.LEFT -> overlay.hideNow()
+                activity == PointerActivity.LEFT -> {
+                    delay(LEAVE_GRACE_MS)
+                    overlay.hideNow()
+                }
+
                 quiet[0] && fullscreen.settling -> Unit
-                quiet[0] -> quiet[0] = false
+
+                quiet[0] -> {
+                    quiet[0] = false
+                    window.hideCursorUntilMouseMoves()
+                }
+
                 else -> overlay.reveal()
             }
         }
@@ -524,6 +539,7 @@ private fun PlayerChrome(
     margin: Dp,
     wideMargin: Boolean,
     visible: Boolean,
+    loading: Boolean,
     extras: PlayerExtras,
     modifier: Modifier = Modifier,
 ) {
@@ -544,7 +560,7 @@ private fun PlayerChrome(
             if (lights != null) TrafficLightsFollow(transition, window, lights)
             PlayerTopBar(playback, overlay, window, lights, fullscreen, margin, wideMargin, close, extras)
         }
-        if (playback.error == null && !playback.loading) {
+        if (playback.error == null && !loading) {
             AnimatedVisibility(
                 visible,
                 modifier = Modifier.align(Alignment.Center),
@@ -834,11 +850,11 @@ private fun HoverGlass(source: InteractionSource, shape: Shape, modifier: Modifi
 }
 
 @Composable
-private fun PlayerStatus(playback: PlayerSession, modifier: Modifier = Modifier) {
+private fun PlayerStatus(playback: PlayerSession, loading: Boolean, modifier: Modifier = Modifier) {
     val error = playback.error
     when {
         error != null -> PlayerRetry(error, playback::load, modifier)
-        playback.loading -> CircularProgressIndicator(modifier = modifier, color = playerInk)
+        loading -> CircularProgressIndicator(modifier = modifier, color = playerInk)
     }
 }
 
@@ -864,8 +880,6 @@ private fun PlayerWindowChrome(
     playback: PlayerSession,
     knownAspect: Float?,
     lights: TrafficLightLayout?,
-    hudVisible: Boolean,
-    pointerInside: Boolean,
     fullscreen: Boolean,
 ) {
     val engine = playback.player.playback
@@ -877,10 +891,6 @@ private fun PlayerWindowChrome(
     }
     LaunchedEffect(aspect, fullscreen) {
         if (aspect != null && !fullscreen) window.enterMovieMode(aspect)
-    }
-    // When the HUD times out under a resting pointer, the cursor goes with it until the mouse moves.
-    LaunchedEffect(hudVisible) {
-        if (!hudVisible && pointerInside) window.hideCursorUntilMouseMoves()
     }
     // Fullscreen keeps Quay's own title bar, which Nucleus shows in the menu-bar strip with the lights.
     LaunchedEffect(window, fullscreen) {
@@ -896,6 +906,21 @@ private fun PlayerWindowChrome(
             if (!fullscreenBefore && window.isFullscreen) window.setFullscreen(false)
             window.exitMovieMode()
         }
+    }
+}
+
+/** The cursor hides with the HUD while it rests over the player. */
+@Composable
+private fun PlayerCursor(window: PlayerWindow, hudVisible: Boolean, pointerInside: Boolean, settling: Boolean) {
+    // When the HUD times out under a resting pointer, the cursor goes with it until the mouse moves.
+    LaunchedEffect(hudVisible) {
+        if (!hudVisible && pointerInside) window.hideCursorUntilMouseMoves()
+    }
+    // macOS shows the cursor through a fullscreen transition; with the HUD hidden, it stays hidden.
+    val holdCursor = settling && !hudVisible && pointerInside
+    DisposableEffect(window, holdCursor) {
+        if (holdCursor) window.holdCursorHidden(true)
+        onDispose { if (holdCursor) window.holdCursorHidden(false) }
     }
 }
 
@@ -1002,6 +1027,23 @@ private fun PlayerSubtitles(playback: PlayerSession, hudVisible: Boolean, margin
         }
     }
 }
+
+/**
+ * [loading], once a stall has lasted [LOADING_GRACE_MS]: resuming playback stalls for a frame, which would
+ * otherwise swap the play button for the spinner and bring it back without its morph.
+ */
+@Composable
+private fun rememberSteadyLoading(loading: Boolean): Boolean {
+    var steady by remember { mutableStateOf(loading) }
+    LaunchedEffect(loading) {
+        if (loading) delay(LOADING_GRACE_MS)
+        steady = loading
+    }
+    return steady
+}
+
+private const val LOADING_GRACE_MS = 250L
+private const val LEAVE_GRACE_MS = 60L
 
 /** [value], except that it keeps what it was while [hold] is set. */
 @Composable
