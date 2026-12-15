@@ -67,6 +67,8 @@ func contentType(name string) string {
 		return "text/javascript; charset=utf-8"
 	case ".css":
 		return "text/css; charset=utf-8"
+	case ".ttf":
+		return "font/ttf"
 	default:
 		return ""
 	}
