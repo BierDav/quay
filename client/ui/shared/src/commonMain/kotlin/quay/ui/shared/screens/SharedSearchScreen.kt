@@ -5,16 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -53,6 +47,7 @@ import quay.ui.resources.search_placeholder
 import quay.ui.resources.search_results
 import quay.ui.resources.search_trending
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.pagePadding
 
 /**
  * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
@@ -95,8 +90,7 @@ fun SharedSearchScreen(
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+            .padding(pagePadding()),
     ) {
         val minPosterWidth = if (maxWidth >= 840.dp) 152.dp else 116.dp
         Column(

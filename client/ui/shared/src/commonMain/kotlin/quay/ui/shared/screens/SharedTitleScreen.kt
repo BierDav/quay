@@ -15,21 +15,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -79,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -156,6 +153,9 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.connect.LocalConnectHost
 import quay.ui.shared.connect.icon
+import quay.ui.shared.gutters
+import quay.ui.shared.pagePadding
+import quay.ui.shared.pageSides
 import quay.ui.shared.tmdbArtworkUrl
 
 private const val SMART_DOWNLOAD_WINDOW = 5
@@ -418,18 +418,18 @@ fun SharedTitleScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
+        // The backdrop runs under the rail and the system bars; text and controls stay clear of them.
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 840.dp
+            val page = pagePadding()
+            val direction = LocalLayoutDirection.current
+            val wide = maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
             val listState = rememberLazyListState()
             val hazeState = rememberHazeState()
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize()
-                    .hazeSource(hazeState)
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom),
-                    ),
+                modifier = Modifier.fillMaxSize().hazeSource(hazeState),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
             ) {
                 item {
                     TitleHero(
@@ -442,7 +442,7 @@ fun SharedTitleScreen(
                     )
                 }
                 if (!wide) {
-                    item { summaryHeader(false) }
+                    item { Box(Modifier.padding(pageSides())) { summaryHeader(false) } }
                 }
                 when {
                     artwork?.kind == TitleKind.SHOW && episodes.isEmpty() && seasonsSyncing -> item {
@@ -472,7 +472,7 @@ fun SharedTitleScreen(
                     videos.isEmpty() -> item {
                         Text(
                             quayString(Res.string.title_no_video),
-                            modifier = Modifier.fillMaxWidth().padding(20.dp),
+                            modifier = Modifier.fillMaxWidth().padding(pageSides()).padding(20.dp),
                             textAlign = if (wide) TextAlign.Start else TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -508,6 +508,7 @@ fun SharedTitleScreen(
                         runtimeMinutes = title?.runtimeMinutes,
                         status = title?.status,
                         genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
+                        modifier = Modifier.padding(pageSides()),
                     )
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -520,7 +521,9 @@ fun SharedTitleScreen(
                 collapseAfter = if (wide) 300.dp else 240.dp,
             )
             Surface(
-                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp),
+                modifier = Modifier.align(Alignment.TopStart)
+                    .padding(start = page.calculateStartPadding(direction), top = page.calculateTopPadding())
+                    .padding(16.dp),
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = CircleShape,
@@ -620,16 +623,19 @@ private fun TitleHero(
     val wide = summary != null
     val background = MaterialTheme.colorScheme.background
     val scrim = if (wide) HeroScrim.WIDE else HeroScrim.NARROW
+    val page = pagePadding()
+    val direction = LocalLayoutDirection.current
+    val pageStart = page.calculateStartPadding(direction)
+    val pageEnd = page.calculateEndPadding(direction)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl, scrim)
-            .testTag(TITLE_HERO_TAG),
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).testTag(TITLE_HERO_TAG),
     ) {
         artwork?.let { TitleArtwork(it, Modifier.matchParentSize().heroScrim(scrim, background)) }
         if (summary != null) {
             Box(
                 Modifier.align(Alignment.BottomStart)
-                    .padding(top = 84.dp, bottom = 32.dp)
-                    .widthIn(max = minOf(560.dp, maxWidth * 0.58f))
+                    .padding(start = pageStart, top = 84.dp, bottom = 32.dp)
+                    .widthIn(max = minOf(560.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
                     .fillMaxWidth(),
             ) {
                 summary()
@@ -642,7 +648,7 @@ private fun TitleHero(
                 large = false,
                 centered = true,
                 modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp)
+                    .padding(start = pageStart + 24.dp, end = pageEnd + 24.dp)
                     .padding(bottom = if (onOpenTrailer != null) 68.dp else 16.dp),
             )
         }
@@ -651,7 +657,7 @@ private fun TitleHero(
                 quayString(Res.string.title_trailer),
                 Icons.Rounded.PlayArrow,
                 onOpenTrailer,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                Modifier.align(Alignment.BottomCenter).padding(start = pageStart, end = pageEnd, bottom = 12.dp),
             )
         }
     }
@@ -894,6 +900,7 @@ private fun TitleImportantInfo(
     runtimeMinutes: Int?,
     status: String?,
     genres: List<String>,
+    modifier: Modifier = Modifier,
 ) {
     val rows = listOfNotNull(
         originalTitle?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_original_title) to it },
@@ -907,7 +914,7 @@ private fun TitleImportantInfo(
     )
     if (rows.isEmpty()) return
     Column(
-        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(quayString(Res.string.title_important_information), style = MaterialTheme.typography.titleMedium)
@@ -954,7 +961,7 @@ private fun SeasonEpisodes(
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(gutters(20.dp)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -997,7 +1004,7 @@ private fun SeasonEpisodes(
         }
         LazyRow(
             state = rowState,
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = gutters(20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(seasonEpisodes, key = { it.id }) { episode ->
@@ -1138,6 +1145,8 @@ private fun TitleStickyHeader(
     )
     val shown by remember { derivedStateOf { progress.value > 0f } }
     if (!shown) return
+    val page = pagePadding()
+    val direction = LocalLayoutDirection.current
 
     val background = MaterialTheme.colorScheme.background
     val hairline = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
@@ -1158,14 +1167,17 @@ private fun TitleStickyHeader(
                 val y = size.height - 0.5f
                 drawLine(hairline, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
             }
-            .statusBarsPadding()
+            .padding(top = page.calculateTopPadding())
             .height(80.dp),
     ) {
         StickyHeaderTitle(
             name,
             logoPath,
             Modifier.align(Alignment.CenterStart)
-                .padding(start = 80.dp, end = 24.dp)
+                .padding(
+                    start = page.calculateStartPadding(direction) + 80.dp,
+                    end = page.calculateEndPadding(direction) + 24.dp,
+                )
                 .graphicsLayer {
                     val p = progress.value
                     translationY = (1f - p) * 16.dp.toPx()
