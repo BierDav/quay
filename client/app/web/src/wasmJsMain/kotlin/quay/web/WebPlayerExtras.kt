@@ -24,7 +24,7 @@ import quay.web.cast.rememberBrowserPictureInPicture
 import kotlin.js.ExperimentalWasmJsInterop
 
 /** The browser player's picture in picture, and Quay Connect with Cast among its receivers. */
-private class WebPlayerExtras(
+internal class WebPlayerExtras(
     private val pip: BrowserPictureInPicture,
     private val cast: BrowserCast,
     private val connect: QuayConnect,
@@ -44,6 +44,9 @@ private class WebPlayerExtras(
         }
 
     override val hasConnect: Boolean get() = true
+
+    /** Whether Google Cast plays the video, while the page's own player waits paused. */
+    val casting: Boolean get() = cast.isConnected
 
     @Composable
     override fun ColumnScope.ConnectPanel(close: () -> Unit) {
@@ -72,7 +75,7 @@ private class WebPlayerExtras(
 /** Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. */
 @OptIn(ExperimentalWasmJsInterop::class)
 @Composable
-internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnect): PlayerExtras {
+internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnect): WebPlayerExtras {
     // The <video> exists once the stream has opened; look again when it shows frames.
     val video = remember(session, session.showsVideo) { session.videoElement() }
     val pip = rememberBrowserPictureInPicture(video)

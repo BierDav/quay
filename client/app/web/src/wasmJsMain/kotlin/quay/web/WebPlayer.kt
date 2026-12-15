@@ -104,8 +104,17 @@ internal fun NowPlaying(
                 window = window,
                 close = platform::closePlayer,
                 extras = { session ->
-                    ConnectPlayerEffect(connect.connect, connect.receiver, current, session, platform::closePlayer)
-                    rememberWebPlayerExtras(session, connect.connect)
+                    val extras = rememberWebPlayerExtras(session, connect.connect)
+                    // While casting, the paused page player is not what plays: Connect leaves it alone.
+                    ConnectPlayerEffect(
+                        connect.connect,
+                        connect.receiver,
+                        current,
+                        session,
+                        platform::closePlayer,
+                        away = { extras.casting },
+                    )
+                    extras
                 },
             )
         }
