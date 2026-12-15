@@ -10,8 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import quay.data.sync.ProfileSyncStore
 import quay.desktop.DesktopAuth
+import quay.desktop.DesktopConnect
 import quay.desktop.DesktopDownloads
 import quay.desktop.DesktopPlatformBridge
+import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
@@ -53,6 +55,7 @@ internal fun NowPlaying(
     auth: DesktopAuth,
     hostScope: CoroutineScope,
     window: TaoPlayerWindow,
+    connect: DesktopConnect,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(auth) { DesktopPlayerBackend(auth) }
@@ -65,7 +68,10 @@ internal fun NowPlaying(
                 hostScope = hostScope,
                 window = window,
                 close = platform::closePlayer,
-                extras = { rememberDesktopPlayerExtras(it, window) },
+                extras = { session ->
+                    ConnectPlayerEffect(connect.connect, connect.receiver, current, session, platform::closePlayer)
+                    rememberDesktopPlayerExtras(session, window, connect.connect)
+                },
             )
         }
     }

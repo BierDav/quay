@@ -30,6 +30,7 @@ import (
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/catalog"
 	"github.com/BierDav/quay/server/internal/config"
+	"github.com/BierDav/quay/server/internal/connect"
 	"github.com/BierDav/quay/server/internal/drive"
 	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/media"
@@ -141,6 +142,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	} else if cfg.WebDir != "" {
 		logger.Warn("browser app not found; serving the API only", "dir", cfg.WebDir)
 	}
+	connectHub := connect.NewHub()
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
 		Store:     s,
@@ -150,6 +152,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Media:     videos,
 		Episodes:  episodes,
 		Home:      homeFeed,
+		Connect:   connectHub,
 		Version:   version,
 		Web:       webApp,
 	})
@@ -170,6 +173,8 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	// Connect's event streams last as long as the apps run; end them so shutdown need not wait them out.
+	srv.RegisterOnShutdown(connectHub.Close)
 
 	errCh := make(chan error, 1)
 	go func() {

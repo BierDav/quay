@@ -1,5 +1,6 @@
 package quay.ui.player
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -18,6 +19,17 @@ interface PlayerExtras {
     /** The host's buttons, drawn before the player's own, best with [PlayerIconButton]. */
     @Composable
     fun RowScope.Actions() {
+    }
+
+    /**
+     * Whether the player shows the Connect button, whose side card ([ConnectPanel]) lists where else the video
+     * can play: the profile's other Quay devices and the platform's receivers (AirPlay, Cast).
+     */
+    val hasConnect: Boolean get() = false
+
+    /** The Connect side card's content; [close] closes the card. */
+    @Composable
+    fun ColumnScope.ConnectPanel(close: () -> Unit) {
     }
 
     /** No extras. */

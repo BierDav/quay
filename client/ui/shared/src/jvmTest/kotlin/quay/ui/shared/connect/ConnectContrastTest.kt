@@ -1,0 +1,345 @@
+package quay.ui.shared.connect
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import quay.api.connect.ConnectEvent
+import quay.api.connect.ConnectIdentity
+import quay.api.generated.models.ConnectDevice
+import quay.api.generated.models.ConnectPlayback
+import quay.ui.theme.QuayTheme
+import java.io.File
+import kotlin.math.pow
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
+
+/**
+ * Renders every Quay Connect surface in Quay's own theme and measures each text and icon against what is really
+ * behind it: WCAG's 4.5:1 for text, 3:1 for icons and the scrubber. The screenshots and the measurements land in
+ * `build/connect-contrast`.
+ */
+@OptIn(ExperimentalTestApi::class)
+class ConnectContrastTest {
+    private val out = File("build/connect-contrast").apply { mkdirs() }
+    private val measured = mutableListOf<Measurement>()
+    private val t0 = Instant.parse("2026-12-15T20:00:00Z")
+
+    private val arrival = ConnectPlayback(
+        durationSeconds = 6960.0,
+        paused = true,
+        positionSeconds = 1740.0,
+        title = "Arrival",
+        subtitle = "S1 E2 · Pilot",
+        titleId = "0195a000-0000-7000-8000-000000000001",
+        videoId = "0195a000-0000-7000-8000-000000000002",
+    )
+
+    private fun device(id: String, name: String, kind: ConnectDevice.Kind, playback: ConnectPlayback? = null) =
+        ConnectDevice(
+            active = playback != null,
+            canPlay = true,
+            connectedAt = t0,
+            id = id,
+            kind = kind,
+            name = name,
+            updatedAt = t0,
+            playback = playback,
+        )
+
+    @Test
+    fun `every Connect surface reads well in Quay's theme`() {
+        // Phone: the mini bar, then the full-screen controller.
+        render("phone-bar", 420, 860, wide = false, playing = true) {
+            text("phone-bar", "Arrival")
+            text("phone-bar", "Living room · S1 E2 · Pilot")
+            icon("phone-bar", "Play")
+            icon("phone-bar", "Quay Connect")
+        }
+        render("phone-sheet", 420, 860, wide = false, playing = true, open = true) { sheet("phone-sheet") }
+        // Wide windows (web, desktop): the sidebar, and the pill while nothing plays elsewhere.
+        render("wide-sidebar", 1100, 800, wide = true, playing = true, open = true) { sheet("wide-sidebar") }
+        render("wide-pill", 1100, 800, wide = true, playing = false) {
+            text("wide-pill", "1 device available")
+        }
+        // The players' Play on card: playerInk on a tinted blur of the video, worst over a white frame.
+        for ((name, frame) in listOf(
+            "player-panel-dark-frame" to Color.Black,
+            "player-panel-white-frame" to Color.White,
+        )) {
+            renderPanel(name, frame) {
+                text(name, "Play on")
+                text(name, "Living room")
+                text(name, "Arrival · S1 E2 · Pilot · Paused")
+                rowIcons(name, "Living room", active = true)
+                text(name, "Pixel")
+                text(name, "This device")
+                rowIcons(name, "Pixel", active = false)
+            }
+        }
+
+        val report = buildString {
+            appendLine("| surface | element | foreground | background | ratio | needs |")
+            appendLine("|---|---|---|---|---|---|")
+            for (m in measured) {
+                appendLine(
+                    "| ${m.surface} | ${m.element} | ${m.fg.hex()} | ${m.bg.hex()} | ${"%.2f".format(
+                        m.ratio,
+                    )} | ${m.needs} |",
+                )
+            }
+        }
+        File(out, "report.md").writeText(report)
+        println(report)
+        val failing = measured.filter { it.ratio < it.needs }
+        assertTrue(failing.isEmpty(), "below WCAG:\n" + failing.joinToString("\n"))
+    }
+
+    private fun ComposeUiTest.sheet(surface: String) {
+        text(surface, "Playing on Living room")
+        icon(surface, "Collapse")
+        text(surface, "Arrival")
+        text(surface, "S1 E2 · Pilot")
+        text(surface, "29:00")
+        text(surface, "1:56:00")
+        icon(surface, "Stop")
+        icon(surface, "Back 10 seconds")
+        icon(surface, "Play")
+        icon(surface, "Forward 30 seconds")
+        text(surface, "Devices")
+        text(surface, "Living room")
+        text(surface, "Arrival · S1 E2 · Pilot · Paused")
+        rowIcons(surface, "Living room", active = true)
+        text(surface, "Pixel")
+        text(surface, "This device")
+        rowIcons(surface, "Pixel", active = false)
+        slider(surface)
+    }
+
+    private fun render(
+        name: String,
+        width: Int,
+        height: Int,
+        wide: Boolean,
+        playing: Boolean,
+        open: Boolean = false,
+        checks: ComposeUiTest.() -> Unit,
+    ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 3.minutes) {
+        val server = FakeConnectServer()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, scope)
+        val host = ConnectHost(connect)
+        connect.start()
+        server.events.trySend(ConnectEvent.Online)
+        server.events.trySend(
+            ConnectEvent.Devices(
+                listOf(
+                    device("tv", "Living room", ConnectDevice.Kind.TV, arrival.takeIf { playing }),
+                    device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                ),
+            ),
+        )
+        setContent {
+            Scaled {
+                // The app's content behind the overlay.
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
+                }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { connect.devices.value.size == 2 }
+        if (open) {
+            host.sheet.expand()
+            waitUntil(timeoutMillis = 5_000) { host.sheet.progress >= 1f }
+        }
+        waitForIdle()
+        capture(name)
+        checks()
+        scope.cancel()
+    }
+
+    private fun renderPanel(name: String, frame: Color, checks: ComposeUiTest.() -> Unit) =
+        runDesktopComposeUiTest(420 * SCALE, 500 * SCALE, testTimeout = 3.minutes) {
+            val server = FakeConnectServer()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, scope)
+            connect.start()
+            server.events.trySend(ConnectEvent.Online)
+            server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival),
+                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                    ),
+                ),
+            )
+            setContent {
+                Scaled {
+                    // As PlayerPanelSurface draws it: 0xCC282828 over the (blurred) video frame.
+                    Box(Modifier.fillMaxSize().background(frame)) {
+                        CompositionLocalProvider(LocalContentColor provides PLAYER_INK) {
+                            Column(
+                                Modifier.width(380.dp).fillMaxSize().background(Color(0xCC282828))
+                                    .padding(start = 24.dp, end = 20.dp, top = 24.dp),
+                            ) {
+                                Text("Play on", style = MaterialTheme.typography.titleLarge)
+                                val devices by connect.devices.collectAsState()
+                                ConnectDeviceList(connect, devices, online = true, contentColor = PLAYER_INK)
+                            }
+                        }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { connect.devices.value.size == 2 }
+            waitForIdle()
+            capture(name)
+            checks()
+            scope.cancel()
+        }
+
+    @Composable
+    private fun Scaled(content: @Composable () -> Unit) {
+        QuayTheme {
+            CompositionLocalProvider(LocalDensity provides Density(SCALE.toFloat()), content = content)
+        }
+    }
+
+    private lateinit var pixels: PixelMap
+
+    private fun ComposeUiTest.capture(name: String) {
+        val image = onRoot().captureToImage()
+        pixels = image.toPixelMap()
+        val png = Image.makeFromBitmap(image.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
+        File(out, "$name.png").writeBytes(requireNotNull(png).bytes)
+    }
+
+    private fun ComposeUiTest.text(surface: String, text: String, substring: Boolean = false, nth: Int = 0) {
+        val nodes = onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes()
+        check(nodes.size > nth) { "$surface: no text \"$text\"" }
+        measure(surface, "text \"$text\"", nodes[nth].boundsInRoot, TEXT)
+    }
+
+    private fun ComposeUiTest.icon(surface: String, description: String) {
+        val nodes = onAllNodesWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNodes()
+        check(nodes.isNotEmpty()) { "$surface: no icon \"$description\"" }
+        // The icon's glyph sits in the middle of its touch target.
+        val bounds = nodes.first().boundsInRoot
+        val inset = (bounds.width - 24f * SCALE).coerceAtLeast(0f) / 2
+        measure(surface, "icon \"$description\"", bounds.deflate(inset), ICON)
+    }
+
+    /** The device icon (and, on the active row, the check) of the row that names [name]. */
+    private fun ComposeUiTest.rowIcons(surface: String, name: String, active: Boolean) {
+        val row = onAllNodesWithText(name).fetchSemanticsNodes().first().boundsInRoot
+        val glyph = 24f * SCALE
+        val iconLeft = row.left + (12f + 8f) * SCALE
+        val top = row.center.y - glyph / 2
+        measure(surface, "icon of \"$name\"", Rect(iconLeft, top, iconLeft + glyph, top + glyph), ICON)
+        if (active) {
+            val checkRight = row.right - 12f * SCALE
+            measure(surface, "check of \"$name\"", Rect(checkRight - glyph, top, checkRight, top + glyph), ICON)
+        }
+    }
+
+    private fun ComposeUiTest.slider(surface: String) {
+        val node = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), true)
+            .fetchSemanticsNodes().first()
+        val bounds = node.boundsInRoot
+        val bg = background(bounds)
+        val y = bounds.center.y.toInt()
+        // The thumb and the played part, and the track still to come (the position is at a quarter).
+        val played = strongest(Rect(bounds.left, bounds.top, bounds.left + bounds.width * 0.3f, bounds.bottom), bg)
+        val rest = pixels[(bounds.left + bounds.width * 0.7f).toInt(), y]
+        measured += Measurement(surface, "scrubber thumb and played track", played, bg, ICON)
+        measured += Measurement(surface, "scrubber track to come", rest, bg, ICON)
+    }
+
+    private fun measure(surface: String, element: String, bounds: Rect, needs: Double) {
+        val bg = background(bounds)
+        measured += Measurement(surface, element, strongest(bounds, bg), bg, needs)
+    }
+
+    /** The colour most of [bounds] has: what the glyphs sit on. */
+    private fun background(bounds: Rect): Color = pixelsIn(bounds).groupingBy { it }.eachCount().maxBy { it.value }.key
+
+    /** The pixel in [bounds] that stands out most from [bg]: the glyph's solid colour. */
+    private fun strongest(bounds: Rect, bg: Color): Color = pixelsIn(bounds).maxBy { contrast(it, bg) }
+
+    private fun pixelsIn(bounds: Rect): List<Color> {
+        val left = bounds.left.toInt().coerceIn(0, pixels.width - 1)
+        val right = bounds.right.toInt().coerceIn(left + 1, pixels.width)
+        val top = bounds.top.toInt().coerceIn(0, pixels.height - 1)
+        val bottom = bounds.bottom.toInt().coerceIn(top + 1, pixels.height)
+        return buildList { for (x in left until right) for (y in top until bottom) add(pixels[x, y]) }
+    }
+
+    private data class Measurement(
+        val surface: String,
+        val element: String,
+        val fg: Color,
+        val bg: Color,
+        val needs: Double,
+    ) {
+        val ratio: Double get() = contrast(fg, bg)
+
+        override fun toString() = "$surface $element: ${fg.hex()} on ${bg.hex()} = ${"%.2f".format(ratio)} < $needs"
+    }
+
+    private companion object {
+        const val SCALE = 2
+        const val TEXT = 4.5
+        const val ICON = 3.0
+        val PLAYER_INK = Color(0xFFF7F7F7)
+
+        fun luminance(c: Color): Double {
+            fun channel(v: Float): Double = if (v <= 0.04045f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+            return 0.2126 * channel(c.red) + 0.7152 * channel(c.green) + 0.0722 * channel(c.blue)
+        }
+
+        fun contrast(a: Color, b: Color): Double {
+            val (hi, lo) = listOf(luminance(a), luminance(b)).sortedDescending()
+            return (hi + 0.05) / (lo + 0.05)
+        }
+
+        fun Color.hex(): String = "#%02X%02X%02X".format(
+            (red * 255).toInt(),
+            (green * 255).toInt(),
+            (blue * 255).toInt(),
+        )
+    }
+}

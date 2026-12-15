@@ -70,6 +70,7 @@ codegen, and testing architecture.
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
 | Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
 | Streaming | `GET /stream/{token}/{file}` |
+| Connect | `GET /v1/connect/events` (Server-Sent Events), `GET /v1/connect/devices`, `PUT /v1/connect/devices/{id}/playback`, `POST /v1/connect/devices/{id}/commands`, `PUT /v1/connect/active`, `POST /v1/connect/transfer` |
 
 Every endpoint needs a bearer token except `/livez`, `/readyz`,
 `/.well-known/jwks.json`, the browser sign-in/pairing pages,
@@ -244,6 +245,50 @@ S3 is never reachable from outside, so Quay serves the files itself.
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
 create.
+
+## Connect
+
+Quay Connect works like Spotify Connect: every signed-in app is a device
+that the profile's other apps see and control, wherever they are, since
+the server relays everything (no LAN discovery).
+
+- **Presence:** an app is online while its event stream is open
+  (`GET /v1/connect/events?id=&name=&kind=`, Server-Sent Events, a comment
+  every 15 s). The stream sends `devices`, every online device of the
+  profile with what it plays, whenever that changes, and `command` for each
+  command sent to it. Devices are kept in memory per profile and never
+  written to PostgreSQL; one profile never sees another's. The server
+  checks the stream's token again every 5 minutes and ends the stream once
+  it is revoked or expired, and drops a client that takes more than 10 s to
+  take an event. The apps reconnect when a stream ends or stays silent for
+  45 s.
+- **State:** a device reports what it plays (`PUT …/playback`: title,
+  episode, video, position, duration, paused, volume) on every change and
+  every 5 s while playing. Others advance the position themselves from the
+  time it arrived.
+- **One active device:** at most one device plays. The one that loads
+  something becomes the active device, and the server tells every other
+  device that still has something loaded to stop. Apps start playback on the
+  active device, wherever they are: Continue watching on the phone, while
+  the laptop plays, switches what the laptop plays. Picking a device
+  (`PUT /v1/connect/active`) makes it active and moves whatever plays there
+  at the same position (`POST /v1/connect/transfer`: the target plays, the
+  source stops). Until a device told to stop reports that nothing plays,
+  the server ignores its reports of playback, so one already on its way
+  cannot take playback back.
+- **Commands:** play (title, episode, video, position), pause, resume, seek
+  and stop. The target applies each to its own player and reports its new
+  state.
+- **In the apps:** one Connect button replaces AirPlay and Cast in the
+  players and opens the Connect panel: the profile's devices, then the
+  platform's own receivers (AirPlay on the Mac, Cast on Android and in
+  Chrome). While another device plays, a mini player sits at the bottom
+  (phone: above the navigation bar; Mac and browser: bottom right) and opens
+  into the full controller with a drag or a tap.
+- **Replicas:** presence lives in the process, so all of a profile's
+  streams must reach the same replica. With more than one replica the hub
+  needs a fan-out between them (PostgreSQL `LISTEN`/`NOTIFY`), which Quay
+  does not have yet.
 
 ## Skip markers
 

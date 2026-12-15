@@ -97,4 +97,21 @@
     <string name="sign_in_waiting">Waiting for browser sign-in…</string>
     <string name="sign_in_continue">Continue to sign in</string>
     <string name="sign_in_server">Server address</string>
+    <string name="connect_title">Play on</string>
+    <string name="connect_open">Quay Connect</string>
+    <string name="connect_this_device">This device</string>
+    <string name="connect_playing_on">Playing on %1$s</string>
+    <string name="connect_idle">Ready to play</string>
+    <string name="connect_paused">Paused</string>
+    <string name="connect_offline">Connecting to Quay…</string>
+    <string name="connect_no_devices">Open Quay on your TV, phone, Mac or in a browser to play there.</string>
+    <string name="connect_devices">Devices</string>
+    <string name="connect_play">Play</string>
+    <string name="connect_pause">Pause</string>
+    <string name="connect_back_10">Back 10 seconds</string>
+    <string name="connect_forward_30">Forward 30 seconds</string>
+    <string name="connect_stop">Stop</string>
+    <string name="connect_collapse">Collapse</string>
+    <string name="connect_other_device">1 device available</string>
+    <string name="connect_other_devices">%1$d devices available</string>
 </resources>

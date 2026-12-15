@@ -180,14 +180,11 @@ class PlayerSession(
                     }
                 }
                 watched = watched || saved?.watched == true
-                startingPosition = retryPosition
-                    ?: saved?.position_seconds?.millis()
-                    ?: opened.positionSeconds?.millis()
-                    ?: 0L
-                val savedDuration = saved?.duration_seconds?.millis()
-                if (retryPosition == null && savedDuration != null && startingPosition >= savedDuration - 1_000) {
-                    startingPosition = 0L
-                }
+                startingPosition = startPosition(
+                    retryPosition,
+                    saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis(),
+                    saved?.duration_seconds?.millis(),
+                )
                 player.openUri(opened.url, InitialPlayerState.PLAY)
                 loaded = true
                 if (startingPosition > 0) {
@@ -208,6 +205,18 @@ class PlayerSession(
                 preparing = false
             }
         }
+    }
+
+    /**
+     * Where playback starts: where it stood before a retry, where another device handed it over, or the saved
+     * position, unless that is at the very end, which starts over.
+     */
+    private fun startPosition(retry: Long?, saved: Long?, savedDuration: Long?): Long {
+        if (retry != null) return retry
+        // Moved here from another device: carry on where it stood there.
+        request.startPositionSeconds?.let { return it.millis() }
+        val position = saved ?: 0L
+        return if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
     }
 
     /** Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. */

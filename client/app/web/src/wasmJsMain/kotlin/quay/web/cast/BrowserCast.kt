@@ -2,10 +2,6 @@
 
 package quay.web.cast
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -15,9 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import quay.ui.player.PlayerIconButton
-import quay.ui.player.PlayerIconInk
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.js
@@ -143,27 +136,6 @@ fun rememberBrowserCast(
         onDispose { castDetach(handle) }
     }
     return cast
-}
-
-/**
- * The player's Cast button (a [PlayerIconButton]), only while a Cast device is around or connected. [icon]
- * draws the icon, given whether a session runs. Meant for `PlayerScreen`'s `actions` slot.
- */
-@Composable
-fun CastButton(
-    cast: BrowserCast,
-    modifier: Modifier = Modifier,
-    icon: @Composable (connected: Boolean) -> Unit = { connected ->
-        Icon(if (connected) Icons.Rounded.CastConnected else Icons.Rounded.Cast, null, tint = PlayerIconInk)
-    },
-) {
-    if (!cast.isAvailable) return
-    val label = when (cast.state) {
-        CastState.CONNECTED -> cast.deviceName?.let { "Casting to $it" } ?: "Casting"
-        CastState.CONNECTING -> "Connecting to a Cast device"
-        else -> "Cast"
-    }
-    PlayerIconButton(label, cast::requestSession, modifier) { icon(cast.isConnected) }
 }
 
 /**

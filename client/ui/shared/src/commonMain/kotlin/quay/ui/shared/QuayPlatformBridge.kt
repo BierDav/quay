@@ -16,6 +16,8 @@ data class PlaybackRequest(
      * saves no progress and offers no intro markers for the title.
      */
     val trailer: Boolean = false,
+    /** Where to start instead of the saved position: set when playback moves here from another device. */
+    val startPositionSeconds: Double? = null,
 )
 
 /** The signed-in profile that every shared screen reads from. */
