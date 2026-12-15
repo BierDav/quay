@@ -245,6 +245,40 @@ class PageStackTest {
     }
 
     @Test
+    fun aForwardSwipeCatchesThePageTheLastOneSentBackOut() = runDesktopComposeUiTest {
+        showStack()
+        backStack.add(Screen("title"))
+        waitForIdle()
+        swipe.start()
+        swipe.complete()
+        waitForIdle()
+
+        mainClock.autoAdvance = false
+        swipe.startForward()
+        swipe.moveForward(0.3f)
+        mainClock.advanceTimeByFrame()
+        swipe.moveForward(0.5f)
+        mainClock.advanceTimeByFrame()
+        swipe.cancelForward()
+        repeat(4) { mainClock.advanceTimeByFrame() }
+        val leaving = left("title")
+        assertTrue(leaving > 0.dp && leaving < 400.dp, "still sliding back out: $leaving")
+
+        // A second swipe takes the page up where it is, and going through settles it at its place.
+        swipe.startForward()
+        swipe.moveForward(0.1f)
+        mainClock.advanceTimeByFrame()
+        val caught = left("title")
+        assertTrue(caught <= leaving + 1.dp, "the page doesn't jump back to the edge: $caught after $leaving")
+        swipe.moveForward(0.5f)
+        mainClock.advanceTimeByFrame()
+        swipe.completeForward()
+        repeat(60) { mainClock.advanceTimeByFrame() }
+        assertEquals(listOf<NavKey>(Screen("home"), Screen("title")), backStack.toList())
+        assertEquals(0f, left("title").value, 0.5f)
+    }
+
+    @Test
     fun pagesSentBackOneAfterTheOtherKeepTheirOrder() = runDesktopComposeUiTest {
         val colors = mapOf("a" to Color.Green, "b" to Color.Blue, "c" to Color.Red)
         backStack[0] = Screen("a")
