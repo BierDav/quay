@@ -73,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -102,6 +103,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -235,7 +238,7 @@ fun PlayerScreen(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     PlayerOverlayEffects(overlay)
-    val pointerInside = rememberPointerInside(overlay, window)
+    val pointerInside = rememberPointerInside(overlay, window, fullscreen)
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hostExtras = extras(playback)
     // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
@@ -313,14 +316,27 @@ fun PlayerScreen(
 
 /** Whether the pointer is over the window; the HUD shows while it moves and hides once it leaves. */
 @Composable
-private fun rememberPointerInside(overlay: PlayerOverlay, window: PlayerWindow): State<Boolean> {
+private fun rememberPointerInside(
+    overlay: PlayerOverlay,
+    window: PlayerWindow,
+    fullscreen: FullscreenState,
+): State<Boolean> {
     val inside = remember { mutableStateOf(true) }
+    // Going in or out of fullscreen moves the window under a cursor that stays put, which reports as a
+    // move. When the HUD was hidden as the transition began, the moves through it and the first one after
+    // it don't bring the HUD back.
+    val quiet = remember { booleanArrayOf(false) }
+    LaunchedEffect(overlay, fullscreen) {
+        snapshotFlow { fullscreen.settling }.collect { settling -> if (settling) quiet[0] = !overlay.controls }
+    }
     LaunchedEffect(overlay, window) {
         window.pointer.collect { activity ->
             inside.value = activity == PointerActivity.MOVED
-            when (activity) {
-                PointerActivity.MOVED -> overlay.reveal()
-                PointerActivity.LEFT -> overlay.hideNow()
+            when {
+                activity == PointerActivity.LEFT -> overlay.hideNow()
+                quiet[0] && fullscreen.settling -> Unit
+                quiet[0] -> quiet[0] = false
+                else -> overlay.reveal()
             }
         }
     }
@@ -783,7 +799,7 @@ private fun PlayerBackButton(title: AnnotatedString, click: () -> Unit, modifier
 /** An icon in a 48 dp target whose 40 dp glass circle shows on hover: the player's top-bar button. */
 @Composable
 fun PlayerIconButton(icon: ImageVector, label: String, click: () -> Unit, modifier: Modifier = Modifier) {
-    PlayerIconButton(label, click, modifier) { Icon(icon, contentDescription = label, tint = playerInk) }
+    PlayerIconButton(label, click, modifier) { Icon(icon, contentDescription = null, tint = playerInk) }
 }
 
 /** [PlayerIconButton] around an icon the host draws itself, in [PlayerIconInk]. */
@@ -793,7 +809,8 @@ fun PlayerIconButton(label: String, click: () -> Unit, modifier: Modifier = Modi
     Box(
         modifier.size(IconButtonTarget)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = click),
+            .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = click)
+            .semantics(mergeDescendants = true) { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         HoverGlass(source, CircleShape, Modifier.size(BackButtonHeight))

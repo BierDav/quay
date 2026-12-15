@@ -151,7 +151,7 @@ fun main(args: Array<String>) {
                 Box(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                         .onPointerEvent(PointerEventType.Move, PointerEventPass.Initial) {
-                            playerWindow.pointerMoved(it.changes.first().position)
+                            playerWindow.pointerAt(it.changes.first().position, size)
                         }
                         .onPointerEvent(PointerEventType.Exit, PointerEventPass.Initial) { playerWindow.pointerLeft() },
                 ) {

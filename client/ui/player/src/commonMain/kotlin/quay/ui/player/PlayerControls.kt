@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 internal val playerShade = Color(0xD9232323)
@@ -114,14 +116,18 @@ internal val PlayPauseSize = 84.dp
 
 @Composable
 internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val shown = rememberSteadyPlaying(playing)
     val progress by animateFloatAsState(
-        if (playing) 1f else 0f,
+        if (shown.value) 1f else 0f,
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "play-pause",
     )
-    val label = if (playing) "Pause" else "Play"
+    val label = if (shown.value) "Pause" else "Play"
     IconButton(
-        onClick = onToggle,
+        onClick = {
+            shown.toggle()
+            onToggle()
+        },
         modifier = modifier.size(PlayPauseSize).playerBackdrop(CircleShape)
             .semantics { contentDescription = label },
     ) {
@@ -137,6 +143,41 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
         }
     }
 }
+
+/**
+ * What the play button shows: a click turns it over at once and it waits (up to [PENDING_TIMEOUT_MS]) for
+ * the player to follow; changes the player makes on its own (buffering, the end, picture in picture's
+ * buttons) show once they have held for [SETTLE_MS], so brief stalls don't flick it back and forth.
+ */
+@Stable
+private class SteadyPlaying(initial: Boolean) {
+    var value by mutableStateOf(initial)
+    var pending by mutableStateOf<Boolean?>(null)
+
+    fun toggle() {
+        value = !value
+        pending = value
+    }
+}
+
+@Composable
+private fun rememberSteadyPlaying(playing: Boolean): SteadyPlaying {
+    val state = remember { SteadyPlaying(playing) }
+    LaunchedEffect(playing, state.pending) {
+        val pending = state.pending
+        if (pending != null && pending != playing) {
+            delay(PENDING_TIMEOUT_MS)
+        } else if (pending == null) {
+            delay(SETTLE_MS)
+        }
+        state.value = playing
+        state.pending = null
+    }
+    return state
+}
+
+private const val SETTLE_MS = 250L
+private const val PENDING_TIMEOUT_MS = 1_500L
 
 private val playLeft = listOf(Offset(.27f, .16f), Offset(.57f, .34f), Offset(.57f, .66f), Offset(.27f, .84f))
 private val playRight = listOf(Offset(.562f, .335f), Offset(.84f, .5f), Offset(.84f, .5f), Offset(.562f, .665f))

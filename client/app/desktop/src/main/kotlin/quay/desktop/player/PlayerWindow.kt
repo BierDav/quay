@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.nucleusframework.window.tao.TaoWindow
 import kotlinx.coroutines.channels.awaitClose
@@ -25,6 +26,7 @@ internal class TaoPlayerWindow : PlayerWindow {
     private var titleBarOverride by mutableStateOf<DpSize?>(null)
     private val activity = MutableSharedFlow<PointerActivity>(extraBufferCapacity = 4)
     private var lastPointer: Offset? = null
+    private var pointerOutside = false
     private var stripWindow: Long? = null
 
     /** Where the traffic lights sit while nothing places them: the close button's center, left and top. */
@@ -72,10 +74,20 @@ internal class TaoPlayerWindow : PlayerWindow {
     fun pointerMoved(position: Offset) {
         if (position == lastPointer) return
         lastPointer = position
+        pointerOutside = false
         activity.tryEmit(PointerActivity.MOVED)
     }
 
+    /** The pointer moved to [position] in a window of [size]: outside it, it left. */
+    fun pointerAt(position: Offset, size: IntSize) {
+        // A key window still hears the mouse move once it has left; that's no move over the player.
+        val inside = position.x >= 0 && position.y >= 0 && position.x < size.width && position.y < size.height
+        if (inside) pointerMoved(position) else pointerLeft()
+    }
+
     fun pointerLeft() {
+        if (pointerOutside) return
+        pointerOutside = true
         lastPointer = null
         activity.tryEmit(PointerActivity.LEFT)
     }
