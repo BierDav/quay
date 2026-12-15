@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BierDav/quay/server/internal/catalog"
+	"github.com/BierDav/quay/server/internal/connect"
 	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/model"
@@ -75,7 +77,9 @@ type Dependencies struct {
 	Media     *media.Service
 	Episodes  *catalog.Episodes
 	Home      *home.Service
-	Version   string
+	// Connect relays Quay Connect between a profile's devices; nil answers its routes with 503.
+	Connect *connect.Hub
+	Version string
 	// Web serves the browser app for every path no API route claims; nil serves nothing there.
 	Web http.Handler
 }
@@ -89,6 +93,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	}
 
 	cfg := huma.DefaultConfig("Quay", version)
+	cfg.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaNamer)
 	cfg.Info.Description = "Private media server API generated directly from Go handlers. " +
 		"Every /v1 operation requires a bearer token (app session or quay_ API token) unless explicitly marked public."
 	cfg.Info.License = &huma.License{Name: "MIT", Identifier: "MIT"}
@@ -117,6 +122,8 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerPlaybackRoutes(api, deps.Media)
 	registerProgressRoutes(api, deps)
 	registerSyncRoutes(api, deps)
+	registerConnectRoutes(api, deps.Connect)
+	mux.Handle("GET "+connectEventsPath, connectEventsHandler(deps.Auth, deps.Connect))
 	if deps.Web != nil {
 		// A method-less "/" is less specific than every API pattern, so it never conflicts with them.
 		mux.Handle("/", deps.Web)
@@ -132,6 +139,20 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	}
 
 	return mux, api
+}
+
+// schemaNamer is Huma's default, with Connect's types prefixed (ConnectDevice, not Device), so the generated
+// clients' models say what they belong to.
+func schemaNamer(t reflect.Type, hint string) string {
+	name := huma.DefaultSchemaNamer(t, hint)
+	base := t
+	for base.Kind() == reflect.Pointer || base.Kind() == reflect.Slice {
+		base = base.Elem()
+	}
+	if strings.HasSuffix(base.PkgPath(), "/internal/connect") && !strings.HasPrefix(name, "Connect") {
+		return "Connect" + name
+	}
+	return name
 }
 
 func bearerAuthMiddleware(api huma.API, auth Authenticator) func(ctx huma.Context, next func(huma.Context)) {
