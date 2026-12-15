@@ -87,6 +87,12 @@ sql:
               import: "github.com/BierDav/quay/server/internal/model"
               type: "VideoInfo"
               pointer: true
+          - column: "videos.crop"
+            nullable: true
+            go_type:
+              import: "github.com/BierDav/quay/server/internal/model"
+              type: "VideoCrop"
+              pointer: true
           - column: "videos.audio"
             go_type:
               import: "github.com/BierDav/quay/server/internal/model"

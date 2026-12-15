@@ -47,6 +47,16 @@ type VideoInfo struct {
 	HDR    bool   `json:"hdr,omitempty" doc:"True when HDR10 or Dolby Vision metadata is present."`
 }
 
+// VideoCrop is the picture inside black bars burned into a source video
+// (letterbox or pillarbox), in the source's pixels. Packaging keeps only this
+// rectangle.
+type VideoCrop struct {
+	X      int `json:"x" minimum:"0" doc:"Left edge of the picture in pixels."`
+	Y      int `json:"y" minimum:"0" doc:"Top edge of the picture in pixels."`
+	Width  int `json:"width" minimum:"1" doc:"Width of the picture in pixels."`
+	Height int `json:"height" minimum:"1" doc:"Height of the picture in pixels."`
+}
+
 // Track describes an audio or subtitle rendition inside a packaged HLS stream.
 type Track struct {
 	Language string  `json:"language" doc:"ISO 639-2 language code, or 'und' if unknown."`

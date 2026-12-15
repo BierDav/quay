@@ -147,6 +147,21 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
   and some minutes of CPU per film.
+- **Black bars:** bars burned into the picture (a 2.39:1 film letterboxed
+  in a 16:9 frame, a 4:3 show pillarboxed) are cut out, so the video's
+  shape is the picture's and players never show them. After the remux the
+  worker decodes the keyframes of 40 segments spread over the middle 80 % of
+  the video and measures the dark band at each edge. An edge is a bar when
+  90 % of the frames are dark at least that far and half of them end their
+  dark band on that line (dark scenes end theirs anywhere, so they never
+  crop), and only pairs of bars are cut. A video with bars is packaged again
+  with the picture alone encoded (`libx264 -crf 18`, or `libx265 -crf 20`
+  for HEVC in 10 bits): cropping flags in the H.264/HEVC headers would keep
+  the copy, but Apple's decoders ignore their offsets. `videos.crop` keeps
+  the rectangle and `crop_checked_at` when it was looked for; `quay
+  trim-bars [-dry-run] [-video id] [-limit n] [-recheck]` does the same for
+  videos packaged before, from their stored package, and swaps the new
+  package in (the archive then copies it anew).
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
   - `stereo`: AAC for every track (copied if it already is AAC, otherwise

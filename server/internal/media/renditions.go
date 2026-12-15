@@ -51,6 +51,74 @@ func setPackageMetadata(out *sqlcgen.FinishPackagedVideoParams, probe probeResul
 	return subtitleIndexes
 }
 
+// forcedKeyframes starts a keyframe every 6 seconds, so encoded video splits
+// into segments of the playlists' target duration.
+const forcedKeyframes = "expr:gte(t,n_forced*6)"
+
+// sourcePixFmt returns the pixel format of the video stream the package takes.
+func sourcePixFmt(probe probeResult) string {
+	for _, stream := range probe.Streams {
+		if stream.Type == "video" && stream.Disposition.AttachedPic == 0 {
+			return stream.PixFmt
+		}
+	}
+	return ""
+}
+
+// appendVideoCodec copies H.264 and HEVC video unless crop cuts black bars out
+// of it, and encodes everything else. It updates video to what the package
+// holds and reports whether the video is encoded.
+func appendVideoCodec(args []string, video *model.VideoInfo, pixFmt string, crop *model.VideoCrop) ([]string, bool) {
+	if crop == nil {
+		switch video.Codec {
+		case "h264":
+			return append(args, "-c:v", "copy"), false
+		case "hevc":
+			return append(args, "-c:v", "copy", "-tag:v", "hvc1"), false
+		}
+		video.Codec = "h264"
+		return append(args, "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-force_key_frames", forcedKeyframes), true
+	}
+	// Bars are pixels of the picture; no decoder reliably drops them from a
+	// copied stream (Apple's ignore the cropping offsets in H.264 and HEVC
+	// headers), so the picture inside them is encoded anew.
+	args = append(args, "-vf", fmt.Sprintf("crop=%d:%d:%d:%d", crop.Width, crop.Height, crop.X, crop.Y))
+	video.Width, video.Height = crop.Width, crop.Height
+	if video.Codec == "hevc" {
+		// HEVC sources are kept HEVC, in 10 bits when they have more than 8.
+		format := "yuv420p"
+		if highBitDepth(pixFmt) {
+			format = "yuv420p10le"
+		}
+		return append(args, "-c:v", "libx265", "-preset", "fast", "-crf", "20", "-pix_fmt", format, "-tag:v", "hvc1",
+			"-forced-idr", "1", "-x265-params", "open-gop=0:log-level=error", "-force_key_frames", forcedKeyframes), true
+	}
+	video.Codec = "h264"
+	return append(args, "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+		"-force_key_frames", forcedKeyframes), true
+}
+
+// dolbyVision reports whether the source video carries Dolby Vision. Encoding
+// it anew would drop the Dolby Vision metadata, and a profile 5 picture shows
+// wrong colours without it, so its bars stay.
+func dolbyVision(probe probeResult) bool {
+	for _, stream := range probe.Streams {
+		if stream.Type == "video" && stream.Disposition.AttachedPic == 0 {
+			for _, data := range stream.SideData {
+				if strings.HasPrefix(data.Type, "DOVI") {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func highBitDepth(pixFmt string) bool {
+	return strings.Contains(pixFmt, "p10") || strings.Contains(pixFmt, "p12")
+}
+
 func isTextSubtitle(codec string) bool {
 	switch codec {
 	case "subrip", "ass", "ssa", "mov_text", "webvtt", "text":
