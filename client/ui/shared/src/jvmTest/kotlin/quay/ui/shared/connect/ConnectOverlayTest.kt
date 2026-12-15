@@ -372,8 +372,19 @@ class ConnectOverlayTest {
             val f = overlay(wide = false)
             val closed = barTop()
             val range = measureRange(f)
-            // Up past the top of the opened container.
+            // Up past the top of the opened container still opens it: the finger kept going the way it pulled.
             hold(-(range + 80f))
+            assertTrue(f.host.drag.dragging, "running on past the open top is still the drag")
+            release()
+            assertTrue(f.host.expanded)
+            hold(range + 80f)
+            release()
+            awaitClosed(f)
+            assertEquals(closed, barTop(), 0.5f)
+            // Up a little, then off the side.
+            hold(-range * 0.6f)
+            onNodeWithTag(BAR_TAG).performTouchInput { moveBy(Offset(-(width / 2 + 6f), 0f), delayMillis = SLOW_MS) }
+            waitForIdle()
             assertTrue(!f.host.drag.dragging, "given up")
             assertEquals(closed, barTop(), 0.5f, "back to closed with the finger still down")
             hold(-40f, start = false)
