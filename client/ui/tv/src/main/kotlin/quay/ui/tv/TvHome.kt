@@ -69,7 +69,6 @@ internal fun TvHomeScreen(
     session: TvSession,
     focus: TvFocusMemory,
     onOpenTitle: (String) -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
@@ -118,11 +117,9 @@ internal fun TvHomeScreen(
             TvHomeHeader(
                 heroes = feed.heroes,
                 loading = feed.heroesLoading,
-                profileName = session.name,
                 focus = focus,
                 listState = listState,
                 callbacks = callbacks,
-                onSignOut = onSignOut,
             )
         }
         homeRows(homeState, continueWatching, watchlisted, language, focus, callbacks)
@@ -134,11 +131,9 @@ internal fun TvHomeScreen(
 private fun TvHomeHeader(
     heroes: List<HeroItemDTO>,
     loading: Boolean,
-    profileName: String,
     focus: TvFocusMemory,
     listState: LazyListState,
     callbacks: HomeCallbacks,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -152,46 +147,8 @@ private fun TvHomeHeader(
                 onFocus = { scope.launch { listState.animateScrollToItem(0) } },
             )
         } else {
-            Spacer(Modifier.height(if (loading) TV_HERO_HEIGHT else 96.dp))
+            Spacer(Modifier.height(if (loading) TV_HERO_HEIGHT else TvSafeVertical))
         }
-        TvTopBar(
-            profileName = profileName,
-            focus = focus,
-            // Without a hero the sign-out button is the only thing to focus until rows load.
-            initialFocus = heroes.isEmpty() && !loading,
-            onSignOut = onSignOut,
-        )
-    }
-}
-
-@Composable
-private fun TvTopBar(
-    profileName: String,
-    focus: TvFocusMemory,
-    initialFocus: Boolean,
-    onSignOut: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = TvSafeHorizontal, vertical = TvSafeVertical),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("Quay", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-        Spacer(Modifier.weight(1f))
-        Text(
-            profileName,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        val buttonFocus = if (initialFocus) {
-            Modifier.restorableFocus(focus, HOME_INITIAL_FOCUS)
-        } else {
-            Modifier.restorableFocus(focus, "sign-out")
-        }
-        Button(onClick = onSignOut, modifier = buttonFocus) { Text("Sign out") }
     }
 }
 

@@ -53,6 +53,10 @@
             android:supportsPictureInPicture="true" />
 
         <activity
+            android:name=".TvLoginActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".TvActivity"
             android:exported="true">
             <intent-filter>

@@ -1,11 +1,5 @@
 package quay.ui.tv
 
-import android.annotation.SuppressLint
-import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,37 +22,32 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import android.graphics.Color as AndroidColor
 
 internal const val SIGN_IN_FOCUS = "sign-in"
 private const val SERVER_FOCUS = "server"
 
-/** The browser sign-in the TV is running, and how it reports back. */
-data class TvSignIn(
-    /** The server's login page while the user signs in, or null before they start. */
-    val loginUrl: String?,
-    val onStart: (server: String) -> Unit,
-    /** Receives the `quay://auth?…` address the server redirects to after signing in. */
-    val onCallback: (url: String) -> Unit,
-    val onCancel: () -> Unit,
-)
+/** Starts sign-in on the host: it opens the server's sign-in page and finishes sign-in when that page returns. */
+fun interface TvSignIn {
+    fun start(server: String)
+}
 
 @Composable
 internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, modifier: Modifier = Modifier) {
-    val loginUrl = signIn.loginUrl
-    if (loginUrl != null) {
-        TvLoginPage(loginUrl, signIn, modifier)
-        return
-    }
     var address by rememberSaveable(server) { mutableStateOf(server.ifBlank { "https://" }) }
     val focus = remember(server) { TvFocusMemory(if (server.isBlank()) SERVER_FOCUS else SIGN_IN_FOCUS) }
     Row(
@@ -81,14 +69,14 @@ internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, mo
             TvTextField(
                 value = address,
                 onValueChange = { address = it },
-                onDone = { signIn.onStart(address) },
+                onDone = { signIn.start(address) },
                 modifier = Modifier.fillMaxWidth().restorableFocus(focus, SERVER_FOCUS),
             )
             if (error != null) {
                 Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
             Button(
-                onClick = { signIn.onStart(address) },
+                onClick = { signIn.start(address) },
                 modifier = Modifier.restorableFocus(focus, SIGN_IN_FOCUS),
             ) { Text("Sign in") }
         }
@@ -104,6 +92,7 @@ private fun TvTextField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -114,6 +103,16 @@ private fun TvTextField(
         keyboardActions = KeyboardActions(onGo = { onDone() }),
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
+            // Text fields keep arrow keys for the cursor; up and down should still leave the field on a remote.
+            .onPreviewKeyEvent { event ->
+                val direction = when (event.key) {
+                    Key.DirectionDown -> FocusDirection.Down
+                    Key.DirectionUp -> FocusDirection.Up
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) focusManager.moveFocus(direction)
+                true
+            }
             .background(colors.surfaceVariant, RoundedCornerShape(10.dp))
             .border(
                 BorderStroke(if (focused) 3.dp else 1.dp, if (focused) colors.onSurface else colors.border),
@@ -121,52 +120,6 @@ private fun TvTextField(
             )
             .padding(horizontal = 16.dp, vertical = 14.dp),
     )
-}
-
-/** The server's sign-in page in a WebView; the `quay://auth` redirect at the end finishes sign-in. */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun TvLoginPage(url: String, signIn: TvSignIn, modifier: Modifier = Modifier) {
-    var webView by remember { mutableStateOf<WebView?>(null) }
-    BackHandler {
-        val view = webView
-        if (view != null && view.canGoBack()) view.goBack() else signIn.onCancel()
-    }
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    setBackgroundColor(AndroidColor.BLACK)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            val target = request.url
-                            if (target.scheme != "quay") return false
-                            signIn.onCallback(target.toString())
-                            return true
-                        }
-                    }
-                    loadUrl(url)
-                    isFocusable = true
-                    isFocusableInTouchMode = true
-                    requestFocus()
-                    webView = this
-                }
-            },
-            onRelease = { it.destroy() },
-            modifier = Modifier.fillMaxSize(),
-        )
-        Text(
-            "Back to cancel",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(
-                Alignment.BottomEnd,
-            ).padding(end = TvSafeHorizontal, bottom = 12.dp).width(120.dp),
-        )
-    }
 }
 
 @Composable
