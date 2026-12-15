@@ -18,8 +18,8 @@ import quay.ui.resources.connect_tv_ready
 /**
  * Keeps a TV's Quay running while the screensaver or another app is in front, so its Connect stream stays open and
  * the profile's phones and computers can still pick the TV and start playback on it, like a Cast or Spotify
- * Connect receiver. [AndroidConnect] starts it while Quay is in front (Android allows that only then) and stops it
- * on sign-out; the stream itself closes while the TV sleeps.
+ * Connect receiver. [AndroidConnect] runs it while the screen is on: it starts it while Quay is in front, or when
+ * the screen comes on if Android allows that then, and stops it when the screen goes off or on sign-out.
  */
 class ConnectPresenceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -46,14 +46,14 @@ class ConnectPresenceService : Service() {
         private const val CHANNEL = "quay_connect"
         private const val NOTIFICATION_ID = 7412
 
-        /** Starts it; only works while Quay is in front, and quietly does nothing otherwise. */
+        /** Starts it, and says whether Android allowed that; from the background it often doesn't. */
         @Suppress("TooGenericExceptionCaught") // A refused start only costs presence in the background.
-        fun start(context: Context) {
-            try {
-                context.startForegroundService(Intent(context, ConnectPresenceService::class.java))
-            } catch (_: Exception) {
-                // Started from the background (ForegroundServiceStartNotAllowedException) or not allowed at all.
-            }
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, ConnectPresenceService::class.java))
+            true
+        } catch (_: Exception) {
+            // Started from the background (ForegroundServiceStartNotAllowedException) or not allowed at all.
+            false
         }
 
         fun stop(context: Context) {
