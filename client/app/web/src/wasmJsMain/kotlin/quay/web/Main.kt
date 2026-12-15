@@ -20,22 +20,25 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.LocalStorageLanguageStore
+import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
-import quay.ui.theme.QuayTheme
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
     val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val profileHost = ActiveProfileHost(scope = hostScope)
     val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
+    val languageSettings = LanguageSettings(LocalStorageLanguageStore())
 
     ComposeViewport {
         LaunchedEffect(auth) { auth.start() }
-        QuayTheme {
+        LocalizedQuayTheme(languageSettings) {
             val authState by auth.state.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
             val playerWindow = remember { WebPlayerWindow() }

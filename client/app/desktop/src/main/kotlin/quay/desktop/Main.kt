@@ -58,6 +58,9 @@ import kotlinx.coroutines.withContext
 import quay.data.di.ActiveProfileHost
 import quay.desktop.player.NowPlaying
 import quay.desktop.player.TaoPlayerWindow
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.LocalizedQuayTheme
+import quay.ui.i18n.PreferencesLanguageStore
 import quay.ui.player.fullscreenMotion
 import quay.ui.player.rememberFullscreen
 import quay.ui.shared.ForwardHistory
@@ -66,9 +69,9 @@ import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
-import quay.ui.theme.QuayTheme
 import java.awt.Taskbar
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.prefs.Preferences
 import javax.imageio.ImageIO
 
 /**
@@ -104,9 +107,12 @@ fun main(args: Array<String>) {
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
 
+        val languageSettings = remember {
+            LanguageSettings(PreferencesLanguageStore(Preferences.userRoot().node("io/github/bierdav/quay/desktop")))
+        }
         val searchRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val playerWindow = remember { TaoPlayerWindow() }
-        QuayTheme {
+        LocalizedQuayTheme(languageSettings) {
             val baseTitleBarStyle = rememberMaterialTitleBarStyle(MaterialTheme.colorScheme)
             val titleBarHeight = playerWindow.titleBarHeight
             val titleBarStyle = remember(baseTitleBarStyle, titleBarHeight) {

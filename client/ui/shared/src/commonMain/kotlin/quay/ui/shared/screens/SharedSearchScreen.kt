@@ -45,6 +45,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.search_clear
+import quay.ui.resources.search_no_matches
+import quay.ui.resources.search_placeholder
+import quay.ui.resources.search_results
+import quay.ui.resources.search_trending
 import quay.ui.shared.QuayPlatformBridge
 
 @Composable
@@ -62,16 +69,18 @@ fun SharedSearchScreen(
     val scope = rememberCoroutineScope()
     val searchFocus = rememberSearchFocus(focusRequest, onSearchFocus)
 
-    LaunchedEffect(query) {
+    val lang = tmdbLanguageTag()
+
+    LaunchedEffect(query, lang) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) delay(280)
         loading = true
         results = runCatching {
             platform.withApi { api ->
                 if (trimmed.isEmpty()) {
-                    api.catalog.listTrendingCatalog().body().items
+                    api.catalog.listTrendingCatalog(lang = lang).body().items
                 } else {
-                    api.catalog.searchCatalog(q = trimmed).body().items
+                    api.catalog.searchCatalog(q = trimmed, lang = lang).body().items
                 }
             }
         }.getOrDefault(emptyList())
@@ -97,18 +106,18 @@ fun SharedSearchScreen(
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus),
                 singleLine = true,
                 shape = RoundedCornerShape(28.dp),
-                placeholder = { Text("Search movies and shows") },
+                placeholder = { Text(quayString(Res.string.search_placeholder)) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                            Icon(Icons.Rounded.Close, contentDescription = quayString(Res.string.search_clear))
                         }
                     }
                 },
             )
             Text(
-                text = if (query.isBlank()) "Trending now" else "Results",
+                text = quayString(if (query.isBlank()) Res.string.search_trending else Res.string.search_results),
                 style = MaterialTheme.typography.titleMedium,
             )
             when {
@@ -117,7 +126,7 @@ fun SharedSearchScreen(
                 }
 
                 results.isEmpty() && query.isNotBlank() -> Text(
-                    text = "No matches for “${query.trim()}”.",
+                    text = quayString(Res.string.search_no_matches, query.trim()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.SharedPreferencesLanguageStore
 
 class QuayApplication : Application() {
     internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -14,6 +16,9 @@ class QuayApplication : Application() {
 
     internal lateinit var phoneAuth: PhoneAuth
         private set
+
+    /** This device's app language, shared by every activity. */
+    internal val languageSettings by lazy { LanguageSettings(SharedPreferencesLanguageStore(this)) }
 
     override fun onCreate() {
         super.onCreate()

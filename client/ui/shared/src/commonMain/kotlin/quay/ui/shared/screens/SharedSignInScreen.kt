@@ -39,8 +39,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
+import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.quay_mark
+import quay.ui.resources.sign_in_body
+import quay.ui.resources.sign_in_continue
+import quay.ui.resources.sign_in_open_failed
+import quay.ui.resources.sign_in_server
+import quay.ui.resources.sign_in_title
+import quay.ui.resources.sign_in_waiting
 
 /**
  * Server address entry plus browser-based OpenID Connect sign-in. [onSignIn] opens the browser; the screen
@@ -61,6 +68,7 @@ fun SharedSignInScreen(
     var launchError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val working = busy || waitingForBrowser
+    val openFailed = quayString(Res.string.sign_in_open_failed)
     val begin = {
         scope.launch {
             busy = true
@@ -70,7 +78,7 @@ fun SharedSignInScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                launchError = "Could not open sign-in."
+                launchError = openFailed
             } finally {
                 busy = false
             }
@@ -94,9 +102,13 @@ fun SharedSignInScreen(
                     contentDescription = null,
                     modifier = Modifier.size(56.dp),
                 )
-                Text("Sign in to Quay", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Connect to your Quay server to sync your library, watch progress, and recommendations.",
+                    quayString(Res.string.sign_in_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = quayString(Res.string.sign_in_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -117,10 +129,10 @@ fun SharedSignInScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Waiting for browser sign-in…")
+                            Text(quayString(Res.string.sign_in_waiting))
                         }
                     } else {
-                        Text("Continue to sign in")
+                        Text(quayString(Res.string.sign_in_continue))
                     }
                 }
             }
@@ -134,7 +146,7 @@ private fun ServerAddressField(value: String, enabled: Boolean, onValueChange: (
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
-        label = { Text("Server address") },
+        label = { Text(quayString(Res.string.sign_in_server)) },
         placeholder = { Text("https://") },
         singleLine = true,
         enabled = enabled,

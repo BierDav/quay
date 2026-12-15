@@ -58,6 +58,16 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.withContext
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.downloads_cancel
+import quay.ui.resources.downloads_delete
+import quay.ui.resources.downloads_done
+import quay.ui.resources.downloads_in_progress
+import quay.ui.resources.downloads_none
+import quay.ui.resources.downloads_none_body
+import quay.ui.resources.downloads_untitled
+import quay.ui.resources.nav_downloads
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -90,6 +100,7 @@ private suspend fun resolveDownloadItems(
     platform: QuayPlatformBridge,
     progressMap: Map<String, Float>,
     language: String,
+    untitled: String,
 ): List<DownloadItemUi> = withContext(IoDispatcher) {
     progressMap.map { (videoId, progress) ->
         val row = runCatching {
@@ -97,7 +108,7 @@ private suspend fun resolveDownloadItems(
         }.getOrNull()
         val titleName = row?.title_name?.resolve(language)?.takeIf { it.isNotBlank() }
             ?: row?.original_title
-            ?: "Downloaded video"
+            ?: untitled
         val episodeLabel = if (row?.season_number != null && row.episode_number != null) {
             val base = "S${row.season_number} E${row.episode_number}"
             val episodeName = row.episode_name?.resolve(language)?.takeIf { it.isNotBlank() }
@@ -128,6 +139,7 @@ fun SharedDownloadsScreen(
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
+    val untitled = quayString(Res.string.downloads_untitled)
     val progressMap by platform.downloadProgress.collectAsStateWithLifecycle()
     val speeds by platform.downloadSpeedBytesPerSec.collectAsStateWithLifecycle()
     var items by remember { mutableStateOf<List<DownloadItemUi>>(emptyList()) }
@@ -137,7 +149,7 @@ fun SharedDownloadsScreen(
         platform.refreshCompletedDownloads(onDisk)
     }
     LaunchedEffect(progressMap, store, language) {
-        items = resolveDownloadItems(store, platform, progressMap, language)
+        items = resolveDownloadItems(store, platform, progressMap, language, untitled)
     }
 
     val active = remember(items) { items.filter { it.progress < 1f } }
@@ -155,13 +167,17 @@ fun SharedDownloadsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                Text(text = "Downloads", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    text = quayString(Res.string.nav_downloads),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
             }
             if (active.isEmpty() && completed.isEmpty()) {
                 item { EmptyDownloadsState() }
             }
             if (active.isNotEmpty()) {
-                item { SectionLabel("Downloading") }
+                item { SectionLabel(quayString(Res.string.downloads_in_progress)) }
                 items(active, key = { "active-${it.videoId}" }) { item ->
                     DownloadRow(
                         item = item,
@@ -173,7 +189,7 @@ fun SharedDownloadsScreen(
                 }
             }
             if (completed.isNotEmpty()) {
-                item { SectionLabel("Downloaded") }
+                item { SectionLabel(quayString(Res.string.downloads_done)) }
                 items(completed, key = { "done-${it.videoId}" }) { item ->
                     DownloadRow(
                         item = item,
@@ -219,9 +235,9 @@ private fun EmptyDownloadsState() {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(40.dp),
         )
-        Text(text = "No downloads yet", style = MaterialTheme.typography.titleMedium)
+        Text(text = quayString(Res.string.downloads_none), style = MaterialTheme.typography.titleMedium)
         Text(
-            text = "Download a film or episodes of any show to watch offline.",
+            text = quayString(Res.string.downloads_none_body),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -309,7 +325,9 @@ private fun DownloadRow(
         IconButton(onClick = onRemove) {
             Icon(
                 imageVector = if (item.progress < 1f) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
-                contentDescription = if (item.progress < 1f) "Cancel download" else "Delete download",
+                contentDescription = quayString(
+                    if (item.progress < 1f) Res.string.downloads_cancel else Res.string.downloads_delete,
+                ),
             )
         }
     }

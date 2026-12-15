@@ -68,6 +68,12 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
 import quay.data.sync.ProfileSyncStore
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.home_retry_suggestions
+import quay.ui.resources.home_your_library
+import quay.ui.resources.home_your_watchlist
+import quay.ui.resources.title_continue_watching
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -408,6 +414,8 @@ private fun HomeScreenBody(
         val posterWidth = if (wide) 152.dp else 128.dp
         val cardWidth = if (wide) 300.dp else 232.dp
         val libraryCardWidth = if (wide) 248.dp else 188.dp
+        val watchlistTitle = quayString(Res.string.home_your_watchlist)
+        val libraryTitle = quayString(Res.string.home_your_library)
 
         LazyColumn(
             state = listState,
@@ -450,13 +458,13 @@ private fun HomeScreenBody(
             if (watchlisted.isNotEmpty()) {
                 item(key = "watchlist") {
                     LibraryShelfRow(
-                        title = "Your watchlist",
+                        title = watchlistTitle,
                         titles = watchlisted,
                         cardWidth = libraryCardWidth,
                         horizontalPadding = pad,
                         language = language,
                         onSelect = callbacks.onSelectTitle,
-                        onSeeAll = { callbacks.onOpenCategory("Your watchlist", LOCAL_WATCHLIST_SOURCE) },
+                        onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
                     )
                 }
             }
@@ -468,13 +476,13 @@ private fun HomeScreenBody(
 
                 homeState.titles.isNotEmpty() -> item(key = "library") {
                     LibraryShelfRow(
-                        title = "Your library",
+                        title = libraryTitle,
                         titles = homeState.titles,
                         cardWidth = libraryCardWidth,
                         horizontalPadding = pad,
                         language = language,
                         onSelect = callbacks.onSelectTitle,
-                        onSeeAll = { callbacks.onOpenCategory("Your library", LOCAL_LIBRARY_SOURCE) },
+                        onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
                     )
                 }
             }
@@ -512,7 +520,12 @@ private fun LazyListScope.feedLoadingItems(feed: HomeFeedState, posterWidth: Dp,
     feed.nextPage?.let { page ->
         item(key = feedPageKey(page)) {
             if (feed.failed) {
-                PaginationFooter(loading = false, failed = true, "Retry suggestions", feed.loadNextPage)
+                PaginationFooter(
+                    loading = false,
+                    failed = true,
+                    quayString(Res.string.home_retry_suggestions),
+                    feed.loadNextPage,
+                )
             } else {
                 SkeletonShelf(cardWidth = posterWidth, aspectRatio = 2f / 3f, horizontalPadding = pad)
             }
@@ -530,7 +543,7 @@ private fun ContinueWatchingRow(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Continue watching",
+            text = quayString(Res.string.title_continue_watching),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             modifier = Modifier.padding(horizontal = horizontalPadding),
         )
