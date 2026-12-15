@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -15,12 +16,19 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
 
 const (
-	packagingTimeout        = 90 * time.Minute
+	// packagingTimeout bounds a remux that copies the video stream.
+	packagingTimeout = 90 * time.Minute
+	// encodingTimeout bounds a whole packaging job, which can encode the video
+	// (to cut out black bars, or from a codec that does not play everywhere).
+	encodingTimeout = 24 * time.Hour
+	// leaseRenewal is how often a running job extends its 95-minute lease.
+	leaseRenewal            = 5 * time.Minute
 	packageWriteConcurrency = 8
 )
 
@@ -62,7 +70,7 @@ func (s *Service) packageNext(ctx context.Context, scratch string, logger *slog.
 		return false, fmt.Errorf("claim video: %w", err)
 	}
 	prefix := videoPrefix(job.ID) + "/" + attempt.String()
-	jobCtx, cancel := context.WithTimeout(ctx, packagingTimeout)
+	jobCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
 	defer cancel()
 	err = s.runPackage(jobCtx, scratch, job, attempt, prefix, logger)
 	if err == nil {
@@ -92,10 +100,35 @@ func (s *Service) runPackage(ctx context.Context, scratch string, job sqlcgen.Cl
 		return errors.New("packaging attempts exhausted")
 	}
 	out := sqlcgen.FinishPackagedVideoParams{ID: job.ID, PackagingID: &attempt, S3Prefix: &prefix}
+	renewCtx, stopRenewal := context.WithCancel(ctx)
+	defer stopRenewal()
+	go s.renewLease(renewCtx, job.ID, attempt, logger)
 	if err := s.packageVideo(ctx, scratch, &out, logger); err != nil {
 		return err
 	}
 	return s.finishPackage(ctx, job, out)
+}
+
+// renewLease keeps a long packaging job's claim until ctx ends, so no other
+// worker takes the job over while it encodes.
+func (s *Service) renewLease(ctx context.Context, id, attempt uuid.UUID, logger *slog.Logger) {
+	ticker := time.NewTicker(leaseRenewal)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		count, err := s.DB.Queries().ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{ID: id, PackagingID: &attempt})
+		switch {
+		case err != nil && ctx.Err() == nil:
+			logger.Warn("could not extend packaging lease", "video_id", id, "error", err)
+		case err == nil && count == 0:
+			logger.Warn("packaging lease was lost", "video_id", id)
+			return
+		}
+	}
 }
 
 func (s *Service) finishPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, out sqlcgen.FinishPackagedVideoParams) error {
@@ -223,11 +256,15 @@ type probeResult struct {
 }
 
 type probeStream struct {
-	Index       int
-	Codec       string "json:\"codec_name\""
-	Type        string "json:\"codec_type\""
-	Width       int
-	Height      int
+	Index    int
+	Codec    string "json:\"codec_name\""
+	Type     string "json:\"codec_type\""
+	Width    int
+	Height   int
+	PixFmt   string "json:\"pix_fmt\""
+	SideData []struct {
+		Type string "json:\"side_data_type\""
+	} "json:\"side_data_list\""
 	Channels    int
 	Tags        struct{ Language string }
 	Disposition struct {
@@ -235,6 +272,35 @@ type probeStream struct {
 		Default     int
 		Forced      int
 	}
+}
+
+// sourceInput returns ffmpeg's input options for a source: the private S3 URL
+// of an upload, or a local file.
+func sourceInput(source string, local bool) []string {
+	protocols := "http,https,tcp,tls"
+	if local {
+		protocols = "file"
+	}
+	// Permit media containers and the internal S3 HTTP transport (or local files) only.
+	return []string{
+		"-protocol_whitelist", protocols, "-format_whitelist", "mov,matroska,avi,mpegts,mpeg,flv,asf",
+		"-rw_timeout", "30000000", "-i", source,
+	}
+}
+
+func probeSource(ctx context.Context, input []string) (probeResult, error) {
+	args := append([]string{"-v", "error", "-show_entries", "format=duration:stream=index,codec_name,codec_type,width,height,pix_fmt,channels:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
+	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
+	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
+	data, err := exec.CommandContext(ctx, "ffprobe", args...).Output()
+	if err != nil {
+		return probeResult{}, errors.New("ffprobe could not inspect the source video")
+	}
+	var probe probeResult
+	if decodeErr := json.Unmarshal(data, &probe); decodeErr != nil {
+		return probeResult{}, errors.New("ffprobe returned invalid media metadata")
+	}
+	return probe, nil
 }
 
 func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger) error {
@@ -249,54 +315,107 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	// Permit media containers and the internal S3 HTTP transport only.
-	input := []string{"-protocol_whitelist", "http,https,tcp,tls", "-format_whitelist", "mov,matroska,avi,mpegts,mpeg,flv,asf", "-rw_timeout", "30000000"}
-	probeArgs := append([]string{"-v", "error", "-show_entries", "format=duration:stream=index,codec_name,codec_type,width,height,channels:stream_disposition=attached_pic,default,forced:stream_tags=language", "-of", "json"}, input...)
-	probeArgs = append(probeArgs, source.String())
-	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
-	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3.
-	data, err := exec.CommandContext(ctx, "ffprobe", probeArgs...).Output()
+	input := sourceInput(source.String(), false)
+	probe, err := probeSource(ctx, input)
 	if err != nil {
-		return errors.New("ffprobe could not inspect the staged video")
+		return err
 	}
-	var probe probeResult
-	if decodeErr := json.Unmarshal(data, &probe); decodeErr != nil {
-		return errors.New("ffprobe returned invalid media metadata")
+	if err = remux(ctx, dir, input, probe, out, nil); err != nil {
+		return err
 	}
+	if err = cutBars(ctx, dir, input, probe, out, logger); err != nil {
+		return err
+	}
+	packaged := time.Now()
+	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix)
+	if err == nil {
+		logger.Info("stored HLS package", "video_id", out.ID, "bytes", out.PackageBytes, "cropped", out.Crop != nil,
+			"package_ms", packaged.Sub(started).Milliseconds(), "store_ms", time.Since(packaged).Milliseconds())
+	}
+	return err
+}
+
+// cutBars looks for black bars in the package in dir and, when the video has
+// them, packages the source into dir again with the bars cut out. Detection
+// failures leave the package as it is, unchecked, for `quay trim-bars`.
+func cutBars(ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger) error {
+	crop, err := detectCrop(ctx, dirOpener(dir), out.Video.Width, out.Video.Height)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		logger.Warn("could not look for black bars", "video_id", out.ID, "error", err)
+		return nil
+	}
+	checked := time.Now()
+	out.CropCheckedAt = &checked
+	if crop == nil {
+		return nil
+	}
+	if dolbyVision(probe) {
+		logger.Info("keeping the black bars of a Dolby Vision video", "video_id", out.ID, "crop", formatCrop(crop))
+		return nil
+	}
+	logger.Info("cutting black bars out of video", "video_id", out.ID, "width", out.Video.Width, "height", out.Video.Height,
+		"crop", fmt.Sprintf("%dx%d+%d+%d", crop.Width, crop.Height, crop.X, crop.Y))
+	if err := clearDir(dir); err != nil {
+		return err
+	}
+	out.Crop = crop
+	return remux(ctx, dir, input, probe, out, crop)
+}
+
+// remux packages the source into dir as HLS. The video stream is copied when
+// its codec plays everywhere and nothing is cut out of it; otherwise it is
+// encoded, with crop (when set) cut out.
+func remux(ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop) error {
+	out.Video = nil
 	subtitles := setPackageMetadata(out, probe)
 	if out.Video == nil {
 		return errors.New("source has no video stream")
 	}
-
 	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, input...)
-	args = append(args, "-i", source.String(), "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
-	switch out.Video.Codec {
-	case "h264":
-		args = append(args, "-c:v", "copy")
-	case "hevc":
-		args = append(args, "-c:v", "copy", "-tag:v", "hvc1")
-	default:
-		out.Video.Codec = "h264"
-		args = append(args, "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*6)")
-	}
+	args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
+	args, encoded := appendVideoCodec(args, out.Video, sourcePixFmt(probe), crop)
 	args = appendAudioCodecs(args, out.Audio)
 	args = appendPlaylists(args, out.Audio, subtitles)
-	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3.
+	if !encoded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, packagingTimeout)
+		defer cancel()
+	}
+	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	command := exec.CommandContext(ctx, "ffmpeg", args...)
 	command.Dir = dir
 	if packageErr := command.Run(); packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
 	}
-	if playlistErr := addSubtitlePlaylists(dir, out); playlistErr != nil {
-		return playlistErr
+	return addSubtitlePlaylists(dir, out)
+}
+
+func dirOpener(dir string) packageOpener {
+	return func(_ context.Context, name string) (io.ReadCloser, error) {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		return root.Open(name)
 	}
-	packaged := time.Now()
-	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix)
-	if err == nil {
-		logger.Info("stored HLS package", "video_id", out.ID, "bytes", out.PackageBytes,
-			"package_ms", packaged.Sub(started).Milliseconds(), "store_ms", time.Since(packaged).Milliseconds())
+}
+
+// clearDir removes the files in dir, keeping dir.
+func clearDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
 	}
-	return err
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, error) {

@@ -57,7 +57,8 @@ WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
 
 -- name: FinishPackagedVideo :execrows
 UPDATE videos SET state = 'ready', s3_prefix = $3, package_bytes = $4, duration_seconds = $5,
-    video = $6, audio = $7, subtitles = $8, error = NULL, lease_until = NULL, packaging_id = NULL, updated_at = now()
+    video = $6, audio = $7, subtitles = $8, crop = $9, crop_checked_at = $10,
+    error = NULL, lease_until = NULL, packaging_id = NULL, updated_at = now()
 WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
 
 -- name: FindReadyVideoForSlot :one
@@ -95,3 +96,27 @@ LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.title_id = $1 AND v.state = 'ready'
 ORDER BY s.number NULLS FIRST, e.number NULLS FIRST, v.id;
+
+-- name: ExtendPackagingLease :execrows
+UPDATE videos SET lease_until = now() + interval '95 minutes'
+WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
+
+-- name: ListCropCandidates :many
+-- Ready packages to look for burned-in bars in: those never checked, or all with recheck.
+SELECT * FROM videos
+WHERE state = 'ready' AND s3_prefix IS NOT NULL
+  AND (crop_checked_at IS NULL OR sqlc.arg(recheck)::boolean)
+  AND (sqlc.narg(only_id)::uuid IS NULL OR id = sqlc.narg(only_id)::uuid)
+ORDER BY created_at, id
+LIMIT sqlc.arg(max_rows);
+
+-- name: MarkCropChecked :execrows
+-- Records a package without bars, unless it was replaced in the meantime.
+UPDATE videos SET crop_checked_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $2;
+
+-- name: ReplaceVideoPackage :execrows
+-- Swaps in a package made again from the current one (with its bars cut out).
+UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration_seconds = $3,
+    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
