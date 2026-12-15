@@ -260,15 +260,17 @@ type Video struct {
 	// quay:type=TrackList
 	Audio model.TrackList
 	// quay:type=TrackList
-	Subtitles    model.TrackList
-	Error        *string
-	UploadedBy   *uuid.UUID
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	ClientKey    *string
-	PackagingID  *uuid.UUID
-	S3Prefix     *string
-	PackageBytes int64
+	Subtitles     model.TrackList
+	Error         *string
+	UploadedBy    *uuid.UUID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	ClientKey     *string
+	PackagingID   *uuid.UUID
+	S3Prefix      *string
+	PackageBytes  int64
+	Crop          *model.VideoCrop
+	CropCheckedAt *time.Time
 }
 
 type VideoArchive struct {

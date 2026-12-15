@@ -24,7 +24,7 @@ UPDATE videos v
 SET state = 'packaging', attempts = v.attempts + 1, packaging_id = $1::uuid,
     lease_until = now() + interval '95 minutes', updated_at = now()
 FROM job WHERE v.id = job.id
-RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, job.old_packaging_id
+RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, job.old_packaging_id
 `
 
 type ClaimVideoRow struct {
@@ -50,6 +50,8 @@ type ClaimVideoRow struct {
 	PackagingID     *uuid.UUID
 	S3Prefix        *string
 	PackageBytes    int64
+	Crop            *model.VideoCrop
+	CropCheckedAt   *time.Time
 	OldPackagingID  *uuid.UUID
 }
 
@@ -79,6 +81,8 @@ func (q *Queries) ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimV
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 		&i.OldPackagingID,
 	)
 	return i, err
@@ -93,8 +97,26 @@ func (q *Queries) DeleteVideo(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const extendPackagingLease = `-- name: ExtendPackagingLease :execrows
+UPDATE videos SET lease_until = now() + interval '95 minutes'
+WHERE id = $1 AND packaging_id = $2 AND state = 'packaging'
+`
+
+type ExtendPackagingLeaseParams struct {
+	ID          uuid.UUID
+	PackagingID *uuid.UUID
+}
+
+func (q *Queries) ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, extendPackagingLease, arg.ID, arg.PackagingID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findAbandonedUpload = `-- name: FindAbandonedUpload :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes FROM videos
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at FROM videos
 WHERE state = 'uploading' AND updated_at < now() - interval '24 hours'
 ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED
 `
@@ -125,12 +147,14 @@ func (q *Queries) FindAbandonedUpload(ctx context.Context) (Video, error) {
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }
 
 const findReadyVideoForSlot = `-- name: FindReadyVideoForSlot :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes FROM videos WHERE title_id = $1 AND episode_id IS NOT DISTINCT FROM $2::uuid
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at FROM videos WHERE title_id = $1 AND episode_id IS NOT DISTINCT FROM $2::uuid
     AND state = 'ready'
 `
 
@@ -165,13 +189,16 @@ func (q *Queries) FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoF
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }
 
 const finishPackagedVideo = `-- name: FinishPackagedVideo :execrows
 UPDATE videos SET state = 'ready', s3_prefix = $3, package_bytes = $4, duration_seconds = $5,
-    video = $6, audio = $7, subtitles = $8, error = NULL, lease_until = NULL, packaging_id = NULL, updated_at = now()
+    video = $6, audio = $7, subtitles = $8, crop = $9, crop_checked_at = $10,
+    error = NULL, lease_until = NULL, packaging_id = NULL, updated_at = now()
 WHERE id = $1 AND packaging_id = $2 AND state = 'packaging'
 `
 
@@ -184,6 +211,8 @@ type FinishPackagedVideoParams struct {
 	Video           *model.VideoInfo
 	Audio           model.TrackList
 	Subtitles       model.TrackList
+	Crop            *model.VideoCrop
+	CropCheckedAt   *time.Time
 }
 
 func (q *Queries) FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error) {
@@ -196,6 +225,8 @@ func (q *Queries) FinishPackagedVideo(ctx context.Context, arg FinishPackagedVid
 		arg.Video,
 		arg.Audio,
 		arg.Subtitles,
+		arg.Crop,
+		arg.CropCheckedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -204,7 +235,7 @@ func (q *Queries) FinishPackagedVideo(ctx context.Context, arg FinishPackagedVid
 }
 
 const getUploadByClientKey = `-- name: GetUploadByClientKey :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes FROM videos WHERE uploaded_by = $1 AND client_key = $2 ORDER BY created_at DESC LIMIT 1
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at FROM videos WHERE uploaded_by = $1 AND client_key = $2 ORDER BY created_at DESC LIMIT 1
 `
 
 type GetUploadByClientKeyParams struct {
@@ -238,12 +269,14 @@ func (q *Queries) GetUploadByClientKey(ctx context.Context, arg GetUploadByClien
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }
 
 const getVideo = `-- name: GetVideo :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes FROM videos WHERE id = $1
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at FROM videos WHERE id = $1
 `
 
 func (q *Queries) GetVideo(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -272,6 +305,8 @@ func (q *Queries) GetVideo(ctx context.Context, id uuid.UUID) (Video, error) {
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }
@@ -298,7 +333,7 @@ func (q *Queries) HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUp
 const insertUpload = `-- name: InsertUpload :one
 INSERT INTO videos (id, title_id, episode_id, state, s3_upload_id, file_name, size_bytes, uploaded_by, client_key)
 VALUES ($1, $2, $3, 'uploading', $4, $5, $6, $7, $8)
-RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes
+RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at
 `
 
 type InsertUploadParams struct {
@@ -347,8 +382,71 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) (Vid
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
+}
+
+const listCropCandidates = `-- name: ListCropCandidates :many
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at FROM videos
+WHERE state = 'ready' AND s3_prefix IS NOT NULL
+  AND (crop_checked_at IS NULL OR $1::boolean)
+  AND ($2::uuid IS NULL OR id = $2::uuid)
+ORDER BY created_at, id
+LIMIT $3
+`
+
+type ListCropCandidatesParams struct {
+	Recheck bool
+	OnlyID  *uuid.UUID
+	MaxRows int32
+}
+
+// Ready packages to look for burned-in bars in: those never checked, or all with recheck.
+func (q *Queries) ListCropCandidates(ctx context.Context, arg ListCropCandidatesParams) ([]Video, error) {
+	rows, err := q.db.Query(ctx, listCropCandidates, arg.Recheck, arg.OnlyID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Video{}
+	for rows.Next() {
+		var i Video
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.EpisodeID,
+			&i.State,
+			&i.Attempts,
+			&i.LeaseUntil,
+			&i.S3UploadID,
+			&i.FileName,
+			&i.SizeBytes,
+			&i.ReceivedBytes,
+			&i.DurationSeconds,
+			&i.Video,
+			&i.Audio,
+			&i.Subtitles,
+			&i.Error,
+			&i.UploadedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ClientKey,
+			&i.PackagingID,
+			&i.S3Prefix,
+			&i.PackageBytes,
+			&i.Crop,
+			&i.CropCheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMediaCleanup = `-- name: ListMediaCleanup :many
@@ -444,7 +542,7 @@ func (q *Queries) LockMediaSlot(ctx context.Context, slotID uuid.UUID) error {
 }
 
 const lockVideo = `-- name: LockVideo :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes FROM videos WHERE id = $1 FOR UPDATE
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at FROM videos WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockVideo(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -473,8 +571,29 @@ func (q *Queries) LockVideo(ctx context.Context, id uuid.UUID) (Video, error) {
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
+}
+
+const markCropChecked = `-- name: MarkCropChecked :execrows
+UPDATE videos SET crop_checked_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $2
+`
+
+type MarkCropCheckedParams struct {
+	ID       uuid.UUID
+	S3Prefix *string
+}
+
+// Records a package without bars, unless it was replaced in the meantime.
+func (q *Queries) MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markCropChecked, arg.ID, arg.S3Prefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markPackagingFailure = `-- name: MarkPackagingFailure :execrows
@@ -499,7 +618,7 @@ func (q *Queries) MarkPackagingFailure(ctx context.Context, arg MarkPackagingFai
 
 const queueCompletedUpload = `-- name: QueueCompletedUpload :one
 UPDATE videos SET state = 'queued', s3_upload_id = NULL, received_bytes = size_bytes, updated_at = now()
-WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes
+WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at
 `
 
 func (q *Queries) QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -528,13 +647,15 @@ func (q *Queries) QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }
 
 const raiseUploadOffset = `-- name: RaiseUploadOffset :one
 UPDATE videos SET received_bytes = $2, updated_at = now()
-WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes
+WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at
 `
 
 type RaiseUploadOffsetParams struct {
@@ -568,6 +689,8 @@ func (q *Queries) RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetPa
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }
@@ -579,6 +702,43 @@ DELETE FROM media_cleanup WHERE object_key = $1
 func (q *Queries) RemoveMediaCleanup(ctx context.Context, objectKey string) error {
 	_, err := q.db.Exec(ctx, removeMediaCleanup, objectKey)
 	return err
+}
+
+const replaceVideoPackage = `-- name: ReplaceVideoPackage :execrows
+UPDATE videos SET s3_prefix = $8, package_bytes = $2, duration_seconds = $3,
+    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $9
+`
+
+type ReplaceVideoPackageParams struct {
+	ID              uuid.UUID
+	PackageBytes    int64
+	DurationSeconds *float64
+	Video           *model.VideoInfo
+	Audio           model.TrackList
+	Subtitles       model.TrackList
+	Crop            *model.VideoCrop
+	NewPrefix       *string
+	OldPrefix       *string
+}
+
+// Swaps in a package made again from the current one (with its bars cut out).
+func (q *Queries) ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceVideoPackage,
+		arg.ID,
+		arg.PackageBytes,
+		arg.DurationSeconds,
+		arg.Video,
+		arg.Audio,
+		arg.Subtitles,
+		arg.Crop,
+		arg.NewPrefix,
+		arg.OldPrefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const requeueInterruptedPackage = `-- name: RequeueInterruptedPackage :exec

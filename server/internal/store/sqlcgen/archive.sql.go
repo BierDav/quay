@@ -27,6 +27,16 @@ func (q *Queries) ClearRestoreRequest(ctx context.Context, arg ClearRestoreReque
 	return err
 }
 
+const deleteVideoArchive = `-- name: DeleteVideoArchive :exec
+DELETE FROM video_archives WHERE video_id = $1
+`
+
+// Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
+func (q *Queries) DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteVideoArchive, videoID)
+	return err
+}
+
 const evictableMediaBytes = `-- name: EvictableMediaBytes :one
 SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
 JOIN videos v ON v.id = a.video_id
@@ -94,7 +104,7 @@ func (q *Queries) FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow
 }
 
 const findUnarchivedVideo = `-- name: FindUnarchivedVideo :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes FROM videos v
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at FROM videos v
 WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM video_archives a WHERE a.video_id = v.id)
   AND NOT (v.id = ANY(COALESCE($1::uuid[], '{}')))
@@ -128,6 +138,8 @@ func (q *Queries) FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Vi
 		&i.PackagingID,
 		&i.S3Prefix,
 		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
 	)
 	return i, err
 }

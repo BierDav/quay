@@ -24,7 +24,10 @@ type Querier interface {
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteVideo(ctx context.Context, id uuid.UUID) error
+	// Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
+	DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) error
 	EvictableMediaBytes(ctx context.Context, keep uuid.UUID) (int64, error)
+	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored.
 	FindEvictionCandidate(ctx context.Context, keep uuid.UUID) (FindEvictionCandidateRow, error)
@@ -58,6 +61,8 @@ type Querier interface {
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
 	ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, error)
 	ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]ListArchiveEntriesRow, error)
+	// Ready packages to look for burned-in bars in: those never checked, or all with recheck.
+	ListCropCandidates(ctx context.Context, arg ListCropCandidatesParams) ([]Video, error)
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.
 	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
@@ -83,6 +88,8 @@ type Querier interface {
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
+	// Records a package without bars, unless it was replaced in the meantime.
+	MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams) (int64, error)
 	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
 	MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error
@@ -101,6 +108,8 @@ type Querier interface {
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
 	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
+	// Swaps in a package made again from the current one (with its bars cut out).
+	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	// Archived packages do not count: the worker evicts them from S3 for room.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
