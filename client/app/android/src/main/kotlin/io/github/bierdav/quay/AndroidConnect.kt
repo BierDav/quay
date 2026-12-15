@@ -2,14 +2,19 @@ package io.github.bierdav.quay
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -34,6 +39,11 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The phone's or TV's Quay Connect, one per process: online while the signed-in app is in front or plays,
  * carrying out commands in [PhonePlaybackActivity], and reporting what it plays.
+ *
+ * A TV is a receiver first, like a Cast device: it stays online while its screen is on, also while the
+ * screensaver or another app is in front ([ConnectPresenceService] keeps Quay running then), so a phone can pick it.
+ * The screen governs it: when the screen goes off it goes offline, player or not. In the background it can play
+ * only with "Display over other apps"; without it the TV tells the server it can't play until Quay is in front.
  */
 internal class AndroidConnect(private val app: QuayApplication) : Application.ActivityLifecycleCallbacks {
     /** Whether this is a TV, which plays what is started on it instead of handing it to the active device. */
@@ -49,6 +59,12 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     private var playing: PhonePlayback? = null
     private var closePlayer: () -> Unit = {}
     private var idle: Job? = null
+
+    /** Whether the screen is on (a screensaver counts as on); only a TV watches it. */
+    private var screenOn = true
+
+    /** Whether [ConnectPresenceService] runs, as far as Android let it start. */
+    private var presence = false
 
     /** Commands arrive on the stream's thread; the player and activities live on the main one. */
     private val main = Handler(Looper.getMainLooper())
@@ -77,6 +93,11 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     private fun open(request: PlaybackRequest) {
         val profile = store?.profileId?.value ?: return
+        // Android would refuse the player from the background; leave whatever plays now alone.
+        if (!canLaunchPlayer()) {
+            Log.w(TAG, "Ignored a Connect play: Quay is in the background without Display over other apps")
+            return
+        }
         closePlayer()
         app.startActivity(
             PhonePlaybackActivity.intent(
@@ -91,12 +112,33 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     fun init() {
         app.registerActivityLifecycleCallbacks(this)
+        if (isTv) watchScreen()
         app.appScope.launch {
             app.phoneAuth.state.collect { auth ->
                 val signedIn = (auth as? PhoneAuthState.SignedIn)?.store
                 if (signedIn !== store) switchTo(signedIn)
             }
         }
+    }
+
+    /** Whether Android lets Quay open its player now: in front, or with "Display over other apps". */
+    private fun canLaunchPlayer() = started > 0 || Settings.canDrawOverlays(app)
+
+    private fun watchScreen() {
+        screenOn = app.getSystemService(PowerManager::class.java).isInteractive
+        val screen = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                screenOn = intent.action == Intent.ACTION_SCREEN_ON
+                updatePresence()
+                updateOnline()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        // Delivered on the main thread, like the activity callbacks.
+        ContextCompat.registerReceiver(app, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private suspend fun switchTo(next: ProfileSyncStore?) = withContext(Dispatchers.Main) {
@@ -112,6 +154,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
             connect.receiver = receiver
             ConnectHost(connect)
         }
+        updatePresence()
         updateOnline()
     }
 
@@ -151,14 +194,41 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         )
     }
 
-    /** Online while an activity is in front or something plays; offline a while after neither. */
+    /**
+     * On a signed-in TV with its screen on, keeps Quay running in the background. Android lets the service start
+     * while Quay is in front, and from the background only sometimes; a refused start leaves the TV offline until
+     * Quay comes to the front.
+     */
+    private fun updatePresence() {
+        if (!isTv) return
+        if (hostState.value == null || !screenOn) {
+            if (presence) ConnectPresenceService.stop(app)
+            presence = false
+        } else if (!presence) {
+            presence = ConnectPresenceService.start(app)
+        }
+    }
+
+    /**
+     * A phone: online while an activity is in front or something plays, offline a while after. A TV: online while
+     * its screen is on and Quay is in front or kept running, offline at once otherwise.
+     */
     private fun updateOnline() {
         val connect = hostState.value?.connect ?: return
         idle?.cancel()
-        if (started > 0 || playing != null) {
-            connect.start()
-        } else {
-            idle = app.appScope.launch(Dispatchers.Main) {
+        val inUse = started > 0 || playing != null
+        when {
+            isTv -> {
+                val online = screenOn && (started > 0 || presence)
+                if (!online) connect.stop()
+                // Changing it reconnects a running stream, so it's set after a stop and before a start.
+                connect.canPlay(canLaunchPlayer())
+                if (online) connect.start()
+            }
+
+            inUse -> connect.start()
+
+            else -> idle = app.appScope.launch(Dispatchers.Main) {
                 delay(OFFLINE_AFTER)
                 connect.stop()
             }
@@ -182,6 +252,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     override fun onActivityStarted(activity: Activity) {
         started++
+        updatePresence()
         updateOnline()
     }
 
@@ -197,6 +268,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     override fun onActivityDestroyed(activity: Activity) = Unit
 
     private companion object {
+        const val TAG = "QuayConnect"
         const val PREFS = "quay_connect"
         const val KEY_DEVICE = "device_id"
         const val MILLIS = 1_000.0

@@ -81,7 +81,16 @@ data class TvSession(
     val store: ProfileSyncStore,
     val library: LibraryRepository,
     val platform: QuayPlatformBridge,
+    /** Whether phones may start playback here while Quay is in the background, or null where nothing stops them. */
+    val connectAccess: TvConnectAccess? = null,
 )
+
+/**
+ * Android stops an app in the background from opening its player, so a phone's Play would reach the TV and do
+ * nothing. "Display over other apps" lifts that; [isAllowed] tells whether the TV has it and [allow] opens the
+ * TV's setting for it.
+ */
+class TvConnectAccess(val isAllowed: () -> Boolean, val allow: () -> Unit)
 
 /**
  * 10-foot Android TV root: sign-in, then Home and title pages driven by the D-pad, reusing [HomeViewModel] and the

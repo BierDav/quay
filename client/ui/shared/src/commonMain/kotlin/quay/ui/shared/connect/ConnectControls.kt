@@ -1,35 +1,25 @@
 package quay.ui.shared.connect
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +27,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -44,12 +36,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.size.Size
 import kotlinx.coroutines.withContext
 import quay.api.generated.models.ConnectDevice
 import quay.data.sync.ProfileSyncStore
@@ -59,18 +56,13 @@ import quay.ui.resources.connect_back_10
 import quay.ui.resources.connect_collapse
 import quay.ui.resources.connect_devices
 import quay.ui.resources.connect_forward_30
-import quay.ui.resources.connect_open
-import quay.ui.resources.connect_other_device
-import quay.ui.resources.connect_other_devices
-import quay.ui.resources.connect_pause
-import quay.ui.resources.connect_play
 import quay.ui.resources.connect_playing_on
 import quay.ui.resources.connect_stop
 import quay.ui.resources.connect_title
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.tmdbArtworkUrl
 
-/** The episode still or the title's backdrop for [videoId], from the synced library. */
+/** The show's rectangular cover for [videoId]: the title's backdrop, else the episode's still, from the library. */
 @Composable
 internal fun rememberConnectArtwork(store: ProfileSyncStore?, videoId: String): String? {
     val url by produceState<String?>(null, store, videoId) {
@@ -80,122 +72,46 @@ internal fun rememberConnectArtwork(store: ProfileSyncStore?, videoId: String): 
                     it.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
                 }.getOrNull()
             }
-        }?.let { tmdbArtworkUrl(it.still, "w780") ?: tmdbArtworkUrl(it.backdrop, "w780") }
+        }?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.still, "w780") }
     }
     return url
 }
 
-/** The mini player: what the other device plays, on which, play/pause, and the way into the controller. */
+/** What plays, as the bar and the controller show it: its cover, once loaded, and the tint taken from it. */
+@Immutable
+internal class ConnectLook(val artwork: Painter?, val tint: ConnectTint)
+
+/** Loads [model] (the cover) once for the bar and the controller, and eases into its tint when it arrives. */
 @Composable
-internal fun ConnectBar(
-    connect: QuayConnect,
-    playing: RemotePlayback,
-    store: ProfileSyncStore?,
-    onExpand: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val artwork = rememberConnectArtwork(store, playing.playback.videoId)
+internal fun rememberConnectLook(model: Any?): ConnectLook {
     val colors = MaterialTheme.colorScheme
-    Box(modifier.fillMaxSize().clickable(onClick = onExpand)) {
-        Row(
-            Modifier.fillMaxSize().padding(start = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AsyncImage(
-                model = artwork,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(colors.surfaceContainerLow),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(
-                    playing.playback.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(playing.device.kind.icon(), null, Modifier.size(14.dp), tint = colors.primary)
-                    Text(
-                        playing.playback.subtitle?.let { "${playing.device.name} · $it" } ?: playing.device.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            PlayPauseButton(connect, playing)
-            IconButton(onClick = onExpand) {
-                Icon(Icons.Rounded.Devices, contentDescription = quayString(Res.string.connect_open))
-            }
-        }
-        ProgressLine(playing, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp))
+    val context = LocalPlatformContext.current
+    val request = remember(model, context) {
+        model?.let { ImageRequest.Builder(context).data(it).size(Size.ORIGINAL).readablePixels().build() }
     }
-}
-
-@Composable
-private fun ProgressLine(playing: RemotePlayback, modifier: Modifier = Modifier) {
-    val fraction = if (playing.durationSeconds >
-        0
-    ) {
-        (playing.positionSeconds / playing.durationSeconds).toFloat()
-    } else {
-        0f
+    val painter = rememberAsyncImagePainter(request)
+    val state by painter.state.collectAsState()
+    val loaded = (state as? AsyncImagePainter.State.Success)?.painter
+    val seed = remember(loaded) { loaded?.themeColor() }
+    val target = remember(seed, colors) {
+        seed?.let(ConnectTint::from)
+            ?: ConnectTint.neutral(colors.surfaceContainerHighest, colors.surfaceContainer, colors.primary)
     }
-    Box(modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)))
-        Box(
-            Modifier.fillMaxHeight().fillMaxWidth(
-                fraction.coerceIn(0f, 1f),
-            ).background(MaterialTheme.colorScheme.primary),
-        )
-    }
-}
-
-@Composable
-private fun PlayPauseButton(connect: QuayConnect, playing: RemotePlayback, modifier: Modifier = Modifier) {
-    IconButton(
-        onClick = { if (playing.paused) connect.resume(playing.device) else connect.pause(playing.device) },
-        modifier = modifier,
-    ) {
-        Icon(
-            if (playing.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-            contentDescription = quayString(if (playing.paused) Res.string.connect_play else Res.string.connect_pause),
-        )
-    }
-}
-
-/** With nothing playing elsewhere: the way to the device list, saying how many are around. */
-@Composable
-internal fun ConnectPill(others: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxSize().clickable(onClick = onClick).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(Icons.Rounded.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text(
-            if (others == 1) {
-                quayString(Res.string.connect_other_device)
-            } else {
-                quayString(Res.string.connect_other_devices, others)
-            },
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    // Colour is an effect: the theme's slow effects spec, so a new show's colour washes in rather than cuts.
+    val spec = MaterialTheme.motionScheme.slowEffectsSpec<Color>()
+    val tint = ConnectTint(
+        container = animateColorAsState(target.container, spec, label = "container").value,
+        progress = animateColorAsState(target.progress, spec, label = "progress").value,
+        sheet = animateColorAsState(target.sheet, spec, label = "sheet").value,
+        accent = animateColorAsState(target.accent, spec, label = "accent").value,
+    )
+    return ConnectLook(loaded, tint)
 }
 
 /**
- * The full controller: what plays and where, its artwork, a scrubber and the controls, then every device to
- * move it to. With nothing playing elsewhere it is just the device list. [dragHandleModifier] goes on the header, so
- * pulling it down collapses the sheet.
+ * The phone's full controller: what plays and where, its cover, a scrubber and the controls, then every device to
+ * move it to. With nothing playing elsewhere it is just the device list. [shared] measures the cover and title so
+ * they can ride in from the bar; [hideShared] hides them here meanwhile.
  */
 @Composable
 internal fun ConnectSheetContent(
@@ -203,14 +119,15 @@ internal fun ConnectSheetContent(
     nowPlaying: RemotePlayback?,
     devices: List<ConnectDevice>,
     online: Boolean,
-    store: ProfileSyncStore?,
+    look: ConnectLook,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
-    dragHandleModifier: Modifier = Modifier,
+    shared: SharedBounds? = null,
+    hideShared: Boolean = false,
 ) {
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
-            dragHandleModifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onCollapse) {
@@ -229,7 +146,7 @@ internal fun ConnectSheetContent(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (nowPlaying != null) NowPlayingSection(connect, nowPlaying, store)
+            if (nowPlaying != null) NowPlayingSection(connect, nowPlaying, look, shared, hideShared)
             Text(
                 quayString(Res.string.connect_devices),
                 style = MaterialTheme.typography.titleSmall,
@@ -243,19 +160,30 @@ internal fun ConnectSheetContent(
 }
 
 @Composable
-private fun NowPlayingSection(connect: QuayConnect, playing: RemotePlayback, store: ProfileSyncStore?) {
-    val artwork = rememberConnectArtwork(store, playing.playback.videoId)
+private fun NowPlayingSection(
+    connect: QuayConnect,
+    playing: RemotePlayback,
+    look: ConnectLook,
+    shared: SharedBounds?,
+    hideShared: Boolean,
+) {
     val colors = MaterialTheme.colorScheme
+    val hidden = Modifier.graphicsLayer { if (hideShared) alpha = 0f }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AsyncImage(
-            model = artwork,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp))
-                .background(colors.surfaceContainerHigh),
+        ConnectCover(
+            look,
+            corner = SHEET_COVER_CORNER,
+            modifier = Modifier.fillMaxWidth().then(shared?.measure(SharedBounds.Part.SheetCover) ?: Modifier)
+                .then(hidden),
         )
         Column {
-            Text(playing.playback.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
+            Text(
+                playing.playback.title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.then(shared?.measure(SharedBounds.Part.SheetTitle) ?: Modifier).then(hidden),
+            )
             playing.playback.subtitle?.let {
                 Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
             }
@@ -272,18 +200,7 @@ private fun NowPlayingSection(connect: QuayConnect, playing: RemotePlayback, sto
             IconButton(onClick = { connect.seek(playing.device, playing.positionSeconds - BACK_SECONDS) }) {
                 Icon(Icons.Rounded.Replay10, contentDescription = quayString(Res.string.connect_back_10))
             }
-            FilledIconButton(
-                onClick = { if (playing.paused) connect.resume(playing.device) else connect.pause(playing.device) },
-                modifier = Modifier.size(64.dp),
-            ) {
-                Icon(
-                    if (playing.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                    contentDescription = quayString(
-                        if (playing.paused) Res.string.connect_play else Res.string.connect_pause,
-                    ),
-                    modifier = Modifier.size(36.dp),
-                )
-            }
+            PlayPauseToggle(connect, playing, look, size = SHEET_PLAY_SIZE)
             IconButton(onClick = { connect.seek(playing.device, playing.positionSeconds + FORWARD_SECONDS) }) {
                 Icon(Icons.Rounded.Forward30, contentDescription = quayString(Res.string.connect_forward_30))
             }
@@ -297,6 +214,7 @@ private fun Scrubber(connect: QuayConnect, playing: RemotePlayback) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = playing.durationSeconds.takeIf { it > 0 } ?: 1.0
     val fraction = dragging ?: (playing.positionSeconds / duration).toFloat().coerceIn(0f, 1f)
+    val time = MaterialTheme.typography.labelMedium.tabular()
     Column {
         Slider(
             value = fraction,
@@ -312,18 +230,19 @@ private fun Scrubber(connect: QuayConnect, playing: RemotePlayback) {
         Row(Modifier.fillMaxWidth()) {
             Text(
                 formatPlaybackTime(fraction * duration),
-                style = MaterialTheme.typography.labelMedium,
+                style = time,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 formatPlaybackTime(playing.durationSeconds),
-                style = MaterialTheme.typography.labelMedium,
+                style = time,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
+private val SHEET_PLAY_SIZE = 72.dp
 private const val BACK_SECONDS = 10.0
 private const val FORWARD_SECONDS = 30.0
