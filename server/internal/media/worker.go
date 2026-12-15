@@ -406,12 +406,17 @@ func dirOpener(dir string) packageOpener {
 
 // clearDir removes the files in dir, keeping dir.
 func clearDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+		if err := root.RemoveAll(entry.Name()); err != nil {
 			return err
 		}
 	}

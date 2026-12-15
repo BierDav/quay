@@ -313,5 +313,26 @@ func TestDetectCropOnSampleFiles(t *testing.T) {
 		}
 		t.Logf("%s: %dx%d → crop %s (package %v, detect %v)", filepath.Base(path), out.Video.Width, out.Video.Height,
 			formatCrop(crop), packaged.Round(time.Millisecond), (time.Since(started) - packaged).Round(time.Millisecond))
+		// With QUAY_CROP_OUTPUT set, the samples are packaged as the worker does, bars cut, into that directory.
+		if target := os.Getenv("QUAY_CROP_OUTPUT"); target != "" && crop != nil {
+			cut, err := cutSample(t, path, filepath.Join(target, filepath.Base(path)))
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			t.Logf("%s: cut to %+v in %v", filepath.Base(path), *cut.Video, time.Since(started).Round(time.Millisecond))
+		}
 	}
+}
+
+func cutSample(t *testing.T, path, target string) (sqlcgen.FinishPackagedVideoParams, error) {
+	t.Helper()
+	dir, out, input, probe := packageLocal(t.Context(), t, path)
+	if err := cutBars(t.Context(), dir, input, probe, &out, slog.New(slog.DiscardHandler)); err != nil {
+		return out, err
+	}
+	//nolint:gosec // A directory the developer names for the samples.
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return out, err
+	}
+	return out, os.Rename(dir, target) //nolint:gosec // As above.
 }
