@@ -1,8 +1,9 @@
 package quay.ui.shared
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FloatAnimationSpec
+import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,8 +41,11 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationEventHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -51,14 +55,31 @@ private const val SCRIM_ALPHA = 0.32f
 /** How far a covered page sits to the left, as a share of the width. */
 private const val PARALLAX = 1f / 8f
 
-/** How quickly a page that was let go mid-swipe slides home or away. */
-private const val RELEASE_STIFFNESS = 500f
+/**
+ * Every page moves on this one spring, whether a click sends it or fingers let go of it, and it keeps the speed it
+ * is given: a flick finishes sooner than a slow release, and a page sent the other way mid-flight turns around
+ * where it is. Damped just under critical, it comes in fast and arrives at a walk instead of creeping the last
+ * pixels, and what little it would overshoot (under 2 px on a wide window) is held at the page's place.
+ */
+private const val PAGE_DAMPING = 0.9f
+
+/** How stiff the spring is: a page clicked in or away comes to rest in about 350-400 ms. */
+private const val PAGE_STIFFNESS = 280f
+
+/** How close (as a share of the width, a third of a pixel on a wide window) a page gets before it is at rest. */
+private const val AT_REST = 0.0002f
+
+/** At most how far ahead (a frame at 60 Hz) a page's spring starts, to make up for the frame it waits to start. */
+private val MAX_LEAD = 16.milliseconds
+
+/** A click reaches the stack a frame after it lands, so a page it moves starts that frame into its spring. */
+private val ClickSpring = LeadingSpring(MAX_LEAD)
+
+/** A release faster than this (widths a second) is taken as this fast, so a twitch at lift-off can't hurl a page. */
+private const val MAX_RELEASE_SPEED = 6f
 
 /** How long fingers have to stay still before a release carries no speed. */
 private val STILL_AFTER = 80.milliseconds
-
-/** Where a page leaving to the right is sent, so it doesn't linger at the edge at the end of its spring. */
-private const val PAST_EDGE = 1.2f
 
 /** Whether the page showing this content is on top and at rest. */
 @Suppress("CompositionLocalAllowlist") // Each page's screens can hold focus requests until it has arrived.
@@ -82,7 +103,6 @@ internal fun PageStack(
 ) {
     val scope = rememberCoroutineScope()
     val stack = remember(scope, timeSource) { PageStackState(scope, timeSource) }
-    stack.slide = MaterialTheme.motionScheme.defaultSpatialSpec()
     // While a forward swipe brings the next page in, it shows on top before it joins the back stack.
     val shownKeys = stack.peek?.let { backStack + it } ?: backStack
     val entries = rememberDecoratedNavEntries(shownKeys, entryDecorators, entryProvider)
@@ -98,8 +118,11 @@ internal fun PageStack(
         state = navigation,
         isBackEnabled = backStack.size > 1,
         onBackCancelled = stack::release,
-        // The page keeps where the swipe left it until the pop sends it on its way.
-        onBackCompleted = { back() },
+        // The page carries on from the fingers at once; the pop that follows only takes it off the stack.
+        onBackCompleted = {
+            stack.completeBack()
+            back()
+        },
         isForwardEnabled = forward?.canGoForward == true,
         onForwardCancelled = stack::cancelForward,
         onForwardCompleted = { stack.completeForward { latestForward?.goForward() } },
@@ -198,6 +221,9 @@ private class Page(val key: Any, entry: NavEntry<NavKey>, start: Float) {
     /** Set while a back swipe holds the page, overriding [slide]. */
     var held by mutableStateOf<Float?>(null)
 
+    /** The page sliding away after a finished back swipe, before the pop reaches the stack. */
+    var away: Job? = null
+
     val position: Float get() = held ?: slide.value
 }
 
@@ -228,7 +254,6 @@ private sealed interface StackChange {
 
 @Stable
 private class PageStackState(private val scope: CoroutineScope, timeSource: TimeSource.WithComparableMarks) {
-    var slide: FiniteAnimationSpec<Float> = spring()
     private var pages by mutableStateOf(emptyList<Page>())
     private val leaving = mutableStateListOf<Page>()
     private var gestureStart = 0f
@@ -287,21 +312,18 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
 
     fun animate(change: StackChange) {
         when (change) {
-            is StackChange.Push -> scope.launch { change.page.slide.animateTo(0f, slide) }
+            // Coming back while on its way out, a page turns around at the speed it had.
+            is StackChange.Push -> scope.launch { change.page.slide.animateTo(0f, ClickSpring) }
 
             is StackChange.Pop -> scope.launch {
                 val page = change.page
                 val from = page.held
-                if (from != null) page.slide.snapTo(from)
-                page.held = null
-                val speed = if (from != null) velocity.value else page.slide.velocity
-                // Aimed past the edge so the page doesn't linger there at the end of the spring.
-                val gone = launch gone@{
-                    page.slide.animateTo(PAST_EDGE, spring(stiffness = RELEASE_STIFFNESS), initialVelocity = speed) {
-                        if (value >= 1f) this@gone.cancel()
-                    }
+                val away = page.away
+                when {
+                    from != null -> letGo(page, from, target = 1f)
+                    away?.isActive == true -> away.join()
+                    else -> slideAway(page, page.slide.velocity, ClickSpring)
                 }
-                gone.join()
                 if (page.slide.value >= 1f) leaving.remove(page)
             }
 
@@ -309,6 +331,35 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
 
             StackChange.None -> Unit
         }
+    }
+
+    /**
+     * Fingers let go of [page] at [from]: the spring takes it to [target] (its place at 0, or off the right edge at
+     * 1) at the fingers' speed. Its first frame would show where they left it again, so it starts a step of the
+     * fingers in, and the page carries on at the pace it was moving instead of pausing for a frame as they let go.
+     */
+    private suspend fun letGo(page: Page, from: Float, target: Float) {
+        page.slide.snapTo(from)
+        page.held = null
+        val speed = velocity.value.coerceIn(-MAX_RELEASE_SPEED, MAX_RELEASE_SPEED)
+        val spring = LeadingSpring(velocity.lastStep.coerceAtMost(MAX_LEAD))
+        if (target >= 1f) slideAway(page, speed, spring) else page.slide.animateTo(0f, spring, speed)
+    }
+
+    /** Sends [page] off the right edge, done once it is out of sight rather than when the spring settles. */
+    private suspend fun slideAway(page: Page, speed: Float, spring: AnimationSpec<Float>) = coroutineScope {
+        launch gone@{
+            page.slide.animateTo(1f, spring, initialVelocity = speed) {
+                if (value >= 1f) this@gone.cancel()
+            }
+        }
+    }
+
+    /** The back swipe went through: the page goes on its way at once, without waiting a frame for the pop. */
+    fun completeBack() {
+        val top = pages.lastOrNull() ?: return
+        val from = top.held ?: return
+        top.away = scope.launch { letGo(top, from, target = 1f) }
     }
 
     /** A back swipe moved to [progress]: the top page follows, starting from wherever it was. */
@@ -347,11 +398,7 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
         peek = null
         go()
         val from = page?.held ?: return
-        scope.launch {
-            page.slide.snapTo(from)
-            page.held = null
-            page.slide.animateTo(0f, spring(stiffness = RELEASE_STIFFNESS), initialVelocity = velocity.value)
-        }
+        scope.launch { letGo(page, from, target = 0f) }
     }
 
     /** The forward swipe was called off: the page slides back out before it leaves the stack. */
@@ -365,18 +412,7 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
             return
         }
         scope.launch {
-            page.slide.snapTo(from)
-            page.held = null
-            val gone = launch gone@{
-                page.slide.animateTo(
-                    PAST_EDGE,
-                    spring(stiffness = RELEASE_STIFFNESS),
-                    initialVelocity = velocity.value,
-                ) {
-                    if (value >= 1f) this@gone.cancel()
-                }
-            }
-            gone.join()
+            letGo(page, from, target = 1f)
             peek = null
         }
     }
@@ -385,11 +421,7 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
     fun release() {
         val top = pages.lastOrNull() ?: return
         val from = top.held ?: return
-        scope.launch {
-            top.slide.snapTo(from)
-            top.held = null
-            top.slide.animateTo(0f, spring(stiffness = RELEASE_STIFFNESS), initialVelocity = velocity.value)
-        }
+        scope.launch { letGo(top, from, target = 0f) }
     }
 
     /**
@@ -427,17 +459,53 @@ private class ReleaseVelocity(private val time: TimeSource.WithComparableMarks) 
     /** Fingers that stopped before letting go carry no speed. */
     val value: Float get() = if (lastAt.elapsedNow() < STILL_AFTER) smoothed else 0f
 
+    /** How long the fingers took between their last two moves: about a frame, since they move the page once a frame. */
+    var lastStep: Duration = Duration.ZERO
+        private set
+
     fun reset() {
         last = null
         smoothed = 0f
+        lastStep = Duration.ZERO
     }
 
     fun add(position: Float) {
         val now = time.markNow()
         val previous = last
         val seconds = (now - lastAt).inWholeNanoseconds / 1e9f
-        if (previous != null && seconds > 0f) smoothed = 0.6f * smoothed + 0.4f * (position - previous) / seconds
+        if (previous != null && seconds > 0f) {
+            val speed = (position - previous) / seconds
+            // The first step counts in full, so a quick flick of a few frames isn't taken for a slower one.
+            smoothed = if (lastStep == Duration.ZERO) speed else 0.6f * smoothed + 0.4f * speed
+            lastStep = now - lastAt
+        }
         last = position
         lastAt = now
     }
+}
+
+/** The page spring, already [lead] into its motion when it starts. */
+private class LeadingSpring(lead: Duration) : FloatAnimationSpec {
+    private val spring = FloatSpringSpec(PAGE_DAMPING, PAGE_STIFFNESS, AT_REST)
+    private val lead = lead.inWholeNanoseconds
+
+    override fun getValueFromNanos(
+        playTimeNanos: Long,
+        initialValue: Float,
+        targetValue: Float,
+        initialVelocity: Float,
+    ) = spring.getValueFromNanos(playTimeNanos + lead, initialValue, targetValue, initialVelocity)
+
+    override fun getVelocityFromNanos(
+        playTimeNanos: Long,
+        initialValue: Float,
+        targetValue: Float,
+        initialVelocity: Float,
+    ) = spring.getVelocityFromNanos(playTimeNanos + lead, initialValue, targetValue, initialVelocity)
+
+    override fun getDurationNanos(initialValue: Float, targetValue: Float, initialVelocity: Float) =
+        (spring.getDurationNanos(initialValue, targetValue, initialVelocity) - lead).coerceAtLeast(0L)
+
+    override fun getEndVelocity(initialValue: Float, targetValue: Float, initialVelocity: Float) =
+        spring.getEndVelocity(initialValue, targetValue, initialVelocity)
 }
