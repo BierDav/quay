@@ -88,18 +88,21 @@ fun SharedAccountScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            HorizontalDivider()
-            Text(text = "Downloads", style = MaterialTheme.typography.titleMedium)
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                    Text(text = "Pause downloads on metered networks", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = "Waits for an unmetered connection instead of downloading over cellular or a hotspot.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (platform.supportsDownloads) {
+                HorizontalDivider()
+                Text(text = "Downloads", style = MaterialTheme.typography.titleMedium)
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                        Text(text = "Pause downloads on metered networks", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "Waits for an unmetered connection instead of downloading over cellular " +
+                                "or a hotspot.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
                 }
-                Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
             }
             WatchSyncSection(platform)
             session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

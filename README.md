@@ -1,7 +1,8 @@
 # Quay
 
 A small, private media server for films and shows, with native apps for
-Android, Android TV and macOS.
+Android, Android TV and macOS, and the same app in the browser (Kotlin/Wasm),
+served from the server's own address.
 
 Quay keeps metadata (from TMDB) in PostgreSQL and one web-ready copy of each
 video (HLS, fMP4, every audio and subtitle track) in S3. Skip times for intros
@@ -27,7 +28,7 @@ features under active build.
 api/       Generated OpenAPI 3.1 contract (code-first from Go Huma handlers)
 sync/      PowerSync edition 3 sync streams (sync-config.yaml)
 server/    Go server & worker (`quay server | worker | migrate | openapi`), sqlc, schemagen
-client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, macOS Nucleus)
+client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, macOS Nucleus, browser Wasm)
 docs/      Architecture, data layer, and metadata specifications
 ```
 

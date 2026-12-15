@@ -76,6 +76,8 @@ type Dependencies struct {
 	Episodes  *catalog.Episodes
 	Home      *home.Service
 	Version   string
+	// Web serves the browser app for every path no API route claims; nil serves nothing there.
+	Web http.Handler
 }
 
 // New constructs the stdlib HTTP handler and the backing Huma API instance.
@@ -114,6 +116,10 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerPlaybackRoutes(api, deps.Media)
 	registerProgressRoutes(api, deps)
 	registerSyncRoutes(api, deps)
+	if deps.Web != nil {
+		// A method-less "/" is less specific than every API pattern, so it never conflicts with them.
+		mux.Handle("/", deps.Web)
+	}
 
 	// RFC 9457 defines "about:blank" as the implicit default for ErrorModel.type.
 	// Clearing the OpenAPI default avoids Kotlin multiplatform codegen bugs on

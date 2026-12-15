@@ -26,6 +26,8 @@ compose-rules = "0.7.0"
 spotless = "8.9.0"
 ktlint = "1.8.0"
 turbine = "1.2.1"
+# npm, bundled into the browser app for HLS playback outside Safari.
+hlsjs = "1.7.4"
 
 [libraries]
 # Build-logic plugin artifacts
@@ -77,6 +79,7 @@ ktor-client-logging = { module = "io.ktor:ktor-client-logging", version.ref = "k
 ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+ktor-client-js = { module = "io.ktor:ktor-client-js", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 
 # Local DB & Sync (PowerSync + SQLDelight)

@@ -34,6 +34,8 @@ type Server struct {
 	SyncEndpoint     string
 	TMDBToken        string
 	Drive            Drive
+	// WebDir holds the browser app build served at the site root; empty or missing serves none.
+	WebDir string
 }
 
 // Drive is the Google Drive folder that archives packaged videos. All fields
@@ -131,6 +133,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		SyncEndpoint:     getString(lookup, "QUAY_SYNC_ENDPOINT", ""),
 		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
 		Drive:            drive,
+		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
 	}
 
 	if err := cfg.Validate(); err != nil {

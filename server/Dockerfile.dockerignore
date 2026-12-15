@@ -3,3 +3,5 @@
 !server/**
 !sync/
 !sync/sync-config.yaml
+!client/app/web/build/dist/wasmJs/productionExecutable/
+!client/app/web/build/dist/wasmJs/productionExecutable/**

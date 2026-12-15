@@ -185,3 +185,53 @@ func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(value)
 }
+
+func TestWebSignInReturnsToTheServerRoot(t *testing.T) {
+	cases := []struct {
+		name, role, want string
+	}{
+		{name: "member", role: "media", want: "code"},
+		{name: "not a member", role: "admin", want: "error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := storetest.OpenTestStore(t)
+			ctx := t.Context()
+			signIn, err := auth.NewSignIn(ctx, config.Server{
+				OIDCIssuer: newTestIssuer(t), OIDCClientID: "test-client", OIDCClientSecret: "test-secret",
+				OIDCRole: tc.role, PublicURL: "https://quay.example.test", SyncEndpoint: "https://sync.example.test",
+				JWTKey: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SeedSize)),
+			}, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			router, _ := api.New(api.Dependencies{Store: s, Auth: auth.NewTokenAuthenticator(s), SignIn: signIn})
+			digest := sha256.Sum256([]byte(strings.Repeat("X", 43)))
+			challenge := base64.RawURLEncoding.EncodeToString(digest[:])
+
+			for _, other := range []string{"https://quay.example.test/elsewhere", "https://evil.example.test/"} {
+				request(t, router, http.MethodGet, "/auth/login?"+url.Values{
+					"redirect_uri": {other}, "code_challenge": {challenge},
+				}.Encode(), "", "", http.StatusBadRequest)
+			}
+
+			start := request(t, router, http.MethodGet, "/auth/login?"+url.Values{
+				"redirect_uri": {"https://quay.example.test/"}, "code_challenge": {challenge},
+			}.Encode(), "", "", http.StatusFound)
+			loginURL, err := url.Parse(start.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			finish := request(t, router, http.MethodGet, "/auth/callback?"+url.Values{
+				"state": {loginURL.Query().Get("state")}, "code": {loginURL.Query().Get("nonce")},
+			}.Encode(), "", "", http.StatusFound)
+			back, err := url.Parse(finish.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if back.Scheme != "https" || back.Host != "quay.example.test" || back.Path != "/" || back.Query().Get(tc.want) == "" {
+				t.Fatalf("callback redirected to %q, want the server root with %s", back, tc.want)
+			}
+		})
+	}
+}

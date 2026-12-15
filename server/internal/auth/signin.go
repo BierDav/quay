@@ -46,6 +46,8 @@ type SignIn struct {
 	syncEndpoint string
 	signer       jose.Signer
 	key          api.JWK
+	// webRedirect is the browser app's sign-in return address: the server's own root page.
+	webRedirect string
 }
 
 // NewSignIn discovers the OIDC provider and prepares the sync JWT signer.
@@ -86,6 +88,7 @@ func NewSignIn(ctx context.Context, cfg config.Server, s *store.Store) (*SignIn,
 		},
 		role:         cfg.OIDCRole,
 		syncEndpoint: cfg.SyncEndpoint,
+		webRedirect:  strings.TrimRight(cfg.PublicURL, "/") + "/",
 		signer:       signer,
 		key: api.JWK{
 			KeyType: "OKP", Curve: "Ed25519", Use: "sig", ID: keyID, Alg: string(jose.EdDSA),
@@ -110,8 +113,8 @@ func unreserved(value string) bool {
 	return true
 }
 
-func allowedRedirectURI(raw string) bool {
-	if raw == phoneRedirect {
+func (s *SignIn) allowedRedirectURI(raw string) bool {
+	if raw == phoneRedirect || raw == s.webRedirect {
 		return true
 	}
 	u, err := url.Parse(raw)
@@ -123,7 +126,7 @@ func allowedRedirectURI(raw string) bool {
 
 // Begin persists a PKCE challenge and returns the browser authorization URL.
 func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge string) (string, error) {
-	if !allowedRedirectURI(redirectURI) {
+	if !s.allowedRedirectURI(redirectURI) {
 		return "", api.ErrSignInState
 	}
 	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(challenge); err != nil || len(decoded) != sha256.Size {
@@ -163,6 +166,10 @@ func (s *SignIn) Callback(ctx context.Context, state, code string) (string, erro
 		return "", err
 	}
 	subject, claims, err := s.verifyAccount(ctx, code, pending.Nonce)
+	if errors.Is(err, api.ErrSignInAccess) && pending.RedirectUri == s.webRedirect {
+		// The browser app shows the denial itself; the apps get it from finishLogin's quay:// fallback.
+		return s.webRedirect + "?" + url.Values{"error": {"access_denied"}}.Encode(), err
+	}
 	if err != nil {
 		return "", err
 	}

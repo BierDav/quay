@@ -2,7 +2,7 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := check
 
 .PHONY: help generate check-generated lint lint-server lint-migrations lint-client \
-        test test-server test-client check build-server build-client format
+        test test-server test-client check build-server build-client build-web format
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -53,7 +53,10 @@ test: test-server test-client ## Run all server and client tests
 build-server: ## Build the quay server binary
 	cd server && go build -o ../bin/quay ./cmd/quay
 
-build-client: ## Compile Android debug APK and macOS desktop client
-	cd client && ./gradlew :app:android:assembleDebug :app:desktop:compileKotlin
+build-client: ## Compile Android debug APK, macOS desktop client and browser app
+	cd client && ./gradlew :app:android:assembleDebug :app:desktop:compileKotlin :app:web:wasmJsBrowserDistribution
+
+build-web: ## Build the browser app the server image serves (client/app/web/build/dist/wasmJs/productionExecutable)
+	cd client && ./gradlew :app:web:wasmJsBrowserDistribution
 
 check: check-generated lint-server test build-client ## Run full CI-equivalent verification
