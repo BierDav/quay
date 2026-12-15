@@ -73,9 +73,12 @@ internal class TvFocusMemory(initialKey: String?) {
     }
 }
 
-/** Tracks focus for [key] in [memory] and takes focus when [memory] asks to restore this item. */
+/**
+ * Tracks focus for [key] in [memory] and takes focus when [memory] asks to restore this item. A container whose
+ * children track their own keys passes `track = false`, so it is only a restore target and does not hide them.
+ */
 @Composable
-internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String): Modifier {
+internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String, track: Boolean = true): Modifier {
     val requester = remember { FocusRequester() }
     val restore = memory.restoreKey
     LaunchedEffect(restore) {
@@ -86,7 +89,8 @@ internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String): Modif
             memory.restoreKey = null
         }
     }
-    return focusRequester(requester).onFocusChanged { if (it.hasFocus) memory.onFocused(key) }
+    val focusRequester = focusRequester(requester)
+    return if (track) focusRequester.onFocusChanged { if (it.hasFocus) memory.onFocused(key) } else focusRequester
 }
 
 /** A titled horizontal row whose focus returns to the last focused card when D-pad moves back into it. */
@@ -247,7 +251,12 @@ internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier) {
         )
         Box(
             Modifier.fillMaxWidth().fillMaxHeight().background(
-                Brush.verticalGradient(0.55f to Color.Transparent, 1f to background),
+                Brush.verticalGradient(
+                    0f to background.copy(alpha = 0.7f),
+                    0.25f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    1f to background,
+                ),
             ),
         )
     }

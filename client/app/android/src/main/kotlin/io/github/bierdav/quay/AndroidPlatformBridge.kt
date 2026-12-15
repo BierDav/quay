@@ -14,6 +14,8 @@ internal class AndroidPlatformBridge(
     private val phoneAuth: PhoneAuth,
     private val profileId: String,
     private val downloadScope: CoroutineScope,
+    /** False on a TV, which streams only, so the shared screens hide every download control. */
+    override val supportsDownloads: Boolean = true,
 ) : QuayPlatformBridge {
     override val downloadProgress = PhoneDownloads.progress
     override val downloadSpeedBytesPerSec = PhoneDownloads.speedBytesPerSec

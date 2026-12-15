@@ -54,6 +54,11 @@ import quay.ui.resources.search_results
 import quay.ui.resources.search_trending
 import quay.ui.shared.QuayPlatformBridge
 
+/**
+ * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
+ * changes. [resultModifier] decorates each result card, keyed by `kind-tmdbId`, e.g. so a TV can return focus to the
+ * result it opened.
+ */
 @Composable
 fun SharedSearchScreen(
     platform: QuayPlatformBridge,
@@ -61,6 +66,7 @@ fun SharedSearchScreen(
     modifier: Modifier = Modifier,
     focusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
+    resultModifier: @Composable (key: String) -> Modifier = { Modifier },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
@@ -137,9 +143,10 @@ fun SharedSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    items(results, key = { "${it.kind}-${it.tmdbId}" }) { item ->
+                    items(results, key = ::searchResultKey) { item ->
                         CatalogPosterCard(
                             item = item,
+                            modifier = resultModifier(searchResultKey(item)),
                             onClick = {
                                 if (!opening) {
                                     opening = true
@@ -157,6 +164,8 @@ fun SharedSearchScreen(
         }
     }
 }
+
+private fun searchResultKey(item: CatalogItemDTO): String = "${item.kind}-${item.tmdbId}"
 
 @Composable
 private fun rememberSearchFocus(focusRequest: Int, onSearchFocus: () -> Unit): FocusRequester {

@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,11 +125,10 @@ private fun TvHeroSlide(
                 }
                 OutlinedButton(
                     onClick = onDetails,
-                    modifier = if (playable) {
-                        Modifier.restorableFocus(focus, "hero-details")
-                    } else {
-                        Modifier.restorableFocus(focus, HOME_INITIAL_FOCUS)
-                    },
+                    // Right from the last button pages the carousel instead of jumping up to the top bar.
+                    modifier = Modifier
+                        .restorableFocus(focus, if (playable) "hero-details" else HOME_INITIAL_FOCUS)
+                        .focusProperties { right = FocusRequester.Cancel },
                     contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                 ) {
                     Text("Details", Modifier.padding(end = 8.dp))

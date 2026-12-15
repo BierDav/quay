@@ -1,5 +1,7 @@
 package quay.ui.tv
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
@@ -100,6 +104,13 @@ internal fun TvTitleScreen(
     }
     val action = titleAction(data.videos, show, data.episodes, nextEpisode, episodeProgress, data.progress, play)
 
+    val listState = rememberLazyListState()
+    // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
+    val scrolled by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160 }
+    }
+    val dim by animateFloatAsState(if (scrolled) 0.65f else 0f, label = "backdrop-dim")
+    val background = MaterialTheme.colorScheme.background
     Box(modifier.fillMaxSize()) {
         TvBackdrop(
             url = summary?.let {
@@ -108,7 +119,9 @@ internal fun TvTitleScreen(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(background))
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = TvSafeVertical),
