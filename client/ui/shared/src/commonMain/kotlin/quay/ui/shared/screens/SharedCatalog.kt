@@ -39,11 +39,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.ImportTMDBInputBody
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
 
@@ -57,7 +57,7 @@ internal fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
     val disliked by remember(store) {
         store.session.database.preferencesQueries.selectDislikedCatalogTitles(store.profileId.value)
             .asFlow()
-            .mapToList(Dispatchers.IO)
+            .mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     return remember(disliked) {
         DislikedTitles(

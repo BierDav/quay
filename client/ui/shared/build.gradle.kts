@@ -52,3 +52,9 @@ kotlin {
         }
     }
 }
+
+// Compose's runDesktopComposeUiTest wraps each test in a kotlinx runTest that ignores testTimeout and keeps the
+// default minute. Linux CI renders on the CPU, where one tall Home frame with blur can take most of that minute.
+tasks.withType<Test>().configureEach {
+    systemProperty("kotlinx.coroutines.test.default_timeout", "3m")
+}

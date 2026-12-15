@@ -17,9 +17,14 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             implementation(libs.koin.core)
             implementation(libs.powersync.core)
-            implementation(libs.powersync.sqldelight)
             implementation(libs.sqldelight.runtime)
             implementation(libs.sqldelight.coroutines)
+        }
+        jvmMain.dependencies {
+            implementation(libs.powersync.sqldelight)
+        }
+        androidMain.dependencies {
+            implementation(libs.powersync.sqldelight)
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))

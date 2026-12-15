@@ -51,12 +51,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 
 /**
@@ -140,7 +140,7 @@ private fun LocalCategoryGrid(
     val watchlistedIds by remember(store) {
         store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
             .asFlow()
-            .mapToList(Dispatchers.IO)
+            .mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val visible = remember(source, libraryTitles, watchlistedIds) {
         if (source == LOCAL_WATCHLIST_SOURCE) {

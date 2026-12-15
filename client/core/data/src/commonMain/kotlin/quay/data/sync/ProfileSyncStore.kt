@@ -1,13 +1,12 @@
 package quay.data.sync
 
-import com.powersync.PersistentConnectionFactory
+import app.cash.sqldelight.db.SqlDriver
 import com.powersync.PowerSyncDatabase
 import com.powersync.connectors.PowerSyncCredentials
 import com.powersync.db.crud.CrudTransaction
 import com.powersync.db.schema.Column
 import com.powersync.db.schema.Schema
 import com.powersync.db.schema.Table
-import com.powersync.integrations.sqldelight.PowerSyncDriver
 import com.powersync.sync.SyncOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -62,7 +61,7 @@ class ProfileSyncStoreOptions(
 
 /**
  * Owns one profile's isolated PowerSync SQLite database, durable queue identifier,
- * SQLDelight [PowerSyncDriver], Koin [ProfileSession], and optional [QuayUploadConnector]
+ * PowerSync-backed SQLDelight driver, Koin [ProfileSession], and optional [QuayUploadConnector]
  * (present when opened for an authenticated remote profile session).
  */
 class ProfileSyncStore private constructor(
@@ -71,7 +70,7 @@ class ProfileSyncStore private constructor(
     val dbFilename: String,
     val dbDirectory: String?,
     val powerSync: PowerSyncDatabase,
-    private val driver: PowerSyncDriver,
+    private val driver: SqlDriver,
     val session: ProfileSession,
     val connector: QuayUploadConnector?,
 ) {
@@ -134,7 +133,7 @@ class ProfileSyncStore private constructor(
          */
         suspend fun openLocal(
             profileId: ProfileId,
-            connectionFactory: PersistentConnectionFactory,
+            connectionFactory: QuayConnectionFactory,
             scope: CoroutineScope,
             options: ProfileSyncStoreOptions = ProfileSyncStoreOptions(),
         ): ProfileSyncStore = openInternal(
@@ -147,12 +146,12 @@ class ProfileSyncStore private constructor(
 
         /**
          * Opens (or creates) the isolated PowerSync database for [profileId], resolves or persists
-         * its durable unique [queueId] in [QuayLocalMetadataTable], and wires [PowerSyncDriver],
+         * its durable unique [queueId] in [QuayLocalMetadataTable], and wires the PowerSync SQLDelight driver,
          * [ProfileSession], and [QuayUploadConnector].
          */
         suspend fun open(
             profileId: ProfileId,
-            connectionFactory: PersistentConnectionFactory,
+            connectionFactory: QuayConnectionFactory,
             apiClient: QuayApiClient,
             syncEndpointProvider: suspend () -> PowerSyncCredentials,
             scope: CoroutineScope,
@@ -174,19 +173,19 @@ class ProfileSyncStore private constructor(
 
         private suspend fun openInternal(
             profileId: ProfileId,
-            connectionFactory: PersistentConnectionFactory,
+            connectionFactory: QuayConnectionFactory,
             scope: CoroutineScope,
             options: ProfileSyncStoreOptions,
             connectorFactory: ((String) -> QuayUploadConnector)?,
         ): ProfileSyncStore {
             scope.ensureActive()
             val dbFilename = options.dbFilename ?: profileDatabaseFilename(profileId)
-            val powerSync = PowerSyncDatabase(
+            val powerSync = openPowerSyncDatabase(
                 factory = connectionFactory,
                 schema = QuayClientSchema,
                 dbFilename = dbFilename,
-                scope = scope,
                 dbDirectory = options.dbDirectory,
+                scope = scope,
             )
             var opened = false
             val queueId = try {
@@ -198,7 +197,7 @@ class ProfileSyncStore private constructor(
                     }
                 }
             }
-            val driver = PowerSyncDriver(db = powerSync, scope = scope)
+            val driver = powerSyncSqlDriver(db = powerSync, scope = scope)
             val database = createQuayDatabase(driver)
             val session = ProfileSession(profileId = profileId, database = database)
             val connector = connectorFactory?.invoke(queueId)
@@ -216,8 +215,8 @@ class ProfileSyncStore private constructor(
 
         @OptIn(ExperimentalUuidApi::class)
         private suspend fun resolveOrCreateQueueId(powerSync: PowerSyncDatabase): String =
-            powerSync.writeTransaction { tx ->
-                val existing = tx.getOptional(
+            powerSync.writeTransactionAsync { tx ->
+                val existing = tx.getOptionalAsync(
                     sql = "SELECT value FROM $LOCAL_META_TABLE WHERE id = ?",
                     parameters = listOf(QUEUE_ID_KEY),
                     mapper = { cursor -> cursor.getString(0).orEmpty() },
@@ -226,7 +225,7 @@ class ProfileSyncStore private constructor(
                     existing
                 } else {
                     val generated = Uuid.random().toString()
-                    tx.execute(
+                    tx.executeAsync(
                         sql = "INSERT INTO $LOCAL_META_TABLE (id, value) VALUES (?, ?)",
                         parameters = listOf(QUEUE_ID_KEY, generated),
                     )

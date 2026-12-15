@@ -1379,3 +1379,21 @@ func TestListProgressAndTitlesCursorPaginationAndSyncStreamQuery(t *testing.T) {
 		t.Fatalf("sync-config progress stream returned %d rows, want 3", streamCount)
 	}
 }
+
+func TestBrowserAppServesOnlyPathsTheAPIDoesNotClaim(t *testing.T) {
+	t.Parallel()
+	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("browser app"))
+	})
+	handler, _ := api.New(api.Dependencies{Auth: failingAuth{err: api.ErrInvalidToken}, Version: "test", Web: ui})
+	for target, wantUI := range map[string]bool{
+		"/": true, "/quay.js": true, "/composeResources/font.ttf": true,
+		"/v1/me": false, "/livez": false, "/docs": false, "/openapi.json": false,
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+		if gotUI := rec.Body.String() == "browser app"; gotUI != wantUI {
+			t.Errorf("GET %s: served by browser app = %v, want %v (status %d)", target, gotUI, wantUI, rec.Code)
+		}
+	}
+}

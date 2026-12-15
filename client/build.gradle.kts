@@ -1,3 +1,10 @@
+import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenPlugin
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsRootPlugin
+import org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin
+import org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootEnvSpec
+
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
@@ -12,4 +19,17 @@ plugins {
     alias(libs.plugins.nucleus) apply false
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.spotless) apply false
+}
+
+// Resolve Node.js, Yarn and Binaryen through the settings repositories instead of project repositories.
+plugins.withType<WasmNodeJsRootPlugin> {
+    the<WasmNodeJsEnvSpec>().downloadBaseUrl.set(null as String?)
+}
+plugins.withType<WasmYarnPlugin> {
+    the<WasmYarnRootEnvSpec>().downloadBaseUrl.set(null as String?)
+}
+allprojects {
+    plugins.withType<BinaryenPlugin> {
+        the<BinaryenEnvSpec>().downloadBaseUrl.set(null as String?)
+    }
 }

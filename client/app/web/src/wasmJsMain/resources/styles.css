@@ -1,0 +1,59 @@
+html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #0a0a0c;
+}
+
+#quay-player {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: #000;
+}
+
+#quay-player video {
+    width: 100%;
+    height: 100%;
+    background: #000;
+}
+
+.quay-player-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 20px;
+    color: #fff;
+    font: 500 16px/1.4 system-ui, sans-serif;
+    background: linear-gradient(rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
+    pointer-events: none;
+}
+
+.quay-player-bar span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.quay-player-bar button {
+    pointer-events: auto;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 20px;
+    color: #fff;
+    font-size: 18px;
+    background: rgba(255, 255, 255, 0.16);
+    cursor: pointer;
+}
+
+.quay-player-bar button:hover {
+    background: rgba(255, 255, 255, 0.28);
+}

@@ -54,7 +54,8 @@ fun SharedLoadingScreen(modifier: Modifier = Modifier) {
 
 /**
  * Server address entry plus browser-based OpenID Connect sign-in. [onSignIn] opens the browser; the screen
- * shows progress while it runs and while [waitingForBrowser] is true.
+ * shows progress while it runs and while [waitingForBrowser] is true. The browser app signs in to the server it
+ * was loaded from, so it hides the address field ([serverEditable] false).
  */
 @Composable
 fun SharedSignInScreen(
@@ -63,6 +64,7 @@ fun SharedSignInScreen(
     onSignIn: suspend (String) -> Unit,
     modifier: Modifier = Modifier,
     waitingForBrowser: Boolean = false,
+    serverEditable: Boolean = true,
 ) {
     var input by rememberSaveable(server) { mutableStateOf(server) }
     var busy by remember { mutableStateOf(false) }
@@ -108,17 +110,11 @@ fun SharedSignInScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Server address") },
-                    placeholder = { Text("https://") },
-                    singleLine = true,
-                    enabled = !working,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { if (input.isNotBlank() && !working) begin() }),
-                )
+                if (serverEditable) {
+                    ServerAddressField(input, enabled = !working, onValueChange = { input = it }, onGo = {
+                        if (input.isNotBlank() && !working) begin()
+                    })
+                }
                 (launchError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(
                     enabled = input.isNotBlank() && !working,
@@ -140,4 +136,19 @@ fun SharedSignInScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ServerAddressField(value: String, enabled: Boolean, onValueChange: (String) -> Unit, onGo: () -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Server address") },
+        placeholder = { Text("https://") },
+        singleLine = true,
+        enabled = enabled,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onGo() }),
+    )
 }
