@@ -146,6 +146,7 @@ type accountClaims struct {
 	Name              string   `json:"name"`
 	Username          string   `json:"username"`
 	PreferredUsername string   `json:"preferred_username"`
+	Picture           string   `json:"picture"`
 	Roles             []string `json:"roles"`
 }
 
@@ -180,7 +181,7 @@ func (s *SignIn) Callback(ctx context.Context, state, code string) (string, erro
 		}
 		profile, upsertErr := q.UpsertProfile(ctx, sqlcgen.UpsertProfileParams{
 			OidcSubject: subject, Username: username,
-			DisplayName: optionalName(claims.Name),
+			DisplayName: optionalName(claims.Name), AvatarUrl: avatarURL(claims.Picture),
 		})
 		if upsertErr != nil {
 			return upsertErr
@@ -230,6 +231,14 @@ func (s *SignIn) verifyAccount(ctx context.Context, code, nonce string) (string,
 	if err := user.Claims(&claims); err != nil {
 		return "", accountClaims{}, err
 	}
+	if claims.Picture == "" {
+		var profile struct {
+			Picture string `json:"picture"`
+		}
+		if idToken.Claims(&profile) == nil {
+			claims.Picture = profile.Picture
+		}
+	}
 	for _, role := range claims.Roles {
 		if role == s.role {
 			return idToken.Subject, claims, nil
@@ -240,6 +249,14 @@ func (s *SignIn) verifyAccount(ctx context.Context, code, nonce string) (string,
 
 func optionalName(value string) *string {
 	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func avatarURL(value string) *string {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return nil
 	}
 	return &value
@@ -276,7 +293,7 @@ func (s *SignIn) Exchange(ctx context.Context, code, verifier string) (api.Sessi
 			return err
 		}
 		response = api.SessionDTO{Token: rawToken, Profile: api.ProfileDTO{
-			ID: profile.ID, Username: profile.Username, DisplayName: profile.DisplayName,
+			ID: profile.ID, Username: profile.Username, DisplayName: profile.DisplayName, AvatarURL: profile.AvatarUrl,
 		}}
 		return nil
 	})

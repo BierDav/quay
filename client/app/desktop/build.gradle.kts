@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
     implementation(libs.compose.runtime)
+    implementation(libs.compose.animation)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.compose.material.icons.extended)
@@ -37,12 +38,46 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.navigationevent.compose)
     implementation(libs.powersync.core)
     implementation(libs.powersync.sqldelight)
     implementation(libs.sqldelight.coroutines)
     implementation(libs.nucleus.application)
     implementation(libs.nucleus.window.runtime)
     implementation(libs.nucleus.window.material3)
+    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.compose.ui.test)
+}
+
+if (System.getProperty("os.name").startsWith("Mac")) {
+    val source = layout.projectDirectory.file("src/main/macos/TrackpadBack.m")
+    val nativeDir = layout.buildDirectory.dir("generated/trackpadBack")
+    val javaIncludes = file(System.getProperty("java.home")).resolve("include")
+    val compileTrackpadBack =
+        tasks.register<Exec>("compileTrackpadBack") {
+            val library = nativeDir.get().file("libquay-trackpad.dylib").asFile
+            inputs.file(source)
+            outputs.file(library)
+            doFirst { library.parentFile.mkdirs() }
+            commandLine(
+                "xcrun",
+                "clang",
+                "-dynamiclib",
+                "-fobjc-arc",
+                "-framework",
+                "AppKit",
+                "-I$javaIncludes",
+                "-I$javaIncludes/darwin",
+                source.asFile,
+                "-o",
+                library,
+            )
+        }
+    tasks.processResources {
+        dependsOn(compileTrackpadBack)
+        from(nativeDir)
+    }
 }
 
 nucleus.application {
@@ -54,7 +89,7 @@ nucleus.application {
         targetFormats(TargetFormat.Dmg)
         modules("jdk.httpserver", "java.prefs")
         packageName = "Quay"
-        // Release builds pass the tag's version (-Pquay.version=1.2.3).
+        // Release builds pass the CI-assigned version (-Pquay.version=0.1.23).
         packageVersion = providers.gradleProperty("quay.version").getOrElse("0.1.0")
         macOS {
             bundleID = "io.github.bierdav.quay"
