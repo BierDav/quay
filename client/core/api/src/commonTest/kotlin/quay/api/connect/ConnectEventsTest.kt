@@ -5,6 +5,11 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeStringUtf8
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import quay.api.QuayApiClient
 import quay.api.generated.models.ConnectCommand
@@ -12,6 +17,8 @@ import quay.api.generated.models.ConnectDevice
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class ConnectEventsTest {
     @Test
@@ -46,7 +53,44 @@ class ConnectEventsTest {
         client.close()
     }
 
+    @Test
+    fun `a stream that goes silent ends, so the app reconnects`() = runTest {
+        val body = ByteChannel()
+        val engine = MockEngine {
+            respond(
+                content = body,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
+        }
+        val client = QuayApiClient("https://quay.example.test", { "tok" }, engine)
+        val events = mutableListOf<ConnectEvent>()
+        val stream = async {
+            runCatching {
+                client.connectEvents(ConnectIdentity("web-1", "Chrome", ConnectDevice.Kind.WEB)) { events += it }
+            }
+        }
+        body.writeStringUtf8(sse("event: hello", "data: {}"))
+        body.flush()
+        // Heartbeats keep it open well past the limit...
+        repeat(4) {
+            delay(STREAM_SILENCE - 30.seconds)
+            body.writeStringUtf8(sse(": ping"))
+            body.flush()
+        }
+        runCurrent()
+        assertTrue(stream.isActive, "the stream ended while heartbeats arrived")
+        // ...and silence ends it.
+        delay(STREAM_SILENCE + 1.seconds)
+        assertIs<ConnectStreamStalledException>(stream.await().exceptionOrNull())
+        assertEquals(listOf<ConnectEvent>(ConnectEvent.Online), events)
+        client.close()
+    }
+
     private companion object {
+        /** [lines] as one event: each line, then the blank line that ends it. */
+        fun sse(vararg lines: String): String = lines.joinToString("") { it + "\n" } + "\n"
+
         val STREAM = """
             event: hello
             data: {"deviceId":"mac-1"}
