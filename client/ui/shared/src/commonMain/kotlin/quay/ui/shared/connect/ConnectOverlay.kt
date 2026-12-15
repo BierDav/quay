@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -98,14 +100,17 @@ fun ConnectOverlay(
     val showPill = nowPlaying == null && wide && others > 0
     if (nowPlaying == null && !showPill && sheet.progress <= 0f) return
 
-    ConnectLayers(
-        host = host,
-        store = store,
-        state = OverlayState(nowPlaying, devices, online, others, showPill),
-        wide = wide,
-        barBottom = barBottom,
-        modifier = modifier,
-    )
+    // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        ConnectLayers(
+            host = host,
+            store = store,
+            state = OverlayState(nowPlaying, devices, online, others, showPill),
+            wide = wide,
+            barBottom = barBottom,
+            modifier = modifier,
+        )
+    }
 }
 
 /** What the overlay shows this frame. */
