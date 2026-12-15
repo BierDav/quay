@@ -80,9 +80,11 @@ internal class WebPowerSyncDriver(private val db: PowerSyncDatabase, private val
         val connectionAvailable = CompletableDeferred<SQLiteConnectionLease>()
         val connectionDone = CompletableDeferred<Unit>()
         scope.launch {
-            db.useConnection(readOnly = false) {
-                connectionAvailable.complete(it)
+            db.useConnection(readOnly = false) { lease ->
+                connectionAvailable.complete(lease)
                 connectionDone.await()
+                // A BEGIN that ran after its caller gave up, or a failed COMMIT, must not outlive the lease.
+                if (lease.isInTransaction()) lease.execSQL("ROLLBACK")
             }
         }.invokeOnCompletion { cause ->
             // A lease that could not be acquired fails the caller instead of leaving it waiting.
