@@ -304,6 +304,12 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
     private var forwardProgress: Float? = null
     private var forwardPage: Page? = null
 
+    /** Where the forward swipe took the page up: off the right edge, or wherever a called-off swipe had left it. */
+    private var forwardStart = 1f
+
+    /** A called-off forward swipe sending its page back out, and the page; another swipe can catch it on the way. */
+    private var forwardLeaving: Pair<Page, Job>? = null
+
     /** Takes in a new back stack and says how its top changed. */
     fun show(entries: List<NavEntry<NavKey>>): StackChange {
         val before = pages
@@ -429,14 +435,27 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
         if (peek == null) {
             if (next == null) return
             velocity.reset()
+            forwardStart = 1f
             peek = next
         }
+        if (forwardPage == null) catchLeaving()
         forwardProgress = progress
         forwardPage?.let {
-            val position = 1f - progress.coerceIn(0f, 1f)
+            val position = forwardStart * (1f - progress.coerceIn(0f, 1f))
             velocity.add(position)
             it.held = position
         }
+    }
+
+    /** A forward swipe that starts while the last one's page still slides back out takes that page up where it is. */
+    private fun catchLeaving() {
+        val (page, job) = forwardLeaving ?: return
+        forwardLeaving = null
+        // Its slide, and letting go of the page once out of sight, stop here.
+        job.cancel()
+        velocity.reset()
+        forwardStart = page.slide.value.coerceIn(0f, 1f)
+        forwardPage = page
     }
 
     /** The forward swipe went through: the page joins the back stack through [go] and settles at its place. */
@@ -460,10 +479,12 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
             peek = null
             return
         }
-        scope.launch {
+        val job = scope.launch {
             letGo(page, from, target = 1f)
             peek = null
+            if (forwardLeaving?.first === page) forwardLeaving = null
         }
+        forwardLeaving = page to job
     }
 
     /** The swipe was called off: the page slides home. */
