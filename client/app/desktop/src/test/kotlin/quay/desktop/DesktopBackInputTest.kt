@@ -1,13 +1,10 @@
 package quay.desktop
 
-import androidx.compose.runtime.MonotonicFrameClock
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -33,7 +30,7 @@ class DesktopBackInputTest {
     @Test
     fun `edge swipe follows the fingers one to one and goes back past the commit point`() = runTest {
         var captures = 0
-        val input = input { captures++ }
+        val input = input(onCapture = { captures++ })
         val back = RecordingBackHandler(input)
 
         assertEquals(0, input.onScroll(1, 120f, 15f, 2f))
@@ -45,6 +42,7 @@ class DesktopBackInputTest {
         assertEquals(0.32f, back.progress.last())
         assertEquals(1, input.onScroll(4, 120f, 10f, 0f))
         assertEquals(0, back.completed)
+        // Letting go decides it at once; the page carries on from there.
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
         assertEquals(1, back.completed)
         assertEquals(1, captures)
@@ -79,6 +77,7 @@ class DesktopBackInputTest {
         advanceTimeBy(16)
         assertEquals(1, input.onScroll(4, 120f, 40f, 0f))
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
+        advanceTimeBy(1_000)
         assertEquals(1, back.completed)
     }
 
@@ -106,6 +105,7 @@ class DesktopBackInputTest {
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
         assertEquals(0, back.completed)
         input.onFingers(0)
+        advanceTimeBy(1_000)
         assertEquals(1, back.completed)
     }
 
@@ -125,27 +125,48 @@ class DesktopBackInputTest {
         assertTrue(input.pullBack())
         assertEquals(2, input.onScroll(4, 400f, 350f, 0f))
         assertEquals(1, input.onScroll(2, 400f, 0f, 0f))
+        advanceTimeBy(1_000)
         assertEquals(1, back.completed)
     }
 
-    private fun TestScope.input(onCapture: () -> Unit = {}): DesktopBackInput {
-        val frames = object : MonotonicFrameClock {
-            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
-                delay(16L)
-                return onFrame(testScheduler.currentTime * 1_000_000L)
-            }
-        }
-        return DesktopBackInput(
-            edgeWidth = 128f,
-            normalizeDistance = { it / 1_000f },
-            scope = backgroundScope + frames,
-            onCapture = onCapture,
-            clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
-        )
+    @Test
+    fun `a pull to the left that nothing scrolls goes forward once let go far enough`() = runTest {
+        val input = input(canGoForward = true)
+        val handler = RecordingBackHandler(input)
+
+        // Short of the commit point: it stays a stretch.
+        assertEquals(0, input.onScroll(1, 400f, -30f, 0f))
+        assertFalse(input.pullSideways())
+        assertEquals(0, input.onScroll(4, 400f, -100f, 0f))
+        // The next page follows the fingers in.
+        assertEquals(0.1f, handler.forwardProgress.last())
+        assertEquals(0, input.onScroll(2, 400f, 0f, 0f))
+        assertEquals(1, handler.forwardCancelled)
+        assertEquals(0, handler.forwardCompleted)
+
+        // Far enough, and the stretch never turns into a back swipe.
+        assertEquals(0, input.onScroll(1, 400f, -30f, 0f))
+        assertFalse(input.pullSideways())
+        assertEquals(0, input.onScroll(4, 400f, -350f, 0f))
+        assertEquals(0, input.onScroll(2, 400f, 0f, 0f))
+        assertEquals(1, handler.forwardCompleted)
     }
 
+    private fun TestScope.input(canGoForward: Boolean = false, onCapture: () -> Unit = {}): DesktopBackInput =
+        DesktopBackInput(
+            edgeWidth = 128f,
+            normalizeDistance = { it / 1_000f },
+            onCapture = onCapture,
+            clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
+            canGoForward = { canGoForward },
+        )
+
     private class RecordingBackHandler(input: DesktopBackInput) :
-        NavigationEventHandler<NavigationEventInfo>(NavigationEventInfo.None, isBackEnabled = true) {
+        NavigationEventHandler<NavigationEventInfo>(
+            NavigationEventInfo.None,
+            isBackEnabled = true,
+            isForwardEnabled = true,
+        ) {
         init {
             NavigationEventDispatcher().apply {
                 addInput(input)
@@ -155,6 +176,21 @@ class DesktopBackInputTest {
         val progress = mutableListOf<Float>()
         var completed = 0
         var cancelled = 0
+        val forwardProgress = mutableListOf<Float>()
+        var forwardCompleted = 0
+        var forwardCancelled = 0
+
+        override fun onForwardProgressed(event: NavigationEvent) {
+            forwardProgress += event.progress
+        }
+
+        override fun onForwardCompleted() {
+            forwardCompleted++
+        }
+
+        override fun onForwardCancelled() {
+            forwardCancelled++
+        }
 
         override fun onBackProgressed(event: NavigationEvent) {
             progress += event.progress

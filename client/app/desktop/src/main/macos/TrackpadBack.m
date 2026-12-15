@@ -8,6 +8,9 @@ enum { Began = 1, Ended, Cancelled, Changed };
 enum { Pass = 0, Click = 2, SoftTick = 3 };
 // Well inside the second Nucleus waits before it ends a trackpad pan that went quiet.
 static const NSTimeInterval KeepAliveInterval = 0.25;
+/** How far, in points, a scroll gesture travels before it settles on one axis. */
+static const double AxisLockDistance = 4.0;
+enum { Undecided = 0, Vertical = 1, Horizontal = 2 };
 
 // Match Prism's low pull ticks on Macs with a haptic trackpad. AppKit supplies
 // fixed-strength feedback when the actuator API is absent or unavailable.
@@ -94,6 +97,28 @@ static BOOL clearJavaException(JNIEnv *env) {
     (*env)->ExceptionDescribe(env);
     (*env)->ExceptionClear(env);
     return YES;
+}
+
+/**
+ * [event] with only the deltas along [axis] left, or none while the gesture hasn't picked one, so a list that
+ * scrolls one way never takes a gesture meant for the other.
+ */
+static NSEvent *keepingAxis(NSEvent *event, int axis) {
+    CGEventRef copy = CGEventCreateCopy(event.CGEvent);
+    if (!copy) return event;
+    if (axis != Vertical) {
+        CGEventSetIntegerValueField(copy, kCGScrollWheelEventDeltaAxis1, 0);
+        CGEventSetIntegerValueField(copy, kCGScrollWheelEventPointDeltaAxis1, 0);
+        CGEventSetDoubleValueField(copy, kCGScrollWheelEventFixedPtDeltaAxis1, 0);
+    }
+    if (axis != Horizontal) {
+        CGEventSetIntegerValueField(copy, kCGScrollWheelEventDeltaAxis2, 0);
+        CGEventSetIntegerValueField(copy, kCGScrollWheelEventPointDeltaAxis2, 0);
+        CGEventSetDoubleValueField(copy, kCGScrollWheelEventFixedPtDeltaAxis2, 0);
+    }
+    NSEvent *kept = [NSEvent eventWithCGEvent:copy];
+    CFRelease(copy);
+    return kept ?: event;
 }
 
 // Runs on MultitouchSupport's own thread for every frame of every trackpad.
@@ -245,6 +270,8 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
     [monitor startFollowingFingers];
     __weak QuayTrackpadMonitor *haptics = monitor;
     __block BOOL captured = NO;
+    __block int axis = Undecided;
+    __block double travelX = 0, travelY = 0;
     NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp;
     monitor.scrollMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
         handler:^NSEvent *(NSEvent *event) {
@@ -276,7 +303,14 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
 
             int phase;
             switch (event.phase) {
-                case NSEventPhaseBegan: captured = NO; phase = Began; break;
+                case NSEventPhaseBegan:
+                    captured = NO;
+                    phase = Began;
+                    if (!resumed) {
+                        axis = Undecided;
+                        travelX = travelY = 0;
+                    }
+                    break;
                 case NSEventPhaseChanged: phase = Changed; break;
                 case NSEventPhaseEnded: phase = Ended; break;
                 case NSEventPhaseCancelled: phase = Cancelled; break;
@@ -300,6 +334,13 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
                 haptics.deferredEnd = event;
                 return nil;
             }
+            // Like other Mac apps, a scroll gesture sticks to the axis it starts along.
+            if (axis == Undecided && (phase == Began || phase == Changed)) {
+                travelX += fabs(event.scrollingDeltaX);
+                travelY += fabs(event.scrollingDeltaY);
+                if (fmax(travelX, travelY) >= AxisLockDistance) axis = travelX > travelY ? Horizontal : Vertical;
+            }
+            if (phase == Began || phase == Changed) event = keepingAxis(event, axis);
             if (phase == Began || phase == Changed) [haptics followScroll:event]; else haptics.lastScroll = nil;
             return resumed ? nil : event;
         }];

@@ -1,11 +1,5 @@
 package quay.ui.shared
 
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -47,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -55,8 +48,6 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.ui.LocalNavAnimatedContentScope
-import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
 import coil3.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.CancellationException
@@ -116,6 +107,7 @@ fun QuayApp(
     railWidth: Dp? = null,
     railTopPadding: Dp = 0.dp,
     searchRequests: Flow<Unit>? = null,
+    forwardHistory: ForwardHistory? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val content: @Composable () -> Unit = {
@@ -131,6 +123,7 @@ fun QuayApp(
             modifier = modifier,
             searchRequests = searchRequests,
             desktopContentModifier = desktopContentModifier,
+            forwardHistory = forwardHistory,
         )
     }
     if (applyTheme) {
@@ -154,8 +147,10 @@ private fun QuayAppContent(
     railModifier: Modifier = Modifier,
     desktopContentModifier: Modifier = Modifier,
     searchRequests: Flow<Unit>? = null,
+    forwardHistory: ForwardHistory? = null,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
+    if (forwardHistory != null) TrackForwardHistory(backStack, forwardHistory)
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(searchRequests) {
         searchRequests?.collect {
@@ -191,6 +186,7 @@ private fun QuayAppContent(
             ) {
                 QuayNavHost(
                     backStack = backStack,
+                    forwardHistory = forwardHistory,
                     homeState = homeState,
                     session = session,
                     platform = platform,
@@ -302,6 +298,7 @@ private fun QuayAppContent(
         ) {
             QuayNavHost(
                 backStack = backStack,
+                forwardHistory = forwardHistory,
                 homeState = homeState,
                 session = session,
                 platform = platform,
@@ -348,6 +345,7 @@ private fun AccountNavigationIcon(avatarUrl: String?) {
 @Composable
 private fun QuayNavHost(
     backStack: androidx.navigation3.runtime.NavBackStack<NavKey>,
+    forwardHistory: ForwardHistory?,
     homeState: HomeUiState,
     session: QuaySession,
     platform: QuayPlatformBridge,
@@ -358,27 +356,10 @@ private fun QuayNavHost(
 ) {
     val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
     val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
-    val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    // A back swipe drives the pop by hand, so it moves in step with the fingers.
-    val followFingers = tween<IntOffset>(300, easing = LinearEasing)
-    NavDisplay(
-        // The next screen slides in from the right over the one before, which shifts aside; back
-        // reverses it, the leaving screen on top.
-        transitionSpec = {
-            slideInHorizontally(slide) { it } togetherWith slideOutHorizontally(slide) { -it / 8 }
-        },
-        popTransitionSpec = {
-            (slideInHorizontally(slide) { -it / 8 } togetherWith slideOutHorizontally(slide) { it })
-                .apply { targetContentZIndex = -1f }
-        },
-        predictivePopTransitionSpec = {
-            (
-                slideInHorizontally(followFingers) { -it / 8 } togetherWith
-                    slideOutHorizontally(followFingers) { it }
-                ).apply { targetContentZIndex = -1f }
-        },
+    PageStack(
         backStack = backStack,
         onBack = goBack,
+        forward = forwardHistory,
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
             rememberViewModelStoreNavEntryDecorator(),
@@ -454,10 +435,7 @@ private fun ActiveRailArtwork(
 }
 
 @Composable
-private fun whenSearchIsVisible(request: Int): Int {
-    val transition = LocalNavAnimatedContentScope.current.transition
-    return if (transition.currentState == EnterExitState.Visible && !transition.isRunning) request else 0
-}
+private fun whenSearchIsVisible(request: Int): Int = if (LocalPageSettled.current) request else 0
 
 @Composable
 private fun quayNavigationType(usePhoneLayout: Boolean, showRightRail: Boolean): NavigationSuiteType = when {

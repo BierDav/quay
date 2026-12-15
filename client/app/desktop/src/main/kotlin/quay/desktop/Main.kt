@@ -60,6 +60,7 @@ import quay.desktop.player.NowPlaying
 import quay.desktop.player.TaoPlayerWindow
 import quay.ui.player.fullscreenMotion
 import quay.ui.player.rememberFullscreen
+import quay.ui.shared.ForwardHistory
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
@@ -184,11 +185,13 @@ fun main(args: Array<String>) {
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
                                     DesktopPlatformBridge(desktopAuth, hostScope)
                                 }
+                                val forward = remember { ForwardHistory() }
                                 DesktopOverscroll { overscroll, trackpad ->
                                     DesktopBack(
                                         nucleusWindow.unsafe.taoWindow?.nsWindowHandle,
                                         edgeWidth = 128f,
                                         trackpad = trackpad,
+                                        forward = forward,
                                     ) { backInput ->
                                         QuayApp(
                                             homeViewModel = viewModel,
@@ -201,6 +204,7 @@ fun main(args: Array<String>) {
                                             railTopPadding = railTopPadding,
                                             railModifier = Modifier.windowDragArea(startWindowDrag),
                                             searchRequests = searchRequests,
+                                            forwardHistory = forward,
                                             desktopContentModifier = overscroll,
                                         )
                                         // Inside the back dispatcher, so the trackpad back swipe reaches the player.
