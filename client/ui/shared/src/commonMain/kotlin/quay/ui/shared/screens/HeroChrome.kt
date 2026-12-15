@@ -146,7 +146,8 @@ internal fun WatchNowPill(label: String, subtitle: String, onClick: () -> Unit, 
                 )
             }
             Column(
-                Modifier.align(Alignment.Center).padding(horizontal = 44.dp),
+                // Clear the play disc on the left only, so short pills still fit the label.
+                Modifier.align(Alignment.Center).padding(start = 44.dp, end = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1)

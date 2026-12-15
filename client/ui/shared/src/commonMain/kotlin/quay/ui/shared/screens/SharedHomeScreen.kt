@@ -87,7 +87,6 @@ private data class HomeFeedState(
     val heroesLoading: Boolean,
     val rows: List<HomeRowDTO>,
     val nextPage: Long?,
-    val loadingMore: Boolean,
     val failed: Boolean,
     val loadNextPage: () -> Unit,
 )
@@ -170,7 +169,6 @@ private fun rememberHomeFeedState(
         heroesLoading = heroesLoading,
         rows = effectiveRows,
         nextPage = nextPage.takeIf { it >= 0L },
-        loadingMore = loadingMore,
         failed = failed,
         loadNextPage = { scope.launch { loadNextPage() } },
     )
