@@ -3,16 +3,23 @@ package quay.ui.shared
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -26,6 +33,7 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import kotlinx.serialization.Serializable
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -58,7 +66,11 @@ class PageStackTest {
     private val forward = ForwardHistory()
     private val swipe = Swipe()
 
-    private fun ComposeUiTest.showStack() {
+    private fun ComposeUiTest.showStack(
+        page: @Composable (String) -> Unit = {
+            Box(Modifier.fillMaxSize().testTag(it))
+        },
+    ) {
         setContent {
             val owner = rememberNavigationEventDispatcherOwner(parent = null)
             DisposableEffect(owner) {
@@ -79,7 +91,7 @@ class PageStackTest {
                                     val name = (key as Screen).name
                                     // Counts each time the page enters composition, not each time it recomposes.
                                     remember { compositions[name] = (compositions[name] ?: 0) + 1 }
-                                    Box(Modifier.fillMaxSize().testTag(name))
+                                    page(name)
                                 }
                             },
                         )
@@ -87,6 +99,26 @@ class PageStackTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun aCoveredPageLetsGoOfFocusSoItTakesNoKeys() = runDesktopComposeUiTest {
+        var focused = false
+        showStack { name ->
+            if (name == "home") {
+                var text by remember { mutableStateOf("") }
+                BasicTextField(text, { text = it }, Modifier.testTag("field").onFocusChanged { focused = it.isFocused })
+            } else {
+                Box(Modifier.fillMaxSize().testTag(name))
+            }
+        }
+        onNodeWithTag("field").requestFocus()
+        waitForIdle()
+        assertTrue(focused, "the field on Home has focus")
+
+        backStack.add(Screen("title"))
+        waitForIdle()
+        assertFalse(focused, "Home's field still holds focus under the title, so keys typed there reach it")
     }
 
     private fun ComposeUiTest.left(tag: String): Dp = onNodeWithTag(tag).getUnclippedBoundsInRoot().left
