@@ -53,10 +53,12 @@ import quay.ui.shared.tmdbArtworkUrl
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
 internal const val LOCAL_WATCHLIST_SOURCE = "local:watchlist"
 
-internal data class DislikedTitles(val libraryIds: Set<String>, val catalogIds: Set<Pair<String, Int>>)
+/** Titles the profile disliked, which Home hides. */
+data class DislikedTitles(val libraryIds: Set<String>, val catalogIds: Set<Pair<String, Int>>)
 
+/** Observes the profile's disliked titles. */
 @Composable
-internal fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
+fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
     val disliked by remember(store) {
         store.session.database.preferencesQueries.selectDislikedCatalogTitles(store.profileId.value)
             .asFlow()
@@ -72,14 +74,14 @@ internal fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
 
 /** The [quay.data.model.LocalizedText] key for titles, overviews and genres: the device's chosen language. */
 @Composable
-internal fun contentLanguage(): String = LocalQuayLanguage.current.contentLanguage
+fun contentLanguage(): String = LocalQuayLanguage.current.contentLanguage
 
 /** The `language` the API forwards to TMDB for the device's chosen language (`de-DE` or `en-US`). */
 @Composable
-internal fun tmdbLanguageTag(): String = LocalQuayLanguage.current.tmdbLanguage
+fun tmdbLanguageTag(): String = LocalQuayLanguage.current.tmdbLanguage
 
 /** Imports a TMDB catalog entry into the library and returns the new title id, or null on failure. */
-internal suspend fun importCatalogItem(platform: QuayPlatformBridge, item: CatalogItemDTO): String? = runCatching {
+suspend fun importCatalogItem(platform: QuayPlatformBridge, item: CatalogItemDTO): String? = runCatching {
     val kind = when (item.kind) {
         CatalogItemDTO.Kind.MOVIE -> ImportTMDBInputBody.Kind.MOVIE
         CatalogItemDTO.Kind.SHOW -> ImportTMDBInputBody.Kind.SHOW
@@ -90,7 +92,7 @@ internal suspend fun importCatalogItem(platform: QuayPlatformBridge, item: Catal
 }.getOrNull()
 
 /** Opens or imports a hero item and returns its Quay title id, or null on failure. */
-internal suspend fun resolveHeroTitleId(platform: QuayPlatformBridge, item: HeroItemDTO): String? {
+suspend fun resolveHeroTitleId(platform: QuayPlatformBridge, item: HeroItemDTO): String? {
     item.titleId?.let { return it }
     return runCatching {
         val kind = when (item.kind) {
