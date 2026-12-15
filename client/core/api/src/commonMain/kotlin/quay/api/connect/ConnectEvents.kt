@@ -8,6 +8,7 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readUTF8Line
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -63,16 +64,20 @@ suspend fun QuayApiClient.connectEvents(identity: ConnectIdentity, onEvent: susp
         }
     }.execute { response ->
         if (!response.status.isSuccess()) throw ConnectStreamException(response.status.value)
-        val channel = response.bodyAsChannel()
-        val parser = ServerSentEvents()
-        while (true) {
-            // The browser's Fetch engine has no socket timeout, so watch for silence here: the server writes at
-            // least a heartbeat line every 15 s.
-            val read = withTimeoutOrNull(STREAM_SILENCE) { Line(channel.readUTF8Line()) }
-                ?: throw ConnectStreamStalledException()
-            val line = read.text ?: break
-            parser.line(line)?.let { (name, data) -> parse(name, data)?.let { onEvent(it) } }
-        }
+        readConnectEvents(response.bodyAsChannel(), onEvent)
+    }
+}
+
+/** Reads events from an open stream [channel] until it ends, or throws once it stays silent too long. */
+internal suspend fun readConnectEvents(channel: ByteReadChannel, onEvent: suspend (ConnectEvent) -> Unit) {
+    val parser = ServerSentEvents()
+    while (true) {
+        // The browser's Fetch engine has no socket timeout, so watch for silence here: the server writes at
+        // least a heartbeat line every 15 s.
+        val read = withTimeoutOrNull(STREAM_SILENCE) { Line(channel.readUTF8Line()) }
+            ?: throw ConnectStreamStalledException()
+        val line = read.text ?: break
+        parser.line(line)?.let { (name, data) -> parse(name, data)?.let { onEvent(it) } }
     }
 }
 

@@ -55,21 +55,11 @@ class ConnectEventsTest {
 
     @Test
     fun `a stream that goes silent ends, so the app reconnects`() = runTest {
+        // Read the channel directly: through an HTTP engine the bytes hop over a real thread, which races the
+        // test's virtual clock.
         val body = ByteChannel()
-        val engine = MockEngine {
-            respond(
-                content = body,
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
-            )
-        }
-        val client = QuayApiClient("https://quay.example.test", { "tok" }, engine)
         val events = mutableListOf<ConnectEvent>()
-        val stream = async {
-            runCatching {
-                client.connectEvents(ConnectIdentity("web-1", "Chrome", ConnectDevice.Kind.WEB)) { events += it }
-            }
-        }
+        val stream = async { runCatching { readConnectEvents(body) { events += it } } }
         body.writeStringUtf8(sse("event: hello", "data: {}"))
         body.flush()
         // Heartbeats keep it open well past the limit...
@@ -84,7 +74,6 @@ class ConnectEventsTest {
         delay(STREAM_SILENCE + 1.seconds)
         assertIs<ConnectStreamStalledException>(stream.await().exceptionOrNull())
         assertEquals(listOf<ConnectEvent>(ConnectEvent.Online), events)
-        client.close()
     }
 
     private companion object {
