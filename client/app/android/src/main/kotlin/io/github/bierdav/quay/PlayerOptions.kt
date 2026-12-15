@@ -124,6 +124,8 @@ internal fun PlayerOptionsDrawer(
                         SpeedOptions(playback)
                         if (!playback.trailer) IntroOptions(playback, intro)
                     }
+
+                    PlayerPanel.CONNECT -> PhoneConnectPanel(playback, onDismiss)
                 }
             }
         }

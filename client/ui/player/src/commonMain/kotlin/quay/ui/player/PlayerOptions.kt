@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,7 @@ import dev.nucleusframework.mediaplayer.TrackType
 internal enum class PlayerPanel(val title: String) {
     TRACKS("Audio and subtitles"),
     SETTINGS("Playback settings"),
+    CONNECT("Play on"),
 }
 
 internal enum class VideoZoom(val label: String, val contentScale: ContentScale) {
@@ -77,6 +79,7 @@ internal fun PlayerOptionsDrawer(
     onDismiss: () -> Unit,
     dismissProgress: Float,
     modifier: Modifier = Modifier,
+    extras: PlayerExtras = PlayerExtras.None,
 ) {
     var previousPanel by remember { mutableStateOf(PlayerPanel.TRACKS) }
     SideEffect { if (panel != null) previousPanel = panel }
@@ -114,6 +117,8 @@ internal fun PlayerOptionsDrawer(
                         SpeedOptions(playback)
                         if (!playback.trailer) IntroOptions(playback, intro)
                     }
+
+                    PlayerPanel.CONNECT -> with(extras) { ConnectPanel(onDismiss) }
                 }
             }
         }
@@ -121,7 +126,7 @@ internal fun PlayerOptionsDrawer(
 }
 
 @Composable
-private fun PlayerPanelSurface(panel: PlayerPanel, content: @Composable () -> Unit) {
+private fun PlayerPanelSurface(panel: PlayerPanel, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(28.dp)
     Surface(
         modifier = Modifier

@@ -2,11 +2,6 @@ package io.github.bierdav.quay
 
 import android.content.Context
 import android.util.Log
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -14,8 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.DefaultMediaItemConverter
@@ -143,28 +136,7 @@ internal fun rememberCastAvailability(): CastAvailability {
     return availability
 }
 
-/**
- * The player's Cast button, only while Cast devices are around: the device picker when not connected,
- * the connected device's controls (volume, stop casting) when connected.
- */
-@Composable
-internal fun CastButton(availability: CastAvailability, tint: Color, modifier: Modifier = Modifier) {
-    if (!availability.available) return
-    val context = LocalContext.current
-    IconButton(onClick = { showCastDialog(context, availability) }, modifier = modifier) {
-        Icon(
-            if (availability.connected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
-            contentDescription = when {
-                availability.connected -> "Casting to ${availability.deviceName ?: "a device"}"
-                availability.connecting -> "Connecting to a Cast device"
-                else -> "Cast"
-            },
-            tint = tint,
-        )
-    }
-}
-
-private fun showCastDialog(context: Context, availability: CastAvailability) {
+internal fun showCastDialog(context: Context, availability: CastAvailability) {
     val castContext = availability.castContext ?: return
     if (availability.connected) {
         MediaRouteControllerDialog(context, R.style.Theme_Quay_CastDialog).show()

@@ -17,6 +17,9 @@ class QuayApplication : Application() {
     internal lateinit var phoneAuth: PhoneAuth
         private set
 
+    /** This phone's or TV's Quay Connect. */
+    internal val connect by lazy { AndroidConnect(this) }
+
     /** This device's app language, shared by every activity. */
     internal val languageSettings by lazy { LanguageSettings(SharedPreferencesLanguageStore(this)) }
 
@@ -25,5 +28,6 @@ class QuayApplication : Application() {
         PhoneDownloads.init(this)
         phoneAuth = PhoneAuth(this, profileHost, DatabaseDriverFactory(applicationContext))
         appScope.launch { phoneAuth.start() }
+        connect.init()
     }
 }

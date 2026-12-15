@@ -65,6 +65,7 @@ fun main() {
                     is WebAuthState.SignedIn -> {
                         val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
                         val platform = remember(state.store) { WebPlatformBridge(auth) }
+                        val connect = rememberWebConnect(platform, hostScope)
                         QuayApp(
                             homeViewModel = viewModel,
                             session = QuaySession(
@@ -80,8 +81,9 @@ fun main() {
                             // No traffic lights to clear: the same gap above the first item as below the last,
                             // as the desktop rail has in fullscreen.
                             railTopPadding = 19.5.dp,
+                            connect = connect.host,
                         )
-                        NowPlaying(platform, state.store, auth, hostScope, playerWindow)
+                        NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
                     }
                 }
             }
