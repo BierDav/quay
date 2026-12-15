@@ -406,9 +406,17 @@ and macOS.
 - **Navigation** has four destinations: Home (continue watching, next up,
   recently added, the library), Search (the library offline, TMDB to add
   titles when online), Downloads, and Account (profiles, devices, API
-  tokens, About). On the phone they are a bottom navigation bar; the
-  adaptive navigation suite turns them into a rail on wider windows and the
-  Mac.
+  tokens, About). Below 600dp wide (a phone held upright) they are a bottom
+  navigation bar. Wider, on every platform (phones in landscape, tablets,
+  the Mac, the browser), they are one side rail: main destinations at the
+  top, Account pinned to the bottom when at least 160dp would open up above
+  it, otherwise every item centred as one group (a phone in landscape). The
+  rail has no surface: pages draw under it to the window's edge, rows
+  scroll under it, and an eased scrim from the page background keeps its
+  icons and labels readable (WCAG 3:1 and 4.5:1 over white). Its items sit
+  inside the safe area, past a display cutout and between the system bars,
+  while the scrim and the pages run under the cutout to the physical edge.
+  Pages start their content beside the rail through `LocalPagePadding`.
 - **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
   picture-in-picture); on macOS AVPlayer through Nucleus's media player
   (`VideoPlayerSurface`, zero-copy GPU video), since Compose Desktop has

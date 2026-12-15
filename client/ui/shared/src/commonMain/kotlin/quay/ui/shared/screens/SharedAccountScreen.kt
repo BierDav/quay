@@ -4,17 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -89,6 +82,7 @@ import quay.ui.resources.watch_sync_unlink_failed
 import quay.ui.resources.watch_sync_unreachable
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.QuaySession
+import quay.ui.shared.pagePadding
 
 @Composable
 fun SharedAccountScreen(
@@ -103,9 +97,7 @@ fun SharedAccountScreen(
     val pauseOnMetered by platform.pauseOnMetered.collectAsStateWithLifecycle()
     Column(
         modifier = modifier.fillMaxSize()
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
-            .imePadding()
+            .padding(pagePadding())
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),

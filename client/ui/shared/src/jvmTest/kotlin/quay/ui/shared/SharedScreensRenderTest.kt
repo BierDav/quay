@@ -1,6 +1,7 @@
 package quay.ui.shared
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -328,11 +329,8 @@ class SharedScreensRenderTest {
         for ((name, size) in listOf("phone" to (412 to 2000), "desktop" to (1280 to 1600))) {
             render("home-$name", size.first, size.second, waitFor = "Top 10 series today", content = {
                 val viewModel = remember { HomeViewModel(session.library) }
-                if (name == "phone") {
-                    QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
-                } else {
-                    QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, railWidth = 92.dp)
-                }
+                // The same call on both: the window's width alone picks the bottom bar or the rail.
+                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
             }) {
                 expect(
                     "94%",
@@ -351,6 +349,25 @@ class SharedScreensRenderTest {
                     assertTrue(onNodeWithText("Account").getUnclippedBoundsInRoot().bottom > 1_550.dp)
                 }
             }
+        }
+    }
+
+    @Test
+    fun `a landscape phone with a hole-punch camera centres the rail and runs Home under the cutout`() {
+        useFakeArtwork()
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        // A Pixel turned with its camera on the left: cutout, status bar on top, gesture bar below.
+        val insets = WindowInsets(left = 44.dp, top = 24.dp, bottom = 16.dp)
+        render("home-landscape-cutout", 915, 412, waitFor = "Details", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, windowInsets = insets)
+        }) {
+            val home = onNodeWithText("Home", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val account = onNodeWithText("Account", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertTrue(home.left > 44.dp, "the rail's items clear the cutout: $home")
+            assertTrue(account.bottom < 412.dp - 16.dp - 40.dp, "Account stays with the centred group: $account")
+            // The hero runs from the window's physical edge, under the cutout and the rail.
+            assertEquals(0.dp, onNodeWithTag(quay.ui.shared.screens.HOME_HERO_TAG).getUnclippedBoundsInRoot().left)
         }
     }
 
@@ -396,7 +413,7 @@ class SharedScreensRenderTest {
         platform = FakePlatform(mockApi(onHomeFeed = { feedLoads++ }))
         render("home-after-dislike", 1280, 1600, waitFor = "Test Show recommendation", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, railWidth = 92.dp)
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
         }) {
             expect("94%")
             onNodeWithText("Details").performClick()
@@ -608,7 +625,6 @@ class SharedScreensRenderTest {
                 platform,
                 onSignOut = {},
                 applyTheme = false,
-                railWidth = 92.dp,
                 searchRequests = searchRequests,
             )
         }) {
@@ -648,8 +664,7 @@ class SharedScreensRenderTest {
                         QuayTheme {
                             Surface {
                                 val viewModel = remember { HomeViewModel(session.library) }
-                                QuayApp(viewModel, session, platform, onSignOut = {
-                                }, applyTheme = false, railWidth = 92.dp)
+                                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
                             }
                         }
                     }
