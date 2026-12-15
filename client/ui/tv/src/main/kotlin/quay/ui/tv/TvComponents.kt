@@ -1,0 +1,254 @@
+package quay.ui.tv
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
+
+/** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
+internal val TvSafeHorizontal = 48.dp
+internal val TvSafeVertical = 27.dp
+
+private val CardShape = RoundedCornerShape(10.dp)
+
+/**
+ * Remembers which item last had focus on one screen, so the screen can give it focus again when the user comes
+ * back to it (or focus a default item the first time).
+ */
+@Stable
+internal class TvFocusMemory(initialKey: String?) {
+    /** The key of the item that should take focus as soon as it is composed and laid out. */
+    var restoreKey by mutableStateOf(initialKey)
+
+    var focusedKey: String? = null
+        private set
+
+    fun onFocused(key: String) {
+        focusedKey = key
+    }
+
+    /** Requests focus for the last focused item, or [fallback] when nothing on the screen had focus yet. */
+    fun restore(fallback: String?) {
+        restoreKey = focusedKey ?: fallback
+    }
+}
+
+/** Tracks focus for [key] in [memory] and takes focus when [memory] asks to restore this item. */
+@Composable
+internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String): Modifier {
+    val requester = remember { FocusRequester() }
+    val restore = memory.restoreKey
+    LaunchedEffect(restore) {
+        if (restore != key) return@LaunchedEffect
+        // Wait for layout so the request reaches an attached node.
+        withFrameNanos {}
+        if (runCatching { requester.requestFocus() }.isSuccess && memory.restoreKey == key) {
+            memory.restoreKey = null
+        }
+    }
+    return focusRequester(requester).onFocusChanged { if (it.hasFocus) memory.onFocused(key) }
+}
+
+/** A titled horizontal row whose focus returns to the last focused card when D-pad moves back into it. */
+@Composable
+internal fun TvShelf(
+    title: String?,
+    modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.() -> Unit,
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (title != null) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = TvSafeHorizontal),
+            )
+        }
+        LazyRow(
+            state = state,
+            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun cardBorder() = CardDefaults.border(
+    focusedBorder = Border(
+        border = BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
+        shape = CardShape,
+    ),
+)
+
+/**
+ * A 10-foot artwork card: the image scales up and gains a bright border on focus, with its caption underneath.
+ * [aspectRatio] is width / height (16:9 for landscape stills, 2:3 for posters).
+ */
+@Composable
+internal fun TvArtworkCard(
+    imageUrl: String?,
+    title: String,
+    onClick: () -> Unit,
+    width: Dp,
+    aspectRatio: Float,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    progress: Float? = null,
+    dimmed: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio).onFocusChanged { focused = it.hasFocus },
+            shape = CardDefaults.shape(shape = CardShape),
+            scale = CardDefaults.scale(focusedScale = 1.06f),
+            border = cardBorder(),
+            colors = CardDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight()) {
+                TvImage(imageUrl, Modifier.fillMaxWidth().fillMaxHeight())
+                if (imageUrl == null) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                    )
+                }
+                if (dimmed) Box(Modifier.fillMaxWidth().fillMaxHeight().background(Color.Black.copy(alpha = 0.5f)))
+                if (progress != null) {
+                    TvProgressBar(progress, Modifier.align(Alignment.BottomCenter).padding(10.dp))
+                }
+            }
+        }
+        val captionColor = if (focused) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = captionColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TvImage(
+    url: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
+) {
+    if (url == null) {
+        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant))
+    } else {
+        AsyncImage(
+            model = url,
+            contentDescription = null,
+            contentScale = contentScale,
+            alignment = alignment,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+internal fun TvProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(Color.White.copy(alpha = 0.3f)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .background(Color.White),
+        )
+    }
+}
+
+/** A full-bleed backdrop that fades into the background towards the start and bottom edges. */
+@Composable
+internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier) {
+    val background = MaterialTheme.colorScheme.background
+    Box(modifier) {
+        TvImage(url, Modifier.fillMaxWidth().fillMaxHeight())
+        Box(
+            Modifier.fillMaxWidth().fillMaxHeight().background(
+                Brush.horizontalGradient(
+                    0f to background,
+                    0.35f to background.copy(alpha = 0.85f),
+                    0.7f to background.copy(alpha = 0.1f),
+                    1f to Color.Transparent,
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxWidth().fillMaxHeight().background(
+                Brush.verticalGradient(0.55f to Color.Transparent, 1f to background),
+            ),
+        )
+    }
+}
