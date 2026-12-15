@@ -48,7 +48,9 @@ class ConnectSheetState {
     /** The click at the detach and attach points and when a drag completes. */
     var click: () -> Unit = {}
 
-    private var dragging = false
+    /** Whether a drag is moving the sheet now; the controller's scrolling hands it the rest of the gesture. */
+    var dragging = false
+        private set
     private var travel = 0f
     private var detached = false
     private var side = 0f

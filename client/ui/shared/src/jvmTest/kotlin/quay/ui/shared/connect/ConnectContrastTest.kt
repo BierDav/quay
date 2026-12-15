@@ -41,8 +41,12 @@ import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectPlayback
+import quay.ui.theme.QuayPalette
 import quay.ui.theme.QuayTheme
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
+import javax.imageio.ImageIO
 import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -84,16 +88,19 @@ class ConnectContrastTest {
 
     @Test
     fun `every Connect surface reads well in Quay's theme`() {
-        // Phone: the mini bar, then the full-screen controller.
-        render("phone-bar", 420, 860, wide = false, playing = true) {
-            text("phone-bar", "Arrival")
-            text("phone-bar", "Living room · S1 E2 · Pilot")
-            icon("phone-bar", "Play")
-            icon("phone-bar", "Quay Connect")
+        // Phone: the mini bar, plain and tinted by a bright and a dark cover, then the full-screen controller.
+        for ((name, cover) in listOf("phone-bar" to null, "phone-bar-bright" to BRIGHT, "phone-bar-dark" to DARK)) {
+            render(name, 420, 860, wide = false, playing = true, cover = cover) { bar(name) }
         }
-        render("phone-sheet", 420, 860, wide = false, playing = true, open = true) { sheet("phone-sheet") }
-        // Wide windows (web, desktop): the sidebar, and the pill while nothing plays elsewhere.
+        for ((name, cover) in listOf("phone-sheet-bright" to BRIGHT, "phone-sheet-dark" to DARK)) {
+            render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { sheet(name) }
+        }
+        // Wide windows (web, desktop): the bar, the sidebar, and the pill while nothing plays elsewhere.
+        render("wide-bar-bright", 1100, 800, wide = true, playing = true, cover = BRIGHT) { bar("wide-bar-bright") }
         render("wide-sidebar", 1100, 800, wide = true, playing = true, open = true) { sheet("wide-sidebar") }
+        render("wide-sidebar-dark", 1100, 800, wide = true, playing = true, open = true, cover = DARK) {
+            sheet("wide-sidebar-dark")
+        }
         render("wide-pill", 1100, 800, wide = true, playing = false) {
             text("wide-pill", "1 device available")
         }
@@ -130,6 +137,42 @@ class ConnectContrastTest {
         assertTrue(failing.isEmpty(), "below WCAG:\n" + failing.joinToString("\n"))
     }
 
+    /**
+     * The bar: its title, the episode beside it, the device line and play/pause, each against both of the bar's
+     * fills, the played part on the left and the part still to come.
+     */
+    private fun ComposeUiTest.bar(surface: String) {
+        val bar = onAllNodesWithText("Arrival").fetchSemanticsNodes().first().boundsInRoot
+        val y = (bar.bottom - 3 * SCALE).toInt()
+        val played = pixels[(bar.left + bar.width * 0.12f).toInt(), y]
+        val toCome = pixels[(bar.left + bar.width * 0.7f).toInt(), y]
+        check(played != toCome) { "$surface: the bar shows no progress fill" }
+        for (fill in listOf(played, toCome)) {
+            barElement(surface, "text \"Arrival\"", textBounds("Arrival"), fill, TEXT)
+            barElement(surface, "text \"S1 E2 · Pilot\"", textBounds("S1 E2 · Pilot"), fill, TEXT)
+            barElement(surface, "text \"Living room\"", textBounds("Living room"), fill, TEXT)
+            barElement(surface, "icon \"Play\"", iconBounds("Play"), fill, ICON)
+        }
+        onAllNodesWithContentDescription("Quay Connect", useUnmergedTree = true).fetchSemanticsNodes().let {
+            check(it.isEmpty()) { "$surface: the bar still has a Connect button" }
+        }
+    }
+
+    private fun ComposeUiTest.textBounds(text: String) =
+        onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().first().boundsInRoot
+
+    private fun ComposeUiTest.iconBounds(description: String): Rect {
+        val bounds = onAllNodesWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNodes()
+            .first().boundsInRoot
+        return bounds.deflate((bounds.width - 24f * SCALE).coerceAtLeast(0f) / 2)
+    }
+
+    /** The glyph in [bounds] against [fill], one of the bar's two fills (whichever it sits on now). */
+    private fun barElement(surface: String, element: String, bounds: Rect, fill: Color, needs: Double) {
+        val glyph = strongest(bounds, background(bounds))
+        measured += Measurement(surface, "$element on ${fill.hex()}", glyph, fill, needs)
+    }
+
     private fun ComposeUiTest.sheet(surface: String) {
         text(surface, "Playing on Living room")
         icon(surface, "Collapse")
@@ -158,6 +201,7 @@ class ConnectContrastTest {
         wide: Boolean,
         playing: Boolean,
         open: Boolean = false,
+        cover: ByteArray? = null,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 3.minutes) {
         val server = FakeConnectServer()
@@ -178,7 +222,7 @@ class ConnectContrastTest {
             Scaled {
                 // The app's content behind the overlay.
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
+                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cover = { cover })
                 }
             }
         }
@@ -188,6 +232,7 @@ class ConnectContrastTest {
             waitUntil(timeoutMillis = 5_000) { host.sheet.progress >= 1f }
         }
         waitForIdle()
+        if (cover != null) awaitTint(width, height, open)
         capture(name)
         checks()
         scope.cancel()
@@ -240,6 +285,25 @@ class ConnectContrastTest {
     }
 
     private lateinit var pixels: PixelMap
+
+    /** Waits for the cover to load (off the test's clock) and the fill to settle into its tint. */
+    private fun ComposeUiTest.awaitTint(width: Int, height: Int, open: Boolean) {
+        // A spot of plain fill: on the open sheet, near its bottom right; on the bar, its right end under the text.
+        val (x, y) = if (open) {
+            (width - 30) * SCALE to (height - 30) * SCALE
+        } else {
+            val bar = onAllNodesWithText("Arrival").fetchSemanticsNodes().first().boundsInRoot
+            (bar.left + bar.width * 0.7f).toInt() to (bar.bottom - 3 * SCALE).toInt()
+        }
+        // Quay's own fills, before the tint arrives.
+        val neutral = if (open) QuayPalette.SurfaceContainer else QuayPalette.SurfaceContainerHighest
+        waitUntil(timeoutMillis = 15_000) {
+            mainClock.advanceTimeBy(100)
+            onRoot().captureToImage().toPixelMap()[x, y] != neutral
+        }
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+    }
 
     private fun ComposeUiTest.capture(name: String) {
         val image = onRoot().captureToImage()
@@ -325,6 +389,26 @@ class ConnectContrastTest {
         const val TEXT = 4.5
         const val ICON = 3.0
         val PLAYER_INK = Color(0xFFF7F7F7)
+
+        /** A sunlit cover: pale sky, a yellow sun and orange sand. */
+        val BRIGHT: ByteArray = cover(java.awt.Color(0xF4F1E6), java.awt.Color(0xFFD23F), java.awt.Color(0xF08A24))
+
+        /** A night cover: near-black, deep navy and a teal glow. */
+        val DARK: ByteArray = cover(java.awt.Color(0x05070C), java.awt.Color(0x0E1E4A), java.awt.Color(0x0F6B73))
+
+        /** A 16:9 PNG: [sky] above, [sun] in it, [ground] below. */
+        fun cover(sky: java.awt.Color, sun: java.awt.Color, ground: java.awt.Color): ByteArray {
+            val image = BufferedImage(320, 180, BufferedImage.TYPE_INT_RGB)
+            val g = image.createGraphics()
+            g.color = sky
+            g.fillRect(0, 0, 320, 180)
+            g.color = sun
+            g.fillOval(200, 20, 70, 70)
+            g.color = ground
+            g.fillRect(0, 110, 320, 70)
+            g.dispose()
+            return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+        }
 
         fun luminance(c: Color): Double {
             fun channel(v: Float): Double = if (v <= 0.04045f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
