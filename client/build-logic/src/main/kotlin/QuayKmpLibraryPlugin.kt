@@ -17,12 +17,9 @@ class QuayKmpLibraryPlugin : Plugin<Project> {
 
         extensions.configure<KotlinMultiplatformExtension> {
             jvm()
-            // The browser app (:app:web) served from quay.quickme.at. Shared tests run on the JVM and
-            // Android; running them again in a headless browser would only add a browser to CI.
+            // The browser app (:app:web) served from quay.quickme.at.
             wasmJs {
-                browser {
-                    testTask { enabled = false }
-                }
+                browser()
             }
             extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
                 compileSdk {
@@ -42,8 +39,9 @@ class QuayKmpLibraryPlugin : Plugin<Project> {
             }
         }
 
-        // Compose's check that wasm UI tests are bundled; there are none, see the wasmJs target above.
-        tasks.matching { it.name == "checkComposeUiTestConfigurationForWasmJs" }.configureEach {
+        // Shared tests run on the JVM and Android. Compiling, linking and running them again for a headless
+        // browser would only slow CI down, so the wasm target builds main code only.
+        tasks.matching { it.name.contains("WasmJs", ignoreCase = true) && it.name.contains("Test") }.configureEach {
             enabled = false
         }
 
