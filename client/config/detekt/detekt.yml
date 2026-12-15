@@ -32,6 +32,12 @@ naming:
       - Composable
 
 Compose:
+  CompositionLocalAllowlist:
+    active: true
+    # The device's language is ambient like Compose's own locale: every string and catalog lookup reads it.
+    allowedCompositionLocals:
+      - LocalQuayLanguage
+      - LocalLanguageSettings
   ComposableAnnotationNaming:
     active: true
   ComposableNaming:

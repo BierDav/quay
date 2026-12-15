@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,6 +42,10 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.ImportTMDBInputBody
 import quay.data.sync.ProfileSyncStore
+import quay.ui.i18n.LocalQuayLanguage
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.catalog_see_all
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
@@ -67,14 +70,13 @@ internal fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
     }
 }
 
-/** The UI language used to resolve localized metadata (titles, overviews, genres). */
-internal fun contentLanguage(): String = Locale.current.language.ifBlank { "en" }
+/** The [quay.data.model.LocalizedText] key for titles, overviews and genres: the device's chosen language. */
+@Composable
+internal fun contentLanguage(): String = LocalQuayLanguage.current.contentLanguage
 
-/** TMDB language tag derived from the UI locale (e.g. "de-DE" or "en-US"). */
-internal fun tmdbLanguageTag(): String = when (contentLanguage().lowercase()) {
-    "de" -> "de-DE"
-    else -> "en-US"
-}
+/** The `language` the API forwards to TMDB for the device's chosen language (`de-DE` or `en-US`). */
+@Composable
+internal fun tmdbLanguageTag(): String = LocalQuayLanguage.current.tmdbLanguage
 
 /** Imports a TMDB catalog entry into the library and returns the new title id, or null on failure. */
 internal suspend fun importCatalogItem(platform: QuayPlatformBridge, item: CatalogItemDTO): String? = runCatching {
@@ -137,7 +139,7 @@ internal fun CategoryRowHeader(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "See all $title",
+                    contentDescription = quayString(Res.string.catalog_see_all, title),
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp),
                 )

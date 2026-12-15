@@ -1,7 +1,9 @@
 package quay.ui.shared
 
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ComposeUiTest
@@ -45,12 +47,19 @@ import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.i18n.InMemoryLanguageStore
+import quay.ui.i18n.LanguageMapping
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.LocalLanguageSettings
+import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.screens.contentLanguage
+import quay.ui.shared.screens.tmdbLanguageTag
 import quay.ui.theme.QuayTheme
 import java.io.File
 import java.nio.file.Files
@@ -476,6 +485,39 @@ class SharedScreensRenderTest {
             waitForIdle()
         }
         assertEquals(false, platform.pauseOnMetered.value)
+    }
+
+    @Test
+    fun `account screen picks this device's language`() {
+        val stored = InMemoryLanguageStore()
+        val settings = LanguageSettings(stored)
+        render("account-language", 412, 2000, waitFor = "Deutsch (Österreich)", content = {
+            CompositionLocalProvider(LocalLanguageSettings provides settings) {
+                SharedAccountScreen(session, platform, onSignOut = {})
+            }
+        }) {
+            expect("Language", "Device language", "English", "Deutsch")
+            onNodeWithText("Deutsch (Österreich)").performClick()
+            waitForIdle()
+            assertEquals("de-AT", settings.selectedTag.value)
+            assertEquals("de-AT", stored.load())
+            onNodeWithText("Device language").performClick()
+            waitForIdle()
+        }
+        assertEquals(null, settings.selectedTag.value)
+        assertEquals(null, stored.load())
+    }
+
+    @Test
+    fun `catalog text and API requests follow the chosen language`() {
+        var seen: Pair<String, String>? = null
+        render("language-probe", 200, 200, waitFor = "probe", content = {
+            CompositionLocalProvider(LocalQuayLanguage provides LanguageMapping.resolve("de-AT", "en-US")) {
+                seen = contentLanguage() to tmdbLanguageTag()
+                Text("probe")
+            }
+        }) {}
+        assertEquals("de" to "de-DE", seen)
     }
 
     @Test
