@@ -95,7 +95,7 @@ class ConnectContrastTest {
         // Wide windows (web, desktop): the sidebar, and the pill while nothing plays elsewhere.
         render("wide-sidebar", 1100, 800, wide = true, playing = true, open = true) { sheet("wide-sidebar") }
         render("wide-pill", 1100, 800, wide = true, playing = false) {
-            text("wide-pill", "1 devices available")
+            text("wide-pill", "1 device available")
         }
         // The players' Play on card: playerInk on a tinted blur of the video, worst over a white frame.
         for ((name, frame) in listOf(
