@@ -55,7 +55,6 @@ import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +68,7 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
@@ -236,7 +236,7 @@ private suspend fun resolveContinueWatching(
     titles: List<TitleSummary>,
     progressRows: List<SelectByProfile>,
     language: String,
-): List<ContinueWatchingItem> = withContext(Dispatchers.IO) {
+): List<ContinueWatchingItem> = withContext(IoDispatcher) {
     val db = store.session.database
     val byId = titles.associateBy { it.id.value }
     progressRows.groupBy { it.title_id }.mapNotNull { (titleId, rows) ->
@@ -280,7 +280,7 @@ private suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemD
     if (hero.kind != HeroItemDTO.Kind.SHOW) {
         return PlaybackRequest(titleId, null, fallbackVideoId, hero.name, null)
     }
-    return withContext(Dispatchers.IO) {
+    return withContext(IoDispatcher) {
         val db = store.session.database
         val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
             .getOrDefault(emptyList())
@@ -328,12 +328,12 @@ fun SharedHomeScreen(
     val progressRows by remember(store) {
         store.session.database.progressQueries.selectByProfile(store.profileId.value)
             .asFlow()
-            .mapToList(Dispatchers.IO)
+            .mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val watchlistedIds by remember(store) {
         store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
             .asFlow()
-            .mapToList(Dispatchers.IO)
+            .mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var continueWatching by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
     LaunchedEffect(homeState.titles, progressRows, language) {

@@ -224,13 +224,15 @@ private fun QuayAppContent(
                     icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     label = { Text(stringResource(Res.string.nav_search)) },
                 )
-                NavigationRailItem(
-                    colors = railItemColors,
-                    selected = activeDestination == TopLevelDestination.DOWNLOADS,
-                    onClick = { switchTab(backStack, QuayRoute.Downloads) },
-                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_downloads)) },
-                )
+                if (platform.supportsDownloads) {
+                    NavigationRailItem(
+                        colors = railItemColors,
+                        selected = activeDestination == TopLevelDestination.DOWNLOADS,
+                        onClick = { switchTab(backStack, QuayRoute.Downloads) },
+                        icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                        label = { Text(stringResource(Res.string.nav_downloads)) },
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 NavigationRailItem(
                     colors = railItemColors,
@@ -276,13 +278,15 @@ private fun QuayAppContent(
                 icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 label = { Text(stringResource(Res.string.nav_search)) },
             )
-            item(
-                colors = suiteItemColors,
-                selected = activeDestination == TopLevelDestination.DOWNLOADS,
-                onClick = { switchTab(backStack, QuayRoute.Downloads) },
-                icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                label = { Text(stringResource(Res.string.nav_downloads)) },
-            )
+            if (platform.supportsDownloads) {
+                item(
+                    colors = suiteItemColors,
+                    selected = activeDestination == TopLevelDestination.DOWNLOADS,
+                    onClick = { switchTab(backStack, QuayRoute.Downloads) },
+                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_downloads)) },
+                )
+            }
             item(
                 colors = suiteItemColors,
                 selected = activeDestination == TopLevelDestination.ACCOUNT,

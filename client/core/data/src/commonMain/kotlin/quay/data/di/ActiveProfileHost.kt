@@ -1,6 +1,5 @@
 package quay.data.di
 
-import com.powersync.PersistentConnectionFactory
 import com.powersync.connectors.PowerSyncCredentials
 import com.powersync.sync.SyncOptions
 import io.ktor.client.engine.HttpClientEngine
@@ -34,6 +33,7 @@ import quay.data.repository.LibraryRepository
 import quay.data.repository.ProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.data.sync.QuayConnectionFactory
 import quay.data.sync.profileDatabaseFilename
 import kotlin.time.Instant
 
@@ -201,7 +201,7 @@ class ActiveProfileHost(
      * local SQLite store when no persisted session exists.
      */
     suspend fun openOrConnect(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         localProfileId: ProfileId = LOCAL_PROFILE_ID,
         localOptions: ProfileSyncStoreOptions = ProfileSyncStoreOptions(),
     ): ProfileSyncStore = switchMutex.withLock {
@@ -223,7 +223,7 @@ class ActiveProfileHost(
      * or falls back to an isolated offline-first local SQLite store when signed out.
      */
     suspend fun openOrConnect(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         session: QuaySessionConfig?,
         localProfileId: ProfileId = LOCAL_PROFILE_ID,
         localOptions: ProfileSyncStoreOptions = ProfileSyncStoreOptions(),
@@ -245,7 +245,7 @@ class ActiveProfileHost(
      * it as the active Koin [ProfileSession] scope.
      */
     suspend fun openLocal(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         profileId: ProfileId = LOCAL_PROFILE_ID,
         options: ProfileSyncStoreOptions = ProfileSyncStoreOptions(),
     ): ProfileSyncStore = switchMutex.withLock {
@@ -262,16 +262,14 @@ class ActiveProfileHost(
      * [QuayApiClient] on the platform Ktor HTTP engine, connects PowerSync's sync stream and
      * upload loop, and switches the active Koin [ProfileSession] scope to that profile.
      */
-    suspend fun connectSession(
-        connectionFactory: PersistentConnectionFactory,
-        config: QuaySessionConfig,
-    ): ProfileSyncStore = switchMutex.withLock {
-        checkNotClosedLocked()
-        connectSessionWithOwnedClientLocked(connectionFactory = connectionFactory, config = config)
-    }
+    suspend fun connectSession(connectionFactory: QuayConnectionFactory, config: QuaySessionConfig): ProfileSyncStore =
+        switchMutex.withLock {
+            checkNotClosedLocked()
+            connectSessionWithOwnedClientLocked(connectionFactory = connectionFactory, config = config)
+        }
 
     internal suspend fun connectSession(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         config: QuaySessionConfig,
         apiClient: QuayApiClient,
     ): ProfileSyncStore = switchMutex.withLock {
@@ -285,7 +283,7 @@ class ActiveProfileHost(
     }
 
     internal suspend fun connectSession(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         config: QuaySessionConfig,
         engine: HttpClientEngine,
     ): ProfileSyncStore = switchMutex.withLock {
@@ -339,7 +337,7 @@ class ActiveProfileHost(
      * @throws SessionPersistenceException if [sessionStore] fails to durably clear credentials.
      */
     suspend fun signOut(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         localProfileId: ProfileId = LOCAL_PROFILE_ID,
         localOptions: ProfileSyncStoreOptions = ProfileSyncStoreOptions(),
         clearPersistedSession: Boolean = true,
@@ -390,7 +388,7 @@ class ActiveProfileHost(
     }
 
     private suspend fun openLocalLocked(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         profileId: ProfileId,
         options: ProfileSyncStoreOptions,
     ): ProfileSyncStore {
@@ -418,7 +416,7 @@ class ActiveProfileHost(
     }
 
     private suspend fun connectSessionWithOwnedClientLocked(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         config: QuaySessionConfig,
         engine: HttpClientEngine? = null,
     ): ProfileSyncStore {
@@ -436,7 +434,7 @@ class ActiveProfileHost(
     }
 
     private suspend fun connectSessionLocked(
-        connectionFactory: PersistentConnectionFactory,
+        connectionFactory: QuayConnectionFactory,
         config: QuaySessionConfig,
         apiClient: QuayApiClient,
         ownedApiClient: QuayApiClient?,

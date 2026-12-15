@@ -36,6 +36,7 @@ import (
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/tmdb"
 	"github.com/BierDav/quay/server/internal/watchsync"
+	"github.com/BierDav/quay/server/internal/web"
 )
 
 var version = "0.1.0-dev"
@@ -129,6 +130,12 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 			return err
 		}
 	}
+	var webApp http.Handler
+	if web.Available(cfg.WebDir) {
+		webApp = web.Handler(cfg.WebDir)
+	} else if cfg.WebDir != "" {
+		logger.Warn("browser app not found; serving the API only", "dir", cfg.WebDir)
+	}
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
 		Store:     s,
@@ -139,6 +146,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Episodes:  episodes,
 		Home:      homeFeed,
 		Version:   version,
+		Web:       webApp,
 	})
 
 	srv := &http.Server{

@@ -127,7 +127,9 @@ func registerSignInRoutes(api huma.API, service SignInService) {
 		}
 		target, err := service.Callback(ctx, in.State, in.Code)
 		if errors.Is(err, ErrSignInAccess) {
-			target = "quay://auth?error=access_denied"
+			if target == "" {
+				target = "quay://auth?error=access_denied"
+			}
 		} else if err != nil {
 			return nil, signInError(err)
 		}

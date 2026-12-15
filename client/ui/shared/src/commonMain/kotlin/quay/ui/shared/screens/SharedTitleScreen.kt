@@ -79,7 +79,6 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.PutTitlePreferenceInputBody
@@ -97,6 +96,7 @@ import quay.data.model.resolvePlayablePivot
 import quay.data.model.smartDownloadPlan
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
@@ -122,20 +122,20 @@ private fun rememberTitleScreenData(
     val title by remember(library, titleId) { library.watchTitle(TitleId(titleId)) }
         .collectAsStateWithLifecycle(initialValue = null)
     val videos by remember(store, titleId) {
-        store.session.database.titlesQueries.selectPlayableVideos(titleId).asFlow().mapToList(Dispatchers.IO)
+        store.session.database.titlesQueries.selectPlayableVideos(titleId).asFlow().mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
     val episodes by remember(store, titleId) {
-        store.session.database.titlesQueries.selectShowEpisodes(titleId).asFlow().mapToList(Dispatchers.IO)
+        store.session.database.titlesQueries.selectShowEpisodes(titleId).asFlow().mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val progress by remember(store, titleId) {
         store.session.database.progressQueries.selectForTitle(store.profileId.value, titleId)
             .asFlow()
-            .mapToList(Dispatchers.IO)
+            .mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val syncedPref by remember(store, titleId) {
         store.session.database.preferencesQueries.selectForTitle(store.profileId.value, titleId)
             .asFlow()
-            .mapToOneOrNull(Dispatchers.IO)
+            .mapToOneOrNull(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
     return TitleScreenData(title, videos, episodes, progress, syncedPref)
 }
@@ -332,7 +332,7 @@ fun SharedTitleScreen(
             watchlisted = syncedPref?.watchlisted == true,
             watched = syncedPref?.watched == true,
             rating = syncedPref?.rating?.toInt(),
-            downloadAvailable = downloads.videoIds.isNotEmpty() || downloads.enabled,
+            downloadAvailable = platform.supportsDownloads && (downloads.videoIds.isNotEmpty() || downloads.enabled),
             downloadEnabled = downloads.enabled,
             downloadProgress = downloads.overallProgress,
             wide = wide,
@@ -377,7 +377,7 @@ fun SharedTitleScreen(
                             episodeProgress = episodeProgress,
                             downloads = allDownloads,
                             language = language,
-                            onDownloadEpisode = downloads::toggleEpisode,
+                            onDownloadEpisode = if (platform.supportsDownloads) downloads::toggleEpisode else null,
                             play = ::play,
                         )
                     }
@@ -829,7 +829,7 @@ private fun SeasonEpisodes(
     episodeProgress: Map<String, SelectForTitle>,
     downloads: Map<String, Float>,
     language: String,
-    onDownloadEpisode: (String) -> Unit,
+    onDownloadEpisode: ((String) -> Unit)?,
     play: (String, String?, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -899,7 +899,7 @@ private fun SeasonEpisodes(
                     epProgress = episodeProgress[episode.id],
                     epDownload = episode.video_id?.let { downloads[it] },
                     language = language,
-                    onDownload = { onDownloadEpisode(episode.id) },
+                    onDownload = onDownloadEpisode?.let { download -> { download(episode.id) } },
                     play = play,
                 )
             }
@@ -913,7 +913,7 @@ private fun EpisodeCard(
     epProgress: SelectForTitle?,
     epDownload: Float?,
     language: String,
-    onDownload: () -> Unit,
+    onDownload: (() -> Unit)?,
     play: (String, String?, String?) -> Unit,
 ) {
     val number = episodeCode(episode.season_number, episode.episode_number).orEmpty()
@@ -957,7 +957,7 @@ private fun EpisodeCard(
                     )
                 }
             }
-            if (video != null) {
+            if (video != null && onDownload != null) {
                 EpisodeDownloadBadge(
                     downloadProgress = epDownload,
                     onDownload = onDownload,

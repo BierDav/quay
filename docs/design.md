@@ -360,6 +360,13 @@ and macOS.
   the JVM; Nucleus's GraalVM native image (faster start, a third of the
   memory) is worth trying once PowerSync's native SQLite works in it.
   Updates come from the release pins, not Nucleus's updater.
+- **The browser app** (`client/app/web`) is the same shared UI compiled to
+  Kotlin/Wasm and served by `quay server` at the site root (`QUAY_WEB_DIR`,
+  baked into the image). It signs in through the same OIDC flow with the
+  server root as its return address, keeps its PowerSync database in the
+  browser (PowerSync's SQLite web worker, OPFS or IndexedDB) and plays videos
+  in an HTML `<video>` over the canvas (native HLS in Safari, hls.js
+  elsewhere). It streams only: no downloads, no hero previews.
 - **Downloads** (Android first): Media3's DownloadManager fetches the
   original rendition with every audio and subtitle track into app-private
   storage. A data source puts a fresh stream token into each request, so a
