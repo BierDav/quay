@@ -30,11 +30,13 @@ internal class AndroidPlatformBridge(
 
     override fun removeDownload(videoId: String) = PhoneDownloads.remove(context, videoId)
 
+    override val playsTrailers = true
+
     override fun play(request: PlaybackRequest) {
         context.startActivity(
             PhonePlaybackActivity.intent(
                 context = context,
-                slot = PlaybackSlot(profileId, request.titleId, request.episodeId, request.videoId),
+                slot = PlaybackSlot(profileId, request.titleId, request.episodeId, request.videoId, request.trailer),
                 title = request.title,
                 episodeTitle = request.subtitle,
             ),

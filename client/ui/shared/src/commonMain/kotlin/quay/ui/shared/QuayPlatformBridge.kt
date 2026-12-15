@@ -11,6 +11,11 @@ data class PlaybackRequest(
     val videoId: String,
     val title: String,
     val subtitle: String?,
+    /**
+     * A trailer the device streams straight from YouTube: [videoId] is the YouTube video ID, and playing it
+     * saves no progress and offers no intro markers for the title.
+     */
+    val trailer: Boolean = false,
 )
 
 /** The signed-in profile that every shared screen reads from. */
@@ -34,6 +39,12 @@ interface QuayPlatformBridge {
 
     /** Whether this platform keeps offline copies; the browser streams only, so it hides every download control. */
     val supportsDownloads: Boolean get() = true
+
+    /**
+     * Whether [play] streams YouTube trailers ([PlaybackRequest.trailer]) in Quay's own player. The browser
+     * cannot reach YouTube's streams, so it opens trailers on YouTube instead.
+     */
+    val playsTrailers: Boolean get() = false
 
     fun setPauseOnMetered(enabled: Boolean)
     fun isSeriesTracked(titleId: String): Boolean

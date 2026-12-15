@@ -99,6 +99,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.PutTitlePreferenceInputBody
+import quay.api.generated.models.TitleTrailerOutputBody
 import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
@@ -334,13 +335,9 @@ fun SharedTitleScreen(
 
         else -> null
     }
-    val trailerQuery = listOfNotNull(name, artwork?.year?.toString(), "trailer").joinToString(" ")
+    val trailer = rememberTitleTrailer(titleId, platform)
     val openTrailer: (() -> Unit)? = name.takeIf { it.isNotBlank() }?.let {
-        {
-            platform.openExternalUrl(
-                "https://www.youtube.com/results?search_query=" + encodeQueryComponent(trailerQuery),
-            )
-        }
+        { launchTrailer(platform, titleId, name, artwork?.year, trailer) }
     }
 
     val summaryHeader: @Composable (Boolean) -> Unit = { wide ->
@@ -498,6 +495,47 @@ private suspend fun saveTitlePreference(
                 titleId,
                 PutTitlePreferenceInputBody(watched = watched, watchlisted = watchlisted, rating = rating),
             )
+        }
+    }
+}
+
+/** The title's YouTube trailer as TMDB names it, once the server found one; null while loading or when none. */
+@Composable
+private fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge): TitleTrailerOutputBody? {
+    var trailer by remember(titleId) { mutableStateOf<TitleTrailerOutputBody?>(null) }
+    val language = tmdbLanguageTag()
+    LaunchedEffect(titleId, language) {
+        trailer = runCatching {
+            platform.withApi { api ->
+                val response = api.catalog.getTitleTrailer(titleId, language)
+                if (response.success) response.body() else null
+            }
+        }.getOrNull()
+    }
+    return trailer
+}
+
+/**
+ * Plays [trailer] in Quay's own player where the platform streams YouTube itself, opens it on YouTube where it
+ * cannot, and searches YouTube for the title's trailer when the server knows none.
+ */
+private fun launchTrailer(
+    platform: QuayPlatformBridge,
+    titleId: String,
+    name: String,
+    year: Int?,
+    trailer: TitleTrailerOutputBody?,
+) {
+    when {
+        trailer != null && platform.playsTrailers -> platform.play(
+            PlaybackRequest(titleId, null, trailer.youtubeId, name, trailer.name, trailer = true),
+        )
+
+        trailer != null -> platform.openExternalUrl("https://www.youtube.com/watch?v=" + trailer.youtubeId)
+
+        else -> {
+            val query = listOfNotNull(name, year?.toString(), "trailer").joinToString(" ")
+            platform.openExternalUrl("https://www.youtube.com/results?search_query=" + encodeQueryComponent(query))
         }
     }
 }

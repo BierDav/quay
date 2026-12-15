@@ -16,6 +16,7 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth, private val 
     override val downloadProgress = DesktopDownloads.progress
     override val downloadSpeedBytesPerSec = DesktopDownloads.speedBytesPerSec
     override val pauseOnMetered = DesktopDownloads.pauseOnMetered
+    override val playsTrailers = true
 
     private val _nowPlaying = MutableStateFlow<PlaybackRequest?>(null)
 

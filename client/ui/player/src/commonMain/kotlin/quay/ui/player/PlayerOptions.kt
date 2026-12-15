@@ -112,7 +112,7 @@ internal fun PlayerOptionsDrawer(
                     PlayerPanel.SETTINGS -> {
                         VideoSizeOptions(zoom, onZoom = onZoom)
                         SpeedOptions(playback)
-                        IntroOptions(playback, intro)
+                        if (!playback.trailer) IntroOptions(playback, intro)
                     }
                 }
             }

@@ -42,6 +42,8 @@ internal data class PlaybackSlot(
     val titleId: String,
     val episodeId: String?,
     val videoId: String,
+    /** [videoId] is a YouTube trailer, streamed straight from YouTube. */
+    val trailer: Boolean = false,
 )
 
 private const val PLAYBACK_CHANNEL_ID = "quay_playback"
@@ -249,6 +251,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                 .putExtra("titleId", slot.titleId)
                 .putExtra("episodeId", slot.episodeId)
                 .putExtra("videoId", slot.videoId)
+                .putExtra("trailer", slot.trailer)
                 .putExtra("title", title)
                 .putExtra("episodeTitle", episodeTitle)
 
@@ -256,7 +259,7 @@ class PhonePlaybackActivity : ComponentActivity() {
             val profile = getStringExtra("profile") ?: return null
             val title = getStringExtra("titleId") ?: return null
             val video = getStringExtra("videoId") ?: return null
-            return PlaybackSlot(profile, title, getStringExtra("episodeId"), video)
+            return PlaybackSlot(profile, title, getStringExtra("episodeId"), video, getBooleanExtra("trailer", false))
         }
 
         fun VideoSize.aspect(): Rational {
