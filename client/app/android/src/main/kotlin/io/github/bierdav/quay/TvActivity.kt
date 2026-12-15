@@ -1,6 +1,9 @@
 package io.github.bierdav.quay
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
@@ -12,6 +15,7 @@ import kotlinx.coroutines.launch
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.tv.QuayTvApp
 import quay.ui.tv.TvAuthState
+import quay.ui.tv.TvConnectAccess
 import quay.ui.tv.TvSession
 import quay.ui.tv.TvSignIn
 
@@ -42,7 +46,7 @@ class TvActivity : ComponentActivity() {
                             downloadScope = app.appScope,
                             supportsDownloads = false,
                         )
-                        TvSession(current.name, current.server, current.store, library, platform)
+                        TvSession(current.name, current.server, current.store, library, platform, connectAccess())
                     }
                     TvAuthState.SignedIn(session)
                 }
@@ -62,4 +66,16 @@ class TvActivity : ComponentActivity() {
             )
         }
     }
+
+    /** "Display over other apps" lets a phone's Play open the player while Quay is in the background. */
+    private fun connectAccess() = TvConnectAccess(
+        isAllowed = { Settings.canDrawOverlays(this) },
+        allow = {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+                )
+            }
+        },
+    )
 }
