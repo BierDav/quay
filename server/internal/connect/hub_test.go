@@ -237,6 +237,61 @@ func TestTransferContinuesWherePlaybackStands(t *testing.T) {
 	}
 }
 
+// A report the source sent before it took its stop must not take playback back from the device it moved to.
+func TestReportsInFlightFromAStoppedSourceAreIgnored(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	tv := mustConnect(t, h, profile, "tv", KindTV)
+	phone := mustConnect(t, h, profile, "phone", KindPhone)
+
+	m := media()
+	if err := h.Report(profile, "phone", &Playback{Media: m, PositionSeconds: 100, DurationSeconds: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Transfer(profile, "phone", "tv"); err != nil {
+		t.Fatal(err)
+	}
+	if play := nextCommand(t, tv); play.Action != ActionPlay {
+		t.Fatalf("tv got %s, want play", play.Action)
+	}
+	if stop := nextCommand(t, phone); stop.Action != ActionStop {
+		t.Fatalf("phone got %s, want stop", stop.Action)
+	}
+
+	// The TV starts and reports; then the phone's report from before its stop arrives.
+	if err := h.Report(profile, "tv", &Playback{Media: m, PositionSeconds: 101, DurationSeconds: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Report(profile, "phone", &Playback{Media: m, PositionSeconds: 102, DurationSeconds: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	noCommand(t, tv)
+	devices := h.Devices(profile)
+	if active := activeID(devices); active != "tv" {
+		t.Fatalf("active is %q, want tv", active)
+	}
+	for _, d := range devices {
+		if d.ID == "phone" && d.Playback != nil {
+			t.Fatalf("the stopped phone still shows %+v", d.Playback)
+		}
+	}
+
+	// Once the phone has stopped, what it plays next counts again.
+	if err := h.Report(profile, "phone", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Report(profile, "phone", &Playback{Media: media(), DurationSeconds: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	if active := activeID(h.Devices(profile)); active != "phone" {
+		t.Fatalf("active is %q, want phone after it played something new", active)
+	}
+	if stop := nextCommand(t, tv); stop.Action != ActionStop {
+		t.Fatalf("tv got %s, want stop", stop.Action)
+	}
+}
+
 func TestTransferRefusals(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHub()
