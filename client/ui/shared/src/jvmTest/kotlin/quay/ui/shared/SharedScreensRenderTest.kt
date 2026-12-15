@@ -59,6 +59,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 private const val PROFILE = "01950000-0000-7000-8000-0000000000aa"
 private const val SHOW = "01950000-0000-7000-8000-000000000101"
@@ -515,6 +516,7 @@ class SharedScreensRenderTest {
         }
     }
 
+    // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
     private fun render(
         name: String,
         width: Int,
@@ -522,7 +524,7 @@ class SharedScreensRenderTest {
         waitFor: String,
         content: @Composable () -> Unit,
         checks: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, height) {
+    ) = runDesktopComposeUiTest(width, height, testTimeout = 3.minutes) {
         setContent { QuayTheme { Surface(content = content) } }
         try {
             waitUntil(timeoutMillis = 15_000) {
