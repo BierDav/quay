@@ -1,5 +1,6 @@
 package quay.ui.shared.connect
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -15,15 +16,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -33,6 +39,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -40,11 +49,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import quay.data.sync.ProfileSyncStore
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 
@@ -76,6 +89,7 @@ fun ConnectOverlay(
     wide: Boolean,
     modifier: Modifier = Modifier,
     barBottom: Dp = 0.dp,
+    cover: @Composable (videoId: String) -> Any? = { rememberConnectArtwork(store, it) },
 ) {
     val connect = host.connect
     val sheet = host.sheet
@@ -104,7 +118,7 @@ fun ConnectOverlay(
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         ConnectLayers(
             host = host,
-            store = store,
+            cover = cover,
             state = OverlayState(nowPlaying, devices, online, others, showPill),
             wide = wide,
             barBottom = barBottom,
@@ -125,13 +139,16 @@ private data class OverlayState(
 @Composable
 private fun ConnectLayers(
     host: ConnectHost,
-    store: ProfileSyncStore?,
+    cover: @Composable (videoId: String) -> Any?,
     state: OverlayState,
     wide: Boolean,
     barBottom: Dp,
     modifier: Modifier = Modifier,
 ) {
     val sheet = host.sheet
+    val playing = state.nowPlaying
+    val look = rememberConnectLook(playing?.let { cover(it.playback.videoId) })
+    val played = rememberPlayedFraction(playing)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val geometry = remember(constraints.maxWidth, constraints.maxHeight, wide, barBottom, state.showPill, density) {
@@ -148,8 +165,7 @@ private fun ConnectLayers(
         val progress = sheet.progress
         val rect = geometry.at(progress)
         val corner = lerp(geometry.barCorner, geometry.sheetCorner, progress)
-        val colors = MaterialTheme.colorScheme
-        val fill = lerp(colors.surfaceContainerHighest, colors.surfaceContainer, (progress * 1.6f).coerceAtMost(1f))
+        val fill = lerp(look.tint.container, look.tint.sheet, (progress * 1.6f).coerceAtMost(1f))
         if (progress > 0f) {
             Box(
                 Modifier.fillMaxSize()
@@ -164,20 +180,87 @@ private fun ConnectLayers(
                 clip = true
                 shape = RectShape(rect, corner)
                 translationY = sheet.bounce.coerceAtLeast(0f)
-            }.background(fill),
+            }.drawBehind {
+                drawRect(fill)
+                // The bar fills from the left as playback advances, fading out as the sheet grows.
+                val shown = (1f - progress / BAR_FADE).coerceIn(0f, 1f)
+                if (playing != null && shown > 0f) {
+                    drawRect(
+                        look.tint.progress,
+                        topLeft = rect.topLeft,
+                        size = Size(rect.width * played.floatValue, rect.height),
+                        alpha = shown,
+                    )
+                }
+            },
         )
         if (progress > 0f) {
-            SheetLayer(host, store, state, geometry.sheet.size(density), rect, corner, headerModifier = drag)
+            // On a phone the whole controller drags down to close; its list scrolls first (nested scrolling).
+            val layer = SheetLayer(host, state, look, geometry.sheet.size(density), rect, corner)
+            if (wide) {
+                layer.Draw(headerModifier = drag.modifier)
+            } else {
+                layer.Draw(modifier = drag.modifier.nestedScroll(drag.scroll))
+            }
         }
         if (progress < BAR_FADE_END) {
-            BarLayer(host, store, state, geometry.bar.size(density), rect, modifier = drag)
+            BarLayer(host, state, look, geometry.bar.size(density), rect, modifier = drag.modifier)
         }
     }
 }
 
+/**
+ * How much of [playing] has played, 0 to 1, eased every frame toward where it stands now: smooth between the
+ * reports and the overlay's ticks, gliding (not jumping) after a seek.
+ */
+@Composable
+private fun rememberPlayedFraction(playing: RemotePlayback?): MutableFloatState {
+    val shown = remember { mutableFloatStateOf(0f) }
+    val current by rememberUpdatedState(playing)
+    val video = playing?.playback?.videoId
+    LaunchedEffect(video) {
+        var first = true
+        var last = 0L
+        while (true) {
+            val p = current ?: break
+            val at = TimeSource.Monotonic.markNow()
+            val base = p
+            // Follow this snapshot until the next one arrives.
+            while (current === base) {
+                val target = base.fractionAt(at.elapsedNow().inWholeMilliseconds / MILLIS)
+                if (first) {
+                    shown.floatValue = target
+                    first = false
+                }
+                if (base.paused && abs(shown.floatValue - target) < SETTLED) {
+                    shown.floatValue = target
+                    snapshotFlow { current }.first { it !== base }
+                    break
+                }
+                // An endless animation while it plays: tests (InfiniteAnimationPolicy) pause it instead of hanging.
+                withInfiniteAnimationFrameNanos { now ->
+                    val dt = if (last == 0L) 0f else (now - last) / 1e9f
+                    last = now
+                    shown.floatValue += (target - shown.floatValue) * (1f - exp(-dt / EASE_SECONDS))
+                }
+            }
+        }
+    }
+    return shown
+}
+
+private fun RemotePlayback.fractionAt(elapsedSeconds: Double): Float {
+    if (durationSeconds <= 0) return 0f
+    val position = positionSeconds + if (paused) 0.0 else elapsedSeconds
+    return (position / durationSeconds).toFloat().coerceIn(0f, 1f)
+}
+
+/** The drag that opens and closes the sheet: on the bar and the sheet itself, and from its scrolling content. */
+private class SheetDrag(val modifier: Modifier, val scroll: NestedScrollConnection)
+
 /** The drag that opens and closes [sheet] over a travel of [extent] pixels, with the motion's thresholds. */
 @Composable
-private fun rememberSheetDrag(sheet: ConnectSheetState, extent: Float): Modifier {
+private fun rememberSheetDrag(sheet: ConnectSheetState, extent: Float): SheetDrag {
     val density = LocalDensity.current
     val origin = remember { TimeSource.Monotonic.markNow() }
     val currentExtent by rememberUpdatedState(extent)
@@ -192,42 +275,76 @@ private fun rememberSheetDrag(sheet: ConnectSheetState, extent: Float): Modifier
             sheet.bounceLimit = 64.dp.toPx()
         }
     }
-    return Modifier.draggable(state, Orientation.Vertical, onDragStopped = { v -> sheet.release(v, currentExtent) })
+    val scroll = remember(sheet) {
+        SheetScrollConnection(sheet, { currentExtent }, { origin.elapsedNow().inWholeNanoseconds })
+    }
+    return SheetDrag(
+        Modifier.draggable(state, Orientation.Vertical, onDragStopped = { v -> sheet.release(v, currentExtent) }),
+        scroll,
+    )
+}
+
+/**
+ * Lets the open sheet's scrolling content close it: a pull down that the content cannot scroll (it is at its top)
+ * moves the sheet instead, and while the sheet is pulled, pushing back up moves the sheet before the content
+ * scrolls again. Letting go hands the fling to the sheet, which settles open or closed.
+ */
+internal class SheetScrollConnection(
+    private val sheet: ConnectSheetState,
+    private val extent: () -> Float,
+    private val now: () -> Long,
+) : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source != NestedScrollSource.UserInput || available.y >= 0f || !sheet.dragging) return Offset.Zero
+        return Offset(0f, sheet.drag(available.y, extent(), now()))
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+        return Offset(0f, sheet.drag(available.y, extent(), now()))
+    }
+
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (!sheet.dragging) return Velocity.Zero
+        sheet.release(available.y, extent())
+        return available
+    }
 }
 
 /** The controller's content, laid out at the open sheet's size and riding the growing shape's top edge. */
-@Composable
-private fun SheetLayer(
-    host: ConnectHost,
-    store: ProfileSyncStore?,
-    state: OverlayState,
-    size: DpRect,
-    rect: Rect,
-    corner: Float,
-    modifier: Modifier = Modifier,
-    headerModifier: Modifier = Modifier,
+private class SheetLayer(
+    val host: ConnectHost,
+    val state: OverlayState,
+    val look: ConnectLook,
+    val size: DpRect,
+    val rect: Rect,
+    val corner: Float,
 ) {
-    val sheet = host.sheet
-    Box(
-        modifier.offset {
-            IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtMost(0f)).roundToInt())
+    @Composable
+    fun Draw(modifier: Modifier = Modifier, headerModifier: Modifier = Modifier) {
+        val sheet = host.sheet
+        Box(
+            Modifier.offset {
+                IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtMost(0f)).roundToInt())
+            }
+                .size(size.width, size.height)
+                .graphicsLayer {
+                    alpha = ((sheet.progress - 0.15f) / 0.45f).coerceIn(0f, 1f)
+                    clip = true
+                    shape = RectShape(Rect(0f, 0f, rect.width, rect.height), corner)
+                }
+                .then(modifier),
+        ) {
+            ConnectSheetContent(
+                connect = host.connect,
+                nowPlaying = state.nowPlaying,
+                devices = state.devices,
+                online = state.online,
+                look = look,
+                onCollapse = sheet::collapse,
+                dragHandleModifier = headerModifier,
+            )
         }
-            .size(size.width, size.height)
-            .graphicsLayer {
-                alpha = ((sheet.progress - 0.15f) / 0.45f).coerceIn(0f, 1f)
-                clip = true
-                shape = RectShape(Rect(0f, 0f, rect.width, rect.height), corner)
-            },
-    ) {
-        ConnectSheetContent(
-            connect = host.connect,
-            nowPlaying = state.nowPlaying,
-            devices = state.devices,
-            online = state.online,
-            store = store,
-            onCollapse = sheet::collapse,
-            dragHandleModifier = headerModifier,
-        )
     }
 }
 
@@ -235,8 +352,8 @@ private fun SheetLayer(
 @Composable
 private fun BarLayer(
     host: ConnectHost,
-    store: ProfileSyncStore?,
     state: OverlayState,
+    look: ConnectLook,
     size: DpRect,
     rect: Rect,
     modifier: Modifier = Modifier,
@@ -252,7 +369,7 @@ private fun BarLayer(
     ) {
         val playing = state.nowPlaying
         if (playing != null) {
-            ConnectBar(host.connect, playing, store, onExpand = sheet::expand)
+            ConnectBar(host.connect, playing, look, onExpand = sheet::expand)
         } else {
             ConnectPill(state.others, onClick = sheet::expand)
         }
@@ -325,3 +442,6 @@ private const val TICK_MS = 500L
 private const val SCRIM_ALPHA = 0.4f
 private const val BAR_FADE = 0.3f
 private const val BAR_FADE_END = 0.4f
+private const val MILLIS = 1_000.0
+private const val EASE_SECONDS = 0.18f
+private const val SETTLED = 0.0005f
