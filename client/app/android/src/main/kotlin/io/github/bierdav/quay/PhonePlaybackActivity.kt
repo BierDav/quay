@@ -1,5 +1,6 @@
 package io.github.bierdav.quay
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,6 +16,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -32,6 +34,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerNotificationManager
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -59,6 +62,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     private var pip by mutableStateOf(false)
     private var pipTransition by mutableStateOf(false)
     private var windowStarted = false
+    private val playerKeys = MutableSharedFlow<PlayerKey>(extraBufferCapacity = 16)
     private val videoLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         // Android can lay out the fullscreen destination before reporting that PiP has ended.
         updatePip(fromVideoLayout = true)
@@ -136,10 +140,21 @@ class PhonePlaybackActivity : ComponentActivity() {
                     close = ::finish,
                     enterPip = ::enterPip,
                     onVideoView = ::setVideoView,
+                    keys = playerKeys,
                 )
             }
         }
         session.load()
+    }
+
+    // Activity.dispatchKeyEvent is public API; lint trips on the @RestrictTo
+    // copy in androidx.core (a known false positive).
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val key = event.playerKey()
+        if (key == null || playback == null || pip) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) playerKeys.tryEmit(key)
+        return true
     }
 
     override fun onStart() {

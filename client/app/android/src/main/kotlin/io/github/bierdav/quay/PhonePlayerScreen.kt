@@ -81,6 +81,8 @@ import androidx.media3.ui.PlayerView
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToLong
 
@@ -93,6 +95,7 @@ internal fun PhonePlayerScreen(
     enterPip: () -> Unit,
     onVideoView: (View?) -> Unit,
     modifier: Modifier = Modifier,
+    keys: Flow<PlayerKey> = emptyFlow(),
 ) {
     val player = playback.player
     val syncedIntro by playback.intro.collectAsStateWithLifecycle(null)
@@ -118,6 +121,7 @@ internal fun PhonePlayerScreen(
     val videoModifier = if (pip) Modifier else Modifier.hazeSource(haze)
 
     BackHandler(overlay.settings) { overlay.closeSettings() }
+    LaunchedEffect(overlay, keys) { keys.collect(overlay::onKey) }
     PlayerOverlayEffects(overlay, clock.playing, pip)
 
     val modeScales = remember(viewport, clock.videoSize, displayInsets) {
@@ -306,6 +310,24 @@ private class PlayerOverlay(private val player: Player) {
     fun closeSettings() {
         panel = null
         reveal()
+    }
+
+    /** Remote control: OK toggles playback, left/right seek, and every key shows the controls. */
+    fun onKey(key: PlayerKey) {
+        when (key) {
+            PlayerKey.TOGGLE -> if (player.playWhenReady) player.pause() else resume()
+            PlayerKey.PLAY -> resume()
+            PlayerKey.PAUSE -> player.pause()
+            PlayerKey.SEEK_BACK -> seek(-PLAYER_KEY_SEEK_MS)
+            PlayerKey.SEEK_FORWARD -> seek(PLAYER_KEY_SEEK_MS)
+            PlayerKey.REVEAL -> Unit
+        }
+        reveal()
+    }
+
+    private fun resume() {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        player.play()
     }
 
     fun setLevel(feedback: LevelFeedback?) {
