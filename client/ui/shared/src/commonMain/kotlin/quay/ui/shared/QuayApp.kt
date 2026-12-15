@@ -358,8 +358,8 @@ private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
 }
 
 /**
- * Connect over the app, when it has one, beside the safe area [insets] (never moved by the keyboard): at the
- * bottom right beside the rail, above the bottom bar on phones.
+ * Connect over the app, when it has one, inside the safe area [insets] (never moved by the keyboard): at the
+ * bottom right beside the rail and clear of a cutout or navigation bar at the end, above the bottom bar on phones.
  */
 @Composable
 internal fun ShellConnectOverlay(connect: ConnectHost?, store: ProfileSyncStore?, wide: Boolean, insets: WindowInsets) {
@@ -369,7 +369,9 @@ internal fun ShellConnectOverlay(connect: ConnectHost?, store: ProfileSyncStore?
             connect,
             store,
             wide = true,
-            modifier = Modifier.windowInsetsPadding(insets.only(WindowInsetsSides.Start))
+            modifier = Modifier.windowInsetsPadding(
+                insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            )
                 .padding(start = QuayRail.Width),
         )
     } else {
