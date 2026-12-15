@@ -68,7 +68,7 @@ internal val LocalPageSettled = compositionLocalOf { true }
  * Shows the top of [backStack], sliding pages in from the right over the one before, which shifts aside under a
  * scrim. Every page moves on its own spring, so a back swipe picks a page up wherever it is, even while it is
  * still sliding in, and lets it go with the fingers' speed. With [forward], a forward swipe brings the page that
- * was last gone back from in under the fingers, like Safari.
+ * was last gone back from in under the fingers, like Safari. [timeSource] times the fingers, for tests.
  */
 @Composable
 internal fun PageStack(
@@ -78,9 +78,10 @@ internal fun PageStack(
     entryProvider: (NavKey) -> NavEntry<NavKey>,
     modifier: Modifier = Modifier,
     forward: ForwardHistory? = null,
+    timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
     val scope = rememberCoroutineScope()
-    val stack = remember(scope) { PageStackState(scope) }
+    val stack = remember(scope, timeSource) { PageStackState(scope, timeSource) }
     stack.slide = MaterialTheme.motionScheme.defaultSpatialSpec()
     // While a forward swipe brings the next page in, it shows on top before it joins the back stack.
     val shownKeys = stack.peek?.let { backStack + it } ?: backStack
@@ -226,12 +227,12 @@ private sealed interface StackChange {
 }
 
 @Stable
-private class PageStackState(private val scope: CoroutineScope) {
+private class PageStackState(private val scope: CoroutineScope, timeSource: TimeSource.WithComparableMarks) {
     var slide: FiniteAnimationSpec<Float> = spring()
     private var pages by mutableStateOf(emptyList<Page>())
     private val leaving = mutableStateListOf<Page>()
     private var gestureStart = 0f
-    private val velocity = ReleaseVelocity()
+    private val velocity = ReleaseVelocity(timeSource)
 
     /** The page a forward swipe is bringing in, not yet on the back stack. */
     var peek by mutableStateOf<NavKey?>(null)
@@ -418,9 +419,9 @@ private class PageStackState(private val scope: CoroutineScope) {
 }
 
 /** The speed of a held page over the last moments of a swipe, in widths per second. */
-private class ReleaseVelocity {
+private class ReleaseVelocity(private val time: TimeSource.WithComparableMarks) {
     private var last: Float? = null
-    private var lastAt = TimeSource.Monotonic.markNow()
+    private var lastAt = time.markNow()
     private var smoothed = 0f
 
     /** Fingers that stopped before letting go carry no speed. */
@@ -432,7 +433,7 @@ private class ReleaseVelocity {
     }
 
     fun add(position: Float) {
-        val now = TimeSource.Monotonic.markNow()
+        val now = time.markNow()
         val previous = last
         val seconds = (now - lastAt).inWholeNanoseconds / 1e9f
         if (previous != null && seconds > 0f) smoothed = 0.6f * smoothed + 0.4f * (position - previous) / seconds
