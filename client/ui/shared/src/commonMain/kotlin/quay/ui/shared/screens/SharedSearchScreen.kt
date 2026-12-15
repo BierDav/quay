@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.search_clear
@@ -62,6 +63,7 @@ fun SharedSearchScreen(
     focusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
     resultModifier: @Composable (key: String) -> Modifier = { Modifier },
+    store: ProfileSyncStore? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
@@ -88,70 +90,72 @@ fun SharedSearchScreen(
         loading = false
     }
 
-    BoxWithConstraints(
-        modifier = modifier.fillMaxSize()
-            .padding(pagePadding()),
-    ) {
-        val minPosterWidth = if (maxWidth >= 840.dp) 152.dp else 116.dp
-        Column(
-            modifier = Modifier.fillMaxSize().padding(
-                horizontal = adaptiveHorizontalPadding(maxWidth),
-                vertical = 12.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    ProvideTitleActions(store, platform, onOpenTitle) {
+        BoxWithConstraints(
+            modifier = modifier.fillMaxSize()
+                .padding(pagePadding()),
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus),
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                placeholder = { Text(quayString(Res.string.search_placeholder)) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = quayString(Res.string.search_clear))
+            val minPosterWidth = if (maxWidth >= 840.dp) 152.dp else 116.dp
+            Column(
+                modifier = Modifier.fillMaxSize().padding(
+                    horizontal = adaptiveHorizontalPadding(maxWidth),
+                    vertical = 12.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus),
+                    singleLine = true,
+                    shape = RoundedCornerShape(28.dp),
+                    placeholder = { Text(quayString(Res.string.search_placeholder)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = quayString(Res.string.search_clear))
+                            }
                         }
-                    }
-                },
-            )
-            Text(
-                text = quayString(if (query.isBlank()) Res.string.search_trending else Res.string.search_results),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            when {
-                loading || opening -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-
-                results.isEmpty() && query.isNotBlank() -> Text(
-                    text = quayString(Res.string.search_no_matches, query.trim()),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    },
                 )
+                Text(
+                    text = quayString(if (query.isBlank()) Res.string.search_trending else Res.string.search_results),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                when {
+                    loading || opening -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
 
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minPosterWidth),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                ) {
-                    items(results, key = ::searchResultKey) { item ->
-                        CatalogPosterCard(
-                            item = item,
-                            modifier = resultModifier(searchResultKey(item)),
-                            onClick = {
-                                if (!opening) {
-                                    opening = true
-                                    scope.launch {
-                                        val titleId = importCatalogItem(platform, item)
-                                        opening = false
-                                        if (titleId != null) onOpenTitle(titleId)
+                    results.isEmpty() && query.isNotBlank() -> Text(
+                        text = quayString(Res.string.search_no_matches, query.trim()),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minPosterWidth),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        items(results, key = ::searchResultKey) { item ->
+                            CatalogPosterCard(
+                                item = item,
+                                modifier = resultModifier(searchResultKey(item)),
+                                onClick = {
+                                    if (!opening) {
+                                        opening = true
+                                        scope.launch {
+                                            val titleId = importCatalogItem(platform, item)
+                                            opening = false
+                                            if (titleId != null) onOpenTitle(titleId)
+                                        }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                     }
                 }
             }

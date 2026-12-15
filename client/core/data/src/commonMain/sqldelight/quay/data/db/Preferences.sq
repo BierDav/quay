@@ -15,3 +15,8 @@ SELECT title_preferences.title_id, titles.kind, titles.tmdb_id
 FROM title_preferences
 JOIN titles ON titles.id = title_preferences.title_id
 WHERE title_preferences.profile_id = ? AND title_preferences.rating = -1;
+
+selectAllForProfile:
+SELECT *
+FROM title_preferences
+WHERE profile_id = ?;

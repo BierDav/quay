@@ -67,3 +67,7 @@ JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.id = ?;
+
+selectLibraryTmdbIds:
+SELECT id, kind, tmdb_id
+FROM titles;
