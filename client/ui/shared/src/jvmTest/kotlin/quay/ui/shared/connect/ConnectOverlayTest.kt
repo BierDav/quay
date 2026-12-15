@@ -196,6 +196,34 @@ class ConnectOverlayTest {
         }
 
     @Test
+    fun `a seek let go while the bar slides away after playback ended seeks nothing`() =
+        runDesktopComposeUiTest(1100, 800) {
+            val f = overlay(wide = true)
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(12f, 0f)) }
+            }
+            // Mid-drag the TV stops; the bar is still on its way out when the finger lifts.
+            mainClock.autoAdvance = false
+            f.server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("tv", "Living room", ConnectDevice.Kind.TV),
+                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                    ),
+                ),
+            )
+            waitUntil(timeoutMillis = 3_000) { f.host.connect.nowPlaying() == null }
+            repeat(2) { mainClock.advanceTimeByFrame() }
+            onNodeWithTag(BAR_TAG).assertExists()
+            onNodeWithTag(BAR_TAG).performTouchInput { up() }
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertTrue(f.sent(SendConnectCommandInputBody.Action.SEEK).isEmpty(), "seeked ${f.server.sent}")
+            f.scope.cancel()
+        }
+
+    @Test
     fun `a seek let go after the device moved to another episode seeks nothing`() = runDesktopComposeUiTest(1100, 800) {
         val f = overlay(wide = true)
         onNodeWithTag(BAR_TAG).performTouchInput {
