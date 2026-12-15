@@ -15,6 +15,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -156,6 +158,8 @@ internal class WebPowerSyncTransaction(
                 // Not cancellable: PowerSync must see the worker's answer, or its transaction flag (checked before the
                 // lease is returned) could miss a BEGIN that ran.
                 withContext(NonCancellable) { connection.execSQL("BEGIN EXCLUSIVE") }
+                // A caller cancelled meanwhile gets no transaction; the lease holder rolls the BEGIN back.
+                currentCoroutineContext().ensureActive()
                 begun = true
             } finally {
                 if (!begun) returnLease.complete(Unit)
