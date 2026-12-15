@@ -474,12 +474,15 @@ internal class OpenDrag(private val host: ConnectHost) {
     /**
      * Whether [position], local to the header (which sits at the top of the container), is on the container now.
      * The container's bottom stays put while its top follows the finger, so the finger is measured from the bottom.
+     * A finger that runs on past the top of the fully open container, or below the closed bar, still pulls the way
+     * it went; only one that turns off it gives the drag up.
      */
     fun covers(position: Offset, width: Float): Boolean {
         val open = held ?: return true
         val above = laidOut - position.y
         val height = if (range > 0f) header + open * range else Float.POSITIVE_INFINITY
-        return position.x in 0f..width && above in 0f..height
+        val onward = (above > height && open >= 1f) || (above < 0f && open <= 0f)
+        return position.x in 0f..width && (above in 0f..height || onward)
     }
 }
 
