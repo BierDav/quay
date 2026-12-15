@@ -92,3 +92,32 @@ func TestBackfillLogosFillsTitlesImportedWithoutOne(t *testing.T) {
 		t.Errorf("title without a TMDB logo got %+v", plain.Logo)
 	}
 }
+
+func TestReimportKeepsSavedLogoWhenLookupFails(t *testing.T) {
+	s := storetest.OpenTestStore(t)
+	ctx := t.Context()
+	params := sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindShow, TmdbID: 40, OriginalTitle: "Kept", Name: model.LocalizedText{En: "Kept"},
+		Genres: model.LocalizedTextList{}, Logo: model.LocalizedText{En: "/en.png", De: "/de.png"},
+	}
+	first, err := s.Queries().UpsertTitle(ctx, params)
+	if err != nil {
+		t.Fatalf("UpsertTitle() error = %v", err)
+	}
+	params.Logo = model.LocalizedText{En: "/new-en.png"}
+	again, err := s.Queries().UpsertTitle(ctx, params)
+	if err != nil {
+		t.Fatalf("UpsertTitle() error = %v", err)
+	}
+	if want := (model.LocalizedText{En: "/new-en.png", De: "/de.png"}); again.Logo != want || again.ID != first.ID {
+		t.Errorf("logo after partial lookup = %+v, want %+v", again.Logo, want)
+	}
+	params.Logo = model.LocalizedText{}
+	again, err = s.Queries().UpsertTitle(ctx, params)
+	if err != nil {
+		t.Fatalf("UpsertTitle() error = %v", err)
+	}
+	if want := (model.LocalizedText{En: "/new-en.png", De: "/de.png"}); again.Logo != want {
+		t.Errorf("logo after failed lookup = %+v, want %+v", again.Logo, want)
+	}
+}

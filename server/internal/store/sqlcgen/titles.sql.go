@@ -433,7 +433,8 @@ SET imdb_id = EXCLUDED.imdb_id,
     runtime_minutes = EXCLUDED.runtime_minutes,
     poster = EXCLUDED.poster,
     backdrop = EXCLUDED.backdrop,
-    logo = EXCLUDED.logo,
+    -- Merge so a failed or partial logo lookup keeps the paths saved earlier.
+    logo = titles.logo || EXCLUDED.logo,
     status = EXCLUDED.status,
     fetched_at = now(),
     updated_at = now()
