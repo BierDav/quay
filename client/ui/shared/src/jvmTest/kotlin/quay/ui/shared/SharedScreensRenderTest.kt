@@ -81,6 +81,7 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     val enqueued = mutableListOf<Pair<String, String>>()
     val played = mutableListOf<PlaybackRequest>()
     val opened = mutableListOf<String>()
+    override var playsTrailers = false
 
     override fun setPauseOnMetered(enabled: Boolean) {
         pauseOnMetered.value = enabled
@@ -182,6 +183,12 @@ private fun mockApi(retryHomePage: Boolean = false, onHomeFeed: () -> Unit = {})
                 path.endsWith("/v1/catalog/list") -> respond(
                     laterCategoryPages[request.url.parameters["page"]] ?: categoryPage,
                     headers = json,
+                )
+
+                path.endsWith("/trailer") -> respond(
+                    """{"youtubeId":"TcMBFSGVi1c","name":"Official Trailer"}""",
+                    HttpStatusCode.OK,
+                    json,
                 )
 
                 path.endsWith("/ratings") -> respond("""{"rottenTomatoes":87}""", HttpStatusCode.OK, json)
@@ -441,16 +448,22 @@ class SharedScreensRenderTest {
             waitForIdle()
         }
         assertEquals(listOf(MOVIE_VIDEO to "Test Movie"), platform.enqueued)
-        assertEquals(
-            "https://www.youtube.com/results?search_query=Test%20Movie%202023%20trailer",
-            platform.opened.single(),
-        )
+        // The browser cannot stream YouTube itself, so it opens the trailer TMDB names.
+        assertEquals("https://www.youtube.com/watch?v=TcMBFSGVi1c", platform.opened.single())
+        assertTrue(platform.played.isEmpty())
         render("title-movie-desktop", 1280, 820, waitFor = "87%", content = {
             SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
             onNodeWithText("Continue watching").assertIsDisplayed()
             onNodeWithText("Trailer").assertIsDisplayed()
+            platform.playsTrailers = true
+            onNodeWithText("Trailer").performClick()
+            waitForIdle()
         }
+        assertEquals(
+            PlaybackRequest(MOVIE, null, "TcMBFSGVi1c", "Test Movie", "Official Trailer", trailer = true),
+            platform.played.single(),
+        )
     }
 
     @Test

@@ -11,6 +11,11 @@ data class PlaybackRequest(
     val videoId: String,
     val title: String,
     val subtitle: String?,
+    /**
+     * A trailer the device streams straight from YouTube: [videoId] is the YouTube video ID, and playing it
+     * saves no progress and offers no intro markers for the title.
+     */
+    val trailer: Boolean = false,
 )
 
 /** The signed-in profile that every shared screen reads from. */
@@ -24,8 +29,8 @@ data class QuaySession(
 
 /**
  * Everything the shared screens need from the host platform. Phone and macOS implement the same
- * contract, so every screen offers the same features on both; only the mechanics differ (an in-app
- * player on Android, IINA on macOS, notifications vs. none, and so on).
+ * contract, so every screen offers the same features on both; only the mechanics differ (ExoPlayer on
+ * Android, AVFoundation on macOS, notifications vs. none, and so on).
  */
 interface QuayPlatformBridge {
     val downloadProgress: StateFlow<Map<String, Float>>
@@ -34,6 +39,12 @@ interface QuayPlatformBridge {
 
     /** Whether this platform keeps offline copies; the browser streams only, so it hides every download control. */
     val supportsDownloads: Boolean get() = true
+
+    /**
+     * Whether [play] streams YouTube trailers ([PlaybackRequest.trailer]) in Quay's own player. The browser
+     * cannot reach YouTube's streams, so it opens trailers on YouTube instead.
+     */
+    val playsTrailers: Boolean get() = false
 
     fun setPauseOnMetered(enabled: Boolean)
     fun isSeriesTracked(titleId: String): Boolean

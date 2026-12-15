@@ -61,7 +61,7 @@ ORDER BY s.number, e.number, e.id;
 selectVideoById:
 SELECT v.id AS video_id, t.id AS title_id, t.name AS title_name, t.original_title,
     t.backdrop, t.poster, e.id AS episode_id, s.number AS season_number,
-    e.number AS episode_number, e.name AS episode_name, e.still
+    e.number AS episode_number, e.name AS episode_name, e.still, v.video
 FROM videos v
 JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id

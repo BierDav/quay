@@ -397,7 +397,6 @@ internal fun LibraryThumbnailCard(
                 .aspectRatio(16f / 10f)
                 .clip(shape)
                 .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
-            shape = shape,
         )
         Column(Modifier.padding(horizontal = 4.dp)) {
             Text(

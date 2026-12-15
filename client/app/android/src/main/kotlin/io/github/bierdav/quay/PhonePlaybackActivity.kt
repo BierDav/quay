@@ -42,6 +42,8 @@ internal data class PlaybackSlot(
     val titleId: String,
     val episodeId: String?,
     val videoId: String,
+    /** [videoId] is a YouTube trailer, streamed straight from YouTube. */
+    val trailer: Boolean = false,
 )
 
 private const val PLAYBACK_CHANNEL_ID = "quay_playback"
@@ -155,12 +157,15 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onStop() {
         windowStarted = false
-        if (!isInPictureInPictureMode) playback?.player?.pause()
+        // A Cast device keeps playing while the phone's screen is off or another app is in front.
+        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.player?.pause()
         playback?.savePosition()
         super.onStop()
     }
 
     override fun onDestroy() {
+        // Leaving the player ends playback, on a Cast device too: progress is only saved while it is open.
+        if (isFinishing && playback?.isCasting == true) PhoneCast.stop(this)
         setVideoView(null)
         notificationManager?.setPlayer(null)
         notificationManager = null
@@ -171,7 +176,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31) enterPip()
+        if (Build.VERSION.SDK_INT < 31 && playback?.isCasting != true) enterPip()
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
@@ -204,6 +209,8 @@ class PhonePlaybackActivity : ComponentActivity() {
     }
 
     private fun enterPip() {
+        // While casting there is no video on the phone to keep watching in a window.
+        if (playback?.isCasting == true) return
         if (!supportsPip || isFinishing || isInPictureInPictureMode) return
         val params = pipParams() ?: return
         pipTransition = true
@@ -225,13 +232,14 @@ class PhonePlaybackActivity : ComponentActivity() {
         val session = playback ?: return null
         val player = session.player
         val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty }
-        return PipParams(player.videoSize.aspect(), rect)
+        return PipParams(player.videoSize.aspect(), rect, autoEnter = !session.isCasting)
     }
 
-    private data class PipParams(val aspect: Rational, val rect: Rect?) {
+    private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {
         fun androidParams(): PictureInPictureParams {
             val builder = PictureInPictureParams.Builder().setAspectRatio(aspect).setSourceRectHint(rect)
-            if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(true).setSeamlessResizeEnabled(true)
+            // While casting there is no video on the phone to keep watching in a window.
+            if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
             return builder.build()
         }
     }
@@ -243,6 +251,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                 .putExtra("titleId", slot.titleId)
                 .putExtra("episodeId", slot.episodeId)
                 .putExtra("videoId", slot.videoId)
+                .putExtra("trailer", slot.trailer)
                 .putExtra("title", title)
                 .putExtra("episodeTitle", episodeTitle)
 
@@ -250,7 +259,7 @@ class PhonePlaybackActivity : ComponentActivity() {
             val profile = getStringExtra("profile") ?: return null
             val title = getStringExtra("titleId") ?: return null
             val video = getStringExtra("videoId") ?: return null
-            return PlaybackSlot(profile, title, getStringExtra("episodeId"), video)
+            return PlaybackSlot(profile, title, getStringExtra("episodeId"), video, getBooleanExtra("trailer", false))
         }
 
         fun VideoSize.aspect(): Rational {

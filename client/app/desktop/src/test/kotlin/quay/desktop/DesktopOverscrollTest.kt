@@ -28,8 +28,8 @@ class DesktopOverscrollTest {
     fun `trackpad pulling from a resting edge stretches and then settles`() = runDesktopComposeUiTest(240, 240) {
         lateinit var endPan: () -> Unit
         setContent {
-            DesktopOverscroll { stretch, cancelPan ->
-                endPan = cancelPan
+            DesktopOverscroll { stretch, trackpad ->
+                endPan = trackpad::endPan
                 Box(Modifier.fillMaxSize().background(Color.Black).then(stretch)) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         Spacer(Modifier.height(100.dp))
