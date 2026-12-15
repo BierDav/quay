@@ -14,7 +14,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The browser's SQLDelight driver over a [PowerSyncDatabase].
@@ -151,7 +153,9 @@ internal class WebPowerSyncTransaction(
         if (depth == 0) {
             var begun = false
             try {
-                connection.execSQL("BEGIN EXCLUSIVE")
+                // Not cancellable: PowerSync must see the worker's answer, or its transaction flag (checked before the
+                // lease is returned) could miss a BEGIN that ran.
+                withContext(NonCancellable) { connection.execSQL("BEGIN EXCLUSIVE") }
                 begun = true
             } finally {
                 if (!begun) returnLease.complete(Unit)
