@@ -167,9 +167,8 @@ class PageStackTest {
         swipe.start()
         swipe.move(0.5f)
         waitForIdle()
-        // The page below sits partly aside, under the one being moved.
-        val below = left("home")
-        assertTrue(below < 0.dp && below > (-50).dp, "the page below shifts aside: $below")
+        // The page below sits partly aside under the one being moved: halfway back from 30% of the width.
+        assertEquals(-60f, left("home").value, 1f)
 
         swipe.complete()
         waitForIdle()
