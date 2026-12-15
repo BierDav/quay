@@ -28,14 +28,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,20 +42,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.launch
 
-/** How much the artwork grows toward the pointer, and how much a press squeezes it back. */
-private const val HOVER_SCALE = 0.05f
+/** How much a press squeezes the artwork. */
 private const val PRESS_SQUISH = 0.035f
 
-/** The extra zoom of the image inside its rounded clip while the card is lifted. */
-private const val ARTWORK_ZOOM = 0.06f
+/** The zoom of the image inside its rounded clip while the card is hovered or focused. */
+private const val ARTWORK_ZOOM = 0.08f
 
-/** A soft light across the top-left of the artwork while lifted; the border brightens from rest to hover. */
-private const val SHEEN_ALPHA = 0.12f
+/** The border brightens from rest to hover. */
 private const val BORDER_REST_ALPHA = 0.14f
 private const val BORDER_LIFT_ALPHA = 0.32f
 
-private val LIFT = 6.dp
-private val LIFT_SHADOW = 18.dp
 private val FOCUS_RING_GAP = 3.dp
 private val FOCUS_RING_WIDTH = 2.dp
 private val PROGRESS_REST = 3.dp
@@ -139,8 +133,7 @@ internal fun Modifier.mediaCardClickable(
     enabled: Boolean = true,
     menu: CardMenuState? = null,
     onClick: () -> Unit,
-): Modifier = raisedWhileLifted(motion)
-    .then(if (menu != null) Modifier.cardMenuTrigger(menu) else Modifier)
+): Modifier = then(if (menu != null) Modifier.cardMenuTrigger(menu) else Modifier)
     .combinedClickable(
         interactionSource = motion.interactionSource,
         indication = null,
@@ -151,21 +144,10 @@ internal fun Modifier.mediaCardClickable(
     )
 
 /**
- * Draws the card above its siblings for as long as it is lifted, the lift settling back included, so its grown
- * artwork and shadow are never covered by the next card in a row. This is [androidx.compose.ui.zIndex] on the
- * card's root, read from [CardMotion.lift] at placement so the card re-places rather than recomposes.
- */
-private fun Modifier.raisedWhileLifted(motion: CardMotion): Modifier = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints)
-    layout(placeable.width, placeable.height) { placeable.place(0, 0, zIndex = motion.lift.value) }
-}
-
-/**
- * The artwork of a media card, rounded by [cornerRadius]. Hovering or focusing the card lifts it: it grows a little
- * toward the viewer on a spatial spring with a soft shadow beneath, its border and a faint sheen brighten, and the
- * image (given [Modifier.cardArtworkZoom]) eases further in inside the clip. A press squeezes it, with a ripple on
- * touch; keyboard focus adds a ring that follows the artwork's own corners. Layout never changes, so neighbours
- * stay put.
+ * The artwork of a media card, rounded by [cornerRadius]. Hovering or focusing the card zooms only the image (given
+ * [Modifier.cardArtworkZoom]) inside the artwork's fixed frame, on a spatial spring, and brightens the border; the
+ * frame itself never grows. A press squeezes it, with a ripple on touch; keyboard focus adds a ring that follows the
+ * artwork's own corners. Layout never changes, so neighbours stay put.
  */
 @Composable
 internal fun CardArtwork(
@@ -179,11 +161,9 @@ internal fun CardArtwork(
     Box(
         modifier = modifier
             .graphicsLayer {
-                val lift = motion.lift.value
-                val scale = 1f + HOVER_SCALE * lift - PRESS_SQUISH * motion.press.value
+                val scale = 1f - PRESS_SQUISH * motion.press.value
                 scaleX = scale
                 scaleY = scale
-                translationY = -LIFT.toPx() * lift
             }
             .drawWithCache {
                 val inset = (FOCUS_RING_GAP + FOCUS_RING_WIDTH / 2).toPx()
@@ -199,7 +179,6 @@ internal fun CardArtwork(
                 }
             }
             .graphicsLayer {
-                shadowElevation = LIFT_SHADOW.toPx() * motion.lift.value
                 this.shape = shape
                 clip = true
             }
@@ -208,16 +187,9 @@ internal fun CardArtwork(
                 val outline = shape.createOutline(size, layoutDirection, this)
                 // Twice the border's width, centred on the clipped edge, leaves exactly 1 dp inside.
                 val border = Stroke(2.dp.toPx())
-                val sheen = Brush.linearGradient(
-                    0f to Color.White,
-                    0.55f to Color.Transparent,
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                )
                 onDrawWithContent {
                     drawContent()
                     val lift = motion.lift.value.coerceIn(0f, 1f)
-                    if (lift > 0f) drawRect(sheen, alpha = SHEEN_ALPHA * lift)
                     val borderAlpha = BORDER_REST_ALPHA + (BORDER_LIFT_ALPHA - BORDER_REST_ALPHA) * lift
                     drawOutline(outline, Color.White, alpha = borderAlpha, style = border)
                 }
