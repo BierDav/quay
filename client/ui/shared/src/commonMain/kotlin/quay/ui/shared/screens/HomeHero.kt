@@ -36,12 +36,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,11 +144,30 @@ internal fun HomeHeroCarousel(
     }
 }
 
-/** An advance already sliding when the hero stops being [visible] jumps to its page, so nothing animates unseen. */
+/** Which hero page has its card menu open, if any. */
+@Stable
+private class HeroMenus {
+    var page by mutableStateOf<Int?>(null)
+        private set
+
+    fun report(page: Int, open: Boolean) {
+        if (open) {
+            this.page = page
+        } else if (this.page == page) {
+            this.page = null
+        }
+    }
+}
+
+/** Settles an advance already sliding when the hero stops being [visible] or a page's menu opens. */
 @Composable
-private fun FinishSlideWhenHidden(pagerState: PagerState, visible: Boolean) {
+private fun FinishSlideWhenHidden(pagerState: PagerState, visible: Boolean, menuPage: Int?) {
     LaunchedEffect(visible) {
         if (!visible && pagerState.isScrollInProgress) pagerState.scrollToPage(pagerState.targetPage)
+    }
+    // A slide already under way when a page's menu opens stops on that page, so the menu's card stays put.
+    LaunchedEffect(menuPage) {
+        if (menuPage != null && pagerState.isScrollInProgress) pagerState.scrollToPage(menuPage)
     }
 }
 
@@ -172,10 +194,13 @@ private fun HeroPager(
     }
     // Covered by another page, the hero stays composed but neither previews nor turns.
     val visible = heroVisible && resumed && LocalPageSettled.current
+    // A page's open menu holds the hero still, so an advance never moves or disposes the menu's anchor.
+    val menus = remember { HeroMenus() }
+    val turning = visible && menus.page == null
     val scrim = if (wideLayout) HeroScrim.WIDE else HeroScrim.NARROW_OVERLAY
     // Only a visible hero turns: an arrow still showing while another page slides over Home does nothing.
     val goTo: (Int) -> Unit = { page ->
-        if (visible) {
+        if (turning) {
             scope.launch {
                 pagerState.animateScrollToPage(
                     page,
@@ -185,11 +210,11 @@ private fun HeroPager(
         }
     }
 
-    FinishSlideWhenHidden(pagerState, visible)
+    FinishSlideWhenHidden(pagerState, visible, menus.page)
 
     // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
-    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, visible, items) {
-        if (!visible || count <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, turning, items) {
+        if (!turning || count <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
         val current = items[pagerState.settledPage % count]
         delay(if (current.previewVideoId != null) PREVIEW_ADVANCE_MS else STATIC_ADVANCE_MS)
         // Launched outside this effect: the animation flips isScrollInProgress, which restarts the effect.
@@ -218,6 +243,7 @@ private fun HeroPager(
                 platform = platform,
                 onOpenDetails = { onOpenDetails(item) },
                 onPlay = { onPlayPreviewTitle(item) },
+                onMenuOpenChange = { menus.report(page, it) },
             )
         }
 
@@ -269,6 +295,7 @@ private fun HeroPage(
     platform: QuayPlatformBridge,
     onOpenDetails: () -> Unit,
     onPlay: () -> Unit,
+    onMenuOpenChange: (Boolean) -> Unit,
 ) {
     var streamUrl by remember(item.previewVideoId) { mutableStateOf<String?>(null) }
     var videoReady by remember(item.previewVideoId) { mutableStateOf(false) }
@@ -301,9 +328,18 @@ private fun HeroPage(
     val direction = LocalLayoutDirection.current
     val pageStart = page.calculateStartPadding(direction)
     val pageEnd = page.calculateEndPadding(direction)
+    // Pages are keyed by index, so a refreshed feed can put another title on this page: its menu starts closed.
+    val menuState = remember(item.titleId, item.kind, item.tmdbId) { CardMenuState() }
+    val menuOpen = menuState.anchor != null
+    val reportMenuOpen by rememberUpdatedState(onMenuOpenChange)
+    DisposableEffect(menuOpen) {
+        reportMenuOpen(menuOpen)
+        onDispose { if (menuOpen) reportMenuOpen(false) }
+    }
+    val menu = heroCardMenu(item)
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().pinnedPage(offset)
-            .clickable(interactionSource, indication = null, onClick = onOpenDetails),
+            .clickableWithMenu(menuState, menu, interactionSource, onOpenDetails),
     ) {
         // Backdrop: the incoming page cross-fades over the outgoing one with a slight parallax drift.
         Box(
@@ -361,8 +397,25 @@ private fun HeroPage(
                     .heroSwap(offset, order = 3),
             )
         }
+        CardMenu(menuState, menu)
     }
 }
+
+/** The menu of a featured title: play it when it has a video, open it, and the watchlist and watched toggles. */
+@Composable
+private fun heroCardMenu(item: HeroItemDTO): CardMenuContent = CardMenuContent(
+    header = CardMenuHeader(
+        title = item.name,
+        subtitle = item.year?.toString(),
+        artworkUrl = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
+    ),
+    actions = titleCardActions(
+        ref = TitleRef.Hero(item),
+        name = item.name,
+        playable = item.titleId != null && item.previewVideoId != null,
+        inProgress = false,
+    ),
+)
 
 @Composable
 private fun HeroCopy(
