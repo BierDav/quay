@@ -1,26 +1,34 @@
 package quay.web
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
+import quay.ui.player.PlayerReceiverRow
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
+import quay.ui.shared.connect.QuayConnect
 import quay.web.cast.BrowserCast
 import quay.web.cast.BrowserPictureInPicture
-import quay.web.cast.CastButton
 import quay.web.cast.CastMedia
 import quay.web.cast.PictureInPictureButton
 import quay.web.cast.rememberBrowserCast
 import quay.web.cast.rememberBrowserPictureInPicture
 import kotlin.js.ExperimentalWasmJsInterop
 
-/** The browser player's picture in picture and Cast. */
-private class WebPlayerExtras(private val pip: BrowserPictureInPicture, private val cast: BrowserCast) : PlayerExtras {
+/** The browser player's picture in picture, and Quay Connect with Cast among its receivers. */
+internal class WebPlayerExtras(
+    private val pip: BrowserPictureInPicture,
+    private val cast: BrowserCast,
+    private val connect: QuayConnect,
+) : PlayerExtras {
     override val elsewhere: PlayerElsewhere?
         get() = when {
             cast.isConnected -> PlayerElsewhere(
@@ -35,9 +43,31 @@ private class WebPlayerExtras(private val pip: BrowserPictureInPicture, private 
             else -> null
         }
 
+    override val hasConnect: Boolean get() = true
+
+    /** Whether Google Cast plays the video, while the page's own player waits paused. */
+    val casting: Boolean get() = cast.isConnected
+
+    @Composable
+    override fun ColumnScope.ConnectPanel(close: () -> Unit) {
+        ConnectPlayerPanel(connect, close) {
+            if (cast.isAvailable) {
+                PlayerReceiverRow(
+                    icon = if (cast.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                    label = "Google Cast",
+                    detail = if (cast.isConnected) cast.deviceName ?: "Casting" else "A TV or speaker with Chromecast",
+                    onClick = {
+                        close()
+                        cast.requestSession()
+                    },
+                    active = cast.isConnected,
+                )
+            }
+        }
+    }
+
     @Composable
     override fun RowScope.Actions() {
-        CastButton(cast)
         if (!cast.isConnected) PictureInPictureButton(pip)
     }
 }
@@ -45,7 +75,7 @@ private class WebPlayerExtras(private val pip: BrowserPictureInPicture, private 
 /** Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. */
 @OptIn(ExperimentalWasmJsInterop::class)
 @Composable
-internal fun rememberWebPlayerExtras(session: PlayerSession): PlayerExtras {
+internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnect): WebPlayerExtras {
     // The <video> exists once the stream has opened; look again when it shows frames.
     val video = remember(session, session.showsVideo) { session.videoElement() }
     val pip = rememberBrowserPictureInPicture(video)
@@ -61,7 +91,7 @@ internal fun rememberWebPlayerExtras(session: PlayerSession): PlayerExtras {
         },
         onEnd = { seconds -> session.seekTo((seconds * MILLIS_PER_SECOND).toLong()) },
     )
-    return remember(pip, cast) { WebPlayerExtras(pip, cast) }
+    return remember(pip, cast, connect) { WebPlayerExtras(pip, cast, connect) }
 }
 
 private const val MILLIS_PER_SECOND = 1_000.0

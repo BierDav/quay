@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ButtonDefaults
@@ -644,7 +645,12 @@ private fun PlayerTopBar(
             }
         }
         if (fullControls) {
-            if (playback.castable || cast.connected) CastButton(cast, playerInk)
+            // One button for every other screen: Quay's own devices and Cast.
+            PlayerIcon(
+                if (cast.connected) Icons.Rounded.CastConnected else Icons.Rounded.Devices,
+                "Play on",
+                { openPanel(PlayerPanel.CONNECT) },
+            )
             if (canUsePip && !cast.connected) {
                 PlayerIcon(
                     Icons.Rounded.PictureInPictureAlt,

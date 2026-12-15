@@ -1,0 +1,324 @@
+package quay.ui.shared.connect
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import quay.api.connect.ConnectEvent
+import quay.api.connect.ConnectIdentity
+import quay.api.generated.models.ConnectCommand
+import quay.api.generated.models.ConnectDevice
+import quay.api.generated.models.ConnectMedia
+import quay.api.generated.models.ConnectPlayback
+import quay.api.generated.models.SendConnectCommandInputBody
+import quay.ui.shared.PlaybackRequest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.time.TestTimeSource
+
+internal class FakeConnectServer : ConnectServer {
+    val events = Channel<ConnectEvent>(Channel.UNLIMITED)
+    val sent = mutableListOf<Pair<String, SendConnectCommandInputBody>>()
+    val reports = mutableListOf<ConnectPlayback?>()
+    val activated = mutableListOf<String>()
+    val transfers = mutableListOf<Pair<String, String>>()
+    var refuseSends = false
+
+    /** While set, reports wait for it: they are on their way. */
+    var reportGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun stream(identity: ConnectIdentity, onEvent: suspend (ConnectEvent) -> Unit) {
+        for (event in events) onEvent(event)
+    }
+
+    override suspend fun report(deviceId: String, playback: ConnectPlayback?) {
+        reportGate?.await()
+        reports += playback
+    }
+
+    override suspend fun send(target: String, command: SendConnectCommandInputBody) {
+        if (refuseSends) throw ConnectException("gone")
+        sent += target to command
+    }
+
+    override suspend fun activate(deviceId: String) {
+        activated += deviceId
+    }
+
+    override suspend fun transfer(from: String, to: String) {
+        transfers += from to to
+    }
+}
+
+private class RecordingReceiver : ConnectReceiver {
+    val calls = mutableListOf<String>()
+    override fun play(request: PlaybackRequest) {
+        calls += "play ${request.videoId} at ${request.startPositionSeconds}"
+    }
+    override fun pause() {
+        calls += "pause"
+    }
+    override fun resume() {
+        calls += "resume"
+    }
+    override fun seek(positionSeconds: Double) {
+        calls += "seek $positionSeconds"
+    }
+    override fun stop() {
+        calls += "stop"
+    }
+}
+
+private val T0 = Instant.parse("2026-12-15T20:00:00Z")
+private const val TITLE = "0195a000-0000-7000-8000-000000000001"
+private const val VIDEO = "0195a000-0000-7000-8000-000000000002"
+
+private fun playback(position: Double, paused: Boolean = false) = ConnectPlayback(
+    durationSeconds = 6960.0,
+    paused = paused,
+    positionSeconds = position,
+    title = "Arrival",
+    titleId = TITLE,
+    videoId = VIDEO,
+)
+
+private fun device(
+    id: String,
+    kind: ConnectDevice.Kind = ConnectDevice.Kind.DESKTOP,
+    active: Boolean = false,
+    playback: ConnectPlayback? = null,
+    updatedAt: Instant = T0,
+) = ConnectDevice(
+    active = active,
+    canPlay = true,
+    connectedAt = T0,
+    id = id,
+    kind = kind,
+    name = id,
+    updatedAt = updatedAt,
+    playback = playback,
+)
+
+private val REQUEST = PlaybackRequest(TITLE, null, VIDEO, "Arrival", null)
+
+class QuayConnectTest {
+    private val time = TestTimeSource()
+    private val server = FakeConnectServer()
+
+    private fun TestScope.connect(alwaysPlayHere: Boolean = false): QuayConnect {
+        val connect = QuayConnect(
+            ConnectIdentity("phone", "Phone", ConnectDevice.Kind.PHONE),
+            server,
+            backgroundScope,
+            time,
+            alwaysPlayHere,
+        )
+        connect.start()
+        server.events.trySend(ConnectEvent.Online)
+        runCurrent()
+        return connect
+    }
+
+    @Test
+    fun `play goes to the active device elsewhere, like Spotify`() = runTest {
+        val connect = connect()
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("laptop", active = true, playback = playback(600.0)), device("phone"))),
+        )
+        runCurrent()
+        val playedHere = mutableListOf<PlaybackRequest>()
+
+        connect.play(REQUEST) { playedHere += it }
+        runCurrent()
+
+        assertTrue(playedHere.isEmpty(), "Continue watching on the phone switches what the laptop plays")
+        val (target, command) = server.sent.single()
+        assertEquals("laptop", target)
+        assertEquals(SendConnectCommandInputBody.Action.PLAY, command.action)
+        assertEquals(VIDEO, command.media?.videoId)
+        assertEquals("phone", command.from)
+    }
+
+    @Test
+    fun `play stays here when this device is active, none is, or the target is gone`() = runTest {
+        val connect = connect()
+        val playedHere = mutableListOf<PlaybackRequest>()
+
+        connect.play(REQUEST) { playedHere += it }
+        server.events.trySend(ConnectEvent.Devices(listOf(device("phone", active = true), device("laptop"))))
+        runCurrent()
+        connect.play(REQUEST) { playedHere += it }
+
+        server.events.trySend(ConnectEvent.Devices(listOf(device("laptop", active = true), device("phone"))))
+        runCurrent()
+        server.refuseSends = true
+        connect.play(REQUEST) { playedHere += it }
+        runCurrent()
+
+        assertEquals(3, playedHere.size)
+        assertEquals("gone", connect.error.value)
+    }
+
+    @Test
+    fun `a TV always plays what is started on it`() = runTest {
+        val connect = connect(alwaysPlayHere = true)
+        server.events.trySend(ConnectEvent.Devices(listOf(device("laptop", active = true), device("phone"))))
+        runCurrent()
+        var playedHere = false
+        connect.play(REQUEST) { playedHere = true }
+        assertTrue(playedHere)
+        assertTrue(server.sent.isEmpty())
+    }
+
+    @Test
+    fun `commands for this device reach the receiver`() = runTest {
+        val connect = connect()
+        val receiver = RecordingReceiver()
+        connect.receiver = receiver
+        val media = ConnectMedia(titleId = TITLE, videoId = VIDEO, title = "Arrival")
+        listOf(
+            ConnectCommand(ConnectCommand.Action.PLAY, "1", media = media, positionSeconds = 605.0),
+            ConnectCommand(ConnectCommand.Action.PAUSE, "2"),
+            ConnectCommand(ConnectCommand.Action.SEEK, "3", positionSeconds = 1200.0),
+            ConnectCommand(ConnectCommand.Action.RESUME, "4"),
+            ConnectCommand(ConnectCommand.Action.STOP, "5"),
+        ).forEach { server.events.trySend(ConnectEvent.Command(it)) }
+        runCurrent()
+        assertEquals(listOf("play $VIDEO at 605.0", "pause", "seek 1200.0", "resume", "stop"), receiver.calls)
+    }
+
+    @Test
+    fun `the mini player follows the active remote device and advances its position`() = runTest {
+        val connect = connect()
+        assertNull(connect.nowPlaying())
+
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("tv", ConnectDevice.Kind.TV, true, playback(600.0)), device("phone"))),
+        )
+        runCurrent()
+        assertEquals("tv", connect.nowPlaying()?.device?.id)
+        assertEquals(600.0, connect.nowPlaying()?.positionSeconds)
+
+        time += 10.seconds
+        assertEquals(610.0, connect.nowPlaying()?.positionSeconds)
+
+        // Another device's report does not restart the TV's clock.
+        server.events.trySend(
+            ConnectEvent.Devices(
+                listOf(
+                    device("tv", ConnectDevice.Kind.TV, true, playback(600.0)),
+                    device(
+                        "phone",
+                        updatedAt =
+                        T0 + 9.seconds,
+                    ),
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(610.0, connect.nowPlaying()?.positionSeconds)
+
+        // This device playing is not the mini player's business.
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("phone", active = true, playback = playback(1.0)), device("tv"))),
+        )
+        runCurrent()
+        assertNull(connect.nowPlaying())
+    }
+
+    @Test
+    fun `pause and seek show at once and send the command`() = runTest {
+        val connect = connect()
+        val tv = device("tv", ConnectDevice.Kind.TV, true, playback(600.0))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("phone"))))
+        runCurrent()
+
+        connect.pause(tv)
+        runCurrent()
+        assertEquals(true, connect.nowPlaying()?.paused)
+        time += 30.seconds
+        assertEquals(600.0, connect.nowPlaying()?.positionSeconds, "paused, it stays put")
+
+        connect.seek(tv, 1200.0)
+        runCurrent()
+        assertEquals(1200.0, connect.nowPlaying()?.positionSeconds)
+        assertEquals(
+            listOf(SendConnectCommandInputBody.Action.PAUSE, SendConnectCommandInputBody.Action.SEEK),
+            server.sent.map { it.second.action },
+        )
+
+        // The TV's own report replaces the guess.
+        server.events.trySend(
+            ConnectEvent.Devices(
+                listOf(
+                    device("tv", ConnectDevice.Kind.TV, true, playback(1201.0, paused = true), T0 + 31.seconds),
+                    device("phone"),
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(1201.0, connect.nowPlaying()?.positionSeconds)
+    }
+
+    @Test
+    fun `reports go out on changes and every few seconds, not on every frame`() = runTest {
+        val connect = connect()
+        connect.report(playback(10.0))
+        runCurrent()
+        connect.report(playback(10.5))
+        runCurrent()
+        time += 1.seconds
+        connect.report(playback(11.0))
+        runCurrent()
+        assertEquals(1, server.reports.size, "position ticks inside the interval are skipped")
+
+        connect.report(playback(11.0, paused = true))
+        runCurrent()
+        connect.report(playback(300.0, paused = true))
+        runCurrent()
+        connect.report(null)
+        runCurrent()
+        assertEquals(listOf(10.0, 11.0, 300.0, null), server.reports.map { it?.positionSeconds })
+
+        // Reconnecting tells the server again.
+        connect.report(playback(42.0))
+        runCurrent()
+        val before = server.reports.size
+        server.events.trySend(ConnectEvent.Online)
+        runCurrent()
+        assertEquals(before + 1, server.reports.size)
+    }
+
+    @Test
+    fun `a report still on its way over the old stream does not stop the replay over the new one`() = runTest {
+        val connect = connect()
+        val gate = CompletableDeferred<Unit>()
+        server.reportGate = gate
+        connect.report(playback(42.0))
+        runCurrent()
+
+        // The stream drops and comes back while the report is on its way; then it arrives, at the old server
+        // session.
+        server.events.trySend(ConnectEvent.Online)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(42.0, 42.0), server.reports.map { it?.positionSeconds }, "the new session hears it too")
+    }
+
+    @Test
+    fun `picking a device activates it and moving playback transfers it`() = runTest {
+        val connect = connect()
+        connect.activate(device("tv"))
+        connect.transfer(device("tv"), device("laptop"))
+        runCurrent()
+        assertEquals(listOf("tv"), server.activated)
+        assertEquals(listOf("tv" to "laptop"), server.transfers)
+    }
+}

@@ -191,6 +191,7 @@ fun main(args: Array<String>) {
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
                                     DesktopPlatformBridge(desktopAuth, hostScope)
                                 }
+                                val connect = rememberDesktopConnect(platform, hostScope)
                                 val forward = remember { ForwardHistory() }
                                 DesktopOverscroll { overscroll, trackpad ->
                                     DesktopBack(
@@ -212,9 +213,10 @@ fun main(args: Array<String>) {
                                             searchRequests = searchRequests,
                                             forwardHistory = forward,
                                             desktopContentModifier = overscroll,
+                                            connect = connect.host,
                                         )
                                         // Inside the back dispatcher, so the trackpad back swipe reaches the player.
-                                        NowPlaying(platform, auth.store, desktopAuth, hostScope, playerWindow)
+                                        NowPlaying(platform, auth.store, desktopAuth, hostScope, playerWindow, connect)
                                     }
                                 }
                             }

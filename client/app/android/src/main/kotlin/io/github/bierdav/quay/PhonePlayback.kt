@@ -50,10 +50,12 @@ internal data class IntroInterval(val startMs: Long, val endMs: Long, val manual
 internal class PhonePlayback(
     private val app: QuayApplication,
     private val store: ProfileSyncStore,
-    private val slot: PlaybackSlot,
+    internal val slot: PlaybackSlot,
     val title: String,
     val episode: String?,
     private val scope: CoroutineScope,
+    /** Where to start instead of the saved position: set when playback moved here from another device. */
+    private val startPositionSeconds: Double? = null,
 ) : Player.Listener {
     /** The phone's own player; [player] hands playback to it whenever no Cast session runs. */
     private val localPlayer: ExoPlayer = ExoPlayer.Builder(app)
@@ -172,9 +174,11 @@ internal class PhonePlayback(
                 }
                 watched = watched || saved?.watched == true
                 val localPosition = saved?.position_seconds?.millis()
-                startingPosition = retryPosition ?: localPosition ?: source.serverPosition?.millis() ?: 0L
+                val handedOver = startPositionSeconds?.millis()
+                startingPosition = retryPosition ?: handedOver ?: localPosition ?: source.serverPosition?.millis() ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
-                if (retryPosition == null && savedDuration != null && startingPosition >= savedDuration - 1_000) {
+                val fresh = retryPosition == null && handedOver == null
+                if (fresh && savedDuration != null && startingPosition >= savedDuration - 1_000) {
                     startingPosition = 0L
                 }
                 val item = MediaItem.Builder()

@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Settings
@@ -311,6 +312,7 @@ fun PlayerScreen(
                 onDismiss = overlay::closePanel,
                 dismissProgress = backProgress,
                 modifier = Modifier.matchParentSize(),
+                extras = hostExtras,
             )
             // Last, so neither the HUD's scrims nor a side card's scrim dim the spinner.
             PlayerStatus(playback, loading, Modifier.align(Alignment.Center))
@@ -706,6 +708,9 @@ private fun PlayerTopBar(
                 },
                 close,
             )
+        }
+        if (extras.hasConnect) {
+            PlayerIconButton(Icons.Rounded.Devices, "Play on", { overlay.openPanel(PlayerPanel.CONNECT) })
         }
         with(extras) { Actions() }
         PlayerIconButton(Icons.Rounded.ClosedCaption, "Audio and subtitles", { overlay.openPanel(PlayerPanel.TRACKS) })

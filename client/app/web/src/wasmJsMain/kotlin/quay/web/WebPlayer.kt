@@ -3,6 +3,7 @@
 package quay.web
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -13,12 +14,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import quay.data.sync.ProfileSyncStore
+import quay.ui.player.ConnectPlayerEffect
+import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
+import quay.ui.shared.connect.ApiConnectServer
+import quay.ui.shared.connect.ConnectHost
+import quay.ui.shared.connect.QuayConnect
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.js
@@ -84,6 +90,7 @@ internal fun NowPlaying(
     auth: WebAuth,
     hostScope: CoroutineScope,
     window: WebPlayerWindow,
+    connect: WebConnect,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(auth) { WebPlayerBackend(auth) }
@@ -96,10 +103,42 @@ internal fun NowPlaying(
                 hostScope = hostScope,
                 window = window,
                 close = platform::closePlayer,
-                extras = { rememberWebPlayerExtras(it) },
+                extras = { session ->
+                    val extras = rememberWebPlayerExtras(session, connect.connect)
+                    // While casting, the paused page player is not what plays: Connect leaves it alone.
+                    ConnectPlayerEffect(
+                        connect.connect,
+                        connect.receiver,
+                        current,
+                        session,
+                        platform::closePlayer,
+                        away = { extras.casting },
+                    )
+                    extras
+                },
             )
         }
     }
+}
+
+/** The tab's Quay Connect: online while signed in, its commands carried out by the shared player. */
+internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver) {
+    val host = ConnectHost(connect)
+}
+
+@Composable
+internal fun rememberWebConnect(platform: WebPlatformBridge, scope: CoroutineScope): WebConnect {
+    val connect = remember(platform) {
+        val receiver = ConnectPlayerReceiver(open = platform::play)
+        WebConnect(QuayConnect(webConnectIdentity(), ApiConnectServer(platform), scope), receiver).also {
+            it.connect.receiver = receiver
+        }
+    }
+    DisposableEffect(connect) {
+        connect.connect.start()
+        onDispose { connect.connect.stop() }
+    }
+    return connect
 }
 
 private fun isPageFullscreen(): Boolean = js("document.fullscreenElement != null")
