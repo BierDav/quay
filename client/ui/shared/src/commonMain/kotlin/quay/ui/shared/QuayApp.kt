@@ -147,10 +147,14 @@ fun QuayApp(
 }
 
 /** Plays through Quay Connect; everything else goes to the platform as it is. */
-private class ConnectRoutedBridge(private val inner: QuayPlatformBridge, private val connect: QuayConnect) :
+private class ConnectRoutedBridge(val inner: QuayPlatformBridge, private val connect: QuayConnect) :
     QuayPlatformBridge by inner {
     override fun play(request: PlaybackRequest) = connect.play(request, inner::play)
 }
+
+/** The platform without Connect's routing: plays always start on this device. */
+private val QuayPlatformBridge.local: QuayPlatformBridge
+    get() = (this as? ConnectRoutedBridge)?.inner ?: this
 
 @Suppress("LongMethod")
 @Composable
@@ -449,7 +453,8 @@ private fun QuayNavHost(
                 )
             }
             entry<QuayRoute.Downloads> {
-                SharedDownloadsScreen(session.store, platform, onOpenTitle = openTitle)
+                // A download is a file on this device: it plays here, never on the active device elsewhere.
+                SharedDownloadsScreen(session.store, platform.local, onOpenTitle = openTitle)
             }
             entry<QuayRoute.Account> {
                 SharedAccountScreen(session, platform, onSignOut)
