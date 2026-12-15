@@ -170,6 +170,11 @@ private fun HeroPager(
         }
     }
 
+    // An advance already sliding when the hero gets covered jumps to its page, so nothing animates unseen.
+    LaunchedEffect(visible) {
+        if (!visible && pagerState.isScrollInProgress) pagerState.scrollToPage(pagerState.targetPage)
+    }
+
     // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
     LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, visible, items) {
         if (!visible || count <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
