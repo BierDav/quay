@@ -27,11 +27,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -49,11 +55,11 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
-/** How dark a page gets while another one covers it. */
+/** How dark a page gets while another one covers it; it lightens as the page over it moves away. */
 private const val SCRIM_ALPHA = 0.32f
 
-/** How far a covered page sits to the left, as a share of the width. */
-private const val PARALLAX = 1f / 8f
+/** How far a covered page sits to the left, as a share of the width: about as far as on iOS. */
+private const val PARALLAX = 0.3f
 
 /**
  * Every page moves on this one spring, whether a click sends it or fingers let go of it, and it keeps the speed it
@@ -80,6 +86,13 @@ private const val MAX_RELEASE_SPEED = 6f
 
 /** How long fingers have to stay still before a release carries no speed. */
 private val STILL_AFTER = 80.milliseconds
+
+/** The shadow a moving page casts on the one below, along its leading edge. */
+private val SHADOW_WIDTH = 28.dp
+private const val SHADOW_ALPHA = 0.5f
+
+/** How near its place (as a share of the width) a page has to come before its shadow shows in full. */
+private const val SHADOW_FADE = 0.15f
 
 /** Whether the page showing this content is on top and at rest. */
 @Suppress("CompositionLocalAllowlist") // Each page's screens can hold focus requests until it has arrived.
@@ -193,6 +206,26 @@ private fun PageFrame(page: Page, above: Page?, background: Color, settled: Bool
             }
             .background(background),
     ) {
+        // Drawn left of the page, over the one below; a page at rest casts it off-screen, past the stack's edge.
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer {
+                    alpha = shadowStrength(page)
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .drawWithCache {
+                    val width = SHADOW_WIDTH.toPx()
+                    val shadow = Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        0.5f to Color.Black.copy(alpha = SHADOW_ALPHA * 0.12f),
+                        0.8f to Color.Black.copy(alpha = SHADOW_ALPHA * 0.45f),
+                        1f to Color.Black.copy(alpha = SHADOW_ALPHA),
+                        startX = -width,
+                        endX = 0f,
+                    )
+                    onDrawBehind { drawRect(shadow, Offset(-width, 0f), Size(width, size.height)) }
+                },
+        )
         Box(Modifier.fillMaxSize().graphicsLayer()) {
             CompositionLocalProvider(LocalPageSettled provides settled) { content() }
         }
@@ -206,6 +239,9 @@ private fun PageFrame(page: Page, above: Page?, background: Color, settled: Bool
         }
     }
 }
+
+/** How strong [page]'s shadow is: in full near its place, fading out as it reaches the right edge. */
+private fun shadowStrength(page: Page): Float = ((1f - page.position) / SHADOW_FADE).coerceIn(0f, 1f)
 
 /** How much of the page below [above] it covers, from 0 (gone) to 1 (fully over it). */
 private fun coverage(above: Page?): Float = above?.let { 1f - it.position.coerceIn(0f, 1f) } ?: 0f
