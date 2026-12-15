@@ -13,10 +13,14 @@ fun tmdbArtworkUrl(path: String?, size: String): String? {
     return "https://image.tmdb.org/t/p/$size$file"
 }
 
+/** The landscape artwork of a library title: its backdrop, or its poster without one. */
+fun titleArtworkUrl(title: TitleSummary): String? =
+    tmdbArtworkUrl(title.backdrop, "w780") ?: tmdbArtworkUrl(title.poster.resolve("en"), "w780")
+
 @Composable
 fun TitleArtwork(title: TitleSummary, modifier: Modifier = Modifier) {
     AsyncImage(
-        model = tmdbArtworkUrl(title.backdrop, "w780") ?: tmdbArtworkUrl(title.poster.resolve("en"), "w780"),
+        model = titleArtworkUrl(title),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),

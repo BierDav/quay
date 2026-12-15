@@ -1,13 +1,13 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
@@ -180,34 +179,36 @@ internal fun CatalogShelf(
 
 @Composable
 internal fun CatalogPosterCard(item: CatalogItemDTO, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier = modifier.clip(shape).clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        AsyncImage(
-            model = tmdbArtworkUrl(item.poster, "w342") ?: tmdbArtworkUrl(item.backdrop, "w500"),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
-        )
-        Text(
-            text = item.name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
-        )
-        item.year?.let { year ->
-            Text(
-                text = year.toString(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val motion = rememberCardMotion()
+    MediaCard(motion, onClick, catalogCardMenu(item, poster = true), modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+                AsyncImage(
+                    model = tmdbArtworkUrl(item.poster, "w342") ?: tmdbArtworkUrl(item.backdrop, "w500"),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().cardArtworkZoom(motion),
+                )
+            }
+            CardText(
+                text = item.name,
+                motion = motion,
+                style = MaterialTheme.typography.titleSmall,
+                restColor = MaterialTheme.colorScheme.onSurface,
+                liftColor = Color.White,
+                maxLines = 2,
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
+            item.year?.let { year ->
+                CardText(
+                    text = year.toString(),
+                    motion = motion,
+                    style = MaterialTheme.typography.bodySmall,
+                    restColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    liftColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
         }
     }
 }
