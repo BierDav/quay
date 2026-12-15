@@ -62,6 +62,9 @@ class TvLoginActivity : ComponentActivity() {
      * WebView scrolls on D-pad up/down instead of moving between fields, so up and down become Shift+Tab and Tab:
      * the remote then walks through the form's fields and buttons in order, and OK presses the focused one.
      */
+    // Activity.dispatchKeyEvent is public API; lint trips on the @RestrictTo
+    // copy in androidx.core (a known false positive).
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val shift = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_DOWN -> false
