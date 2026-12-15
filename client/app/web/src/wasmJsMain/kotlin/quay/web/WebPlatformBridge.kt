@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
@@ -29,6 +31,10 @@ internal class WebPlatformBridge(
     private val pauseOnMeteredState = MutableStateFlow(false)
     override val pauseOnMetered: StateFlow<Boolean> = pauseOnMeteredState.asStateFlow()
     override val supportsDownloads: Boolean get() = false
+
+    // Saves run one at a time: the browser's SQLDelight driver has a single transaction slot, so a pause-time save
+    // overlapping the periodic one would otherwise look like a nested transaction.
+    private val progressWrites = Mutex()
 
     override fun setPauseOnMetered(enabled: Boolean) {
         pauseOnMeteredState.value = enabled
@@ -68,16 +74,18 @@ internal class WebPlatformBridge(
     private fun saveProgress(request: PlaybackRequest, position: Double, duration: Double) {
         if (duration <= 0.0 || position < 0.0) return
         scope.launch {
-            runCatching {
-                OfflineFirstProgressRepository(store.session.database).saveProgress(
-                    profileId = store.profileId,
-                    titleId = TitleId(request.titleId),
-                    episodeId = request.episodeId?.let(::EpisodeId),
-                    positionSeconds = position,
-                    durationSeconds = duration,
-                    watched = position / duration >= WATCHED_FRACTION,
-                    now = Clock.System.now(),
-                )
+            progressWrites.withLock {
+                runCatching {
+                    OfflineFirstProgressRepository(store.session.database).saveProgress(
+                        profileId = store.profileId,
+                        titleId = TitleId(request.titleId),
+                        episodeId = request.episodeId?.let(::EpisodeId),
+                        positionSeconds = position,
+                        durationSeconds = duration,
+                        watched = position / duration >= WATCHED_FRACTION,
+                        now = Clock.System.now(),
+                    )
+                }
             }
         }
     }

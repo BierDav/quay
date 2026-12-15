@@ -18,7 +18,8 @@ internal fun openVideoOverlay(
     onClose: (Double, Double) -> Unit,
 ): Unit = js(
     """{
-    document.getElementById('quay-player')?.remove();
+    // A second Play while one player is open replaces it, saving its position first.
+    window.quayClosePlayer?.();
     const root = document.createElement('div');
     root.id = 'quay-player';
     const video = document.createElement('video');
@@ -59,6 +60,7 @@ internal fun openVideoOverlay(
     const finish = () => {
         if (closed) return;
         closed = true;
+        if (window.quayClosePlayer === finish) window.quayClosePlayer = null;
         clearInterval(timer);
         document.removeEventListener('keydown', onKey, true);
         const position = video.currentTime;
@@ -73,6 +75,7 @@ internal fun openVideoOverlay(
     const onKey = (event) => {
         if (event.key === 'Escape' && !document.fullscreenElement) { event.stopPropagation(); finish(); }
     };
+    window.quayClosePlayer = finish;
     document.addEventListener('keydown', onKey, true);
     close.addEventListener('click', finish);
     video.focus();
