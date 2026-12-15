@@ -273,10 +273,15 @@ func streamConnectEvents(
 		if err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return false
 		}
-		if _, err := io.WriteString(w, text); err != nil {
+		if _, err = io.WriteString(w, text); err != nil {
 			return false
 		}
-		return flusher.Flush() == nil
+		if flusher.Flush() != nil {
+			return false
+		}
+		// Disarm it again: an idle stream between heartbeats must not trip it.
+		err = flusher.SetWriteDeadline(time.Time{})
+		return err == nil || errors.Is(err, http.ErrNotSupported)
 	}
 	header := w.Header()
 	header.Set("Content-Type", "text/event-stream")
