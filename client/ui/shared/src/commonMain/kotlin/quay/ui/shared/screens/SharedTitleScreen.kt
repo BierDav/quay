@@ -117,7 +117,6 @@ import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
-import quay.ui.shared.titleContainerSharedBounds
 import quay.ui.shared.tmdbArtworkUrl
 
 private const val SMART_DOWNLOAD_WINDOW = 5
@@ -370,7 +369,7 @@ fun SharedTitleScreen(
     }
 
     Surface(
-        modifier = modifier.fillMaxSize().titleContainerSharedBounds(titleId, RoundedCornerShape(20.dp)),
+        modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -469,6 +468,7 @@ fun SharedTitleScreen(
             }
             TitleStickyHeader(
                 name = name,
+                logoPath = logoPath,
                 listState = listState,
                 hazeState = hazeState,
                 collapseAfter = if (wide) 300.dp else 240.dp,
@@ -532,7 +532,7 @@ private fun TitleHero(
     BoxWithConstraints(
         Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl, scrim),
     ) {
-        artwork?.let { TitleArtwork(it, Modifier.matchParentSize(), shared = false) }
+        artwork?.let { TitleArtwork(it, Modifier.matchParentSize()) }
         Box(Modifier.matchParentSize().drawBehind { drawHeroScrim(scrim, background) })
         if (summary != null) {
             Box(
@@ -1001,11 +1001,17 @@ private fun EpisodeDownloadBadge(downloadProgress: Float?, onDownload: () -> Uni
 }
 
 /**
- * Compact header that fades and slides in once the hero's title has scrolled away: the series name over a live
- * blur of the content scrolling beneath it, sharing the screen's floating back button.
+ * Compact header that fades and slides in once the hero's title has scrolled away: the title's logo (or its name
+ * without one) over a live blur of the content scrolling beneath it, sharing the screen's floating back button.
  */
 @Composable
-private fun TitleStickyHeader(name: String, listState: LazyListState, hazeState: HazeState, collapseAfter: Dp) {
+private fun TitleStickyHeader(
+    name: String,
+    logoPath: String?,
+    listState: LazyListState,
+    hazeState: HazeState,
+    collapseAfter: Dp,
+) {
     val thresholdPx = with(LocalDensity.current) { collapseAfter.toPx() }
     val collapsed by remember(listState, thresholdPx) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > thresholdPx }
@@ -1040,18 +1046,41 @@ private fun TitleStickyHeader(name: String, listState: LazyListState, hazeState:
             .statusBarsPadding()
             .height(80.dp),
     ) {
-        Text(
+        StickyHeaderTitle(
             name,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.CenterStart)
+            logoPath,
+            Modifier.align(Alignment.CenterStart)
                 .padding(start = 80.dp, end = 24.dp)
                 .graphicsLayer {
                     val p = progress.value
                     translationY = (1f - p) * 16.dp.toPx()
                     alpha = p
                 },
+        )
+    }
+}
+
+/** The sticky header's title: the logo, fitted to the bar, or the name when there is no logo or it fails. */
+@Composable
+private fun StickyHeaderTitle(name: String, logoPath: String?, modifier: Modifier = Modifier) {
+    val logoUrl = tmdbArtworkUrl(logoPath, "w300")
+    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+    if (logoUrl != null && !logoFailed) {
+        AsyncImage(
+            model = logoUrl,
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterStart,
+            onError = { logoFailed = true },
+            modifier = modifier.height(40.dp).widthIn(max = 220.dp),
+        )
+    } else {
+        Text(
+            name,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier,
         )
     }
 }

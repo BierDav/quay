@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeViewport
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +74,9 @@ fun main() {
                             platform = platform,
                             onSignOut = { scope.launch { auth.signOut() } },
                             applyTheme = false,
+                            // No traffic lights to clear: the same gap above the first item as below the last,
+                            // as the desktop rail has in fullscreen.
+                            railTopPadding = 19.5.dp,
                         )
                         NowPlaying(platform, state.store, auth, hostScope, playerWindow)
                     }
