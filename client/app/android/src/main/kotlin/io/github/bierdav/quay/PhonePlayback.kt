@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -52,7 +53,8 @@ internal class PhonePlayback(
     val episode: String?,
     private val scope: CoroutineScope,
 ) : Player.Listener {
-    val player: ExoPlayer = ExoPlayer.Builder(app)
+    /** The phone's own player; [player] hands playback to it whenever no Cast session runs. */
+    private val localPlayer: ExoPlayer = ExoPlayer.Builder(app)
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBackBuffer(30_000, true)
@@ -63,8 +65,17 @@ internal class PhonePlayback(
         .build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
-            addListener(this@PhonePlayback)
         }
+
+    /** What the screen, the media session and the notification control: the phone, or a Cast device. */
+    val player: Player = PhoneCast.player(app, localPlayer).apply { addListener(this@PhonePlayback) }
+
+    /** Whether the video plays on a Cast device rather than on the phone. */
+    val isCasting: Boolean get() = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+
+    /** Whether the stream comes from the server, which a Cast device can play too; downloads cannot be cast. */
+    var castable by mutableStateOf(false)
+        private set
 
     val intro = store.session.database.markersQueries.selectIntro(slot.videoId)
         .asFlow()
@@ -148,6 +159,7 @@ internal class PhonePlayback(
                 streamHold?.release()
                 streamHold = if (localUri == null) PhoneDownloads.gate.holdForStream() else null
                 val playback = if (localUri == null) app.phoneAuth.startPlayback(slot.videoId) else null
+                castable = localUri == null
                 val saved = withContext(Dispatchers.IO) {
                     store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
                         .awaitAsOneOrNull()

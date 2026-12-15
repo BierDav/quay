@@ -1,0 +1,317 @@
+package quay.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.nucleusframework.mediaplayer.MediaTrack
+import dev.nucleusframework.mediaplayer.TrackType
+
+internal enum class PlayerPanel(val title: String) {
+    TRACKS("Audio and subtitles"),
+    SETTINGS("Playback settings"),
+}
+
+internal enum class VideoZoom(val label: String, val contentScale: ContentScale) {
+    FIT("Fit", ContentScale.Fit),
+    WIDTH("Fill width", ContentScale.FillWidth),
+    HEIGHT("Fill height", ContentScale.FillHeight),
+    SCREEN("Fill screen", ContentScale.Crop),
+}
+
+@Composable
+internal fun PlayerOptionsDrawer(
+    panel: PlayerPanel?,
+    playback: PlayerSession,
+    intro: IntroInterval?,
+    zoom: VideoZoom,
+    onZoom: (VideoZoom) -> Unit,
+    onDismiss: () -> Unit,
+    dismissProgress: Float,
+    modifier: Modifier = Modifier,
+) {
+    var previousPanel by remember { mutableStateOf(PlayerPanel.TRACKS) }
+    SideEffect { if (panel != null) previousPanel = panel }
+    val shown = panel ?: previousPanel
+    val visible = panel != null
+    val motion = MaterialTheme.motionScheme
+    Box(modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible,
+            Modifier.matchParentSize(),
+            enter = fadeIn(motion.fastEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = 1f - dismissProgress }
+                    .background(Color.Black.copy(alpha = .48f))
+                    .clickable(interactionSource = null, indication = null, onClick = onDismiss)
+                    .semantics { contentDescription = "Dismiss player panel" },
+            )
+        }
+        AnimatedVisibility(
+            visible = visible,
+            // A back swipe pulls the card out the way it came, as far as the swipe has gone.
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                .graphicsLayer { translationX = size.width * dismissProgress },
+            enter = slideInHorizontally(motion.defaultSpatialSpec()) { it },
+            exit = slideOutHorizontally(motion.fastSpatialSpec()) { it },
+        ) {
+            PlayerPanelSurface(shown) {
+                when (shown) {
+                    PlayerPanel.TRACKS -> MediaOptions(playback)
+
+                    PlayerPanel.SETTINGS -> {
+                        VideoSizeOptions(zoom, onZoom = onZoom)
+                        SpeedOptions(playback)
+                        IntroOptions(playback, intro)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerPanelSurface(panel: PlayerPanel, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .padding(12.dp)
+            .width(380.dp)
+            .shadow(8.dp, shape, clip = false)
+            .playerBackdrop(shape, Color(0xCC282828)),
+        color = Color.Transparent,
+        contentColor = playerInk,
+        shape = shape,
+    ) {
+        Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 20.dp, top = 24.dp)) {
+            Text(
+                panel.title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) { content() }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionGroup(label: String, content: @Composable () -> Unit) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
+    OptionGroup("Video size") {
+        for (mode in VideoZoom.entries) ChoiceChip(mode.label, mode == zoom, onClick = { onZoom(mode) })
+    }
+}
+
+@Composable
+private fun MediaOptions(playback: PlayerSession) {
+    val player = playback.player
+    val tracks = player.tracks
+    val subtitles = tracks.filter { it.type == TrackType.TEXT }
+    val audio = tracks.filter { it.type == TrackType.AUDIO }
+    if (subtitles.isEmpty() && audio.isEmpty()) {
+        Text(
+            "This video has no alternative audio or subtitle tracks.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = playerInk.copy(alpha = .72f),
+        )
+    }
+    if (subtitles.isNotEmpty()) {
+        OptionGroup("Subtitles") {
+            ChoiceChip("Off", subtitles.none { it.selected }, onClick = {
+                player.clearTrackSelection(TrackType.TEXT)
+            })
+            TrackChips(subtitles) { player.selectTrack(it) }
+        }
+    }
+    if (audio.size > 1) {
+        OptionGroup("Audio") { TrackChips(audio) { player.selectTrack(it) } }
+    }
+}
+
+@Composable
+private fun TrackChips(tracks: List<MediaTrack>, onSelect: (MediaTrack) -> Unit) {
+    tracks.forEachIndexed { index, track ->
+        val label = track.displayLabel()
+        val duplicates = tracks.count { it.displayLabel() == label }
+        val name = if (duplicates > 1 || label.isEmpty()) {
+            listOf(label, "Track " + (index + 1)).filter(String::isNotEmpty).joinToString(" · ")
+        } else {
+            label
+        }
+        ChoiceChip(name, track.selected, onClick = { onSelect(track) })
+    }
+}
+
+private fun MediaTrack.displayLabel(): String {
+    val languageName = language?.takeUnless { it.isBlank() || it == "und" }
+        ?.let(::displayLanguage).orEmpty()
+    val trackName = label?.takeUnless { it.matches(Regex("audio_\\d+")) }.orEmpty()
+    return listOf(languageName, trackName).filter(String::isNotBlank).distinct().joinToString(" · ")
+}
+
+@Composable
+private fun SpeedOptions(playback: PlayerSession) {
+    val player = playback.player
+    OptionGroup("Speed") {
+        for (rate in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
+            ChoiceChip(if (rate == 1f) "Normal" else "$rate×", player.playbackSpeed == rate, onClick = {
+                player.playbackSpeed = rate
+            })
+        }
+    }
+}
+
+@Composable
+private fun IntroOptions(playback: PlayerSession, intro: IntroInterval?) {
+    Column(Modifier.padding(top = 8.dp)) {
+        val colors = ButtonDefaults.textButtonColors(
+            contentColor = playerInk,
+            disabledContentColor = playerInk.copy(alpha = .38f),
+        )
+        Text("Intro", style = MaterialTheme.typography.titleSmall)
+        if (intro?.manual == false) Text("Timing from SkipDB", style = MaterialTheme.typography.bodySmall)
+        playback.introMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        TextButton(onClick = playback::markIntroStart, enabled = !playback.introSaving, colors = colors) {
+            Text(if (playback.introStart == null) "Mark start here" else "Move start here")
+        }
+        if (playback.introStart != null) {
+            Row {
+                TextButton(onClick = playback::markIntroEnd, enabled = !playback.introSaving, colors = colors) {
+                    Text("Mark end here")
+                }
+                TextButton(onClick = playback::cancelIntro, enabled = !playback.introSaving, colors = colors) {
+                    Text("Cancel")
+                }
+            }
+        }
+        if (intro?.manual == true) {
+            TextButton(onClick = playback::clearIntro, enabled = !playback.introSaving, colors = colors) {
+                Text("Remove custom intro")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val corner by animateDpAsState(
+        targetValue = when {
+            pressed -> 8.dp
+            selected -> 24.dp
+            else -> 12.dp
+        },
+        animationSpec = motion.fastSpatialSpec(),
+        label = "choice-corner",
+    )
+    val horizontalPad by animateDpAsState(
+        targetValue = when {
+            pressed -> 22.dp
+            selected -> 19.dp
+            else -> 14.dp
+        },
+        animationSpec = motion.fastSpatialSpec(),
+        label = "choice-pad",
+    )
+    val container by animateColorAsState(
+        targetValue = when {
+            selected -> playerInk
+            hovered -> Color.White.copy(alpha = 0.22f)
+            else -> Color.White.copy(alpha = 0.14f)
+        },
+        animationSpec = motion.fastEffectsSpec(),
+        label = "choice-container",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) Color(0xFF141414) else playerInk,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "choice-content",
+    )
+    val shape = RoundedCornerShape(corner)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(container)
+            .hoverable(interactionSource)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = horizontalPad, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = content, style = MaterialTheme.typography.labelLarge)
+    }
+}

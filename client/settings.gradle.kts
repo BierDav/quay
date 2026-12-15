@@ -55,6 +55,7 @@ include(
     ":core:player",
     ":core:ui",
     ":ui:shared",
+    ":ui:player",
     ":ui:tv",
     ":app:android",
     ":app:desktop",

@@ -2,82 +2,154 @@
 
 package quay.web
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.callbackFlow
+import quay.data.sync.ProfileSyncStore
+import quay.ui.player.FullscreenTransition
+import quay.ui.player.PlayerBackend
+import quay.ui.player.PlayerScreen
+import quay.ui.player.PlayerStream
+import quay.ui.player.PlayerWindow
+import quay.ui.player.PointerActivity
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 import kotlin.js.js
+import quay.api.generated.models.IntroInterval as IntroRequest
+
+/** Streams for the browser player: always the server's HLS stream, played through hls.js (MSE). */
+internal class WebPlayerBackend(private val auth: WebAuth) : PlayerBackend {
+    override suspend fun open(videoId: String): PlayerStream {
+        val playback = auth.startPlayback(videoId)
+        return PlayerStream(playback.streamUrl, playback.positionSeconds)
+    }
+
+    override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi { client ->
+        val response = if (interval == null) {
+            client.videos.deleteVideoIntro(videoId)
+        } else {
+            client.videos.putVideoIntro(videoId, interval)
+        }
+        if (!response.success) throw WebApiException("Could not save the intro marker.")
+    }
+}
 
 /**
- * Plays [url] (an HLS playlist) in a full-page HTML `<video>` laid over the Compose canvas. Safari plays HLS
- * natively; other browsers load the bundled hls.js. [onProgress] fires every few seconds while playing and
- * [onClose] once with the final position when the viewer closes the player (button or Escape).
+ * The page as the player's window: fullscreen through the browser's Fullscreen API, the pointer from
+ * the page's root (fed by [pointerMoved] and [pointerLeft]), no traffic lights and nothing to drag.
  */
-internal fun openVideoOverlay(
-    url: String,
-    title: String,
-    startSeconds: Double,
-    onProgress: (Double, Double) -> Unit,
-    onClose: (Double, Double) -> Unit,
-): Unit = js(
-    """{
-    // A second Play while one player is open replaces it, saving its position first.
-    window.quayClosePlayer?.();
-    const root = document.createElement('div');
-    root.id = 'quay-player';
-    const video = document.createElement('video');
-    video.controls = true;
-    video.autoplay = true;
-    video.playsInline = true;
-    const bar = document.createElement('div');
-    bar.className = 'quay-player-bar';
-    const label = document.createElement('span');
-    label.textContent = title;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.setAttribute('aria-label', 'Close player');
-    close.textContent = '✕';
-    bar.append(label, close);
-    root.append(video, bar);
-    document.body.append(root);
+internal class WebPlayerWindow : PlayerWindow {
+    private val activity = MutableSharedFlow<PointerActivity>(extraBufferCapacity = 4)
 
-    let hls = null;
-    const start = startSeconds > 5 ? startSeconds : 0;
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = url;
-        video.addEventListener('loadedmetadata', () => { if (start > 0) video.currentTime = start; }, { once: true });
-    } else {
-        import('hls.js').then((module) => {
-            const Hls = module.default;
-            if (!root.isConnected) return;
-            if (!Hls.isSupported()) { label.textContent = 'This browser cannot play HLS video.'; return; }
-            hls = new Hls({ startPosition: start > 0 ? start : -1 });
-            hls.loadSource(url);
-            hls.attachMedia(video);
-        });
+    override val pointer: Flow<PointerActivity> = activity
+
+    override val isFullscreen: Boolean get() = isPageFullscreen()
+
+    override val canFullscreen: Boolean = isFullscreenEnabled()
+
+    // The browser reports only that fullscreen changed; FullscreenState marks a transition's start itself
+    // when the player asks for it.
+    override val fullscreenTransitions: Flow<FullscreenTransition> = callbackFlow {
+        val listener = addFullscreenListener { trySend(FullscreenTransition(isPageFullscreen(), finished = true)) }
+        awaitClose { removeFullscreenListener(listener) }
     }
-    const report = () => { if (video.duration > 0) onProgress(video.currentTime, video.duration); };
-    const timer = setInterval(report, 5000);
-    video.addEventListener('pause', report);
-    let closed = false;
-    const finish = () => {
-        if (closed) return;
-        closed = true;
-        if (window.quayClosePlayer === finish) window.quayClosePlayer = null;
-        clearInterval(timer);
-        document.removeEventListener('keydown', onKey, true);
-        const position = video.currentTime;
-        const duration = video.duration > 0 ? video.duration : 0;
-        if (hls) hls.destroy();
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-        root.remove();
-        onClose(position, duration);
-    };
-    const onKey = (event) => {
-        if (event.key === 'Escape' && !document.fullscreenElement) { event.stopPropagation(); finish(); }
-    };
-    window.quayClosePlayer = finish;
-    document.addEventListener('keydown', onKey, true);
-    close.addEventListener('click', finish);
-    video.focus();
-}""",
+
+    override fun setFullscreen(fullscreen: Boolean) {
+        if (fullscreen) requestPageFullscreen() else exitPageFullscreen()
+    }
+
+    override fun hideCursorUntilMouseMoves() = hideCursor()
+
+    fun pointerMoved() {
+        activity.tryEmit(PointerActivity.MOVED)
+    }
+
+    fun pointerLeft() {
+        activity.tryEmit(PointerActivity.LEFT)
+    }
+}
+
+/** Shows the full-window player over the app while the bridge has something to play. */
+@Composable
+internal fun NowPlaying(
+    platform: WebPlatformBridge,
+    store: ProfileSyncStore,
+    auth: WebAuth,
+    hostScope: CoroutineScope,
+    window: WebPlayerWindow,
+) {
+    val request by platform.nowPlaying.collectAsStateWithLifecycle()
+    val backend = remember(auth) { WebPlayerBackend(auth) }
+    request?.let { current ->
+        key(current) {
+            PlayerScreen(
+                request = current,
+                store = store,
+                backend = backend,
+                hostScope = hostScope,
+                window = window,
+                close = platform::closePlayer,
+                extras = { rememberWebPlayerExtras(it) },
+            )
+        }
+    }
+}
+
+private fun isPageFullscreen(): Boolean = js("document.fullscreenElement != null")
+
+private fun isFullscreenEnabled(): Boolean = js("document.fullscreenEnabled === true")
+
+private fun requestPageFullscreen(): Unit = js("document.documentElement.requestFullscreen().catch(function () {})")
+
+private fun exitPageFullscreen(): Unit =
+    js("{ if (document.fullscreenElement != null) document.exitFullscreen().catch(function () {}); }")
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun addFullscreenListener(onChange: () -> Unit): JsAny = js(
+    """(function () {
+        var listener = function () { onChange(); };
+        document.addEventListener('fullscreenchange', listener);
+        return listener;
+    })()""",
+)
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun removeFullscreenListener(listener: JsAny): Unit =
+    js("document.removeEventListener('fullscreenchange', listener)")
+
+/**
+ * Hides the pointer over the page until the mouse moves. Compose sets the canvas's own cursor, so a
+ * page-wide `!important` rule overrides it, the shadow root Compose draws in included.
+ */
+private fun hideCursor(): Unit = js(
+    """{
+        if (document.getElementById('quay-hide-cursor')) return;
+        var css = '* { cursor: none !important; }';
+        var style = document.createElement('style');
+        style.id = 'quay-hide-cursor';
+        style.textContent = css;
+        document.head.appendChild(style);
+        var shadows = [];
+        document.querySelectorAll('*').forEach(function (element) {
+            if (element.shadowRoot) {
+                var inner = document.createElement('style');
+                inner.textContent = css;
+                element.shadowRoot.appendChild(inner);
+                shadows.push(inner);
+            }
+        });
+        var show = function () {
+            style.remove();
+            shadows.forEach(function (inner) { inner.remove(); });
+            document.removeEventListener('mousemove', show, true);
+        };
+        document.addEventListener('mousemove', show, true);
+    }""",
 )

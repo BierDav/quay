@@ -60,6 +60,7 @@ import kotlinx.coroutines.withContext
 import quay.data.download.DownloadGate
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.PlaybackRequest
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -73,7 +74,7 @@ internal object DesktopDownloads {
     private const val KEY_PAUSE_METERED = "pause_on_metered"
     private const val METERED_RETRY_MS = 5_000L
 
-    /** Runs downloads one at a time and pauses them while IINA streams; see [DesktopIinaLauncher]. */
+    /** Runs downloads one at a time and pauses them while the player streams from the server. */
     val gate = DownloadGate()
 
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
@@ -112,7 +113,7 @@ internal object DesktopDownloads {
             out.contains("iPhone", ignoreCase = true)
     }.getOrDefault(false)
 
-    private fun rootDir(): File {
+    fun rootDir(): File {
         val home = System.getProperty("user.home").orEmpty()
         return File(home, "Library/Application Support/Quay/downloads")
     }
@@ -303,7 +304,7 @@ private fun formatDesktopBytes(bytes: Long): String {
 internal fun DesktopDownloadsScreen(
     store: ProfileSyncStore,
     onOpenTitle: (String) -> Unit,
-    onPlay: (DesktopPlaybackRequest) -> Unit,
+    onPlay: (PlaybackRequest) -> Unit,
 ) {
     val progressMap by DesktopDownloads.progress.collectAsStateWithLifecycle()
     var items by remember { mutableStateOf<List<DesktopDownloadItem>>(emptyList()) }
@@ -395,7 +396,7 @@ internal fun DesktopDownloadsScreen(
                     onClick = {
                         item.titleId?.let { tid ->
                             onPlay(
-                                DesktopPlaybackRequest(
+                                PlaybackRequest(
                                     titleId = tid,
                                     episodeId = item.episodeId,
                                     videoId = item.videoId,

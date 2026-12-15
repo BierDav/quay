@@ -24,8 +24,8 @@ data class QuaySession(
 
 /**
  * Everything the shared screens need from the host platform. Phone and macOS implement the same
- * contract, so every screen offers the same features on both; only the mechanics differ (an in-app
- * player on Android, IINA on macOS, notifications vs. none, and so on).
+ * contract, so every screen offers the same features on both; only the mechanics differ (ExoPlayer on
+ * Android, AVFoundation on macOS, notifications vs. none, and so on).
  */
 interface QuayPlatformBridge {
     val downloadProgress: StateFlow<Map<String, Float>>

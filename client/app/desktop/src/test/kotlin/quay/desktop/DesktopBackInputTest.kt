@@ -66,6 +66,33 @@ class DesktopBackInputTest {
         assertEquals(0, back.completed)
     }
 
+    @Test
+    fun `swipe waits for the fingers to lift when macOS ends the scroll while they rest`() = runTest {
+        val input = input()
+        val back = RecordingBackHandler(input)
+        input.onFingers(2)
+
+        assertEquals(2, input.onScroll(1, 120f, 150f, 0f))
+        // The fingers rest: macOS ends the scroll gesture, but they are still down.
+        assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
+        assertEquals(0, back.completed)
+        assertEquals(0, back.cancelled)
+        // They move on (back past the reattach point) within the same touch, then lift.
+        assertEquals(2, input.onScroll(1, 120f, -60f, 0f))
+        assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
+        input.onFingers(0)
+        advanceTimeBy(1_000)
+        assertEquals(1, back.cancelled)
+        assertEquals(0, back.completed)
+
+        input.onFingers(2)
+        assertEquals(2, input.onScroll(1, 120f, 150f, 0f))
+        assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
+        assertEquals(0, back.completed)
+        input.onFingers(0)
+        assertEquals(1, back.completed)
+    }
+
     private fun TestScope.input(onCapture: () -> Unit = {}): DesktopBackInput {
         val frames = object : MonotonicFrameClock {
             override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {

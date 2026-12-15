@@ -27,14 +27,74 @@ static CFTypeRef openBuiltInActuator(void *framework) {
     return NULL;
 }
 
+// What the trackpad reports per finger, as MultitouchSupport lays it out; only the state is read.
+typedef struct { float x, y; } QuayMTPoint;
+typedef struct { QuayMTPoint position, velocity; } QuayMTVector;
+typedef struct {
+    int frame;
+    double timestamp;
+    int identifier, state, unknown1, unknown2;
+    QuayMTVector normalized;
+    float size;
+    int zero1;
+    float angle, majorAxis, minorAxis;
+    QuayMTVector millimeters;
+    int zero2[2];
+    float unknown3;
+} QuayMTFinger;
+// Finger states 4 and 5: making contact and touching. The others hover, linger or leave.
+enum { MakeTouch = 4, Touching = 5 };
+typedef int (*QuayMTContactCallback)(CFTypeRef, QuayMTFinger *, int, double, int);
+
+@class QuayTrackpadMonitor;
+// The one window that follows the fingers; the contact callback has no context of its own.
+static __weak QuayTrackpadMonitor *contactMonitor;
+
 @interface QuayTrackpadMonitor : NSObject
 @property (strong) id scrollMonitor;
 @property (strong) id resignObserver;
 @property (assign) jobject input;
 @property (assign) void *hapticFramework;
 @property (assign) CFTypeRef actuator;
+@property (assign) JNIEnv *env;
+@property (assign) jmethodID onFingers;
+@property (strong) NSArray *contactDevices;
+@property (strong) NSMutableDictionary<NSValue *, NSNumber *> *fingers;
+@property (assign) int reportedFingers;
 - (void)playHaptic:(int)code;
+- (void)startFollowingFingers;
+- (void)stopFollowingFingers;
 @end
+
+static void *multitouchFramework(void) {
+    static void *framework;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        framework = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport",
+            RTLD_NOW | RTLD_LOCAL);
+    });
+    return framework;
+}
+
+// Runs on MultitouchSupport's own thread for every frame of every trackpad.
+static int quayContactFrame(CFTypeRef device, QuayMTFinger *data, int count, double timestamp, int frame) {
+    int touching = 0;
+    for (int i = 0; i < count; i++) {
+        if (data[i].state == MakeTouch || data[i].state == Touching) touching++;
+    }
+    NSValue *key = [NSValue valueWithPointer:device];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        QuayTrackpadMonitor *monitor = contactMonitor;
+        if (!monitor) return;
+        monitor.fingers[key] = @(touching);
+        int total = 0;
+        for (NSNumber *value in monitor.fingers.allValues) total += value.intValue;
+        if (total == monitor.reportedFingers) return;
+        monitor.reportedFingers = total;
+        (*monitor.env)->CallVoidMethod(monitor.env, monitor.input, monitor.onFingers, (jint)total);
+    });
+    return 0;
+}
 
 @implementation QuayTrackpadMonitor
 - (void)playHaptic:(int)code {
@@ -57,6 +117,37 @@ static CFTypeRef openBuiltInActuator(void *framework) {
     }
 }
 
+- (void)startFollowingFingers {
+    void *framework = multitouchFramework();
+    if (!framework || !_onFingers) return;
+    CFArrayRef (*listDevices)(void) = dlsym(framework, "MTDeviceCreateList");
+    void (*registerCallback)(CFTypeRef, QuayMTContactCallback) = dlsym(framework, "MTRegisterContactFrameCallback");
+    int32_t (*start)(CFTypeRef, int) = dlsym(framework, "MTDeviceStart");
+    if (!listDevices || !registerCallback || !start) return;
+    _fingers = [NSMutableDictionary new];
+    _reportedFingers = -1;
+    contactMonitor = self;
+    NSArray *devices = CFBridgingRelease(listDevices());
+    for (id device in devices) {
+        registerCallback((__bridge CFTypeRef)device, quayContactFrame);
+        start((__bridge CFTypeRef)device, 0);
+    }
+    _contactDevices = devices;
+}
+
+- (void)stopFollowingFingers {
+    if (contactMonitor == self) contactMonitor = nil;
+    void *framework = multitouchFramework();
+    if (!framework || !_contactDevices) return;
+    void (*unregisterCallback)(CFTypeRef, QuayMTContactCallback) = dlsym(framework, "MTUnregisterContactFrameCallback");
+    void (*stop)(CFTypeRef) = dlsym(framework, "MTDeviceStop");
+    for (id device in _contactDevices) {
+        if (unregisterCallback) unregisterCallback((__bridge CFTypeRef)device, quayContactFrame);
+        if (stop) stop((__bridge CFTypeRef)device);
+    }
+    _contactDevices = nil;
+}
+
 - (void)dealloc {
     if (_actuator) {
         int32_t (*closeActuator)(CFTypeRef) = dlsym(_hapticFramework, "MTActuatorClose");
@@ -77,8 +168,11 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
     jclass inputClass = (*env)->GetObjectClass(env, input);
     jmethodID onScroll = (*env)->GetMethodID(env, inputClass, "onScroll", "(IFFF)I");
     jmethodID onBackButton = (*env)->GetMethodID(env, inputClass, "onBackButton", "(Z)Z");
+    monitor.onFingers = (*env)->GetMethodID(env, inputClass, "onFingers", "(I)V");
     (*env)->DeleteLocalRef(env, inputClass);
     monitor.input = receiver;
+    monitor.env = env;
+    [monitor startFollowingFingers];
     __weak QuayTrackpadMonitor *haptics = monitor;
     __block BOOL captured = NO;
     NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp;
@@ -119,6 +213,7 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
 
 JNIEXPORT void JNICALL Java_quay_desktop_MacTrackpadBack_remove(JNIEnv *env, jobject self, jlong handle) {
     QuayTrackpadMonitor *monitor = (__bridge_transfer QuayTrackpadMonitor *)(void *)(intptr_t)handle;
+    [monitor stopFollowingFingers];
     [NSEvent removeMonitor:monitor.scrollMonitor];
     [NSNotificationCenter.defaultCenter removeObserver:monitor.resignObserver];
     (*env)->DeleteGlobalRef(env, monitor.input);

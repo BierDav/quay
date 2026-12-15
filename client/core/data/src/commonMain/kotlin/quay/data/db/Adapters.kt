@@ -9,6 +9,9 @@ import quay.data.model.LocalizedText
 import quay.data.model.MarkerKind
 import quay.data.model.MarkerSource
 import quay.data.model.TitleKind
+import quay.data.model.Track
+import quay.data.model.VideoInfo
+import quay.data.model.VideoState
 import kotlin.time.Instant
 
 private val dbJson = Json {
@@ -67,6 +70,17 @@ internal inline fun <reified E : Enum<E>> wireEnumAdapter(
 
 private val localizedTextAdapter = jsonAdapter(LocalizedText.serializer())
 private val localizedTextListAdapter = jsonAdapter(ListSerializer(LocalizedText.serializer()))
+private val trackListAdapter = jsonAdapter(ListSerializer(Track.serializer()))
+
+/** Stream metadata is a nicety (the player's first window shape); a row it can't read keeps working. */
+private val videoInfoAdapter = object : ColumnAdapter<VideoInfo, String> {
+    private val json = jsonAdapter(VideoInfo.serializer())
+
+    override fun decode(databaseValue: String): VideoInfo =
+        runCatching { json.decode(databaseValue) }.getOrDefault(VideoInfo(codec = "", width = 0, height = 0))
+
+    override fun encode(value: VideoInfo): String = json.encode(value)
+}
 
 fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
     driver = driver,
@@ -101,6 +115,14 @@ fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
         logoAdapter = localizedTextAdapter,
         fetched_atAdapter = InstantAdapter,
         added_atAdapter = InstantAdapter,
+        updated_atAdapter = InstantAdapter,
+    ),
+    videosAdapter = Videos.Adapter(
+        stateAdapter = wireEnumAdapter(VideoState::wireValue, VideoState.UNKNOWN),
+        videoAdapter = videoInfoAdapter,
+        audioAdapter = trackListAdapter,
+        subtitlesAdapter = trackListAdapter,
+        created_atAdapter = InstantAdapter,
         updated_atAdapter = InstantAdapter,
     ),
 )
