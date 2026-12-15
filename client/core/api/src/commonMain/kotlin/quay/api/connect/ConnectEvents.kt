@@ -9,10 +9,13 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readUTF8Line
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import quay.api.QuayApiClient
 import quay.api.generated.models.ConnectCommand
 import quay.api.generated.models.ConnectDevice
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** How an app introduces itself to Quay Connect: a stable [id], a [name] people recognise, and its [kind]. */
 data class ConnectIdentity(
@@ -63,7 +66,11 @@ suspend fun QuayApiClient.connectEvents(identity: ConnectIdentity, onEvent: susp
         val channel = response.bodyAsChannel()
         val parser = ServerSentEvents()
         while (true) {
-            val line = channel.readUTF8Line() ?: break
+            // The browser's Fetch engine has no socket timeout, so watch for silence here: the server writes at
+            // least a heartbeat line every 15 s.
+            val read = withTimeoutOrNull(STREAM_SILENCE) { Line(channel.readUTF8Line()) }
+                ?: throw ConnectStreamStalledException()
+            val line = read.text ?: break
             parser.line(line)?.let { (name, data) -> parse(name, data)?.let { onEvent(it) } }
         }
     }
@@ -71,6 +78,12 @@ suspend fun QuayApiClient.connectEvents(identity: ConnectIdentity, onEvent: susp
 
 /** The event stream was refused with HTTP [status]; 401 means the session is gone. */
 class ConnectStreamException(val status: Int) : Exception("Connect stream refused: HTTP $status")
+
+/** Nothing arrived on the event stream for longer than its heartbeat allows: the connection is dead. */
+class ConnectStreamStalledException : Exception("Connect stream went silent")
+
+/** One line read from the stream; [text] is null at its end. */
+private class Line(val text: String?)
 
 private fun parse(name: String, data: String): ConnectEvent? = when (name) {
     "hello" -> ConnectEvent.Online
@@ -118,3 +131,6 @@ internal class ServerSentEvents {
 
 /** Two missed heartbeats and then some: the stream counts as dead. */
 private const val STREAM_SOCKET_TIMEOUT_MS = 40_000L
+
+/** How long the stream may stay silent before it counts as dead, on every engine: three missed heartbeats. */
+internal val STREAM_SILENCE: Duration = 45.seconds
