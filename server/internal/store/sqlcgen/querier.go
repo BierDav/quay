@@ -76,6 +76,7 @@ type Querier interface {
 	ListStoWatchedToSend(ctx context.Context, id uuid.UUID) ([]ListStoWatchedToSendRow, error)
 	ListTitlePreferencesByProfile(ctx context.Context, profileID uuid.UUID) ([]TitlePreference, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
+	ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
@@ -109,6 +110,7 @@ type Querier interface {
 	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
 	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
+	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
