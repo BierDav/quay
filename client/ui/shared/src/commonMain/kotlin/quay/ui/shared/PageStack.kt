@@ -260,6 +260,9 @@ private class Page(val key: Any, entry: NavEntry<NavKey>, start: Float) {
     /** The page sliding away after a finished back swipe, before the pop reaches the stack. */
     var away: Job? = null
 
+    /** Where the page sits, or last sat, on the back stack: pages sliding out draw in this order. */
+    var depth = 0
+
     val position: Float get() = held ?: slide.value
 }
 
@@ -306,6 +309,7 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
         val before = pages
         val move = StackMove.between(before.map { it.key }, entries.map { it.contentKey })
         val now = pagesFor(entries, incoming = entries.lastOrNull()?.takeIf { move == StackMove.Push })
+        now.forEachIndexed { index, page -> page.depth = index }
         pages = now
         val oldTop = before.lastOrNull()
         val newTop = now.lastOrNull()
@@ -315,11 +319,20 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
             // A page on its way out that comes back (forward again) turns around where it is.
             StackMove.Push -> StackChange.Push(newTop).also { leaving.remove(newTop) }
 
-            StackMove.Pop -> StackChange.Pop(oldTop).also { leaving += oldTop }
+            StackMove.Pop -> StackChange.Pop(oldTop).also { leave(oldTop) }
 
             // Anything else, like switching tabs, swaps the page at once.
             StackMove.Swap -> StackChange.Swap(newTop).also { leaving.remove(newTop) }
         }
+    }
+
+    /**
+     * Sends [page] out under any page still sliding out from above it, so a quick second back doesn't draw the page
+     * below over the one leaving ahead of it.
+     */
+    private fun leave(page: Page) {
+        val above = leaving.indexOfFirst { it.depth > page.depth }
+        if (above < 0) leaving += page else leaving.add(above, page)
     }
 
     /** The pages for [entries], reusing those already shown; a new [incoming] page starts off the right edge. */
