@@ -337,10 +337,11 @@ private fun rememberPointerInside(
         // The window also reports a leave when something only briefly takes the pointer, with a move right
         // after, so a leave hides the HUD unless a move follows at once.
         window.pointer.collectLatest { activity ->
-            inside.value = activity == PointerActivity.MOVED
+            if (activity == PointerActivity.MOVED) inside.value = true
             when {
                 activity == PointerActivity.LEFT -> {
                     delay(LEAVE_GRACE_MS)
+                    inside.value = false
                     overlay.hideNow()
                 }
 
@@ -348,7 +349,7 @@ private fun rememberPointerInside(
 
                 quiet[0] -> {
                     quiet[0] = false
-                    window.hideCursorUntilMouseMoves()
+                    if (!overlay.controls) window.hideCursorUntilMouseMoves()
                 }
 
                 else -> overlay.reveal()
@@ -916,11 +917,18 @@ private fun PlayerCursor(window: PlayerWindow, hudVisible: Boolean, pointerInsid
     LaunchedEffect(hudVisible) {
         if (!hudVisible && pointerInside) window.hideCursorUntilMouseMoves()
     }
-    // macOS shows the cursor through a fullscreen transition; with the HUD hidden, it stays hidden.
+    // macOS shows the cursor through a fullscreen transition; with the HUD hidden, it stays hidden, and
+    // after it until the mouse moves unless the HUD came back or the pointer left meanwhile.
     val holdCursor = settling && !hudVisible && pointerInside
+    val keepHidden by rememberUpdatedState(!hudVisible && pointerInside)
     DisposableEffect(window, holdCursor) {
         if (holdCursor) window.holdCursorHidden(true)
-        onDispose { if (holdCursor) window.holdCursorHidden(false) }
+        onDispose {
+            if (holdCursor) {
+                window.holdCursorHidden(false)
+                if (keepHidden) window.hideCursorUntilMouseMoves()
+            }
+        }
     }
 }
 
