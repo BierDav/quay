@@ -114,4 +114,9 @@
     <string name="connect_collapse">Collapse</string>
     <string name="connect_other_device">1 device available</string>
     <string name="connect_other_devices">%1$d devices available</string>
+    <string name="connect_tv_ready">Ready to play from your phone or computer</string>
+    <string name="connect_tv_background">Start playback from your phone</string>
+    <string name="connect_tv_background_body">Lets your phone or computer open Quay’s player on this TV while another app or the screensaver is in front. Android asks for “Display over other apps” for this.</string>
+    <string name="connect_tv_allow">Allow</string>
+    <string name="connect_tv_allowed">Allowed</string>
 </resources>
