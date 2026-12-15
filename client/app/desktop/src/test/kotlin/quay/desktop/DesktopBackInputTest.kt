@@ -37,8 +37,7 @@ class DesktopBackInputTest {
         assertEquals(0, captures)
         assertEquals(1, input.onScroll(4, 120f, 25f, 0f))
         assertEquals(0.04f, back.progress.single())
-        // A tick as it passes the commit point.
-        assertEquals(2, input.onScroll(4, 120f, 280f, 0f))
+        assertEquals(1, input.onScroll(4, 120f, 280f, 0f))
         assertEquals(0.32f, back.progress.last())
         assertEquals(1, input.onScroll(4, 120f, 10f, 0f))
         assertEquals(0, back.completed)
@@ -59,9 +58,9 @@ class DesktopBackInputTest {
         assertTrue(back.progress.isEmpty())
 
         assertEquals(1, input.onScroll(1, 120f, 150f, 0f))
-        assertEquals(2, input.onScroll(4, 120f, 200f, 0f))
+        assertEquals(1, input.onScroll(4, 120f, 200f, 0f))
         // Back below the commit point before letting go.
-        assertEquals(2, input.onScroll(4, 120f, -80f, 0f))
+        assertEquals(1, input.onScroll(4, 120f, -80f, 0f))
         input.onScroll(2, 120f, 0f, 0f)
         advanceTimeBy(1_000)
         assertEquals(1, back.cancelled)
@@ -87,13 +86,13 @@ class DesktopBackInputTest {
         val back = RecordingBackHandler(input)
         input.onFingers(2)
 
-        assertEquals(2, input.onScroll(1, 120f, 350f, 0f))
+        assertEquals(1, input.onScroll(1, 120f, 350f, 0f))
         // The fingers rest: macOS ends the scroll gesture, but they are still down.
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
         assertEquals(0, back.completed)
         assertEquals(0, back.cancelled)
         // They move on (back below the commit point) within the same touch, then lift.
-        assertEquals(2, input.onScroll(1, 120f, -100f, 0f))
+        assertEquals(1, input.onScroll(1, 120f, -100f, 0f))
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
         input.onFingers(0)
         advanceTimeBy(1_000)
@@ -101,7 +100,7 @@ class DesktopBackInputTest {
         assertEquals(0, back.completed)
 
         input.onFingers(2)
-        assertEquals(2, input.onScroll(1, 120f, 350f, 0f))
+        assertEquals(1, input.onScroll(1, 120f, 350f, 0f))
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
         assertEquals(0, back.completed)
         input.onFingers(0)
@@ -123,7 +122,7 @@ class DesktopBackInputTest {
         assertTrue(back.progress.isEmpty())
         // Then scrolling finds nothing left to take the pull, and the swipe goes back from there.
         assertTrue(input.pullBack())
-        assertEquals(2, input.onScroll(4, 400f, 350f, 0f))
+        assertEquals(1, input.onScroll(4, 400f, 350f, 0f))
         assertEquals(1, input.onScroll(2, 400f, 0f, 0f))
         advanceTimeBy(1_000)
         assertEquals(1, back.completed)

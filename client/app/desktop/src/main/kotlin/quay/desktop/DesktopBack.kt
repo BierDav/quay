@@ -254,11 +254,8 @@ internal class DesktopBackInput(
         trackVelocity(dx)
         val distance = horizontal.coerceAtLeast(0f)
         show(distance)
-        // A tick as the swipe passes the point where letting go goes back, either way.
-        val commits = normalizeDistance(distance) >= COMMIT_PROGRESS
-        val crossed = commits != detached
-        detached = commits
-        return if (crossed) CLICK else CONSUME
+        detached = normalizeDistance(distance) >= COMMIT_PROGRESS
+        return CONSUME
     }
 
     private fun trackVelocity(dx: Float) {
@@ -336,7 +333,6 @@ internal class DesktopBackInput(
         const val CANCELLED = 3
         const val PASS = 0
         const val CONSUME = 1
-        const val CLICK = 2
         const val INTENT_DISTANCE = 20f
         const val UNKNOWN_FINGERS = -1
 
