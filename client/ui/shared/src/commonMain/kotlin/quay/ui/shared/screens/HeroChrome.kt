@@ -27,9 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -54,9 +60,15 @@ internal enum class HeroScrim {
 
 /**
  * Draws the hero scrim over a [size]d artwork. The desktop rail redraws the same scrim over its mirrored copy
- * of the artwork, so both must come from here to blend seamlessly.
+ * of the artwork, so both must come from here to blend seamlessly. The gradients are laid out over [size] alone;
+ * [bleed] only paints their end colours further past every edge.
  */
-internal fun DrawScope.drawHeroScrim(scrim: HeroScrim, background: Color) {
+internal fun DrawScope.drawHeroScrim(
+    scrim: HeroScrim,
+    background: Color,
+    bleed: Float = 0f,
+    blendMode: BlendMode = DrawScope.DefaultBlendMode,
+) {
     val vertical = when (scrim) {
         HeroScrim.NARROW_OVERLAY -> Brush.verticalGradient(
             0f to Color.Black.copy(alpha = 0.24f),
@@ -64,6 +76,8 @@ internal fun DrawScope.drawHeroScrim(scrim: HeroScrim, background: Color) {
             0.45f to background.copy(alpha = 0.22f),
             0.72f to background.copy(alpha = 0.86f),
             1f to background,
+            startY = 0f,
+            endY = size.height,
         )
 
         else -> Brush.verticalGradient(
@@ -72,9 +86,13 @@ internal fun DrawScope.drawHeroScrim(scrim: HeroScrim, background: Color) {
             0.62f to Color.Transparent,
             0.86f to background.copy(alpha = 0.82f),
             1f to background,
+            startY = 0f,
+            endY = size.height,
         )
     }
-    drawRect(vertical)
+    val topLeft = Offset(-bleed, -bleed)
+    val area = Size(size.width + 2 * bleed, size.height + 2 * bleed)
+    drawRect(vertical, topLeft, area, blendMode = blendMode)
     if (scrim == HeroScrim.WIDE) {
         drawRect(
             Brush.horizontalGradient(
@@ -82,10 +100,32 @@ internal fun DrawScope.drawHeroScrim(scrim: HeroScrim, background: Color) {
                 0.32f to background.copy(alpha = 0.92f),
                 0.59f to background.copy(alpha = 0.35f),
                 1f to Color.Transparent,
+                startX = 0f,
+                endX = size.width,
             ),
+            topLeft,
+            area,
+            blendMode = blendMode,
         )
     }
 }
+
+/**
+ * Darkens this node's artwork with the hero [scrim], drawn as one picture with it. Drawn as a sibling, the scrim
+ * and the artwork each blend their own partly covered pixel wherever an edge falls between pixels (a page halfway
+ * through a swipe, a stretched list), and a line of raw artwork shows along it. Here the scrim paints only where
+ * the artwork is (source-atop, in a layer of its own) and reaches past every edge, so it covers each pixel of the
+ * artwork exactly as much as the artwork covers it.
+ */
+internal fun Modifier.heroScrim(scrim: HeroScrim, background: Color): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawHeroScrim(scrim, background, bleed = SCRIM_BLEED_PX, blendMode = BlendMode.SrcAtop)
+        }
+
+/** How far, in pixels, the scrim reaches past the artwork's edges: past any pixel the edge only partly covers. */
+private const val SCRIM_BLEED_PX = 2f
 
 /** The title's TMDB logo, falling back to the name in a bold display face when there is none. */
 @Composable

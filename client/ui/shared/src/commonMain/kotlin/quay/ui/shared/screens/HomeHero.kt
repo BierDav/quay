@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -79,6 +80,7 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 private const val PREVIEW_SETTLE_DELAY_MS = 1_200L
 private const val STATIC_ADVANCE_MS = 9_000L
@@ -93,6 +95,8 @@ private const val LOOP_FACTOR = 2_000
 
 /** How far (per stagger step) an outgoing or incoming hero component travels sideways during a swap. */
 private val SwapTravel = 48.dp
+
+internal const val HOME_HERO_TAG = "home-hero"
 
 internal fun homeHeroHeight(wide: Boolean): Dp = if (wide) 520.dp else 540.dp
 
@@ -178,7 +182,8 @@ private fun HeroPager(
     val railItem = items[pagerState.currentPage % count]
     Box(
         modifier = modifier.fillMaxWidth().height(homeHeroHeight(wideLayout)).clipToBounds()
-            .railArtwork(tmdbArtworkUrl(railItem.backdrop ?: railItem.poster, "w1280"), scrim),
+            .railArtwork(tmdbArtworkUrl(railItem.backdrop ?: railItem.poster, "w1280"), scrim)
+            .testTag(HOME_HERO_TAG),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -219,7 +224,9 @@ private fun HeroPager(
  * slide so only the per-component swap animations move things.
  */
 private fun Modifier.pinnedPage(offset: () -> Float): Modifier = graphicsLayer {
-    translationX = -offset() * size.width
+    // The pager places pages on whole pixels, so whole pixels cancel it exactly; a fraction left over would shift
+    // the page against the hero's edges.
+    translationX = -(offset() * size.width).roundToInt().toFloat()
 }
 
 /**
@@ -289,7 +296,7 @@ private fun HeroPage(
                 val cover = 1f + 2f * BACKDROP_DRIFT * abs(d)
                 scaleX = cover
                 scaleY = cover
-            },
+            }.heroScrim(scrim, background),
         ) {
             HeroBackdrop(
                 backdropPath = item.backdrop ?: item.poster,
@@ -306,7 +313,6 @@ private fun HeroPage(
                     modifier = Modifier.fillMaxSize().alpha(videoAlpha),
                 )
             }
-            Box(Modifier.fillMaxSize().drawBehind { drawHeroScrim(scrim, background) })
         }
 
         HeroCopy(
