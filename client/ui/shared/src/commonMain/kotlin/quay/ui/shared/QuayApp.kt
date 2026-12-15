@@ -1,16 +1,23 @@
 package quay.ui.shared
 
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Download
@@ -18,8 +25,10 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -29,13 +38,15 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,8 +56,12 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import androidx.savedstate.serialization.SavedStateConfiguration
+import coil3.compose.SubcomposeAsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
@@ -60,6 +75,9 @@ import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
+import quay.ui.shared.screens.LocalRailArtwork
+import quay.ui.shared.screens.RailArtwork
+import quay.ui.shared.screens.RailArtworkBackdrop
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
@@ -93,10 +111,12 @@ fun QuayApp(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     railModifier: Modifier = Modifier,
+    desktopContentModifier: Modifier = Modifier,
     applyTheme: Boolean = true,
     rightRailInLandscape: Boolean = false,
     railWidth: Dp? = null,
     railTopPadding: Dp = 0.dp,
+    searchRequests: Flow<Unit>? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val content: @Composable () -> Unit = {
@@ -110,6 +130,8 @@ fun QuayApp(
             railTopPadding = railTopPadding,
             railModifier = railModifier,
             modifier = modifier,
+            searchRequests = searchRequests,
+            desktopContentModifier = desktopContentModifier,
         )
     }
     if (applyTheme) {
@@ -118,9 +140,6 @@ fun QuayApp(
         content()
     }
 }
-
-@Suppress("CompositionLocalAllowlist") // Pages publish their dynamic background color to the navigation chrome.
-val LocalPageBackgroundSetter = staticCompositionLocalOf<(Color?) -> Unit> { {} }
 
 @Suppress("LongMethod")
 @Composable
@@ -134,68 +153,42 @@ private fun QuayAppContent(
     railTopPadding: Dp,
     modifier: Modifier = Modifier,
     railModifier: Modifier = Modifier,
+    desktopContentModifier: Modifier = Modifier,
+    searchRequests: Flow<Unit>? = null,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
+    var searchFocusRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(searchRequests) {
+        searchRequests?.collect {
+            if (backStack.lastOrNull() != QuayRoute.Search) switchTab(backStack, QuayRoute.Search)
+            searchFocusRequest++
+        }
+    }
     val currentRoute = (backStack.lastOrNull() as? QuayRoute) ?: QuayRoute.Home
-    val activeDestination = when (currentRoute) {
-        QuayRoute.Home, is QuayRoute.TitleDetail, is QuayRoute.CategoryList -> TopLevelDestination.HOME
+    val activeDestination = when (backStack.firstOrNull()) {
         QuayRoute.Search -> TopLevelDestination.SEARCH
         QuayRoute.Downloads -> TopLevelDestination.DOWNLOADS
         QuayRoute.Account -> TopLevelDestination.ACCOUNT
+        else -> TopLevelDestination.HOME
     }
 
-    var pageBackground by remember { mutableStateOf<Color?>(null) }
-    val targetBackground = if (currentRoute is QuayRoute.TitleDetail && pageBackground != null) {
-        pageBackground!!
-    } else {
-        MaterialTheme.colorScheme.background
-    }
-    val animatedBackground by animateColorAsState(
-        targetValue = targetBackground,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "nav-background",
+    val colors = MaterialTheme.colorScheme
+    val background = colors.background
+    val avatarUrl = rememberAccountAvatar(session, platform)
+    val railItemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = colors.onPrimary,
+        selectedTextColor = colors.primary,
+        indicatorColor = colors.primary,
     )
-
     val windowSize = LocalWindowInfo.current.containerSize
     val landscapeRail = rightRailInLandscape && windowSize.width > windowSize.height
-    val motion = MaterialTheme.motionScheme
     if (railWidth != null) {
-        Row(modifier = modifier.fillMaxSize()) {
-            NavigationRail(
-                modifier = railModifier.width(railWidth).fillMaxHeight(),
-                containerColor = animatedBackground,
-            ) {
-                if (railTopPadding > 0.dp) {
-                    Spacer(Modifier.height(railTopPadding))
-                }
-                NavigationRailItem(
-                    selected = activeDestination == TopLevelDestination.HOME,
-                    onClick = { switchTab(backStack, QuayRoute.Home) },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_home)) },
-                )
-                NavigationRailItem(
-                    selected = activeDestination == TopLevelDestination.SEARCH,
-                    onClick = { switchTab(backStack, QuayRoute.Search) },
-                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_search)) },
-                )
-                NavigationRailItem(
-                    selected = activeDestination == TopLevelDestination.DOWNLOADS,
-                    onClick = { switchTab(backStack, QuayRoute.Downloads) },
-                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_downloads)) },
-                )
-                NavigationRailItem(
-                    selected = activeDestination == TopLevelDestination.ACCOUNT,
-                    onClick = { switchTab(backStack, QuayRoute.Account) },
-                    icon = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
-                    label = { Text(stringResource(Res.string.nav_account)) },
-                )
-            }
+        val railArtwork = remember(currentRoute) { mutableStateOf<RailArtwork?>(null) }
+        val publishRailArtwork: (RailArtwork?) -> Unit = remember(railArtwork) { { railArtwork.value = it } }
+        Box(modifier = modifier.fillMaxSize()) {
             Surface(
-                modifier = Modifier.weight(1f).fillMaxSize(),
-                color = animatedBackground,
+                modifier = Modifier.padding(start = railWidth).then(desktopContentModifier).fillMaxSize(),
+                color = background,
             ) {
                 QuayNavHost(
                     backStack = backStack,
@@ -203,51 +196,105 @@ private fun QuayAppContent(
                     session = session,
                     platform = platform,
                     onSignOut = onSignOut,
-                    onPageBackground = { pageBackground = it },
+                    desktop = true,
+                    onRailArtwork = publishRailArtwork,
+                    searchFocusRequest = searchFocusRequest,
+                    onSearchFocus = { searchFocusRequest = 0 },
                 )
+            }
+            RailArtworkBackdrop(railArtwork.value, background, Modifier.width(railWidth).fillMaxHeight())
+            NavigationRail(
+                modifier = railModifier.width(railWidth).fillMaxHeight(),
+                containerColor = background.copy(alpha = 0.62f),
+            ) {
+                if (railTopPadding > 0.dp) {
+                    Spacer(Modifier.height(railTopPadding))
+                }
+                NavigationRailItem(
+                    colors = railItemColors,
+                    selected = activeDestination == TopLevelDestination.HOME,
+                    onClick = { switchTab(backStack, QuayRoute.Home) },
+                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_home)) },
+                )
+                NavigationRailItem(
+                    colors = railItemColors,
+                    selected = activeDestination == TopLevelDestination.SEARCH,
+                    onClick = { switchTab(backStack, QuayRoute.Search) },
+                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_search)) },
+                )
+                NavigationRailItem(
+                    colors = railItemColors,
+                    selected = activeDestination == TopLevelDestination.DOWNLOADS,
+                    onClick = { switchTab(backStack, QuayRoute.Downloads) },
+                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    label = { Text(stringResource(Res.string.nav_downloads)) },
+                )
+                Spacer(Modifier.weight(1f))
+                NavigationRailItem(
+                    colors = railItemColors,
+                    selected = activeDestination == TopLevelDestination.ACCOUNT,
+                    onClick = { switchTab(backStack, QuayRoute.Account) },
+                    icon = { AccountNavigationIcon(avatarUrl) },
+                    label = { Text(stringResource(Res.string.nav_account)) },
+                )
+                Spacer(Modifier.height(12.dp))
             }
         }
         return
     }
 
+    val suiteItemColors = NavigationSuiteDefaults.itemColors(
+        navigationBarItemColors = NavigationBarItemDefaults.colors(
+            selectedIconColor = colors.onPrimary,
+            selectedTextColor = colors.primary,
+            indicatorColor = colors.primary,
+        ),
+        navigationRailItemColors = railItemColors,
+    )
     NavigationSuiteScaffold(
         modifier = modifier.fillMaxSize(),
         layoutType = quayNavigationType(rightRailInLandscape, landscapeRail),
-        containerColor = animatedBackground,
+        containerColor = background,
         navigationSuiteColors = NavigationSuiteDefaults.colors(
-            navigationBarContainerColor = animatedBackground,
-            navigationRailContainerColor = animatedBackground,
+            navigationBarContainerColor = background,
+            navigationRailContainerColor = background,
         ),
         navigationSuiteItems = {
             item(
+                colors = suiteItemColors,
                 selected = activeDestination == TopLevelDestination.HOME,
                 onClick = { switchTab(backStack, QuayRoute.Home) },
                 icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
                 label = { Text(stringResource(Res.string.nav_home)) },
             )
             item(
+                colors = suiteItemColors,
                 selected = activeDestination == TopLevelDestination.SEARCH,
                 onClick = { switchTab(backStack, QuayRoute.Search) },
                 icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 label = { Text(stringResource(Res.string.nav_search)) },
             )
             item(
+                colors = suiteItemColors,
                 selected = activeDestination == TopLevelDestination.DOWNLOADS,
                 onClick = { switchTab(backStack, QuayRoute.Downloads) },
                 icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                 label = { Text(stringResource(Res.string.nav_downloads)) },
             )
             item(
+                colors = suiteItemColors,
                 selected = activeDestination == TopLevelDestination.ACCOUNT,
                 onClick = { switchTab(backStack, QuayRoute.Account) },
-                icon = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
+                icon = { AccountNavigationIcon(avatarUrl) },
                 label = { Text(stringResource(Res.string.nav_account)) },
             )
         },
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = animatedBackground,
+            color = background,
         ) {
             QuayNavHost(
                 backStack = backStack,
@@ -255,9 +302,42 @@ private fun QuayAppContent(
                 session = session,
                 platform = platform,
                 onSignOut = onSignOut,
-                onPageBackground = { pageBackground = it },
             )
         }
+    }
+}
+
+@Composable
+private fun rememberAccountAvatar(session: QuaySession, platform: QuayPlatformBridge): String? {
+    var avatarUrl by remember(session.store.profileId, platform) { mutableStateOf<String?>(null) }
+    LaunchedEffect(session.store.profileId, platform) {
+        avatarUrl = try {
+            platform.withApi { client ->
+                val response = client.auth.getMe()
+                if (response.success) response.body().avatarUrl?.takeIf { it.startsWith("https://") } else null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null // An older server or offline session can still show the default avatar.
+        }
+    }
+    return avatarUrl
+}
+
+@Composable
+private fun AccountNavigationIcon(avatarUrl: String?) {
+    if (avatarUrl == null) {
+        Icon(Icons.Rounded.AccountCircle, contentDescription = null)
+    } else {
+        SubcomposeAsyncImage(
+            model = avatarUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(24.dp).clip(CircleShape),
+            loading = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
+            error = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
+        )
     }
 }
 
@@ -268,14 +348,16 @@ private fun QuayNavHost(
     session: QuaySession,
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
-    onPageBackground: (Color?) -> Unit,
+    desktop: Boolean = false,
+    onRailArtwork: ((RailArtwork?) -> Unit)? = null,
+    searchFocusRequest: Int = 0,
+    onSearchFocus: () -> Unit = {},
 ) {
     val motion = MaterialTheme.motionScheme
+    val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+    val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
     SharedTransitionLayout {
-        CompositionLocalProvider(
-            LocalArtworkTransition provides this,
-            LocalPageBackgroundSetter provides onPageBackground,
-        ) {
+        CompositionLocalProvider(LocalArtworkTransition provides this) {
             NavDisplay(
                 sharedTransitionScope = this,
                 transitionSpec = {
@@ -285,14 +367,15 @@ private fun QuayNavHost(
                     fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
                 },
                 predictivePopTransitionSpec = {
-                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                },
-                backStack = backStack,
-                onBack = {
-                    if (backStack.size > 1) {
-                        backStack.removeAt(backStack.lastIndex)
+                    if (desktop) {
+                        slideInHorizontally(tween(300, easing = LinearEasing)) { -it / 8 } togetherWith
+                            slideOutHorizontally(tween(300, easing = LinearEasing)) { it }
+                    } else {
+                        fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
                     }
                 },
+                backStack = backStack,
+                onBack = goBack,
                 entryDecorators = listOf(
                     rememberSaveableStateHolderNavEntryDecorator(),
                     rememberViewModelStoreNavEntryDecorator(),
@@ -303,13 +386,15 @@ private fun QuayNavHost(
                         backStack.add(QuayRoute.CategoryList(title, source))
                     }
                     entry<QuayRoute.Home> {
-                        SharedHomeScreen(
-                            homeState = homeState,
-                            store = session.store,
-                            platform = platform,
-                            onSelectTitle = openTitle,
-                            onOpenCategory = openCategory,
-                        )
+                        ActiveRailArtwork(backStack, QuayRoute.Home, onRailArtwork) {
+                            SharedHomeScreen(
+                                homeState = homeState,
+                                store = session.store,
+                                platform = platform,
+                                onSelectTitle = openTitle,
+                                onOpenCategory = openCategory,
+                            )
+                        }
                     }
                     entry<QuayRoute.CategoryList> { route ->
                         SharedCategoryScreen(
@@ -319,15 +404,16 @@ private fun QuayNavHost(
                             store = session.store,
                             platform = platform,
                             onOpenTitle = openTitle,
-                            onBack = {
-                                if (backStack.lastOrNull() == route) {
-                                    backStack.removeAt(backStack.lastIndex)
-                                }
-                            },
+                            onBack = { backFrom(route) },
                         )
                     }
                     entry<QuayRoute.Search> {
-                        SharedSearchScreen(platform, onOpenTitle = openTitle)
+                        SharedSearchScreen(
+                            platform,
+                            onOpenTitle = openTitle,
+                            focusRequest = whenSearchIsVisible(searchFocusRequest),
+                            onSearchFocus = onSearchFocus,
+                        )
                     }
                     entry<QuayRoute.Downloads> {
                         SharedDownloadsScreen(session.store, platform, onOpenTitle = openTitle)
@@ -336,24 +422,40 @@ private fun QuayNavHost(
                         SharedAccountScreen(session, platform, onSignOut)
                     }
                     entry<QuayRoute.TitleDetail> { route ->
-                        SharedTitleScreen(
-                            titleId = route.titleId,
-                            summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
-                            store = session.store,
-                            library = session.library,
-                            platform = platform,
-                            onOpenTitle = openTitle,
-                            onBack = {
-                                if (backStack.lastOrNull() == route) {
-                                    backStack.removeAt(backStack.lastIndex)
-                                }
-                            },
-                        )
+                        ActiveRailArtwork(backStack, route, onRailArtwork) {
+                            SharedTitleScreen(
+                                titleId = route.titleId,
+                                summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                                store = session.store,
+                                library = session.library,
+                                platform = platform,
+                                onOpenTitle = openTitle,
+                                onBack = { backFrom(route) },
+                            )
+                        }
                     }
                 },
             )
         }
     }
+}
+
+@Composable
+private fun ActiveRailArtwork(
+    backStack: List<NavKey>,
+    route: QuayRoute,
+    onRailArtwork: ((RailArtwork?) -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalRailArtwork provides onRailArtwork.takeIf { backStack.lastOrNull() == route }) {
+        content()
+    }
+}
+
+@Composable
+private fun whenSearchIsVisible(request: Int): Int {
+    val transition = LocalNavAnimatedContentScope.current.transition
+    return if (transition.currentState == EnterExitState.Visible && !transition.isRunning) request else 0
 }
 
 @Composable

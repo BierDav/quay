@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -84,7 +86,6 @@ internal fun HomeHeroCarousel(
     onPlayPreviewTitle: (HeroItemDTO) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (items.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { items.size })
     val scope = rememberCoroutineScope()
     var muted by remember { mutableStateOf(true) }
@@ -105,7 +106,11 @@ internal fun HomeHeroCarousel(
         scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size) }
     }
 
-    Box(modifier = modifier.fillMaxWidth().height(heroHeight)) {
+    val railArtwork = items.getOrNull(pagerState.settledPage)?.let { tmdbArtworkUrl(it.backdrop ?: it.poster, "w1280") }
+    Box(
+        modifier = modifier.fillMaxWidth().height(heroHeight).clipToBounds()
+            .railArtwork(railArtwork) { pagerState.getOffsetDistanceInPages(pagerState.settledPage) },
+    ) {
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
             val item = items[page]
             val active = visible && pagerState.currentPage == page && !pagerState.isScrollInProgress
@@ -122,36 +127,46 @@ internal fun HomeHeroCarousel(
             )
         }
 
-        if (wideLayout && items.size > 1) {
-            HeroArrowButton(
-                onClick = {
-                    val prev = (pagerState.currentPage - 1 + items.size) % items.size
-                    scope.launch { pagerState.animateScrollToPage(prev) }
-                },
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous featured title")
-            }
-            HeroArrowButton(
-                onClick = {
-                    val next = (pagerState.currentPage + 1) % items.size
-                    scope.launch { pagerState.animateScrollToPage(next) }
-                },
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next featured title")
-            }
-        }
-
         if (items.size > 1) {
-            HeroPageDots(
-                count = items.size,
-                current = pagerState.currentPage,
-                onSelect = { target -> scope.launch { pagerState.animateScrollToPage(target) } },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-            )
+            HeroCarouselControls(items.size, pagerState.currentPage, wideLayout, horizontalPadding) { page ->
+                scope.launch { pagerState.animateScrollToPage(page) }
+            }
         }
     }
+}
+
+@Composable
+private fun BoxScope.HeroCarouselControls(
+    count: Int,
+    current: Int,
+    wideLayout: Boolean,
+    horizontalPadding: Dp,
+    onSelect: (Int) -> Unit,
+) {
+    if (wideLayout) {
+        HeroArrowButton(
+            onClick = { onSelect((current - 1 + count) % count) },
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous featured title")
+        }
+        HeroArrowButton(
+            onClick = { onSelect((current + 1) % count) },
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next featured title")
+        }
+    }
+    HeroPageDots(
+        count = count,
+        current = current,
+        onSelect = onSelect,
+        modifier = if (wideLayout) {
+            Modifier.align(Alignment.BottomStart).padding(start = horizontalPadding, bottom = 8.dp)
+        } else {
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+        },
+    )
 }
 
 @Composable
@@ -205,7 +220,7 @@ private fun HeroSlide(
                 modifier = Modifier.fillMaxSize().alpha(videoAlpha),
             )
         }
-        HeroScrim(wideLayout = wideLayout)
+        HeroScrim(wideLayout)
         HeroContentOverlay(
             item = item,
             wideLayout = wideLayout,
@@ -318,11 +333,11 @@ private fun HeroContentOverlay(
 
     Column(
         modifier = modifier
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
             .statusBarsPadding()
             .padding(start = horizontalPadding, end = horizontalPadding + if (hasPreview) 52.dp else 0.dp)
-            .padding(bottom = 32.dp)
-            .widthIn(max = 560.dp),
+            .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         HeroTitleTreatment(name = item.name, logoPath = item.logo, wideLayout = wideLayout)

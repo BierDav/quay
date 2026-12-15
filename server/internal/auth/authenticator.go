@@ -56,5 +56,6 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, bearerToken strin
 		ProfileID:   row.ProfileID,
 		Username:    row.Username,
 		DisplayName: row.DisplayName,
+		AvatarURL:   row.AvatarUrl,
 	}, nil
 }

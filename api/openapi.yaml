@@ -643,6 +643,9 @@ components:
           format: uri
           readOnly: true
           type: string
+        avatarUrl:
+          description: HTTPS profile photo URL from the OIDC provider.
+          type: string
         displayName:
           description: Optional human display name.
           type: string

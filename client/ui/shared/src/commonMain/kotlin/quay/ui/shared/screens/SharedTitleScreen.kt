@@ -1,6 +1,5 @@
 package quay.ui.shared.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -67,7 +67,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +79,6 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
 import coil3.compose.AsyncImage
-import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
@@ -99,11 +97,9 @@ import quay.data.model.resolvePlayablePivot
 import quay.data.model.smartDownloadPlan
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
-import quay.ui.shared.LocalPageBackgroundSetter
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
-import quay.ui.shared.loadArtworkAccentColor
 import quay.ui.shared.titleContainerSharedBounds
 import quay.ui.shared.tmdbArtworkUrl
 
@@ -299,10 +295,6 @@ fun SharedTitleScreen(
     val artworkUrl = remember(artwork) {
         artwork?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780") }
     }
-    val dynamicScheme = rememberTitleColorScheme(titleId, artworkUrl)
-    val setPageBackground = LocalPageBackgroundSetter.current
-    LaunchedEffect(dynamicScheme.background) { setPageBackground(dynamicScheme.background) }
-
     fun play(videoId: String, episodeId: String?, subtitle: String?) {
         episodeId?.let(downloads::rotate)
         platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle))
@@ -328,103 +320,115 @@ fun SharedTitleScreen(
         }
     }
 
-    MaterialTheme(colorScheme = dynamicScheme) {
-        Surface(
-            modifier = modifier.fillMaxSize().titleContainerSharedBounds(titleId, RoundedCornerShape(20.dp)),
-            color = MaterialTheme.colorScheme.background,
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize()
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom),
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item { TitleHero(artwork, onOpenTrailer = openTrailer) }
+    val summaryHeader: @Composable (Boolean) -> Unit = { wide ->
+        val genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }
+        TitleSummaryHeader(
+            name = name,
+            metadata = listOfNotNull(artwork?.year?.toString()) + genres,
+            rottenTomatoes = rottenTomatoes,
+            overview = title?.overview?.resolve(language).orEmpty(),
+            watchNowLabel = if (hasInProgress) "Continue watching" else "Watch now",
+            watchNow = watchNow,
+            watchlisted = syncedPref?.watchlisted == true,
+            watched = syncedPref?.watched == true,
+            rating = syncedPref?.rating?.toInt(),
+            downloadAvailable = downloads.videoIds.isNotEmpty() || downloads.enabled,
+            downloadEnabled = downloads.enabled,
+            downloadProgress = downloads.overallProgress,
+            wide = wide,
+            onOpenTrailer = openTrailer.takeIf { wide },
+            onToggleDownload = { downloads.toggleAll(nextEpisode?.id) },
+            onUpdatePreference = { wl, wd, rt ->
+                scope.launch { saveTitlePreference(platform, titleId, wl, wd, rt) }
+            },
+        )
+    }
+
+    Surface(
+        modifier = modifier.fillMaxSize().titleContainerSharedBounds(titleId, RoundedCornerShape(20.dp)),
+        color = MaterialTheme.colorScheme.background,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 840.dp
+            LazyColumn(
+                modifier = Modifier.fillMaxSize()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom),
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    TitleHero(
+                        artwork,
+                        artworkUrl = artworkUrl,
+                        onOpenTrailer = openTrailer.takeUnless { wide },
+                        summary = if (wide) ({ summaryHeader(true) }) else null,
+                    )
+                }
+                if (!wide) {
+                    item { summaryHeader(false) }
+                }
+                when {
+                    artwork?.kind == TitleKind.SHOW -> item {
+                        SeasonEpisodes(
+                            titleId = titleId,
+                            episodes = episodes,
+                            nextEpisode = nextEpisode,
+                            episodeProgress = episodeProgress,
+                            downloads = allDownloads,
+                            language = language,
+                            onDownloadEpisode = downloads::toggleEpisode,
+                            play = ::play,
+                        )
+                    }
+
+                    videos == null -> item {
+                        Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+
+                    videos.isEmpty() -> item {
+                        Text(
+                            "No video is available yet.",
+                            modifier = Modifier.fillMaxWidth().padding(20.dp),
+                            textAlign = if (wide) TextAlign.Start else TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (recommendations.isNotEmpty()) {
                     item {
-                        val genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }
-                        TitleSummaryHeader(
-                            name = name,
-                            metadata = listOfNotNull(artwork?.year?.toString()) + genres,
-                            rottenTomatoes = rottenTomatoes,
-                            overview = title?.overview?.resolve(language).orEmpty(),
-                            watchNowLabel = if (hasInProgress) "Continue watching" else "Watch now",
-                            watchNow = watchNow,
-                            watchlisted = syncedPref?.watchlisted == true,
-                            watched = syncedPref?.watched == true,
-                            rating = syncedPref?.rating?.toInt(),
-                            downloadAvailable = downloads.videoIds.isNotEmpty() || downloads.enabled,
-                            downloadEnabled = downloads.enabled,
-                            downloadProgress = downloads.overallProgress,
-                            onToggleDownload = { downloads.toggleAll(nextEpisode?.id) },
-                            onUpdatePreference = { wl, wd, rt ->
-                                scope.launch { saveTitlePreference(platform, titleId, wl, wd, rt) }
+                        CatalogShelf(
+                            title = "More like this",
+                            items = recommendations,
+                            posterWidth = 128.dp,
+                            horizontalPadding = 20.dp,
+                            onSelect = { item ->
+                                scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
                             },
+                            modifier = Modifier.padding(vertical = 8.dp),
                         )
                     }
-                    when {
-                        artwork?.kind == TitleKind.SHOW -> item {
-                            SeasonEpisodes(
-                                titleId = titleId,
-                                episodes = episodes,
-                                nextEpisode = nextEpisode,
-                                episodeProgress = episodeProgress,
-                                downloads = allDownloads,
-                                language = language,
-                                onDownloadEpisode = downloads::toggleEpisode,
-                                play = ::play,
-                            )
-                        }
-
-                        videos == null -> item {
-                            Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
-                            }
-                        }
-
-                        videos.isEmpty() -> item {
-                            Text(
-                                "No video is available yet.",
-                                modifier = Modifier.fillMaxWidth().padding(20.dp),
-                                textAlign = TextAlign.Center,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (recommendations.isNotEmpty()) {
-                        item {
-                            CatalogShelf(
-                                title = "More like this",
-                                items = recommendations,
-                                posterWidth = 128.dp,
-                                horizontalPadding = 20.dp,
-                                onSelect = { item ->
-                                    scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
-                                },
-                                modifier = Modifier.padding(vertical = 8.dp),
-                            )
-                        }
-                    }
-                    item {
-                        TitleImportantInfo(
-                            originalTitle = artwork?.originalTitle,
-                            year = artwork?.year,
-                            runtimeMinutes = title?.runtimeMinutes,
-                            status = title?.status,
-                            genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
-                        )
-                    }
-                    item { Spacer(Modifier.height(24.dp)) }
                 }
-                Surface(
-                    modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = CircleShape,
-                ) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                item {
+                    TitleImportantInfo(
+                        originalTitle = artwork?.originalTitle,
+                        year = artwork?.year,
+                        runtimeMinutes = title?.runtimeMinutes,
+                        status = title?.status,
+                        genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
+                    )
                 }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = CircleShape,
+            ) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
             }
         }
     }
@@ -463,89 +467,71 @@ internal fun encodeQueryComponent(value: String): String = buildString {
 }
 
 @Composable
-private fun rememberTitleColorScheme(titleId: String, artworkUrl: String?): ColorScheme {
-    val context = LocalPlatformContext.current
-    var seedColor by remember(titleId) { mutableStateOf<Color?>(null) }
-    LaunchedEffect(artworkUrl) {
-        if (artworkUrl == null) return@LaunchedEffect
-        seedColor = runCatching { loadArtworkAccentColor(context, artworkUrl) }.getOrNull()
-    }
-    val baseScheme = MaterialTheme.colorScheme
-    val motion = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
-    // Ground-truth Google TV tonal ratios measured from Pixel 11 Pro screenshot:
-    // background ~4% tint (#0E0F09), primary pastel (#C3CC93), onPrimary dark (#2B3014), surfaceContainer (#25271B).
-    val animatedBackground by animateColorAsState(
-        targetValue = seedColor?.let { lerp(Color(0xFF0A0A0C), it, 0.06f) } ?: baseScheme.background,
-        animationSpec = motion,
-        label = "title-background",
-    )
-    val animatedPrimary by animateColorAsState(
-        targetValue = seedColor?.let { lerp(it, Color.White, 0.52f) } ?: baseScheme.primary,
-        animationSpec = motion,
-        label = "title-primary",
-    )
-    val animatedOnPrimary by animateColorAsState(
-        targetValue = seedColor?.let { lerp(it, Color.Black, 0.78f) } ?: baseScheme.onPrimary,
-        animationSpec = motion,
-        label = "title-on-primary",
-    )
-    val animatedSurfaceContainer by animateColorAsState(
-        targetValue = seedColor?.let { lerp(Color(0xFF1A1B18), it, 0.14f) } ?: baseScheme.surfaceContainer,
-        animationSpec = motion,
-        label = "title-surface-container",
-    )
-    val animatedOnSurfaceVariant by animateColorAsState(
-        targetValue = seedColor?.let { lerp(Color(0xFFD2D2D6), it, 0.24f) } ?: Color(0xFFD2D2D6),
-        animationSpec = motion,
-        label = "title-on-surface-variant",
-    )
-    return baseScheme.copy(
-        primary = animatedPrimary,
-        onPrimary = animatedOnPrimary,
-        primaryContainer = animatedSurfaceContainer,
-        onPrimaryContainer = animatedPrimary,
-        secondaryContainer = animatedSurfaceContainer,
-        background = animatedBackground,
-        surface = animatedBackground,
-        surfaceContainer = animatedSurfaceContainer,
-        onSurfaceVariant = animatedOnSurfaceVariant,
-    )
-}
-
-@Composable
-private fun TitleHero(artwork: TitleSummary?, onOpenTrailer: (() -> Unit)?) {
-    // Ground-truth Google TV hero height: 400dp (1200px @ 480dpi) with fade ending right above the title.
-    Box(Modifier.fillMaxWidth().height(400.dp)) {
-        artwork?.let { TitleArtwork(it, Modifier.fillMaxSize(), shared = false) }
+private fun TitleHero(
+    artwork: TitleSummary?,
+    artworkUrl: String?,
+    onOpenTrailer: (() -> Unit)?,
+    summary: (@Composable () -> Unit)?,
+) {
+    val wide = summary != null
+    val background = MaterialTheme.colorScheme.background
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl),
+    ) {
+        artwork?.let { TitleArtwork(it, Modifier.matchParentSize(), shared = false) }
         Box(
             Modifier.matchParentSize().background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.24f),
                     0.25f to Color.Transparent,
                     0.62f to Color.Transparent,
-                    0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.82f),
-                    0.98f to MaterialTheme.colorScheme.background,
-                    1f to MaterialTheme.colorScheme.background,
+                    0.86f to background.copy(alpha = 0.82f),
+                    1f to background,
                 ),
             ),
         )
-        if (onOpenTrailer != null) {
-            Surface(
-                onClick = onOpenTrailer,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
-                contentColor = MaterialTheme.colorScheme.onSurface,
+        if (summary != null) {
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.horizontalGradient(
+                        0f to background.copy(alpha = 0.98f),
+                        0.32f to background.copy(alpha = 0.92f),
+                        0.59f to background.copy(alpha = 0.35f),
+                        1f to Color.Transparent,
+                    ),
+                ),
+            )
+            Box(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(top = 84.dp, bottom = 32.dp)
+                    .widthIn(max = minOf(560.dp, maxWidth * 0.58f))
+                    .fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text("Trailer", style = MaterialTheme.typography.labelLarge)
-                }
+                summary()
             }
+        }
+        if (onOpenTrailer != null) {
+            TrailerButton(onOpenTrailer, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun TrailerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text("Trailer", style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -565,13 +551,17 @@ private fun TitleSummaryHeader(
     downloadAvailable: Boolean,
     downloadEnabled: Boolean,
     downloadProgress: Float?,
+    wide: Boolean,
+    onOpenTrailer: (() -> Unit)?,
     onToggleDownload: () -> Unit,
     onUpdatePreference: (Boolean, Boolean, Int?) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val alignment = if (wide) Alignment.Start else Alignment.CenterHorizontally
+    val textAlignment = if (wide) TextAlign.Start else TextAlign.Center
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = alignment,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -580,12 +570,12 @@ private fun TitleSummaryHeader(
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.8).sp,
             ),
-            textAlign = TextAlign.Center,
+            textAlign = textAlignment,
         )
         if (metadata.isNotEmpty() || rottenTomatoes != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, alignment),
             ) {
                 if (metadata.isNotEmpty()) {
                     Text(
@@ -593,7 +583,7 @@ private fun TitleSummaryHeader(
                         modifier = Modifier.weight(1f, fill = false),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                        textAlign = textAlignment,
                     )
                 }
                 rottenTomatoes?.let { score ->
@@ -608,7 +598,7 @@ private fun TitleSummaryHeader(
             val expandable = overview.length > 140
             val interactionSource = remember { MutableInteractionSource() }
             Column(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(top = 6.dp)
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 6.dp)
                     .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
                     .clickable(enabled = expandable, interactionSource = interactionSource, indication = null) {
                         expanded = !expanded
@@ -632,9 +622,7 @@ private fun TitleSummaryHeader(
                 }
             }
         }
-        watchNow?.let { (subtitle, onClick) ->
-            WatchNowPill(label = watchNowLabel, subtitle = subtitle, onClick = onClick)
-        }
+        TitlePlaybackActions(watchNow, watchNowLabel, onOpenTrailer)
         ActionIconRow(
             watchlisted = watchlisted,
             watched = watched,
@@ -644,15 +632,30 @@ private fun TitleSummaryHeader(
             downloadProgress = downloadProgress,
             onToggleDownload = onToggleDownload,
             onUpdate = onUpdatePreference,
+            arrangement = if (wide) Arrangement.spacedBy(16.dp) else Arrangement.SpaceEvenly,
         )
     }
 }
 
 @Composable
-private fun WatchNowPill(label: String, subtitle: String, onClick: () -> Unit) {
+private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String, onOpenTrailer: (() -> Unit)?) {
+    if (watchNow == null && onOpenTrailer == null) return
+    val width = if (onOpenTrailer != null) 380.dp else 560.dp
+    Row(
+        modifier = Modifier.widthIn(max = width).fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        watchNow?.let { (subtitle, onClick) -> WatchNowPill(label, subtitle, onClick, Modifier.weight(1f)) }
+        onOpenTrailer?.let { TrailerButton(it) }
+    }
+}
+
+@Composable
+private fun WatchNowPill(label: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(top = 8.dp).height(60.dp),
+        modifier = modifier.height(60.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -701,6 +704,7 @@ private fun ActionIconRow(
     downloadProgress: Float?,
     onToggleDownload: () -> Unit,
     onUpdate: (Boolean, Boolean, Int?) -> Unit,
+    arrangement: Arrangement.Horizontal,
 ) {
     var localWatchlisted by remember(watchlisted) { mutableStateOf(watchlisted) }
     var localRating by remember(rating) { mutableStateOf(rating) }
@@ -708,8 +712,8 @@ private fun ActionIconRow(
     val liked = localRating == 1
     val disliked = localRating == -1
     Row(
-        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = arrangement,
     ) {
         ActionIconButton(
             icon = if (localWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -799,7 +803,7 @@ private fun TitleImportantInfo(
     )
     if (rows.isEmpty()) return
     Column(
-        modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Important information", style = MaterialTheme.typography.titleMedium)
@@ -827,6 +831,7 @@ private fun SeasonEpisodes(
     language: String,
     onDownloadEpisode: (String) -> Unit,
     play: (String, String?, String?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
     var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
