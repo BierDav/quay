@@ -1,11 +1,8 @@
 package quay.ui.shared
 
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -50,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -197,7 +195,6 @@ private fun QuayAppContent(
                     session = session,
                     platform = platform,
                     onSignOut = onSignOut,
-                    desktop = true,
                     onRailArtwork = publishRailArtwork,
                     searchFocusRequest = searchFocusRequest,
                     onSearchFocus = { searchFocusRequest = 0 },
@@ -355,96 +352,93 @@ private fun QuayNavHost(
     session: QuaySession,
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
-    desktop: Boolean = false,
     onRailArtwork: ((RailArtwork?) -> Unit)? = null,
     searchFocusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
 ) {
-    val motion = MaterialTheme.motionScheme
     val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
     val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
-    SharedTransitionLayout {
-        CompositionLocalProvider(LocalArtworkTransition provides this) {
-            NavDisplay(
-                sharedTransitionScope = this,
-                transitionSpec = {
-                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                },
-                popTransitionSpec = {
-                    fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                },
-                predictivePopTransitionSpec = {
-                    if (desktop) {
-                        slideInHorizontally(tween(300, easing = LinearEasing)) { -it / 8 } togetherWith
-                            slideOutHorizontally(tween(300, easing = LinearEasing)) { it }
-                    } else {
-                        fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                    }
-                },
-                backStack = backStack,
-                onBack = goBack,
-                entryDecorators = listOf(
-                    rememberSaveableStateHolderNavEntryDecorator(),
-                    rememberViewModelStoreNavEntryDecorator(),
-                ),
-                entryProvider = entryProvider {
-                    val openTitle: (String) -> Unit = { id -> backStack.add(QuayRoute.TitleDetail(id)) }
-                    val openCategory: (String, String) -> Unit = { title, source ->
-                        backStack.add(QuayRoute.CategoryList(title, source))
-                    }
-                    entry<QuayRoute.Home> {
-                        ActiveRailArtwork(backStack, QuayRoute.Home, onRailArtwork) {
-                            SharedHomeScreen(
-                                homeState = homeState,
-                                store = session.store,
-                                platform = platform,
-                                onSelectTitle = openTitle,
-                                onOpenCategory = openCategory,
-                            )
-                        }
-                    }
-                    entry<QuayRoute.CategoryList> { route ->
-                        SharedCategoryScreen(
-                            title = route.title,
-                            source = route.source,
-                            libraryTitles = homeState.titles,
-                            store = session.store,
-                            platform = platform,
-                            onOpenTitle = openTitle,
-                            onBack = { backFrom(route) },
-                        )
-                    }
-                    entry<QuayRoute.Search> {
-                        SharedSearchScreen(
-                            platform,
-                            onOpenTitle = openTitle,
-                            focusRequest = whenSearchIsVisible(searchFocusRequest),
-                            onSearchFocus = onSearchFocus,
-                        )
-                    }
-                    entry<QuayRoute.Downloads> {
-                        SharedDownloadsScreen(session.store, platform, onOpenTitle = openTitle)
-                    }
-                    entry<QuayRoute.Account> {
-                        SharedAccountScreen(session, platform, onSignOut)
-                    }
-                    entry<QuayRoute.TitleDetail> { route ->
-                        ActiveRailArtwork(backStack, route, onRailArtwork) {
-                            SharedTitleScreen(
-                                titleId = route.titleId,
-                                summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
-                                store = session.store,
-                                library = session.library,
-                                platform = platform,
-                                onOpenTitle = openTitle,
-                                onBack = { backFrom(route) },
-                            )
-                        }
-                    }
-                },
-            )
-        }
-    }
+    val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    // A back swipe drives the pop by hand, so it moves in step with the fingers.
+    val followFingers = tween<IntOffset>(300, easing = LinearEasing)
+    NavDisplay(
+        // The next screen slides in from the right over the one before, which shifts aside; back
+        // reverses it, the leaving screen on top.
+        transitionSpec = {
+            slideInHorizontally(slide) { it } togetherWith slideOutHorizontally(slide) { -it / 8 }
+        },
+        popTransitionSpec = {
+            (slideInHorizontally(slide) { -it / 8 } togetherWith slideOutHorizontally(slide) { it })
+                .apply { targetContentZIndex = -1f }
+        },
+        predictivePopTransitionSpec = {
+            (
+                slideInHorizontally(followFingers) { -it / 8 } togetherWith
+                    slideOutHorizontally(followFingers) { it }
+                ).apply { targetContentZIndex = -1f }
+        },
+        backStack = backStack,
+        onBack = goBack,
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator(),
+        ),
+        entryProvider = entryProvider {
+            val openTitle: (String) -> Unit = { id -> backStack.add(QuayRoute.TitleDetail(id)) }
+            val openCategory: (String, String) -> Unit = { title, source ->
+                backStack.add(QuayRoute.CategoryList(title, source))
+            }
+            entry<QuayRoute.Home> {
+                ActiveRailArtwork(backStack, QuayRoute.Home, onRailArtwork) {
+                    SharedHomeScreen(
+                        homeState = homeState,
+                        store = session.store,
+                        platform = platform,
+                        onSelectTitle = openTitle,
+                        onOpenCategory = openCategory,
+                    )
+                }
+            }
+            entry<QuayRoute.CategoryList> { route ->
+                SharedCategoryScreen(
+                    title = route.title,
+                    source = route.source,
+                    libraryTitles = homeState.titles,
+                    store = session.store,
+                    platform = platform,
+                    onOpenTitle = openTitle,
+                    onBack = { backFrom(route) },
+                )
+            }
+            entry<QuayRoute.Search> {
+                SharedSearchScreen(
+                    platform,
+                    onOpenTitle = openTitle,
+                    focusRequest = whenSearchIsVisible(searchFocusRequest),
+                    onSearchFocus = onSearchFocus,
+                )
+            }
+            entry<QuayRoute.Downloads> {
+                SharedDownloadsScreen(session.store, platform, onOpenTitle = openTitle)
+            }
+            entry<QuayRoute.Account> {
+                SharedAccountScreen(session, platform, onSignOut)
+            }
+            entry<QuayRoute.TitleDetail> { route ->
+                ActiveRailArtwork(backStack, route, onRailArtwork) {
+                    SharedTitleScreen(
+                        titleId = route.titleId,
+                        summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                        store = session.store,
+                        library = session.library,
+                        platform = platform,
+                        onOpenTitle = openTitle,
+                        onBack = { backFrom(route) },
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable

@@ -552,8 +552,6 @@ private fun ContinueWatchingRow(
                         TitleArtwork(
                             title = entry.title,
                             modifier = Modifier.fillMaxSize(),
-                            shape = shape,
-                            shared = false,
                         )
                         entry.progressFraction?.let { fraction ->
                             WatchProgressBar(fraction, Modifier.align(Alignment.BottomStart))
