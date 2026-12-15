@@ -26,9 +26,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -128,7 +130,18 @@ internal fun PageStack(
                     }
                     // Derived, so a page recomposes when it arrives or leaves, not on every frame it moves.
                     val settled by remember(page) { derivedStateOf { stack.settled(page) } }
-                    PageFrame(page, above, background, settled) { page.entry.Content() }
+                    // A covered page isn't placed, but a field in it could still hold focus and take keys typed
+                    // on the page over it: let go of it once covered.
+                    var holdsFocus by remember(page) { mutableStateOf(false) }
+                    val focusManager = LocalFocusManager.current
+                    LaunchedEffect(page) {
+                        snapshotFlow { holdsFocus && stack.covered === page }.collect { stray ->
+                            if (stray) focusManager.clearFocus(force = true)
+                        }
+                    }
+                    PageFrame(page, above, background, settled) {
+                        Box(Modifier.onFocusChanged { holdsFocus = it.hasFocus }) { page.entry.Content() }
+                    }
                 }
             }
         },
