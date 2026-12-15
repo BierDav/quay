@@ -81,6 +81,10 @@ INSERT INTO archive_cleanup (archive_file_id)
 SELECT archive_file_id FROM video_archives WHERE video_id = $1
 ON CONFLICT (archive_file_id) DO NOTHING;
 
+-- name: DeleteVideoArchive :exec
+-- Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
+DELETE FROM video_archives WHERE video_id = $1;
+
 -- name: ScheduleArchiveFileCleanup :exec
 INSERT INTO archive_cleanup (archive_file_id) VALUES ($1)
 ON CONFLICT (archive_file_id) DO NOTHING;

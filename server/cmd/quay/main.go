@@ -3,6 +3,7 @@
 //   - worker:  background HLS packaging and periodic sync jobs
 //   - migrate: apply embedded PostgreSQL migrations under an advisory lock
 //   - watch-sync: synchronize watched episodes with an opted-in SerienStream account
+//   - trim-bars: cut black bars burned into already packaged videos out of them
 //   - openapi: emit the deterministic OpenAPI 3.1 contract from registered handlers
 package main
 
@@ -22,6 +23,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/BierDav/quay/server/internal/api"
 	"github.com/BierDav/quay/server/internal/auth"
@@ -48,7 +51,7 @@ func main() {
 func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|openapi> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|openapi> [flags]")
 		return 2
 	}
 
@@ -65,10 +68,12 @@ func run() int {
 		err = runMigrate(ctx, logger)
 	case "watch-sync":
 		err = runWatchSync(ctx, logger, os.Args[2:])
+	case "trim-bars":
+		err = runTrimBars(ctx, logger, os.Args[2:])
 	case "openapi":
 		err = runOpenAPI(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, or openapi)", os.Args[1])
+		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, or openapi)", os.Args[1])
 	}
 
 	if err != nil {
@@ -235,6 +240,48 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
 	<-skipDone
 	return nil
+}
+
+// runTrimBars looks for black bars in ready videos packaged before the worker
+// looked for them, and packages those with bars again without them. It takes
+// the worker's configuration and can run beside it.
+func runTrimBars(ctx context.Context, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("trim-bars", flag.ContinueOnError)
+	videoID := fs.String("video", "", "look at this video only (its ID)")
+	recheck := fs.Bool("recheck", false, "look at videos that were checked before as well")
+	limit := fs.Int("limit", 0, "stop after this many videos (0: all)")
+	dryRun := fs.Bool("dry-run", false, "only report the bars found; change nothing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	opts := media.TrimOptions{Recheck: *recheck, Limit: *limit, DryRun: *dryRun}
+	if *videoID != "" {
+		id, err := uuid.Parse(*videoID)
+		if err != nil {
+			return fmt.Errorf("invalid -video: %w", err)
+		}
+		opts.VideoID = &id
+	}
+	cfg, err := config.LoadWorker(nil)
+	if err != nil {
+		return err
+	}
+	s, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	bucket, err := s3.Open(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey)
+	if err != nil {
+		return err
+	}
+	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
+	if cfg.Drive.Enabled() {
+		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
+	}
+	report, err := videos.TrimBars(ctx, cfg.ScratchDir, opts, logger)
+	logger.Info("trim-bars finished", "checked", report.Checked, "trimmed", report.Trimmed, "failed", report.Failed, "dry_run", *dryRun)
+	return err
 }
 
 func runWatchSync(ctx context.Context, logger *slog.Logger, args []string) error {
