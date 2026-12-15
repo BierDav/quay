@@ -50,7 +50,7 @@ internal fun DesktopOverscroll(content: @Composable (Modifier, TrackpadBackLink)
 }
 
 private class TrackpadPan : TrackpadBackLink {
-    override var onBackPull: () -> Boolean = { false }
+    override var onSidewaysPull: () -> Boolean = { false }
     var active = false
     val stretched = mutableSetOf<StretchMotion>()
 
@@ -65,14 +65,20 @@ private class TrackpadPan : TrackpadBackLink {
     }
 
     /** Whether [leftover], a sideways scroll nothing took, goes to the back swipe instead of a stretch. */
-    fun pullsBack(leftover: Offset): Boolean = abs(leftover.x) > abs(leftover.y) && onBackPull()
+    fun pullsBack(leftover: Offset): Boolean = abs(leftover.x) > abs(leftover.y) && onSidewaysPull()
 
-    /** A pull at [position] that no scroll container took: the innermost one under it stretches. */
+    /**
+     * A pull at [position] that no scroll container took: the innermost one under it that scrolls along the pull
+     * stretches, or, when none is known to, the outermost one, so a row never stretches across its own axis.
+     */
     fun pullAt(position: Offset, delta: Offset) {
         if (pullsBack(delta)) return
         val point = root?.takeIf { it.isAttached }?.localToWindow(position) ?: return
-        val target = stretches.filter { it.bounds.contains(point) }.minByOrNull { it.bounds.width * it.bounds.height }
-        target?.pull(if (abs(delta.x) > abs(delta.y)) Offset(delta.x, 0f) else Offset(0f, delta.y))
+        val sideways = abs(delta.x) > abs(delta.y)
+        val under = stretches.filter { it.bounds.contains(point) }
+        val target = under.filter { it.sideways == sideways }.minByOrNull { it.bounds.width * it.bounds.height }
+            ?: under.filter { it.sideways == null }.maxByOrNull { it.bounds.width * it.bounds.height }
+        target?.pull(if (sideways) Offset(delta.x, 0f) else Offset(0f, delta.y))
     }
 }
 
@@ -111,6 +117,10 @@ private class TrackpadStretch(scope: CoroutineScope, private val pan: TrackpadPa
     var bounds = Rect.Zero
         private set
 
+    /** Whether the container scrolls sideways, once it has scrolled at all; a scrollable only scrolls one way. */
+    var sideways: Boolean? = null
+        private set
+
     override val isInProgress: Boolean get() = motion.pull != Offset.Zero
 
     override val node: DelegatableNode = object : Modifier.Node(), LayoutModifierNode, GlobalPositionAwareModifierNode {
@@ -140,6 +150,7 @@ private class TrackpadStretch(scope: CoroutineScope, private val pan: TrackpadPa
     }
 
     override fun applyToScroll(delta: Offset, source: NestedScrollSource, performScroll: (Offset) -> Offset): Offset {
+        if (delta.x != 0f || delta.y != 0f) sideways = delta.x != 0f
         if (!pan.active || source != NestedScrollSource.UserInput) return performScroll(delta)
         val released = motion.releaseAgainst(delta)
         val available = delta - released
