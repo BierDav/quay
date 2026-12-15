@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -113,19 +114,32 @@ internal fun PageStack(
     }
 
     val background = MaterialTheme.colorScheme.background
-    Box(modifier.fillMaxSize().clipToBounds()) {
-        val shown = stack.shown
-        shown.forEachIndexed { index, page ->
-            val above = shown.getOrNull(index + 1)
-            key(page.key) {
-                // A page has arrived once it has been on screen for a frame, so focus requests find it placed.
-                LaunchedEffect(page) {
-                    withFrameNanos {}
-                    page.arrived = true
+    val shown = stack.shown
+    Layout(
+        modifier = modifier.fillMaxSize().clipToBounds(),
+        content = {
+            shown.forEachIndexed { index, page ->
+                val above = shown.getOrNull(index + 1)
+                key(page.key) {
+                    // A page has arrived once it has been on screen for a frame, so focus requests find it placed.
+                    LaunchedEffect(page) {
+                        withFrameNanos {}
+                        page.arrived = true
+                    }
+                    // Derived, so a page recomposes when it arrives or leaves, not on every frame it moves.
+                    val settled by remember(page) { derivedStateOf { stack.settled(page) } }
+                    PageFrame(page, above, background, settled) { page.entry.Content() }
                 }
-                // Derived, so a page recomposes when it arrives or leaves, not on every frame it moves.
-                val settled by remember(page) { derivedStateOf { stack.settled(page) } }
-                PageFrame(page, above, background, settled) { page.entry.Content() }
+            }
+        },
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            // A covered page stays composed and measured, ready for a back swipe, but isn't placed: it neither
+            // draws nor takes input until the page over it moves.
+            val covered = stack.covered
+            placeables.forEachIndexed { index, placeable ->
+                if (shown.getOrNull(index) !== covered) placeable.place(0, 0)
             }
         }
     }
@@ -365,13 +379,25 @@ private class PageStackState(private val scope: CoroutineScope) {
     }
 
     /**
-     * The pages to draw, bottom first: the top, the one below while the top is moved, and pages sliding out. Derived,
-     * so the stack recomposes only when that set changes, not on every frame a page moves.
+     * The pages to compose, bottom first: the one below the top, the top, and pages sliding out. Derived, so the
+     * stack recomposes only when that set changes, not on every frame a page moves. The page below stays composed
+     * while the top covers it, so a back swipe only has to place it instead of building it within one frame.
      */
     val shown: List<Page> by derivedStateOf {
         val top = pages.lastOrNull()
-        val below = top?.let { pages.getOrNull(pages.lastIndex - 1) }?.takeIf { top.held != null || top.position > 0f }
+        val below = top?.let { pages.getOrNull(pages.lastIndex - 1) }
         listOfNotNull(below, top) + leaving.filter { it !== top && it !== below }
+    }
+
+    /**
+     * The page below the top while the top rests over it, so nothing of it shows. Derived, so the stack places its
+     * pages again only when the top starts or stops covering it, not on every frame the top moves.
+     */
+    val covered: Page? by derivedStateOf {
+        val top = pages.lastOrNull()
+        pages.getOrNull(pages.lastIndex - 1)?.takeIf {
+            top != null && it !in leaving && top.held == null && top.position <= 0f
+        }
     }
 
     fun settled(page: Page): Boolean =
