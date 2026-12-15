@@ -161,12 +161,15 @@ private fun HeroPager(
     // Covered by another page, the hero stays composed but neither previews nor turns.
     val visible = heroVisible && resumed && LocalPageSettled.current
     val scrim = if (wideLayout) HeroScrim.WIDE else HeroScrim.NARROW_OVERLAY
+    // Only a visible hero turns: an arrow still showing while another page slides over Home does nothing.
     val goTo: (Int) -> Unit = { page ->
-        scope.launch {
-            pagerState.animateScrollToPage(
-                page,
-                animationSpec = tween(ADVANCE_ANIMATION_MS, easing = FastOutSlowInEasing),
-            )
+        if (visible) {
+            scope.launch {
+                pagerState.animateScrollToPage(
+                    page,
+                    animationSpec = tween(ADVANCE_ANIMATION_MS, easing = FastOutSlowInEasing),
+                )
+            }
         }
     }
 
