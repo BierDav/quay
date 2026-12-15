@@ -79,7 +79,10 @@ type Dependencies struct {
 	Home      *home.Service
 	// Connect relays Quay Connect between a profile's devices; nil answers its routes with 503.
 	Connect *connect.Hub
-	Version string
+	// ConnectRecheck is how often an open Connect event stream checks its token again, ending the stream once
+	// the token is revoked or expired; 0 means 5 minutes.
+	ConnectRecheck time.Duration
+	Version        string
 	// Web serves the browser app for every path no API route claims; nil serves nothing there.
 	Web http.Handler
 }
@@ -123,7 +126,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerProgressRoutes(api, deps)
 	registerSyncRoutes(api, deps)
 	registerConnectRoutes(api, deps.Connect)
-	mux.Handle("GET "+connectEventsPath, connectEventsHandler(deps.Auth, deps.Connect))
+	mux.Handle("GET "+connectEventsPath, connectEventsHandler(deps.Auth, deps.Connect, deps.ConnectRecheck))
 	if deps.Web != nil {
 		// A method-less "/" is less specific than every API pattern, so it never conflicts with them.
 		mux.Handle("/", deps.Web)

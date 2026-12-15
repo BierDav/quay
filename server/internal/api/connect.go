@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -20,6 +21,13 @@ const connectEventsPath = "/v1/connect/events"
 // connectHeartbeat is how often an idle event stream gets a comment, so proxies keep it open and a dead
 // client is noticed.
 const connectHeartbeat = 15 * time.Second
+
+// defaultConnectRecheck is how often an open event stream checks its token again, so a signed-out device
+// drops offline within this long.
+const defaultConnectRecheck = 5 * time.Minute
+
+// connectWriteTimeout is how long one event may take to reach a client before the stream counts as stalled.
+const connectWriteTimeout = 10 * time.Second
 
 type connectDevicesBody struct {
 	Devices []connect.Device `json:"devices" nullable:"false"`
@@ -205,8 +213,12 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 // connectEventsHandler keeps a device online for as long as the request lasts and streams it Server-Sent
 // Events: `devices` with every online device of the profile whenever that list changes, and `command` for
 // each command sent to it. The device introduces itself in the query: `id`, `name`, `kind` and, for a
-// remote that cannot play, `canPlay=false`.
-func connectEventsHandler(auth Authenticator, hub *connect.Hub) http.HandlerFunc {
+// remote that cannot play, `canPlay=false`. Every recheck (0 for the default) the token is checked again,
+// and the stream ends once it no longer authenticates the same profile.
+func connectEventsHandler(auth Authenticator, hub *connect.Hub, recheck time.Duration) http.HandlerFunc {
+	if recheck <= 0 {
+		recheck = defaultConnectRecheck
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := parseBearerToken(r.Header.Get("Authorization"))
 		if !ok {
@@ -242,12 +254,30 @@ func connectEventsHandler(auth Authenticator, hub *connect.Hub) http.HandlerFunc
 			return
 		}
 		defer session.Close()
-		streamConnectEvents(w, r, hub, principal, session)
+		valid := func(ctx context.Context) bool {
+			again, err := auth.Authenticate(ctx, token)
+			return err == nil && again.ProfileID == principal.ProfileID
+		}
+		streamConnectEvents(w, r, hub, principal, session, recheck, valid)
 	}
 }
 
-func streamConnectEvents(w http.ResponseWriter, r *http.Request, hub *connect.Hub, principal Principal, session *connect.Session) {
+func streamConnectEvents(
+	w http.ResponseWriter, r *http.Request, hub *connect.Hub, principal Principal, session *connect.Session,
+	recheck time.Duration, valid func(context.Context) bool,
+) {
 	flusher := http.NewResponseController(w)
+	// A client that stopped reading must not hold this goroutine in a write forever.
+	write := func(text string) bool {
+		err := flusher.SetWriteDeadline(time.Now().Add(connectWriteTimeout))
+		if err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		if _, err := io.WriteString(w, text); err != nil {
+			return false
+		}
+		return flusher.Flush() == nil
+	}
 	header := w.Header()
 	header.Set("Content-Type", "text/event-stream")
 	header.Set("Cache-Control", "no-store")
@@ -258,13 +288,12 @@ func streamConnectEvents(w http.ResponseWriter, r *http.Request, hub *connect.Hu
 		if err != nil {
 			return false
 		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, payload); err != nil {
-			return false
-		}
-		return flusher.Flush() == nil
+		return write(fmt.Sprintf("event: %s\ndata: %s\n\n", event, payload))
 	}
 	heartbeat := time.NewTicker(connectHeartbeat)
 	defer heartbeat.Stop()
+	auth := time.NewTicker(recheck)
+	defer auth.Stop()
 	if !send("hello", map[string]string{"deviceId": session.DeviceID()}) {
 		return
 	}
@@ -274,6 +303,10 @@ func streamConnectEvents(w http.ResponseWriter, r *http.Request, hub *connect.Hu
 			return
 		case <-session.Done():
 			return
+		case <-auth.C:
+			if !valid(r.Context()) {
+				return
+			}
 		case <-session.Changed():
 			if !send("devices", connectDevicesBody{Devices: hub.Devices(principal.ProfileID)}) {
 				return
@@ -283,7 +316,7 @@ func streamConnectEvents(w http.ResponseWriter, r *http.Request, hub *connect.Hu
 				return
 			}
 		case <-heartbeat.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil || flusher.Flush() != nil {
+			if !write(": ping\n\n") {
 				return
 			}
 		}
