@@ -72,7 +72,7 @@ internal fun PhoneConnectPanel(playback: PhonePlayback, close: () -> Unit) {
                 Text(
                     cast.deviceName ?: "A TV or speaker with Chromecast",
                     style = MaterialTheme.typography.bodySmall,
-                    color = playerInk.copy(alpha = 0.72f),
+                    color = playerInk.copy(alpha = 0.85f),
                 )
             }
         }
