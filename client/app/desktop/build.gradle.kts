@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":ui:player"))
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
+    implementation(project(":core:youtube"))
     implementation(libs.compose.runtime)
     implementation(libs.compose.animation)
     implementation(libs.compose.foundation)

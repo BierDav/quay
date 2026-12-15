@@ -1,5 +1,6 @@
 package io.github.bierdav.quay
 
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.youtube.YouTubeStreamResolver
 import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -118,6 +120,9 @@ internal class PhonePlayback(
     /** Pauses offline downloads while this player streams from the server. */
     private var streamHold: StreamHold? = null
 
+    /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
+    val trailer: Boolean get() = slot.trailer
+
     init {
         app.appScope.launch {
             val repository = OfflineFirstProgressRepository(store.session.database)
@@ -155,26 +160,27 @@ internal class PhonePlayback(
         error = null
         loadJob = scope.launch {
             try {
-                val localUri = PhoneDownloads.localPlaylistUri(app, slot.videoId)
-                streamHold?.release()
-                streamHold = if (localUri == null) PhoneDownloads.gate.holdForStream() else null
-                val playback = if (localUri == null) app.phoneAuth.startPlayback(slot.videoId) else null
-                castable = localUri == null
-                val saved = withContext(Dispatchers.IO) {
-                    store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
-                        .awaitAsOneOrNull()
+                val source = openSource()
+                castable = source.castable
+                val saved = if (trailer) {
+                    null
+                } else {
+                    withContext(Dispatchers.IO) {
+                        store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
+                            .awaitAsOneOrNull()
+                    }
                 }
                 watched = watched || saved?.watched == true
                 val localPosition = saved?.position_seconds?.millis()
-                startingPosition = retryPosition ?: localPosition ?: playback?.positionSeconds?.millis() ?: 0L
+                startingPosition = retryPosition ?: localPosition ?: source.serverPosition?.millis() ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
                 if (retryPosition == null && savedDuration != null && startingPosition >= savedDuration - 1_000) {
                     startingPosition = 0L
                 }
                 val item = MediaItem.Builder()
                     .setMediaId(slot.videoId)
-                    .setUri(localUri ?: android.net.Uri.parse(playback!!.streamUrl))
-                    .setMimeType(MimeTypes.APPLICATION_M3U8)
+                    .setUri(source.uri)
+                    .setMimeType(source.mimeType)
                     .setMediaMetadata(MediaMetadata.Builder().setTitle(episode ?: title).setSubtitle(title).build())
                     .build()
                 player.setMediaItem(item, startingPosition)
@@ -189,6 +195,31 @@ internal class PhonePlayback(
             }
         }
     }
+
+    /**
+     * Where the video plays from: a download, the server's stream, or for a trailer YouTube itself, which the
+     * phone resolves on its own because YouTube's stream URLs only work from the address that asked for them.
+     */
+    private suspend fun openSource(): Source {
+        streamHold?.release()
+        streamHold = null
+        if (trailer) {
+            streamHold = PhoneDownloads.gate.holdForStream()
+            val stream = youtube.resolve(slot.videoId)
+            val type = if (stream.hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4
+            return Source(Uri.parse(stream.url), type, serverPosition = null, castable = false)
+        }
+        val localUri = PhoneDownloads.localPlaylistUri(app, slot.videoId)
+        if (localUri != null) {
+            return Source(localUri, MimeTypes.APPLICATION_M3U8, serverPosition = null, castable = false)
+        }
+        streamHold = PhoneDownloads.gate.holdForStream()
+        val playback = app.phoneAuth.startPlayback(slot.videoId)
+        val uri = Uri.parse(playback.streamUrl)
+        return Source(uri, MimeTypes.APPLICATION_M3U8, playback.positionSeconds, castable = true)
+    }
+
+    private class Source(val uri: Uri, val mimeType: String, val serverPosition: Double?, val castable: Boolean)
 
     override fun onPlaybackStateChanged(state: Int) {
         loading = state == Player.STATE_BUFFERING
@@ -279,6 +310,7 @@ internal class PhonePlayback(
     }
 
     fun savePosition() {
+        if (trailer) return
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val position = player.currentPosition.coerceIn(0, duration)
         if (!loaded || (lastSave == null && position == startingPosition)) return
@@ -301,6 +333,9 @@ internal class PhonePlayback(
     private data class Position(val seconds: Double, val duration: Double, val watched: Boolean, val at: Instant)
 
     private companion object {
+        /** Shared so the visitor ID YouTube hands out is reused across trailers. */
+        val youtube = YouTubeStreamResolver()
+
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
     }
 }

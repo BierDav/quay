@@ -49,6 +49,10 @@ interface PlayerBackend {
 
     /** Saves the intro marker of [videoId]; null removes the manual one. */
     suspend fun setIntro(videoId: String, interval: IntroRequest?)
+
+    /** Opens the YouTube trailer [youtubeId], streamed straight from YouTube; only apps that play trailers do. */
+    suspend fun openTrailer(youtubeId: String): PlayerStream =
+        throw UnsupportedOperationException("This app does not stream trailers")
 }
 
 /**
@@ -66,6 +70,9 @@ class PlayerSession(
 ) {
     val title: String get() = request.title
     val episode: String? get() = request.subtitle
+
+    /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
+    val trailer: Boolean get() = request.trailer
     val player: VideoPlayerState = createVideoPlayerState()
 
     internal val intro = store.session.database.markersQueries.selectIntro(request.videoId)
@@ -161,12 +168,16 @@ class PlayerSession(
             try {
                 stream?.release()
                 stream = null
-                val opened = backend.open(request.videoId)
+                val opened = if (trailer) backend.openTrailer(request.videoId) else backend.open(request.videoId)
                 stream = opened
-                val saved = withContext(IoDispatcher) {
-                    store.session.database.progressQueries
-                        .selectSlot(store.profileId.value, request.titleId, request.episodeId)
-                        .awaitAsOneOrNull()
+                val saved = if (trailer) {
+                    null
+                } else {
+                    withContext(IoDispatcher) {
+                        store.session.database.progressQueries
+                            .selectSlot(store.profileId.value, request.titleId, request.episodeId)
+                            .awaitAsOneOrNull()
+                    }
                 }
                 watched = watched || saved?.watched == true
                 startingPosition = retryPosition
@@ -287,6 +298,7 @@ class PlayerSession(
     }
 
     private fun savePosition() {
+        if (trailer) return
         val duration = durationMs.takeIf { it > 0 } ?: return
         val position = positionMs.coerceIn(0, duration)
         if (!loaded || (lastSave == null && position == startingPosition)) return

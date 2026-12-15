@@ -54,6 +54,7 @@ include(
     ":core:data",
     ":core:player",
     ":core:ui",
+    ":core:youtube",
     ":ui:shared",
     ":ui:player",
     ":ui:tv",

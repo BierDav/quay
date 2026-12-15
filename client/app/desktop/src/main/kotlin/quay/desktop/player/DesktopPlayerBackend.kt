@@ -15,19 +15,29 @@ import quay.desktop.DesktopPlatformBridge
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
+import quay.youtube.YouTubeStreamResolver
 import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Streams for the macOS player: a finished download through the local HLS server, otherwise the
- * server's stream, with downloads paused while it plays.
+ * server's stream, with downloads paused while it plays. Trailers stream straight from YouTube.
  */
-internal class DesktopPlayerBackend(private val auth: DesktopAuth) : PlayerBackend {
+internal class DesktopPlayerBackend(
+    private val auth: DesktopAuth,
+    private val youtube: YouTubeStreamResolver = YouTubeStreamResolver(),
+) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
         val local = withContext(Dispatchers.IO) { LocalHlsServer.playlistUrl(videoId) }
         if (local != null) return PlayerStream(local)
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId) }.onFailure { hold.release() }.getOrThrow()
         return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release)
+    }
+
+    override suspend fun openTrailer(youtubeId: String): PlayerStream {
+        val hold = DesktopDownloads.gate.holdForStream()
+        val stream = runCatching { youtube.resolve(youtubeId) }.onFailure { hold.release() }.getOrThrow()
+        return PlayerStream(stream.url, release = hold::release)
     }
 
     override suspend fun setIntro(videoId: String, interval: IntroRequest?) {
