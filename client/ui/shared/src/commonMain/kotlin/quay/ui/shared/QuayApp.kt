@@ -473,6 +473,7 @@ private fun QuayNavHost(
                     onOpenTitle = openTitle,
                     focusRequest = whenSearchIsVisible(searchFocusRequest),
                     onSearchFocus = onSearchFocus,
+                    store = session.store,
                 )
             }
             entry<QuayRoute.Downloads> {

@@ -119,4 +119,12 @@
     <string name="connect_tv_background_body">Lets your phone or computer open Quay’s player on this TV while another app or the screensaver is in front. Android asks for “Display over other apps” for this.</string>
     <string name="connect_tv_allow">Allow</string>
     <string name="connect_tv_allowed">Allowed</string>
+    <string name="card_play">Play</string>
+    <string name="card_resume">Resume</string>
+    <string name="card_play_from_start">Play from start</string>
+    <string name="card_open_details">Open details</string>
+    <string name="card_add_to_watchlist">Add to watchlist</string>
+    <string name="card_remove_from_watchlist">Remove from watchlist</string>
+    <string name="card_mark_watched">Mark as watched</string>
+    <string name="card_mark_unwatched">Mark as unwatched</string>
 </resources>

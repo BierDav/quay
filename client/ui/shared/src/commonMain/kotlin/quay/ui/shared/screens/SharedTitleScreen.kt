@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +44,8 @@ import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveDone
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,7 +98,6 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
-import quay.api.generated.models.PutTitlePreferenceInputBody
 import quay.api.generated.models.TitleTrailerOutputBody
 import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
@@ -116,6 +116,11 @@ import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.action_back
+import quay.ui.resources.card_mark_unwatched
+import quay.ui.resources.card_mark_watched
+import quay.ui.resources.card_play
+import quay.ui.resources.card_play_from_start
+import quay.ui.resources.card_resume
 import quay.ui.resources.connect_title
 import quay.ui.resources.downloads_done
 import quay.ui.resources.downloads_in_progress
@@ -366,9 +371,10 @@ fun SharedTitleScreen(
         artwork?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780") }
     }
     val logoPath = artwork?.logo?.resolve(language)?.takeIf { it.isNotBlank() }
-    fun play(videoId: String, episodeId: String?, subtitle: String?) {
+    fun play(videoId: String, episodeId: String?, subtitle: String?, fromStart: Boolean = false) {
         episodeId?.let(downloads::rotate)
-        platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle))
+        val start = if (fromStart) 0.0 else null
+        platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle, startPositionSeconds = start))
     }
 
     val nextVideoId = nextEpisode?.video_id
@@ -414,141 +420,127 @@ fun SharedTitleScreen(
         )
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        // The backdrop runs under the rail and the system bars; text and controls stay clear of them.
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val page = pagePadding()
-            val direction = LocalLayoutDirection.current
-            val wide = maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
-            val listState = rememberLazyListState()
-            val hazeState = rememberHazeState()
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().hazeSource(hazeState),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
-            ) {
-                item {
-                    TitleHero(
-                        artwork,
-                        name = name,
-                        logoPath = logoPath,
-                        artworkUrl = artworkUrl,
-                        onOpenTrailer = openTrailer.takeUnless { wide },
-                        summary = if (wide) ({ summaryHeader(true) }) else null,
-                    )
-                }
-                if (!wide) {
-                    item { Box(Modifier.padding(pageSides())) { summaryHeader(false) } }
-                }
-                when {
-                    artwork?.kind == TitleKind.SHOW && episodes.isEmpty() && seasonsSyncing -> item {
-                        SkeletonShelf(
-                            cardWidth = 220.dp,
-                            aspectRatio = 16f / 9f,
-                            horizontalPadding = 20.dp,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
-                    }
-
-                    artwork?.kind == TitleKind.SHOW -> item {
-                        SeasonEpisodes(
-                            titleId = titleId,
-                            episodes = episodes,
-                            nextEpisode = nextEpisode,
-                            episodeProgress = episodeProgress,
-                            downloads = allDownloads,
-                            language = language,
-                            onDownloadEpisode = if (platform.supportsDownloads) downloads::toggleEpisode else null,
-                            play = ::play,
-                        )
-                    }
-
-                    videos == null -> item { Spacer(Modifier.height(20.dp)) }
-
-                    videos.isEmpty() -> item {
-                        Text(
-                            quayString(Res.string.title_no_video),
-                            modifier = Modifier.fillMaxWidth().padding(pageSides()).padding(20.dp),
-                            textAlign = if (wide) TextAlign.Start else TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (recommendationsLoading) {
+    ProvideTitleActions(store, platform, onOpenTitle) {
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            // The backdrop runs under the rail and the system bars; text and controls stay clear of them.
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val page = pagePadding()
+                val direction = LocalLayoutDirection.current
+                val wide =
+                    maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
+                val listState = rememberLazyListState()
+                val hazeState = rememberHazeState()
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
+                ) {
                     item {
-                        SkeletonShelf(
-                            cardWidth = 128.dp,
-                            aspectRatio = 2f / 3f,
-                            horizontalPadding = 20.dp,
-                            modifier = Modifier.padding(vertical = 8.dp),
+                        TitleHero(
+                            artwork,
+                            name = name,
+                            logoPath = logoPath,
+                            artworkUrl = artworkUrl,
+                            onOpenTrailer = openTrailer.takeUnless { wide },
+                            summary = if (wide) ({ summaryHeader(true) }) else null,
                         )
                     }
-                } else if (recommendations.isNotEmpty()) {
-                    item {
-                        CatalogShelf(
-                            title = quayString(Res.string.title_more_like_this),
-                            items = recommendations,
-                            posterWidth = 128.dp,
-                            horizontalPadding = 20.dp,
-                            onSelect = { item ->
-                                scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
-                            },
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
+                    if (!wide) {
+                        item { Box(Modifier.padding(pageSides())) { summaryHeader(false) } }
                     }
-                }
-                item {
-                    TitleImportantInfo(
-                        originalTitle = artwork?.originalTitle,
-                        year = artwork?.year,
-                        runtimeMinutes = title?.runtimeMinutes,
-                        status = title?.status,
-                        genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
-                        modifier = Modifier.padding(pageSides()),
-                    )
-                }
-                item { Spacer(Modifier.height(24.dp)) }
-            }
-            TitleStickyHeader(
-                name = name,
-                logoPath = logoPath,
-                listState = listState,
-                hazeState = hazeState,
-                collapseAfter = if (wide) 300.dp else 240.dp,
-            )
-            Surface(
-                modifier = Modifier.align(Alignment.TopStart)
-                    .padding(start = page.calculateStartPadding(direction), top = page.calculateTopPadding())
-                    .padding(16.dp),
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = CircleShape,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
-                }
-            }
-        }
-    }
-}
+                    when {
+                        artwork?.kind == TitleKind.SHOW && episodes.isEmpty() && seasonsSyncing -> item {
+                            SkeletonShelf(
+                                cardWidth = 220.dp,
+                                aspectRatio = 16f / 9f,
+                                horizontalPadding = 20.dp,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
 
-private suspend fun saveTitlePreference(
-    platform: QuayPlatformBridge,
-    titleId: String,
-    watchlisted: Boolean,
-    watched: Boolean,
-    rating: Int?,
-) {
-    runCatching {
-        platform.withApi { api ->
-            api.progress.putTitlePreference(
-                titleId,
-                PutTitlePreferenceInputBody(watched = watched, watchlisted = watchlisted, rating = rating),
-            )
+                        artwork?.kind == TitleKind.SHOW -> item {
+                            SeasonEpisodes(
+                                titleId = titleId,
+                                episodes = episodes,
+                                nextEpisode = nextEpisode,
+                                episodeProgress = episodeProgress,
+                                downloads = allDownloads,
+                                language = language,
+                                onDownloadEpisode = if (platform.supportsDownloads) downloads::toggleEpisode else null,
+                                play = ::play,
+                            )
+                        }
+
+                        videos == null -> item { Spacer(Modifier.height(20.dp)) }
+
+                        videos.isEmpty() -> item {
+                            Text(
+                                quayString(Res.string.title_no_video),
+                                modifier = Modifier.fillMaxWidth().padding(pageSides()).padding(20.dp),
+                                textAlign = if (wide) TextAlign.Start else TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (recommendationsLoading) {
+                        item {
+                            SkeletonShelf(
+                                cardWidth = 128.dp,
+                                aspectRatio = 2f / 3f,
+                                horizontalPadding = 20.dp,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    } else if (recommendations.isNotEmpty()) {
+                        item {
+                            CatalogShelf(
+                                title = quayString(Res.string.title_more_like_this),
+                                items = recommendations,
+                                posterWidth = 128.dp,
+                                horizontalPadding = 20.dp,
+                                onSelect = { item ->
+                                    scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
+                                },
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    }
+                    item {
+                        TitleImportantInfo(
+                            originalTitle = artwork?.originalTitle,
+                            year = artwork?.year,
+                            runtimeMinutes = title?.runtimeMinutes,
+                            status = title?.status,
+                            genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
+                            modifier = Modifier.padding(pageSides()),
+                        )
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
+                }
+                TitleStickyHeader(
+                    name = name,
+                    logoPath = logoPath,
+                    listState = listState,
+                    hazeState = hazeState,
+                    collapseAfter = if (wide) 300.dp else 240.dp,
+                )
+                Surface(
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .padding(start = page.calculateStartPadding(direction), top = page.calculateTopPadding())
+                        .padding(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CircleShape,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
+                    }
+                }
+            }
         }
     }
 }
@@ -941,7 +933,7 @@ private fun SeasonEpisodes(
     downloads: Map<String, Float>,
     language: String,
     onDownloadEpisode: ((String) -> Unit)?,
-    play: (String, String?, String?) -> Unit,
+    play: (String, String?, String?, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
@@ -1009,6 +1001,7 @@ private fun SeasonEpisodes(
         ) {
             items(seasonEpisodes, key = { it.id }) { episode ->
                 EpisodeCard(
+                    titleId = titleId,
                     episode = episode,
                     epProgress = episodeProgress[episode.id],
                     epDownload = episode.video_id?.let { downloads[it] },
@@ -1022,76 +1015,95 @@ private fun SeasonEpisodes(
 }
 
 @Composable
-private fun EpisodeCard(
+internal fun EpisodeCard(
+    titleId: String,
     episode: SelectShowEpisodes,
     epProgress: SelectForTitle?,
     epDownload: Float?,
     language: String,
     onDownload: (() -> Unit)?,
-    play: (String, String?, String?) -> Unit,
+    play: (String, String?, String?, Boolean) -> Unit,
 ) {
     val number = episodeCode(episode.season_number, episode.episode_number).orEmpty()
     val name = episode.name.resolve(language, quayString(Res.string.title_episode, episode.episode_number))
     val video = episode.video_id
-    val thumbShape = RoundedCornerShape(20.dp)
     val isWatched = epProgress?.watched == true
     val watchFraction = epProgress?.takeIf { !isWatched && it.position_seconds > 0.0 }?.let { row ->
         val dur = row.duration_seconds ?: episode.runtime_minutes?.times(60.0)
         if (dur != null && dur > 0.0) (row.position_seconds / dur).toFloat().coerceIn(0f, 1f) else null
     }
-    Column(
-        modifier = Modifier.width(220.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = video != null) { if (video != null) play(video, episode.id, "$number · $name") },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    val motion = rememberCardMotion()
+    val subtitle = "$number · $name"
+    val menu = CardMenuContent(
+        header = CardMenuHeader(name, number, tmdbArtworkUrl(episode.still, "w300")),
+        actions = episodeCardActions(
+            titleId = titleId,
+            episodeId = episode.id,
+            watched = isWatched,
+            inProgress = watchFraction != null,
+            onPlay = video?.let { id -> { fromStart: Boolean -> play(id, episode.id, subtitle, fromStart) } },
+            onDownload = onDownload.takeIf { epDownload == null },
+        ),
+    )
+    MediaCard(
+        motion = motion,
+        onClick = { if (video != null) play(video, episode.id, subtitle, false) },
+        menu = menu,
+        modifier = Modifier.width(220.dp),
+        enabled = video != null,
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                .clip(thumbShape)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), thumbShape),
-        ) {
-            AsyncImage(
-                model = tmdbArtworkUrl(episode.still, "w300"),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (isWatched) {
-                Box(
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                        .size(28.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.CheckCircle,
-                        contentDescription = quayString(Res.string.title_watched),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                AsyncImage(
+                    model = tmdbArtworkUrl(episode.still, "w300"),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().cardArtworkZoom(motion),
+                )
+                if (isWatched) {
+                    Box(
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .size(28.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = quayString(Res.string.title_watched),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (video != null && onDownload != null) {
+                    EpisodeDownloadBadge(
+                        downloadProgress = epDownload,
+                        onDownload = onDownload,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                     )
                 }
+                watchFraction?.let { WatchProgressBar(it, Modifier.align(Alignment.BottomStart), motion) }
             }
-            if (video != null && onDownload != null) {
-                EpisodeDownloadBadge(
-                    downloadProgress = epDownload,
-                    onDownload = onDownload,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                CardText(
+                    text = name,
+                    motion = motion,
+                    style = MaterialTheme.typography.titleSmall,
+                    restColor = MaterialTheme.colorScheme.onSurface,
+                    liftColor = Color.White,
+                )
+                val info = listOfNotNull(
+                    number,
+                    episode.runtime_minutes?.let { quayString(Res.string.title_minutes, it) },
+                    quayString(Res.string.title_unavailable).takeIf { video == null },
+                )
+                CardText(
+                    text = info.joinToString(" · "),
+                    motion = motion,
+                    style = MaterialTheme.typography.bodySmall,
+                    restColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    liftColor = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            watchFraction?.let { WatchProgressBar(it, Modifier.align(Alignment.BottomStart)) }
-        }
-        Column(Modifier.padding(horizontal = 4.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val info = listOfNotNull(
-                number,
-                episode.runtime_minutes?.let { quayString(Res.string.title_minutes, it) },
-                quayString(Res.string.title_unavailable).takeIf { video == null },
-            )
-            Text(
-                info.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -1209,5 +1221,42 @@ private fun StickyHeaderTitle(name: String, logoPath: String?, modifier: Modifie
             overflow = TextOverflow.Ellipsis,
             modifier = modifier,
         )
+    }
+}
+
+/** The secondary actions of an episode card: play or resume it, mark it watched or not, and download it. */
+@Composable
+private fun episodeCardActions(
+    titleId: String,
+    episodeId: String,
+    watched: Boolean,
+    inProgress: Boolean,
+    onPlay: ((fromStart: Boolean) -> Unit)?,
+    onDownload: (() -> Unit)?,
+): List<CardAction> {
+    val actions = LocalTitleActions.current
+    val play = quayString(if (inProgress) Res.string.card_resume else Res.string.card_play)
+    val playFromStart = quayString(Res.string.card_play_from_start)
+    val markWatched = quayString(if (watched) Res.string.card_mark_unwatched else Res.string.card_mark_watched)
+    val download = quayString(Res.string.title_download_episode)
+    return buildList {
+        if (onPlay != null) {
+            add(CardAction(play, Icons.Rounded.PlayArrow) { onPlay(false) })
+            if (inProgress) add(CardAction(playFromStart, Icons.Rounded.Replay) { onPlay(true) })
+        }
+        if (actions != null) {
+            add(
+                CardAction(
+                    markWatched,
+                    if (watched) Icons.Rounded.RemoveDone else Icons.Rounded.CheckCircle,
+                    startsGroup = isNotEmpty(),
+                ) { actions.setEpisodeWatched(titleId, episodeId, !watched) },
+            )
+        }
+        if (onDownload !=
+            null
+        ) {
+            add(CardAction(download, Icons.Rounded.Download, startsGroup = isNotEmpty(), onClick = onDownload))
+        }
     }
 }

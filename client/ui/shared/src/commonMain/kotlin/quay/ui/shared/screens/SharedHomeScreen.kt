@@ -1,8 +1,5 @@
 package quay.ui.shared.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,11 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -59,6 +53,7 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
 import quay.data.db.SelectByProfile
+import quay.data.db.SelectShowEpisodes
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
 import quay.data.model.TitleKind
@@ -79,6 +74,7 @@ import quay.ui.shared.gutters
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.titleArtworkUrl
 
 /** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
 data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
@@ -294,26 +290,35 @@ suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemDTO): Pla
         return PlaybackRequest(titleId, null, fallbackVideoId, hero.name, null)
     }
     return withContext(IoDispatcher) {
-        val db = store.session.database
-        val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
+        val episodes = runCatching { store.session.database.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
             .getOrDefault(emptyList())
-        val progressRows = runCatching {
-            db.progressQueries.selectForTitle(store.profileId.value, titleId).awaitAsList()
-        }.getOrDefault(emptyList())
-        val refs = episodes.map {
-            EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
-        }
-        val progress = progressRows.mapNotNull { row ->
-            row.episode_id?.let {
-                EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
-            }
-        }.associateBy { it.episodeId }
-        val pivot = resolvePlayablePivot(refs, progress) ?: return@withContext null
-        val videoId = pivot.videoId ?: return@withContext null
-        val subtitle = "S" + pivot.seasonNumber.toString().padStart(2, '0') +
-            "E" + pivot.episodeNumber.toString().padStart(2, '0')
-        PlaybackRequest(titleId, pivot.episodeId, videoId, hero.name, subtitle)
+        resolveShowPlayback(store, titleId, hero.name, episodes)
     }
+}
+
+/** The episode of a show that playing it starts: the next one to watch, resuming one in progress. */
+internal suspend fun resolveShowPlayback(
+    store: ProfileSyncStore,
+    titleId: String,
+    name: String,
+    episodes: List<SelectShowEpisodes>,
+): PlaybackRequest? {
+    val progressRows = runCatching {
+        store.session.database.progressQueries.selectForTitle(store.profileId.value, titleId).awaitAsList()
+    }.getOrDefault(emptyList())
+    val refs = episodes.map {
+        EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
+    }
+    val progress = progressRows.mapNotNull { row ->
+        row.episode_id?.let {
+            EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
+        }
+    }.associateBy { it.episodeId }
+    val pivot = resolvePlayablePivot(refs, progress) ?: return null
+    val videoId = pivot.videoId ?: return null
+    val subtitle = "S" + pivot.seasonNumber.toString().padStart(2, '0') +
+        "E" + pivot.episodeNumber.toString().padStart(2, '0')
+    return PlaybackRequest(titleId, pivot.episodeId, videoId, name, subtitle)
 }
 
 /** Observes the profile's progress and resolves the Continue watching row from it. */
@@ -399,18 +404,20 @@ fun SharedHomeScreen(
         },
     )
 
-    HomeScreenBody(
-        homeState = homeState,
-        continueWatching = continueWatching,
-        watchlisted = watchlisted,
-        feed = feed,
-        heroVisible = heroVisible,
-        listState = listState,
-        language = language,
-        platform = platform,
-        callbacks = callbacks,
-        modifier = modifier,
-    )
+    ProvideTitleActions(store, platform, onSelectTitle) {
+        HomeScreenBody(
+            homeState = homeState,
+            continueWatching = continueWatching,
+            watchlisted = watchlisted,
+            feed = feed,
+            heroVisible = heroVisible,
+            listState = listState,
+            language = language,
+            platform = platform,
+            callbacks = callbacks,
+            modifier = modifier,
+        )
+    }
 }
 
 @Composable
@@ -576,50 +583,70 @@ private fun ContinueWatchingRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items, key = { it.title.id.value }) { entry ->
-                val shape = RoundedCornerShape(20.dp)
-                Column(
-                    modifier = Modifier.width(cardWidth).clip(shape).clickable { onSelect(entry.title.id.value) },
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                            .clip(shape)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
-                    ) {
-                        TitleArtwork(
-                            title = entry.title,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        entry.progressFraction?.let { fraction ->
-                            WatchProgressBar(fraction, Modifier.align(Alignment.BottomStart))
-                        }
-                    }
-                    Column(Modifier.padding(horizontal = 4.dp)) {
-                        Text(
-                            text = entry.title.name.resolve(language, entry.title.originalTitle),
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        entry.nextEpisodeHint?.let { hint ->
-                            Text(
-                                text = hint,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+                ContinueWatchingCard(
+                    entry = entry,
+                    language = language,
+                    onClick = { onSelect(entry.title.id.value) },
+                    modifier = Modifier.width(cardWidth),
+                )
             }
         }
     }
 }
 
+/**
+ * One Continue watching card: the title's still with its progress, then its name and the episode to resume. The
+ * card is as tall as its caption needs, so no line is ever cut, and only the artwork reacts to hover and press.
+ */
 @Composable
-internal fun WatchProgressBar(fraction: Float, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f))) {
-        Box(Modifier.fillMaxWidth(fraction).height(3.dp).background(Color.White))
+internal fun ContinueWatchingCard(
+    entry: ContinueWatchingItem,
+    language: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motion = rememberCardMotion()
+    val name = entry.title.name.resolve(language, entry.title.originalTitle)
+    val menu = CardMenuContent(
+        header = CardMenuHeader(name, entry.nextEpisodeHint, titleArtworkUrl(entry.title)),
+        actions = titleCardActions(
+            ref = TitleRef.Library(entry.title.id.value),
+            name = name,
+            playable = true,
+            inProgress = entry.progressFraction != null,
+        ),
+    )
+    MediaCard(motion, onClick, menu, modifier) {
+        ContinueWatchingCardContent(entry, name, motion)
+    }
+}
+
+@Composable
+private fun ContinueWatchingCardContent(entry: ContinueWatchingItem, name: String, motion: CardMotion) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+            TitleArtwork(title = entry.title, modifier = Modifier.fillMaxSize().cardArtworkZoom(motion))
+            entry.progressFraction?.let { fraction ->
+                WatchProgressBar(fraction, Modifier.align(Alignment.BottomStart), motion)
+            }
+        }
+        Column(Modifier.padding(horizontal = 4.dp)) {
+            CardText(
+                text = name,
+                motion = motion,
+                style = MaterialTheme.typography.titleSmall,
+                restColor = MaterialTheme.colorScheme.onSurface,
+                liftColor = Color.White,
+            )
+            entry.nextEpisodeHint?.let { hint ->
+                CardText(
+                    text = hint,
+                    motion = motion,
+                    style = MaterialTheme.typography.bodySmall,
+                    restColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    liftColor = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
     }
 }

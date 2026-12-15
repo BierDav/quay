@@ -77,28 +77,30 @@ fun SharedCategoryScreen(
     modifier: Modifier = Modifier,
 ) {
     val isLocal = source == LOCAL_LIBRARY_SOURCE || source == LOCAL_WATCHLIST_SOURCE
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(pagePadding()),
-    ) {
-        CategoryTopBar(title = title, onBack = onBack)
-        if (isLocal) {
-            LocalCategoryGrid(
-                source = source,
-                libraryTitles = libraryTitles,
-                store = store,
-                onOpenTitle = onOpenTitle,
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            RemoteCategoryGrid(
-                source = source,
-                store = store,
-                platform = platform,
-                onOpenTitle = onOpenTitle,
-                modifier = Modifier.weight(1f),
-            )
+    ProvideTitleActions(store, platform, onOpenTitle) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(pagePadding()),
+        ) {
+            CategoryTopBar(title = title, onBack = onBack)
+            if (isLocal) {
+                LocalCategoryGrid(
+                    source = source,
+                    libraryTitles = libraryTitles,
+                    store = store,
+                    onOpenTitle = onOpenTitle,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                RemoteCategoryGrid(
+                    source = source,
+                    store = store,
+                    platform = platform,
+                    onOpenTitle = onOpenTitle,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

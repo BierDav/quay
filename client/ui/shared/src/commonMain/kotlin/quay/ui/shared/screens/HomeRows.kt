@@ -1,8 +1,6 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +15,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
@@ -40,6 +37,7 @@ import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleSummary
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
+import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 
 /**
@@ -129,47 +127,44 @@ private fun LandscapeCatalogShelf(
 
 @Composable
 private fun LandscapeCatalogCard(item: CatalogItemDTO, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        modifier = modifier
-            .aspectRatio(16f / 9f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
-            .clickable(onClick = onClick),
-    ) {
-        AsyncImage(
-            model = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.48f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.86f),
-                ),
-            ),
-        )
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = item.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    val motion = rememberCardMotion()
+    MediaCard(motion, onClick, catalogCardMenu(item, poster = false), modifier) {
+        CardArtwork(motion = motion, cornerRadius = 18.dp, modifier = Modifier.aspectRatio(16f / 9f)) {
+            AsyncImage(
+                model = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().cardArtworkZoom(motion),
             )
-            item.year?.let { year ->
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.48f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.86f),
+                    ),
+                ),
+            )
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    text = year.toString(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
+                    text = item.name,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                item.year?.let { year ->
+                    CardText(
+                        text = year.toString(),
+                        motion = motion,
+                        style = MaterialTheme.typography.bodySmall,
+                        restColor = Color.White.copy(alpha = 0.72f),
+                        liftColor = Color.White.copy(alpha = 0.92f),
+                    )
+                }
             }
         }
     }
@@ -205,38 +200,38 @@ private fun Top10CatalogShelf(
 
 @Composable
 private fun Top10Card(rank: Int, item: CatalogItemDTO, posterWidth: Dp, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val motion = rememberCardMotion()
     val posterHeight = posterWidth * 1.5f
     val numeralSpace = if (rank >= 10) 56.dp else 38.dp
-    Column(
-        modifier = Modifier.width(posterWidth + numeralSpace).clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth().height(posterHeight)) {
-            Top10Numeral(
-                rank = rank,
-                modifier = Modifier.align(Alignment.BottomStart).offset(x = 2.dp, y = 12.dp),
-            )
-            AsyncImage(
-                model = tmdbArtworkUrl(item.poster, "w342") ?: tmdbArtworkUrl(item.backdrop, "w500"),
-                contentDescription = item.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .width(posterWidth)
-                    .height(posterHeight)
-                    .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), shape),
+    MediaCard(motion, onClick, catalogCardMenu(item, poster = true), Modifier.width(posterWidth + numeralSpace)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(posterHeight)) {
+                Top10Numeral(
+                    rank = rank,
+                    modifier = Modifier.align(Alignment.BottomStart).offset(x = 2.dp, y = 12.dp),
+                )
+                CardArtwork(
+                    motion = motion,
+                    cornerRadius = 18.dp,
+                    modifier = Modifier.align(Alignment.TopEnd).width(posterWidth).height(posterHeight),
+                ) {
+                    AsyncImage(
+                        model = tmdbArtworkUrl(item.poster, "w342") ?: tmdbArtworkUrl(item.backdrop, "w500"),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().cardArtworkZoom(motion),
+                    )
+                }
+            }
+            CardText(
+                text = item.name,
+                motion = motion,
+                style = MaterialTheme.typography.titleSmall,
+                restColor = MaterialTheme.colorScheme.onSurface,
+                liftColor = Color.White,
+                modifier = Modifier.padding(start = numeralSpace + 2.dp),
             )
         }
-        Text(
-            text = item.name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = numeralSpace + 2.dp),
-        )
     }
 }
 
@@ -294,56 +289,63 @@ private fun SpotlightCatalogShelf(
 
 @Composable
 private fun SpotlightCard(item: CatalogItemDTO, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(22.dp)
+    val motion = rememberCardMotion()
+    // The spotlight card is one surface, artwork and text together, so the whole of it lifts.
+    MediaCard(motion, onClick, catalogCardMenu(item, poster = false), modifier) {
+        CardArtwork(motion = motion, cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                AsyncImage(
+                    model = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clipToBounds()
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .cardArtworkZoom(motion),
+                )
+                SpotlightCaption(item, motion)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotlightCaption(item: CatalogItemDTO, motion: CardMotion) {
     Column(
-        modifier = modifier
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
-            .clickable(onClick = onClick),
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        AsyncImage(
-            model = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(MaterialTheme.colorScheme.surfaceContainer),
-        )
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            CardText(
+                text = item.name,
+                motion = motion,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                restColor = MaterialTheme.colorScheme.onSurface,
+                liftColor = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            item.year?.let { year ->
                 Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                item.year?.let { year ->
-                    Text(
-                        text = year.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-            }
-            if (item.overview.isNotBlank()) {
-                Text(
-                    text = item.overview,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = year.toString(),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp),
                 )
             }
+        }
+        if (item.overview.isNotBlank()) {
+            Text(
+                text = item.overview,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -386,31 +388,30 @@ internal fun LibraryThumbnailCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier = modifier.clip(shape).clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TitleArtwork(
-            title = title,
-            modifier = Modifier.fillMaxWidth()
-                .aspectRatio(16f / 10f)
-                .clip(shape)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
-        )
-        Column(Modifier.padding(horizontal = 4.dp)) {
-            Text(
-                text = title.name.resolve(language, fallback = title.originalTitle),
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            title.year?.let { year ->
-                Text(
-                    text = year.toString(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val motion = rememberCardMotion()
+    MediaCard(motion, onClick, libraryCardMenu(title, language), modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
+                TitleArtwork(title = title, modifier = Modifier.fillMaxSize().cardArtworkZoom(motion))
+            }
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                CardText(
+                    text = title.name.resolve(language, fallback = title.originalTitle),
+                    motion = motion,
+                    style = MaterialTheme.typography.titleSmall,
+                    restColor = MaterialTheme.colorScheme.onSurface,
+                    liftColor = Color.White,
+                    maxLines = 2,
                 )
+                title.year?.let { year ->
+                    CardText(
+                        text = year.toString(),
+                        motion = motion,
+                        style = MaterialTheme.typography.bodySmall,
+                        restColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        liftColor = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
     }
