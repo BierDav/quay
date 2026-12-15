@@ -2,9 +2,12 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <math.h>
+#include <time.h>
 
 enum { Began = 1, Ended, Cancelled, Changed };
 enum { Pass = 0, Click = 2, SoftTick = 3 };
+// Well inside the second Nucleus waits before it ends a trackpad pan that went quiet.
+static const NSTimeInterval KeepAliveInterval = 0.25;
 
 // Match Prism's low pull ticks on Macs with a haptic trackpad. AppKit supplies
 // fixed-strength feedback when the actuator API is absent or unavailable.
@@ -61,6 +64,15 @@ static __weak QuayTrackpadMonitor *contactMonitor;
 @property (strong) NSArray *contactDevices;
 @property (strong) NSMutableDictionary<NSValue *, NSNumber *> *fingers;
 @property (assign) int reportedFingers;
+@property (weak) NSWindow *window;
+/** The end of a scroll gesture macOS reported while the fingers still rest on the trackpad. */
+@property (strong) NSEvent *deferredEnd;
+/** The latest event of the scroll gesture the window is following; nil when none is open. */
+@property (strong) NSEvent *lastScroll;
+@property (assign) NSTimeInterval lastScrollAt;
+@property (strong) NSTimer *keepAlive;
+- (void)flushDeferredEnd;
+- (void)followScroll:(NSEvent *)event;
 - (void)playHaptic:(int)code;
 - (void)startFollowingFingers;
 - (void)stopFollowingFingers;
@@ -101,11 +113,50 @@ static int quayContactFrame(CFTypeRef device, QuayMTFinger *data, int count, dou
         monitor.reportedFingers = total;
         (*monitor.env)->CallVoidMethod(monitor.env, monitor.input, monitor.onFingers, (jint)total);
         clearJavaException(monitor.env);
+        if (total == 0) [monitor flushDeferredEnd];
     });
     return 0;
 }
 
 @implementation QuayTrackpadMonitor
+- (void)flushDeferredEnd {
+    NSEvent *end = _deferredEnd;
+    _deferredEnd = nil;
+    if (!end) return;
+    _lastScroll = nil;
+    [self.window sendEvent:end];
+}
+
+- (void)followScroll:(NSEvent *)event {
+    _lastScroll = event;
+    _lastScrollAt = NSProcessInfo.processInfo.systemUptime;
+}
+
+/**
+ * Nucleus ends a trackpad pan that goes a second without a scroll event, which resting fingers never send.
+ * While the trackpad still feels them, the open gesture gets a motionless update now and then.
+ */
+- (void)keepGestureAlive {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (!_lastScroll || _reportedFingers <= 0 || now - _lastScrollAt < KeepAliveInterval) return;
+    CGEventRef copy = CGEventCreateCopy(_lastScroll.CGEvent);
+    if (!copy) return;
+    CGEventSetIntegerValueField(copy, kCGScrollWheelEventScrollPhase, kCGScrollPhaseChanged);
+    CGEventSetIntegerValueField(copy, kCGScrollWheelEventMomentumPhase, kCGMomentumScrollPhaseNone);
+    CGEventField integers[] = {
+        kCGScrollWheelEventDeltaAxis1, kCGScrollWheelEventDeltaAxis2,
+        kCGScrollWheelEventPointDeltaAxis1, kCGScrollWheelEventPointDeltaAxis2,
+    };
+    for (size_t i = 0; i < sizeof(integers) / sizeof(integers[0]); i++) CGEventSetIntegerValueField(copy, integers[i], 0);
+    CGEventSetDoubleValueField(copy, kCGScrollWheelEventFixedPtDeltaAxis1, 0);
+    CGEventSetDoubleValueField(copy, kCGScrollWheelEventFixedPtDeltaAxis2, 0);
+    CGEventSetTimestamp(copy, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+    NSEvent *alive = [NSEvent eventWithCGEvent:copy];
+    CFRelease(copy);
+    _lastScrollAt = now;
+    if (alive) [self.window sendEvent:alive];
+}
+
 - (void)playHaptic:(int)code {
     if (!_hapticFramework) {
         _hapticFramework = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW | RTLD_LOCAL);
@@ -142,9 +193,18 @@ static int quayContactFrame(CFTypeRef device, QuayMTFinger *data, int count, dou
         start((__bridge CFTypeRef)device, 0);
     }
     _contactDevices = devices;
+    __weak QuayTrackpadMonitor *weakSelf = self;
+    _keepAlive = [NSTimer timerWithTimeInterval:KeepAliveInterval repeats:YES block:^(NSTimer *timer) {
+        [weakSelf keepGestureAlive];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_keepAlive forMode:NSRunLoopCommonModes];
 }
 
 - (void)stopFollowingFingers {
+    [_keepAlive invalidate];
+    _keepAlive = nil;
+    [self flushDeferredEnd];
+    _lastScroll = nil;
     if (contactMonitor == self) contactMonitor = nil;
     void *framework = multitouchFramework();
     if (!framework || !_contactDevices) return;
@@ -181,6 +241,7 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
     (*env)->DeleteLocalRef(env, inputClass);
     monitor.input = receiver;
     monitor.env = env;
+    monitor.window = window;
     [monitor startFollowingFingers];
     __weak QuayTrackpadMonitor *haptics = monitor;
     __block BOOL captured = NO;
@@ -194,8 +255,24 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
                 jboolean consumed = (*env)->CallBooleanMethod(env, receiver, onBackButton, pressed);
                 return clearJavaException(env) || !consumed ? event : nil;
             }
-            if (event.momentumPhase != NSEventPhaseNone) return captured ? nil : event;
+            if (event.momentumPhase != NSEventPhaseNone) {
+                // Momentum only follows a lift, so a held end is due first. Compose flings on its own once the
+                // pan ends; macOS's momentum would keep the pan, and with it stretches and pagers, open.
+                [haptics flushDeferredEnd];
+                haptics.lastScroll = nil;
+                return nil;
+            }
             if (!event.hasPreciseScrollingDeltas) return event;
+            // While an end is held, the resting fingers moving again continue that gesture instead of starting
+            // a new one, and a touch that never moves stays part of it.
+            BOOL resumed = NO;
+            if (haptics.deferredEnd) {
+                if (event.phase == NSEventPhaseMayBegin || event.phase == NSEventPhaseCancelled) return nil;
+                if (event.phase == NSEventPhaseBegan) {
+                    haptics.deferredEnd = nil;
+                    resumed = YES;
+                }
+            }
 
             int phase;
             switch (event.phase) {
@@ -213,10 +290,22 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
             if (clearJavaException(env)) handled = Pass;
             if (handled >= Click) [haptics playHaptic:handled];
             captured = captured || handled != Pass;
-            return captured ? nil : event;
+            if (captured) {
+                haptics.lastScroll = nil;
+                return nil;
+            }
+            // macOS ends a scroll gesture once the fingers rest, lifted or not; scrolling, stretching and
+            // paging should only end when the trackpad no longer feels them.
+            if (phase == Ended && haptics.reportedFingers > 0) {
+                haptics.deferredEnd = event;
+                return nil;
+            }
+            if (phase == Began || phase == Changed) [haptics followScroll:event]; else haptics.lastScroll = nil;
+            return resumed ? nil : event;
         }];
     monitor.resignObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
         object:window queue:nil usingBlock:^(NSNotification *notification) {
+            [haptics flushDeferredEnd];
             (*env)->CallIntMethod(env, receiver, onScroll, Cancelled, 0.f, 0.f, 0.f);
             clearJavaException(env);
         }];

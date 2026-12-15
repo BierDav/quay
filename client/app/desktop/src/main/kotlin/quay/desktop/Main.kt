@@ -86,6 +86,9 @@ private fun applyDevDockIcon() {
 @Suppress("LongMethod")
 fun main(args: Array<String>) {
     System.setProperty("apple.awt.application.name", "Quay")
+    // A trackpad pan ends as the fingers lift and Compose flings from its own velocity; the trackpad monitor
+    // drops macOS's momentum, so Nucleus has none to wait for.
+    System.setProperty("nucleus.tao.trackpadMomentumGraceMillis", "0")
     nucleusApplication(args = args) {
         val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
         val driverFactory = remember { DatabaseDriverFactory() }
@@ -181,11 +184,11 @@ fun main(args: Array<String>) {
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
                                     DesktopPlatformBridge(desktopAuth, hostScope)
                                 }
-                                DesktopOverscroll { overscroll, endPan ->
+                                DesktopOverscroll { overscroll, trackpad ->
                                     DesktopBack(
                                         nucleusWindow.unsafe.taoWindow?.nsWindowHandle,
                                         edgeWidth = 128f,
-                                        onTrackpadCapture = endPan,
+                                        trackpad = trackpad,
                                     ) { backInput ->
                                         QuayApp(
                                             homeViewModel = viewModel,
