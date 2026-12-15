@@ -25,28 +25,43 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
+
+/** What trackpad scrolling and the back swipe tell each other. */
+internal interface TrackpadBackLink {
+    /**
+     * Called when a sideways pull reaches nothing that scrolls that way; true when the back swipe takes it
+     * (there is somewhere to go back to, and the fingers move toward it).
+     */
+    var onBackPull: () -> Boolean
+
+    /** The back swipe took the gesture: stretches let go. */
+    fun endPan()
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun DesktopBack(
     windowHandle: Long?,
     edgeWidth: Float,
-    onTrackpadCapture: () -> Unit,
+    trackpad: TrackpadBackLink,
     content: @Composable (Modifier) -> Unit,
 ) {
     val owner = rememberNavigationEventDispatcherOwner()
     val scope = rememberCoroutineScope()
     val width = LocalWindowInfo.current.containerSize.width
     val contentWidth by rememberUpdatedState(with(LocalDensity.current) { width.toDp().value - 92f })
-    val onCapture by rememberUpdatedState(onTrackpadCapture)
     val input = remember(edgeWidth) {
         DesktopBackInput(
             edgeWidth,
             normalizeDistance = { it / contentWidth.coerceAtLeast(1f) },
             scope = scope,
-            onCapture = { onCapture() },
+            onCapture = trackpad::endPan,
         )
+    }
+    // A sideways pull that nothing under the fingers can scroll goes back, wherever it starts.
+    DisposableEffect(trackpad, input) {
+        trackpad.onBackPull = input::pullBack
+        onDispose { trackpad.onBackPull = { false } }
     }
     DisposableEffect(owner, input, windowHandle) {
         val dispatcher = owner.navigationEventDispatcher
@@ -84,16 +99,24 @@ internal class DesktopBackInput(
 ) : NavigationEventInput() {
     private var canGoBack = false
     private var candidate = false
+
+    /** The latest sideways movement of the fingers, positive toward the right. */
+    private var lastDx = 0f
+
+    /** Whether, this gesture, scrolling found nothing to take a pull toward the start. */
+    private var pulledBack = false
     private var started = false
     private var detached = false
     private var horizontal = 0f
     private var vertical = 0f
     private var touchX = 0f
-    private var lastTick = 0L
     private var shown = 0f
     private var velocity = 0f
     private var springJob: Job? = null
-    private var snapStiffness = 800f
+
+    /** How fast the fingers last moved sideways, in points per second, and when. */
+    private var swipeVelocity = 0f
+    private var lastMoveAt = 0L
 
     /** Fingers on the trackpad, as the trackpad itself reports them; -1 until it has. */
     private var fingers = UNKNOWN_FINGERS
@@ -122,14 +145,15 @@ internal class DesktopBackInput(
     // Called on the AppKit thread by the window's local NSEvent monitor.
     @Suppress("unused")
     fun onScroll(phase: Int, x: Float, dx: Float, dy: Float): Int {
+        if (dx != 0f) lastDx = dx
         if (phase == BEGAN) begin(x)
         if (phase == ENDED || phase == CANCELLED) return end(phase)
-        if (!candidate || !canGoBack) return PASS
+        if (!(candidate || pulledBack) || !canGoBack) return PASS
 
         horizontal += dx
         vertical += dy
         if (!started && !startIfHorizontal()) return PASS
-        return followSwipe()
+        return followSwipe(dx)
     }
 
     private fun begin(x: Float) {
@@ -143,6 +167,19 @@ internal class DesktopBackInput(
         touchX = x
     }
 
+    /**
+     * Called from Compose when the gesture pulls toward the start and nothing under the fingers can scroll
+     * that way any more: from here on it may turn into a back swipe, measured from this point.
+     */
+    fun pullBack(): Boolean {
+        if (started || pulledBack) return true
+        if (!canGoBack || lastDx <= 0f) return false
+        pulledBack = true
+        horizontal = 0f
+        vertical = 0f
+        return true
+    }
+
     private fun end(phase: Int): Int {
         // macOS ends a scroll gesture once the fingers rest for a moment, lifted or not. While the trackpad
         // still feels them, the swipe waits for them to lift (or move on) instead.
@@ -150,7 +187,7 @@ internal class DesktopBackInput(
             held = true
             return CONSUME
         }
-        return finish(commit = phase == ENDED && detached && canGoBack)
+        return finish(commit = phase == ENDED && releaseCommits())
     }
 
     /** Called on the AppKit thread with the number of fingers on the trackpad, whenever it changes. */
@@ -159,42 +196,42 @@ internal class DesktopBackInput(
         fingers = count
         if (count == 0 && held) {
             held = false
-            finish(commit = detached && canGoBack)
+            finish(commit = releaseCommits())
         }
     }
 
-    private fun followSwipe(): Int {
-        // Match Prism's former Inbox panel: half travel until 144 pt, full after
-        // detaching, and reattach at 112 pt so small reversals do not chatter.
-        val nextDetached = if (detached) horizontal > REATTACH_DISTANCE else horizontal >= DETACH_DISTANCE
-        val crossed = nextDetached != detached
-        detached = nextDetached
-        if (crossed) snapStiffness = if (detached) 800f else 850f
-        val distance = horizontal.coerceAtLeast(0f) * if (detached) 1f else 0.5f
-        if (crossed || springJob?.isActive == true) {
-            springTo(distance, snapStiffness, 0.95f)
-        } else {
-            show(distance)
-        }
-        return when {
-            crossed -> CLICK
-            detached -> CONSUME
-            else -> pullTick()
-        }
-    }
-
-    private fun pullTick(): Int {
+    private fun followSwipe(dx: Float): Int {
+        // Like Safari: the page follows the fingers one to one, and whether it goes back is decided on release.
         val now = clock()
-        if (now - lastTick < 60_000_000L || horizontal <= 0f) return CONSUME
-        lastTick = now
-        return SOFT_TICK + (50f * horizontal / DETACH_DISTANCE).roundToInt()
+        val seconds = (now - lastMoveAt) / NANOS_PER_SECOND
+        if (lastMoveAt != 0L && seconds > 0f) {
+            swipeVelocity = VELOCITY_SMOOTHING * swipeVelocity + (1f - VELOCITY_SMOOTHING) * dx / seconds
+        }
+        lastMoveAt = now
+        val distance = horizontal.coerceAtLeast(0f)
+        show(distance)
+        // A tick as the swipe passes the point where letting go goes back, either way.
+        val commits = normalizeDistance(distance) >= COMMIT_PROGRESS
+        val crossed = commits != detached
+        detached = commits
+        return if (crossed) CLICK else CONSUME
+    }
+
+    /** On release: back past the commit point unless flicked back toward the start, or on a flick toward it. */
+    private fun releaseCommits(): Boolean {
+        val fling = if (clock() - lastMoveAt < FLING_WINDOW_NANOS) swipeVelocity else 0f
+        return canGoBack && (fling > FLING_VELOCITY || (detached && fling > -FLING_VELOCITY))
     }
 
     private fun startIfHorizontal(): Boolean {
         val verticalTravel = abs(vertical)
         val verticalIntent = verticalTravel > INTENT_DISTANCE && verticalTravel >= horizontal
-        if (verticalIntent || horizontal < -INTENT_DISTANCE) candidate = false
-        if (!candidate || horizontal < INTENT_DISTANCE || horizontal < verticalTravel * 2f) return false
+        if (verticalIntent || horizontal < -INTENT_DISTANCE) {
+            candidate = false
+            pulledBack = false
+        }
+        val eligible = candidate || pulledBack
+        if (!eligible || horizontal < INTENT_DISTANCE || horizontal < verticalTravel * 2f) return false
         started = true
         onCapture()
         dispatchOnBackStarted(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT, touchX = touchX))
@@ -203,12 +240,13 @@ internal class DesktopBackInput(
 
     private fun finish(commit: Boolean): Int {
         candidate = false
+        pulledBack = false
         if (!started) return PASS
         if (commit) {
             reset()
             dispatchOnBackCompleted()
         } else {
-            springTo(0f, 550f, 0.52f, ::cancel)
+            springTo(0f, CANCEL_STIFFNESS, 1f, ::cancel)
         }
         return CONSUME
     }
@@ -243,6 +281,7 @@ internal class DesktopBackInput(
         springJob?.cancel()
         springJob = null
         candidate = false
+        pulledBack = false
         started = false
         detached = false
         held = false
@@ -250,7 +289,8 @@ internal class DesktopBackInput(
         vertical = 0f
         shown = 0f
         velocity = 0f
-        lastTick = 0L
+        swipeVelocity = 0f
+        lastMoveAt = 0L
     }
 
     private companion object {
@@ -260,11 +300,18 @@ internal class DesktopBackInput(
         const val PASS = 0
         const val CONSUME = 1
         const val CLICK = 2
-        const val SOFT_TICK = 3
         const val INTENT_DISTANCE = 20f
-        const val DETACH_DISTANCE = 144f
-        const val REATTACH_DISTANCE = 112f
         const val UNKNOWN_FINGERS = -1
+
+        /** How far across (of the content's width) letting go goes back. */
+        const val COMMIT_PROGRESS = 0.3f
+
+        /** A flick this fast (points per second) decides on its own, within this long of letting go. */
+        const val FLING_VELOCITY = 400f
+        const val FLING_WINDOW_NANOS = 80_000_000L
+        const val VELOCITY_SMOOTHING = 0.6f
+        const val NANOS_PER_SECOND = 1_000_000_000f
+        const val CANCEL_STIFFNESS = 600f
     }
 }
 

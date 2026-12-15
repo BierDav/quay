@@ -14,18 +14,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
@@ -37,29 +40,45 @@ import kotlin.math.exp
 import kotlin.math.withSign
 
 @Composable
-internal fun DesktopOverscroll(content: @Composable (Modifier, () -> Unit) -> Unit) {
+internal fun DesktopOverscroll(content: @Composable (Modifier, TrackpadBackLink) -> Unit) {
     val scope = rememberCoroutineScope()
-    val pan = remember(scope) { TrackpadPan(scope) }
+    val pan = remember(scope) { TrackpadPan() }
     val factory = remember(scope, pan) { TrackpadStretchFactory(scope, pan) }
     CompositionLocalProvider(LocalOverscrollFactory provides factory) {
-        content(Modifier.clipToBounds().graphicsLayer { stretch(pan.edge.pull) }.trackpadEdges(pan), pan::end)
+        content(Modifier.trackpadEdges(pan), pan)
     }
 }
 
-private class TrackpadPan(scope: CoroutineScope) {
-    val edge = StretchMotion(scope)
+private class TrackpadPan : TrackpadBackLink {
+    override var onBackPull: () -> Boolean = { false }
     var active = false
     val stretched = mutableSetOf<StretchMotion>()
 
-    fun end() {
+    /** Every scroll container's stretch, for pulls past an edge the container itself never hears of. */
+    val stretches = mutableSetOf<TrackpadStretch>()
+    var root: LayoutCoordinates? = null
+
+    override fun endPan() {
         active = false
-        edge.release()
         stretched.forEach(StretchMotion::release)
         stretched.clear()
     }
+
+    /** Whether [leftover], a sideways scroll nothing took, goes to the back swipe instead of a stretch. */
+    fun pullsBack(leftover: Offset): Boolean = abs(leftover.x) > abs(leftover.y) && onBackPull()
+
+    /** A pull at [position] that no scroll container took: the innermost one under it stretches. */
+    fun pullAt(position: Offset, delta: Offset) {
+        if (pullsBack(delta)) return
+        val point = root?.takeIf { it.isAttached }?.localToWindow(position) ?: return
+        val target = stretches.filter { it.bounds.contains(point) }.minByOrNull { it.bounds.width * it.bounds.height }
+        target?.pull(if (abs(delta.x) > abs(delta.y)) Offset(delta.x, 0f) else Offset(0f, delta.y))
+    }
 }
 
-private fun Modifier.trackpadEdges(pan: TrackpadPan): Modifier = pointerInput(pan) {
+private fun Modifier.trackpadEdges(pan: TrackpadPan): Modifier = onGloballyPositioned {
+    pan.root = it
+}.pointerInput(pan) {
     try {
         awaitPointerEventScope {
             while (true) {
@@ -67,26 +86,18 @@ private fun Modifier.trackpadEdges(pan: TrackpadPan): Modifier = pointerInput(pa
                 if (type == PointerEventType.PanStart || type == PointerEventType.PanMove) pan.active = true
                 val event = awaitPointerEvent(PointerEventPass.Final)
                 when (type) {
-                    PointerEventType.PanStart -> pan.edge.reset()
-
-                    PointerEventType.PanEnd -> pan.end()
+                    PointerEventType.PanEnd -> pan.endPan()
 
                     PointerEventType.PanMove -> {
                         val change = event.changes.firstOrNull() ?: continue
-                        if (change.isConsumed) {
-                            pan.edge.release()
-                        } else {
-                            // Desktop scrollables skip events directed beyond an already reached edge.
-                            val delta = -change.panOffset
-                            pan.edge.add(if (abs(delta.x) > abs(delta.y)) Offset(delta.x, 0f) else Offset(0f, delta.y))
-                        }
+                        // Desktop scrollables skip events directed beyond an already reached edge.
+                        if (!change.isConsumed) pan.pullAt(change.position, -change.panOffset)
                     }
                 }
             }
         }
     } finally {
-        pan.end()
-        pan.edge.reset()
+        pan.endPan()
     }
 }
 
@@ -94,21 +105,38 @@ private data class TrackpadStretchFactory(val scope: CoroutineScope, val pan: Tr
     override fun createOverscrollEffect(): OverscrollEffect = TrackpadStretch(scope, pan)
 }
 
+/** Stretches its scroll container alone, so what sits on top of it (headers, back buttons) holds still. */
 private class TrackpadStretch(scope: CoroutineScope, private val pan: TrackpadPan) : OverscrollEffect {
     private val motion = StretchMotion(scope)
+    var bounds = Rect.Zero
+        private set
 
     override val isInProgress: Boolean get() = motion.pull != Offset.Zero
 
-    override val node: DelegatableNode = object : Modifier.Node(), LayoutModifierNode {
+    override val node: DelegatableNode = object : Modifier.Node(), LayoutModifierNode, GlobalPositionAwareModifierNode {
         override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
             measurable.measure(constraints).let { content ->
                 layout(content.width, content.height) { content.placeWithLayer(0, 0) { stretch(motion.pull) } }
             }
 
+        override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+            bounds = coordinates.boundsInWindow()
+        }
+
+        override fun onAttach() {
+            pan.stretches += this@TrackpadStretch
+        }
+
         override fun onDetach() {
+            pan.stretches -= this@TrackpadStretch
             pan.stretched.remove(motion)
             motion.reset()
         }
+    }
+
+    fun pull(delta: Offset) {
+        motion.add(delta)
+        pan.stretched += motion
     }
 
     override fun applyToScroll(delta: Offset, source: NestedScrollSource, performScroll: (Offset) -> Offset): Offset {
@@ -117,9 +145,8 @@ private class TrackpadStretch(scope: CoroutineScope, private val pan: TrackpadPa
         val available = delta - released
         val consumed = performScroll(available)
         val leftover = available - consumed
-        if (leftover.getDistanceSquared() < 0.25f) return consumed + released
-        motion.add(leftover)
-        pan.stretched += motion
+        if (leftover.getDistanceSquared() < 0.25f || pan.pullsBack(leftover)) return consumed + released
+        pull(leftover)
         return delta
     }
 
