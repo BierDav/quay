@@ -84,8 +84,17 @@ internal class WebPowerSyncDriver(private val db: PowerSyncDatabase, private val
                 connectionAvailable.complete(it)
                 connectionDone.await()
             }
+        }.invokeOnCompletion { cause ->
+            // A lease that could not be acquired fails the caller instead of leaving it waiting.
+            if (cause != null) connectionAvailable.completeExceptionally(cause)
         }
-        return WebPowerSyncTransaction(this, connectionAvailable.await(), connectionDone)
+        val lease = try {
+            connectionAvailable.await()
+        } catch (cancelled: CancellationException) {
+            connectionDone.complete(Unit)
+            throw cancelled
+        }
+        return WebPowerSyncTransaction(this, lease, connectionDone)
     }
 
     override fun currentTransaction(): Transacter.Transaction? = transaction
@@ -135,18 +144,15 @@ internal class WebPowerSyncTransaction(
         if (depth == 0) returnLease.complete(Unit)
     }
 
+    /** Opens the transaction; it is not registered with the driver yet, so a failure only returns the lease. */
     suspend fun begin() {
         if (depth == 0) {
+            var begun = false
             try {
                 connection.execSQL("BEGIN EXCLUSIVE")
-            } catch (e: CancellationException) {
-                end()
-                throw e
-            } catch (
-                @Suppress("TooGenericExceptionCaught") e: Exception,
-            ) {
-                end()
-                throw e
+                begun = true
+            } finally {
+                if (!begun) returnLease.complete(Unit)
             }
         } else {
             connection.execSQL("SAVEPOINT s$depth")
@@ -154,11 +160,15 @@ internal class WebPowerSyncTransaction(
     }
 
     override fun endTransaction(successful: Boolean): QueryResult<Unit> = QueryResult.AsyncValue {
-        if (depth == 0) {
-            connection.execSQL(if (successful) "COMMIT" else "ROLLBACK")
+        try {
+            if (depth == 0) {
+                connection.execSQL(if (successful) "COMMIT" else "ROLLBACK")
+            } else {
+                connection.execSQL(if (successful) "RELEASE s$depth" else "ROLLBACK TRANSACTION TO SAVEPOINT s$depth")
+            }
+        } finally {
+            // Hand the driver back to the enclosing transaction (and the lease back to PowerSync) even on failure.
             end()
-        } else {
-            connection.execSQL(if (successful) "RELEASE s$depth" else "ROLLBACK TRANSACTION TO SAVEPOINT s$depth")
         }
     }
 }
