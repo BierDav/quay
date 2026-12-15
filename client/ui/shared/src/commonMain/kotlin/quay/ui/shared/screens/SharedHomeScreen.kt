@@ -80,15 +80,13 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.home.HomeUiState
 
-private data class ContinueWatchingItem(
-    val title: TitleSummary,
-    val progressFraction: Float?,
-    val nextEpisodeHint: String?,
-)
+/** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
+data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
 
 private const val NO_NEXT_PAGE = -1L
 
-private data class HomeFeedState(
+/** The personalized Home feed: hero items plus paged rows, as loaded by [rememberHomeFeedState]. */
+data class HomeFeedState(
     val heroes: List<HeroItemDTO>,
     val heroesLoading: Boolean,
     val rows: List<HomeRowDTO>,
@@ -97,17 +95,23 @@ private data class HomeFeedState(
     val loadNextPage: () -> Unit,
 )
 
-private fun feedPageKey(page: Long) = "feed-page-$page"
+/** List item key of the footer that loads feed [page] when it becomes visible. */
+fun feedPageKey(page: Long) = "feed-page-$page"
 
-private class HomePages : ViewModel() {
+/** Home feed pages loaded so far, kept across navigation and configuration changes. */
+class HomePages : ViewModel() {
     val heroes = mutableStateOf<List<HeroItemDTO>>(emptyList())
     val rows = mutableStateOf<List<HomeRowDTO>>(emptyList())
     val nextPage = mutableLongStateOf(0L)
     val failed = mutableStateOf(false)
 }
 
+/**
+ * Loads the Home hero and feed rows. The next page loads once the list item keyed [feedPageKey] for it is visible
+ * in [listState].
+ */
 @Composable
-private fun rememberHomeFeedState(
+fun rememberHomeFeedState(
     listState: LazyListState,
     titles: List<TitleSummary>,
     platform: QuayPlatformBridge,
@@ -282,7 +286,8 @@ private fun SelectByProfile.fraction(): Float? = duration_seconds?.takeIf { it >
     ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
     ?.takeIf { it > 0f }
 
-private suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemDTO): PlaybackRequest? {
+/** The episode or movie that Play on a hero item starts, or null when it has nothing playable. */
+suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemDTO): PlaybackRequest? {
     val titleId = hero.titleId ?: return null
     val fallbackVideoId = hero.previewVideoId ?: return null
     if (hero.kind != HeroItemDTO.Kind.SHOW) {
@@ -311,6 +316,39 @@ private suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemD
     }
 }
 
+/** Observes the profile's progress and resolves the Continue watching row from it. */
+@Composable
+fun rememberContinueWatching(
+    store: ProfileSyncStore,
+    titles: List<TitleSummary>,
+    language: String,
+): List<ContinueWatchingItem> {
+    val progressRows by remember(store) {
+        store.session.database.progressQueries.selectByProfile(store.profileId.value)
+            .asFlow()
+            .mapToList(IoDispatcher)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var continueWatching by remember(store) { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
+    LaunchedEffect(titles, progressRows, language) {
+        continueWatching = resolveContinueWatching(store, titles, progressRows, language)
+    }
+    return continueWatching
+}
+
+/** Observes the library titles on the profile's watchlist. */
+@Composable
+fun rememberWatchlisted(store: ProfileSyncStore, titles: List<TitleSummary>): List<TitleSummary> {
+    val watchlistedIds by remember(store) {
+        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
+            .asFlow()
+            .mapToList(IoDispatcher)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    return remember(titles, watchlistedIds) {
+        val ids = watchlistedIds.toSet()
+        titles.filter { it.id.value in ids }
+    }
+}
+
 private data class HomeScreenCallbacks(
     val onSelectTitle: (String) -> Unit,
     val onOpenCategory: (title: String, source: String) -> Unit,
@@ -333,25 +371,8 @@ fun SharedHomeScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val progressRows by remember(store) {
-        store.session.database.progressQueries.selectByProfile(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val watchlistedIds by remember(store) {
-        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    var continueWatching by remember { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
-    LaunchedEffect(homeState.titles, progressRows, language) {
-        continueWatching = resolveContinueWatching(store, homeState.titles, progressRows, language)
-    }
-
-    val watchlisted = remember(homeState.titles, watchlistedIds) {
-        val ids = watchlistedIds.toSet()
-        homeState.titles.filter { it.id.value in ids }
-    }
+    val continueWatching = rememberContinueWatching(store, homeState.titles, language)
+    val watchlisted = rememberWatchlisted(store, homeState.titles)
     val feed = rememberHomeFeedState(listState, homeState.titles, platform, language, langTag, dislikedTitles(store))
     val heroVisible by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 }

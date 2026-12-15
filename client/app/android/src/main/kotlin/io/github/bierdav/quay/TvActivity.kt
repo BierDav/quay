@@ -3,17 +3,63 @@ package io.github.bierdav.quay
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.tv.QuayTvApp
+import quay.ui.tv.TvAuthState
+import quay.ui.tv.TvSession
+import quay.ui.tv.TvSignIn
 
+/**
+ * The Android TV entry point. It shares [PhoneAuth], the profile database and the player with the phone app; on a
+ * TV the server's sign-in page opens in [TvLoginActivity].
+ */
 class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val libraryRepository = (application as QuayApplication).profileHost.libraryRepository
+        val app = application as QuayApplication
+        val library = app.profileHost.libraryRepository
         setContent {
-            val homeViewModel: HomeViewModel = viewModel { HomeViewModel(libraryRepository) }
-            QuayTvApp(homeViewModel = homeViewModel)
+            val state by app.phoneAuth.state.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
+            val homeViewModel: HomeViewModel = viewModel { HomeViewModel(library) }
+            val auth = when (val current = state) {
+                PhoneAuthState.Starting -> TvAuthState.Loading
+
+                is PhoneAuthState.SignedOut -> TvAuthState.SignedOut(current.server, current.error)
+
+                is PhoneAuthState.SignedIn -> {
+                    val session = remember(current.store, current.name) {
+                        val platform = AndroidPlatformBridge(
+                            context = this,
+                            phoneAuth = app.phoneAuth,
+                            profileId = current.store.profileId.value,
+                            downloadScope = app.appScope,
+                            supportsDownloads = false,
+                        )
+                        TvSession(current.name, current.server, current.store, library, platform)
+                    }
+                    TvAuthState.SignedIn(session)
+                }
+            }
+            val signIn = TvSignIn { server ->
+                scope.launch {
+                    app.phoneAuth.startSignIn(server)?.let {
+                        startActivity(TvLoginActivity.intent(this@TvActivity, it))
+                    }
+                }
+            }
+            QuayTvApp(
+                auth = auth,
+                homeViewModel = homeViewModel,
+                signIn = signIn,
+                onSignOut = { scope.launch { app.phoneAuth.signOut() } },
+            )
         }
     }
 }
