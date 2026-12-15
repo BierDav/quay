@@ -180,12 +180,17 @@ class PlayerSession(
                     }
                 }
                 watched = watched || saved?.watched == true
+                // Moved here from another device: carry on where it stood there.
+                val handedOver = request.startPositionSeconds?.millis()
                 startingPosition = retryPosition
+                    ?: handedOver
                     ?: saved?.position_seconds?.millis()
                     ?: opened.positionSeconds?.millis()
                     ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
-                if (retryPosition == null && savedDuration != null && startingPosition >= savedDuration - 1_000) {
+                if (retryPosition == null && handedOver == null && savedDuration != null &&
+                    startingPosition >= savedDuration - 1_000
+                ) {
                     startingPosition = 0L
                 }
                 player.openUri(opened.url, InitialPlayerState.PLAY)

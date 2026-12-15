@@ -2,9 +2,12 @@ package quay.ui.shared
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +64,10 @@ import quay.ui.resources.nav_account
 import quay.ui.resources.nav_downloads
 import quay.ui.resources.nav_home
 import quay.ui.resources.nav_search
+import quay.ui.shared.connect.ConnectHost
+import quay.ui.shared.connect.ConnectOverlay
+import quay.ui.shared.connect.LocalConnectHost
+import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
@@ -108,29 +115,41 @@ fun QuayApp(
     railTopPadding: Dp = 0.dp,
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
+    connect: ConnectHost? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    // With Connect, starting a title plays it on the active device, wherever that is.
+    val routed = remember(platform, connect) { connect?.let { ConnectRoutedBridge(platform, it.connect) } ?: platform }
     val content: @Composable () -> Unit = {
-        QuayAppContent(
-            homeState = homeState,
-            session = session,
-            platform = platform,
-            onSignOut = onSignOut,
-            rightRailInLandscape = rightRailInLandscape,
-            railWidth = railWidth,
-            railTopPadding = railTopPadding,
-            railModifier = railModifier,
-            modifier = modifier,
-            searchRequests = searchRequests,
-            desktopContentModifier = desktopContentModifier,
-            forwardHistory = forwardHistory,
-        )
+        CompositionLocalProvider(LocalConnectHost provides connect) {
+            QuayAppContent(
+                homeState = homeState,
+                session = session,
+                platform = routed,
+                onSignOut = onSignOut,
+                rightRailInLandscape = rightRailInLandscape,
+                railWidth = railWidth,
+                railTopPadding = railTopPadding,
+                railModifier = railModifier,
+                modifier = modifier,
+                searchRequests = searchRequests,
+                desktopContentModifier = desktopContentModifier,
+                forwardHistory = forwardHistory,
+                connect = connect,
+            )
+        }
     }
     if (applyTheme) {
         QuayTheme(content = content)
     } else {
         content()
     }
+}
+
+/** Plays through Quay Connect; everything else goes to the platform as it is. */
+private class ConnectRoutedBridge(private val inner: QuayPlatformBridge, private val connect: QuayConnect) :
+    QuayPlatformBridge by inner {
+    override fun play(request: PlaybackRequest) = connect.play(request, inner::play)
 }
 
 @Suppress("LongMethod")
@@ -148,6 +167,7 @@ private fun QuayAppContent(
     desktopContentModifier: Modifier = Modifier,
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
+    connect: ConnectHost? = null,
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
     if (forwardHistory != null) TrackForwardHistory(backStack, forwardHistory)
@@ -239,6 +259,9 @@ private fun QuayAppContent(
                 )
                 Spacer(Modifier.height(12.dp))
             }
+            if (connect != null) {
+                ConnectOverlay(connect, session.store, wide = true, modifier = Modifier.padding(start = railWidth))
+            }
         }
         return
     }
@@ -251,9 +274,11 @@ private fun QuayAppContent(
         ),
         navigationRailItemColors = railItemColors,
     )
+    val layoutType = quayNavigationType(rightRailInLandscape, landscapeRail)
+    Box(modifier.fillMaxSize()) {
     NavigationSuiteScaffold(
-        modifier = modifier.fillMaxSize(),
-        layoutType = quayNavigationType(rightRailInLandscape, landscapeRail),
+        modifier = Modifier.fillMaxSize(),
+        layoutType = layoutType,
         containerColor = background,
         navigationSuiteColors = NavigationSuiteDefaults.colors(
             navigationBarContainerColor = background,
@@ -306,7 +331,21 @@ private fun QuayAppContent(
             )
         }
     }
+    if (connect != null) {
+        val bottomBar = layoutType == NavigationSuiteType.NavigationBar
+        val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        ConnectOverlay(
+            connect,
+            session.store,
+            wide = !bottomBar,
+            barBottom = if (bottomBar) NavigationBarHeight + navigationInset else 0.dp,
+        )
+    }
+    }
 }
+
+/** Material 3's navigation bar, which the mini player sits on. */
+private val NavigationBarHeight = 80.dp
 
 @Composable
 private fun rememberAccountAvatar(session: QuaySession, platform: QuayPlatformBridge): String? {

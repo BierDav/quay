@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TestTimeSource
 
-private class FakeServer : ConnectServer {
+internal class FakeConnectServer : ConnectServer {
     val events = Channel<ConnectEvent>(Channel.UNLIMITED)
     val sent = mutableListOf<Pair<String, SendConnectCommandInputBody>>()
     val reports = mutableListOf<ConnectPlayback?>()
@@ -103,7 +103,7 @@ private val REQUEST = PlaybackRequest(TITLE, null, VIDEO, "Arrival", null)
 
 class QuayConnectTest {
     private val time = TestTimeSource()
-    private val server = FakeServer()
+    private val server = FakeConnectServer()
 
     private fun TestScope.connect(alwaysPlayHere: Boolean = false): QuayConnect {
         val connect = QuayConnect(

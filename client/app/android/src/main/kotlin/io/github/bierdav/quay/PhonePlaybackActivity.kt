@@ -34,6 +34,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerNotificationManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
@@ -97,8 +98,16 @@ class PhonePlaybackActivity : ComponentActivity() {
     private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot) {
         val title = intent.getStringExtra("title").orEmpty()
         val episode = intent.getStringExtra("episodeTitle")
-        val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope)
+        val start = intent.getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
+        val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope, start)
         playback = session
+        app.connect.bind(session, ::finish)
+        lifecycleScope.launch {
+            while (true) {
+                app.connect.report(session)
+                delay(CONNECT_REPORT_MS)
+            }
+        }
         val ms = MediaSession.Builder(this, session.player).build()
         mediaSession = ms
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -129,6 +138,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         session.player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePip()
+                app.connect.report(session)
             }
         })
         setContent {
@@ -185,6 +195,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         notificationManager?.setPlayer(null)
         notificationManager = null
         mediaSession?.release()
+        playback?.let { (application as QuayApplication).connect.unbind(it) }
         playback?.close()
         super.onDestroy()
     }
@@ -260,8 +271,18 @@ class PhonePlaybackActivity : ComponentActivity() {
     }
 
     internal companion object {
-        fun intent(context: Context, slot: PlaybackSlot, title: String, episodeTitle: String?): Intent =
+        private const val EXTRA_START = "startPositionSeconds"
+        private const val CONNECT_REPORT_MS = 1_000L
+
+        fun intent(
+            context: Context,
+            slot: PlaybackSlot,
+            title: String,
+            episodeTitle: String?,
+            startPositionSeconds: Double? = null,
+        ): Intent =
             Intent(context, PhonePlaybackActivity::class.java)
+                .putExtra(EXTRA_START, startPositionSeconds ?: -1.0)
                 .putExtra("profile", slot.profileId)
                 .putExtra("titleId", slot.titleId)
                 .putExtra("episodeId", slot.episodeId)
