@@ -19,6 +19,7 @@ import quay.api.generated.models.ConnectMedia
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.PlaybackRequest
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -83,6 +84,10 @@ class QuayConnect(
     private val reports = Channel<ConnectPlayback?>(Channel.CONFLATED)
     private var latestLocal: ConnectPlayback? = null
     private var lastSent: Sent? = null
+
+    /** Counts the streams opened, so a report the server got over an older one doesn't count for this one. */
+    @Volatile
+    private var stream = 0
     private var job: Job? = null
 
     /** Starts keeping this device online, reconnecting with a growing pause whenever the stream drops. */
@@ -123,8 +128,9 @@ class QuayConnect(
         when (event) {
             ConnectEvent.Online -> {
                 onlineState.value = true
-                // The server forgets a device's playback with its stream; tell it again.
-                lastSent = null
+                // The server forgets a device's playback with its stream; tell it again, whatever was sent
+                // before (even a report that is still on its way over the old one).
+                stream++
                 latestLocal?.let { reports.send(it) }
             }
 
@@ -196,12 +202,14 @@ class QuayConnect(
     private suspend fun sendReports() {
         for (playback in reports) {
             val previous = lastSent
-            val due = previous == null || previous.playback?.differs(playback) != false ||
+            val current = stream
+            val due = previous == null || previous.stream != current ||
+                previous.playback?.differs(playback) != false ||
                 playback == null || previous.at.elapsedNow() >= REPORT_INTERVAL ||
                 kotlin.math.abs(previous.expected() - playback.positionSeconds) > SEEK_SLACK_SECONDS
             if (!due || !onlineState.value) continue
             if (attempt(quiet = true) { server.report(identity.id, playback) }) {
-                lastSent = Sent(playback, time.markNow())
+                lastSent = Sent(playback, time.markNow(), current)
             }
         }
     }
@@ -289,7 +297,7 @@ class QuayConnect(
     /** A command's expected effect on a device, shown until the device reports again. */
     data class Pending(val since: kotlin.time.Instant, val paused: Boolean, val position: Double, val at: TimeMark)
 
-    private data class Sent(val playback: ConnectPlayback?, val at: TimeMark) {
+    private data class Sent(val playback: ConnectPlayback?, val at: TimeMark, val stream: Int) {
         /** Where the last report expects playback to stand now. */
         fun expected(): Double {
             val p = playback ?: return 0.0

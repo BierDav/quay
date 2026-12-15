@@ -1,5 +1,6 @@
 package quay.ui.shared.connect
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -28,11 +29,15 @@ internal class FakeConnectServer : ConnectServer {
     val transfers = mutableListOf<Pair<String, String>>()
     var refuseSends = false
 
+    /** While set, reports wait for it: they are on their way. */
+    var reportGate: CompletableDeferred<Unit>? = null
+
     override suspend fun stream(identity: ConnectIdentity, onEvent: suspend (ConnectEvent) -> Unit) {
         for (event in events) onEvent(event)
     }
 
     override suspend fun report(deviceId: String, playback: ConnectPlayback?) {
+        reportGate?.await()
         reports += playback
     }
 
@@ -287,6 +292,24 @@ class QuayConnectTest {
         server.events.trySend(ConnectEvent.Online)
         runCurrent()
         assertEquals(before + 1, server.reports.size)
+    }
+
+    @Test
+    fun `a report still on its way over the old stream does not stop the replay over the new one`() = runTest {
+        val connect = connect()
+        val gate = CompletableDeferred<Unit>()
+        server.reportGate = gate
+        connect.report(playback(42.0))
+        runCurrent()
+
+        // The stream drops and comes back while the report is on its way; then it arrives, at the old server
+        // session.
+        server.events.trySend(ConnectEvent.Online)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(42.0, 42.0), server.reports.map { it?.positionSeconds }, "the new session hears it too")
     }
 
     @Test
