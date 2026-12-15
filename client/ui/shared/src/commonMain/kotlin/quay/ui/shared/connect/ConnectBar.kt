@@ -145,7 +145,14 @@ private fun SeekOrDevice(host: ConnectHost, playing: RemotePlayback, state: BarS
                 maxLines = 1,
             )
         } else {
-            DeviceChip(host, state, look.tint.accent, standalone = false, label = playing.device)
+            DeviceChip(
+                host,
+                state,
+                look.tint.accent,
+                standalone = false,
+                label = playing.device,
+                ownsMenu = state.ownsMenu,
+            )
         }
     }
 }
@@ -303,6 +310,7 @@ internal fun DeviceChip(
     standalone: Boolean,
     label: ConnectDevice?,
     modifier: Modifier = Modifier,
+    ownsMenu: Boolean = true,
 ) {
     val motion = MaterialTheme.motionScheme
     val interaction = remember { MutableInteractionSource() }
@@ -317,7 +325,8 @@ internal fun DeviceChip(
         motion.fastSpatialSpec(),
         label = "chip-scale",
     )
-    val turn by animateFloatAsState(if (host.menuOpen) 180f else 0f, motion.fastSpatialSpec(), label = "caret")
+    val open = host.menuOpen && ownsMenu
+    val turn by animateFloatAsState(if (open) 180f else 0f, motion.fastSpatialSpec(), label = "caret")
     Box(modifier) {
         Row(
             Modifier.graphicsLayer {
@@ -350,7 +359,7 @@ internal fun DeviceChip(
             )
         }
         DropdownMenu(
-            expanded = host.menuOpen,
+            expanded = host.menuOpen && ownsMenu,
             onDismissRequest = { host.menuOpen = false },
             shape = RoundedCornerShape(MENU_CORNER),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

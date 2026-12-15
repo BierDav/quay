@@ -4,10 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -149,6 +153,104 @@ class ConnectOverlayTest {
         waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress >= 1f && !f.host.sheet.springing }
         f.scope.cancel()
     }
+
+    @Test
+    fun `a slow drag up from the bar past where it hands over still settles open`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false)
+            val sheet = f.host.sheet
+            // The bar sits at 708..772 and the sheet travels 708 px: two thirds of it, too slowly to fling.
+            onRoot().performTouchInput {
+                swipe(Offset(210f, 740f), Offset(210f, 270f), durationMillis = 2_500)
+            }
+            waitUntil(timeoutMillis = 3_000) { sheet.progress >= 1f && !sheet.springing && !sheet.dragging }
+            f.scope.cancel()
+        }
+
+    @Test
+    fun `a bar drag whose handler goes away mid-gesture still ends, so the controller settles`() =
+        runDesktopComposeUiTest(400, 400) {
+            var attached by mutableStateOf(true)
+            val ended = mutableListOf<Float>()
+            val gestures = BarGestures(
+                onSeekStart = {},
+                onSeek = {},
+                onSeekEnd = {},
+                onVertical = {},
+                onVerticalEnd = { ended += it },
+            )
+            setContent {
+                Box(
+                    Modifier.size(400.dp).testTag("pad")
+                        .then(if (attached) Modifier.barGestures { gestures } else Modifier),
+                )
+            }
+            onNodeWithTag("pad").performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(0f, -10f)) }
+            }
+            // The handler leaves while the finger is still down: it still hands the drag back, once.
+            attached = false
+            waitForIdle()
+            assertEquals(1, ended.size)
+        }
+
+    @Test
+    fun `a seek let go after the device moved to another episode seeks nothing`() = runDesktopComposeUiTest(1100, 800) {
+        val f = overlay(wide = true)
+        onNodeWithTag(BAR_TAG).performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(12f, 0f)) }
+        }
+        // Mid-drag the TV moves on to the next episode.
+        val next = arrival.copy(videoId = "0195a000-0000-7000-8000-000000000003", subtitle = "S1 E3 · Next")
+        f.server.events.trySend(
+            ConnectEvent.Devices(
+                listOf(
+                    device("tv", "Living room", ConnectDevice.Kind.TV, next),
+                    device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                ),
+            ),
+        )
+        waitUntil(timeoutMillis = 3_000) {
+            onAllNodesWithText("S1 E3 · Next", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(BAR_TAG).performTouchInput { up() }
+        waitForIdle()
+        assertTrue(f.sent(SendConnectCommandInputBody.Action.SEEK).isEmpty(), "seeked ${f.server.sent}")
+        f.scope.cancel()
+    }
+
+    @Test
+    fun `the device menu closes when the bar takes over, and only one ever opens`() =
+        runDesktopComposeUiTest(1100, 800) {
+            val f = overlay(wide = true, playback = null)
+            onNodeWithTag(CHIP_TAG).performClick()
+            waitUntil(timeoutMillis = 3_000) {
+                onAllNodesWithText("Ready to play", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            // Something starts on the TV while the menu is open: the bar arrives and the menu closes.
+            f.server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival),
+                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                    ),
+                ),
+            )
+            waitUntil(timeoutMillis = 3_000) { !f.host.menuOpen }
+            waitUntil(timeoutMillis = 3_000) {
+                onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+            // Opened again from the bar, there is one menu, not one per chip.
+            onNodeWithTag(CHIP_TAG).performClick()
+            waitUntil(timeoutMillis = 3_000) {
+                onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            assertEquals(1, onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().size)
+            f.scope.cancel()
+        }
 
     @Test
     fun `dragging sideways on the bar seeks once, to where the fill was let go`() {

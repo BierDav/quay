@@ -178,7 +178,8 @@ fun ConnectOverlay(
     val seek = remember { SeekDrag() }
     val fillState = rememberBarFill(shown, seek)
     val fill = { fillState.value }
-    val bar = BarState(devices, online, seek)
+    // One device menu at a time: the bar's while something plays elsewhere, else the wide window's own.
+    val bar = BarState(devices, online, seek, ownsMenu = !wide || nowPlaying != null)
 
     // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -199,21 +200,42 @@ internal class OverlayState(
     val showChip: Boolean,
 )
 
-/** The devices the bar's menu lists, and the drag that seeks. */
-internal class BarState(val devices: List<ConnectDevice>, val online: Boolean, val seek: SeekDrag)
+/** The devices the bar's menu lists, the drag that seeks, and whether the bar's chip opens the menu now. */
+internal class BarState(
+    val devices: List<ConnectDevice>,
+    val online: Boolean,
+    val seek: SeekDrag,
+    val ownsMenu: Boolean = true,
+)
 
-/** A drag seeking on the bar: [fraction] while the finger is down, then [released] until the device catches up. */
+/**
+ * A drag seeking on the bar: [fraction] while the finger is down, then [released] until the device catches up. Both
+ * belong to the device and video the drag started on ([owner]); when that changes they are dropped.
+ */
 @Stable
 internal class SeekDrag {
     var fraction by mutableStateOf<Float?>(null)
     var released by mutableStateOf<Float?>(null)
+    var owner: String? = null
+
+    /** Drops the drag and the hold unless they belong to [key]. */
+    fun keep(key: String?) {
+        if (owner == key) return
+        fraction = null
+        released = null
+        owner = null
+    }
 }
+
+/** What a seek belongs to: this device playing this video. */
+internal fun RemotePlayback.seekKey(): String = "${device.id}/${playback.videoId}"
 
 /** The bar's actions on a drag: seeking sideways, and on a phone, moving the controller up and down. */
 internal class BarGestures(
     val onSeekStart: () -> Unit,
     val onSeek: (fractionDelta: Float) -> Unit,
     val onSeekEnd: () -> Unit,
+    val onSeekCancel: () -> Unit = {},
     val onVertical: ((delta: Float) -> Unit)? = null,
     val onVerticalEnd: ((velocity: Float) -> Unit)? = null,
 )
@@ -229,12 +251,18 @@ internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = point
         val down = awaitFirstDown(requireUnconsumed = false)
         val drag = AxisDrag(gestures(), lock, size.width.toFloat())
         drag.start(down)
-        var going = true
-        while (going) {
-            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-            going = change != null && change.pressed && drag.move(change)
+        var finished = false
+        try {
+            var going = true
+            while (going) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                going = change != null && change.pressed && drag.move(change)
+            }
+            finished = true
+        } finally {
+            // Also when the handler goes away mid-drag: the controller settles rather than staying half open.
+            drag.end(cancelled = !finished)
         }
-        drag.end()
     }
 }
 
@@ -278,10 +306,13 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
 
     private fun along(offset: Offset) = if (axis == Orientation.Horizontal) offset.x else offset.y
 
-    fun end() {
+    fun end(cancelled: Boolean) {
         when (axis) {
-            Orientation.Horizontal -> gestures.onSeekEnd()
-            Orientation.Vertical -> gestures.onVerticalEnd?.invoke(tracker.calculateVelocity().y)
+            Orientation.Horizontal -> if (cancelled) gestures.onSeekCancel() else gestures.onSeekEnd()
+
+            Orientation.Vertical ->
+                gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
+
             null -> Unit
         }
     }
@@ -300,17 +331,25 @@ private fun rememberSeekGestures(
     val current by rememberUpdatedState(playing)
     return rememberUpdatedState(
         BarGestures(
-            onSeekStart = { if (current?.durationSeconds?.let { it > 0 } == true) seek.fraction = fill() },
+            onSeekStart = {
+                val target = current
+                if (target != null && target.durationSeconds > 0) {
+                    seek.owner = target.seekKey()
+                    seek.fraction = fill()
+                }
+            },
             onSeek = { d -> seek.fraction?.let { seek.fraction = (it + d).coerceIn(0f, 1f) } },
             onSeekEnd = {
                 val to = seek.fraction
                 val target = current
-                if (to != null && target != null) {
+                // Another device or video since the drag began: its fraction means nothing there.
+                if (to != null && target != null && target.seekKey() == seek.owner) {
                     seek.released = to
                     connect.seek(target.device, to * target.durationSeconds)
                 }
                 seek.fraction = null
             },
+            onSeekCancel = { seek.fraction = null },
             onVertical = onVertical,
             onVerticalEnd = onVerticalEnd,
         ),
@@ -327,7 +366,9 @@ private fun rememberBarFill(playing: RemotePlayback?, seek: SeekDrag): State<Flo
     val fill = remember { Animatable(0f) }
     val current by rememberUpdatedState(playing)
     val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    LaunchedEffect(playing?.playback?.videoId) {
+    val key = playing?.seekKey()
+    LaunchedEffect(key) {
+        seek.keep(key)
         val follower = FillFollower(fill, seek, spec, this)
         while (true) {
             val base = current ?: break
@@ -422,6 +463,13 @@ private fun WideLayers(
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
+    // The menu belongs to the chip it opened from: when the other one takes over, it closes.
+    val barShown = state.nowPlaying != null
+    val anchor = remember { booleanArrayOf(barShown) }
+    LaunchedEffect(barShown) {
+        if (anchor[0] != barShown) host.menuOpen = false
+        anchor[0] = barShown
+    }
     Box(modifier.fillMaxSize().padding(WIDE_MARGIN), contentAlignment = Alignment.BottomEnd) {
         AnimatedVisibility(
             visible = state.nowPlaying != null,
@@ -440,7 +488,14 @@ private fun WideLayers(
             val label =
                 state.devices.firstOrNull { it.active }
                     ?: state.devices.firstOrNull { it.id == host.connect.identity.id }
-            DeviceChip(host, bar, MaterialTheme.colorScheme.primary, standalone = true, label = label)
+            DeviceChip(
+                host,
+                bar,
+                MaterialTheme.colorScheme.primary,
+                standalone = true,
+                label = label,
+                ownsMenu = !barShown,
+            )
         }
     }
 }
@@ -558,7 +613,7 @@ private fun PhoneLayers(
                 .Draw(drag.modifier.nestedScroll(drag.scroll))
         }
         val playing = state.shown
-        if (playing != null && progress < BAR_FADE_END) {
+        if (playing != null && sheet.showsBar()) {
             PhoneBar(host, playing, bar, look, fill, geometry, rect, away, shared)
         }
         if (playing != null && progress > 0f && progress < 1f) SharedLayer(shared, playing, look, progress)
@@ -594,6 +649,10 @@ private fun SheetBackdrop(
         },
     )
 }
+
+/** Whether the phone's bar is there: until the sheet has grown past it, and while a drag that began on it goes on, so
+ * its handler sees the release. */
+private fun ConnectSheetState.showsBar() = progress < BAR_FADE_END || dragging
 
 @Composable
 private fun Scrim(progress: Float, onClick: () -> Unit) {
