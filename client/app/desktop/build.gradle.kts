@@ -23,6 +23,7 @@ kotlin {
 dependencies {
     implementation(project(":core:api"))
     implementation(project(":ui:shared"))
+    implementation(project(":ui:player"))
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
     implementation(libs.compose.runtime)
@@ -33,6 +34,8 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.desktop.jvm)
     implementation(libs.coil.compose)
+    implementation(libs.haze.core)
+    implementation(libs.haze.blur)
     implementation(libs.koin.core)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.swing)
@@ -45,19 +48,30 @@ dependencies {
     implementation(libs.nucleus.application)
     implementation(libs.nucleus.window.runtime)
     implementation(libs.nucleus.window.material3)
+    implementation(libs.nucleus.media.player)
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.compose.ui.test)
 }
 
 if (System.getProperty("os.name").startsWith("Mac")) {
-    val source = layout.projectDirectory.file("src/main/macos/TrackpadBack.m")
+    val sources =
+        layout.projectDirectory
+            .dir("src/main/macos")
+            .asFileTree
+            .matching { include("*.m") }
     val nativeDir = layout.buildDirectory.dir("generated/trackpadBack")
     val javaIncludes = file(System.getProperty("java.home")).resolve("include")
     val compileTrackpadBack =
         tasks.register<Exec>("compileTrackpadBack") {
             val library = nativeDir.get().file("libquay-trackpad.dylib").asFile
-            inputs.file(source)
+            inputs.files(sources)
+            inputs.files(
+                layout.projectDirectory
+                    .dir("src/main/macos")
+                    .asFileTree
+                    .matching { include("*.h") },
+            )
             outputs.file(library)
             doFirst { library.parentFile.mkdirs() }
             commandLine(
@@ -67,9 +81,17 @@ if (System.getProperty("os.name").startsWith("Mac")) {
                 "-fobjc-arc",
                 "-framework",
                 "AppKit",
+                "-framework",
+                "QuartzCore",
+                "-framework",
+                "MediaPlayer",
+                "-framework",
+                "AVFoundation",
+                "-framework",
+                "AVKit",
                 "-I$javaIncludes",
                 "-I$javaIncludes/darwin",
-                source.asFile,
+                *sources.files.sorted().toTypedArray(),
                 "-o",
                 library,
             )

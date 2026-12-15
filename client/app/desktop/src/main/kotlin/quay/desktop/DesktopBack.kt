@@ -24,9 +24,6 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.logging.Logger
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -98,6 +95,12 @@ internal class DesktopBackInput(
     private var springJob: Job? = null
     private var snapStiffness = 800f
 
+    /** Fingers on the trackpad, as the trackpad itself reports them; -1 until it has. */
+    private var fingers = UNKNOWN_FINGERS
+
+    /** A swipe whose scroll gesture macOS ended while the fingers stayed on the trackpad. */
+    private var held = false
+
     override fun onHasEnabledHandlersChanged(hasEnabledHandlers: Boolean) {
         canGoBack = hasEnabledHandlers
     }
@@ -119,20 +122,45 @@ internal class DesktopBackInput(
     // Called on the AppKit thread by the window's local NSEvent monitor.
     @Suppress("unused")
     fun onScroll(phase: Int, x: Float, dx: Float, dy: Float): Int {
-        if (phase == BEGAN) {
-            cancel()
-            candidate = canGoBack && x in 0f..edgeWidth
-            touchX = x
-        }
-        if (phase == ENDED || phase == CANCELLED) {
-            return finish(commit = phase == ENDED && detached && canGoBack)
-        }
+        if (phase == BEGAN) begin(x)
+        if (phase == ENDED || phase == CANCELLED) return end(phase)
         if (!candidate || !canGoBack) return PASS
 
         horizontal += dx
         vertical += dy
         if (!started && !startIfHorizontal()) return PASS
         return followSwipe()
+    }
+
+    private fun begin(x: Float) {
+        if (held) {
+            // The same fingers move again: the held swipe goes on.
+            held = false
+            return
+        }
+        cancel()
+        candidate = canGoBack && x in 0f..edgeWidth
+        touchX = x
+    }
+
+    private fun end(phase: Int): Int {
+        // macOS ends a scroll gesture once the fingers rest for a moment, lifted or not. While the trackpad
+        // still feels them, the swipe waits for them to lift (or move on) instead.
+        if (phase == ENDED && started && fingers > 0) {
+            held = true
+            return CONSUME
+        }
+        return finish(commit = phase == ENDED && detached && canGoBack)
+    }
+
+    /** Called on the AppKit thread with the number of fingers on the trackpad, whenever it changes. */
+    @Suppress("unused")
+    fun onFingers(count: Int) {
+        fingers = count
+        if (count == 0 && held) {
+            held = false
+            finish(commit = detached && canGoBack)
+        }
     }
 
     private fun followSwipe(): Int {
@@ -217,6 +245,7 @@ internal class DesktopBackInput(
         candidate = false
         started = false
         detached = false
+        held = false
         horizontal = 0f
         vertical = 0f
         shown = 0f
@@ -235,22 +264,13 @@ internal class DesktopBackInput(
         const val INTENT_DISTANCE = 20f
         const val DETACH_DISTANCE = 144f
         const val REATTACH_DISTANCE = 112f
+        const val UNKNOWN_FINGERS = -1
     }
 }
 
 private object MacTrackpadBack {
-    private val loaded by lazy {
-        runCatching {
-            val path = Files.createTempFile("quay-trackpad-", ".dylib")
-            path.toFile().deleteOnExit()
-            checkNotNull(javaClass.getResourceAsStream("/libquay-trackpad.dylib")).use {
-                Files.copy(it, path, StandardCopyOption.REPLACE_EXISTING)
-            }
-            System.load(path.toString())
-        }.onFailure { Logger.getLogger(javaClass.name).warning("Trackpad back unavailable: $it") }.isSuccess
-    }
-
-    fun installIfAvailable(window: Long, input: DesktopBackInput): Long = if (loaded) install(window, input) else 0L
+    fun installIfAvailable(window: Long, input: DesktopBackInput): Long =
+        if (MacNative.loaded) install(window, input) else 0L
 
     private external fun install(window: Long, input: DesktopBackInput): Long
     external fun remove(monitor: Long)

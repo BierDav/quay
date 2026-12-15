@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Settings
@@ -149,6 +150,7 @@ internal fun PhonePlayerScreen(
             onViewportSize = { viewport = it },
             modifier = Modifier.fillMaxSize().then(videoModifier),
         )
+        if (!pip) CastingLabel(playback, Modifier.align(Alignment.Center))
         if (!pip) {
             PlayerOverlayLayer(
                 haze = haze,
@@ -594,6 +596,7 @@ private fun PlayerTopBar(
     modifier: Modifier = Modifier,
 ) {
     val safe = symmetricPlayerInsets()
+    val cast = rememberCastAvailability()
     Row(
         modifier = modifier.fillMaxWidth()
             .padding(start = safe.side + 16.dp, end = safe.side + 16.dp, top = safe.top + 16.dp, bottom = 8.dp),
@@ -619,7 +622,8 @@ private fun PlayerTopBar(
             }
         }
         if (fullControls) {
-            if (canUsePip) {
+            if (playback.castable || cast.connected) CastButton(cast, playerInk)
+            if (canUsePip && !cast.connected) {
                 PlayerIcon(
                     Icons.Rounded.PictureInPictureAlt,
                     "Picture in picture",
@@ -719,5 +723,21 @@ private fun PlayerRetry(message: String, retry: () -> Unit, modifier: Modifier =
             onClick = retry,
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = playerInk, contentColor = Color.Black),
         ) { Text("Retry") }
+    }
+}
+
+/** Where the video plays while it is on a Cast device, in place of the picture. */
+@Composable
+private fun CastingLabel(playback: PhonePlayback, modifier: Modifier = Modifier) {
+    val cast = rememberCastAvailability()
+    if (!cast.connected || !playback.castable) return
+    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Rounded.CastConnected, contentDescription = null, tint = playerInk, modifier = Modifier.size(48.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(
+            cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
+            color = playerInk,
+            style = MaterialTheme.typography.titleMedium,
+        )
     }
 }

@@ -32,13 +32,18 @@ kotlin {
             implementation(project(":core:data"))
             implementation(project(":core:ui"))
             implementation(project(":ui:shared"))
+            implementation(project(":ui:player"))
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            // Picture in picture and Cast icons (quay.web.cast).
+            implementation(libs.compose.material.icons.extended)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.lifecycle.runtime.compose)
+            implementation(libs.nucleus.media.player)
             implementation(libs.powersync.core)
+            // nucleus media-hls imports hls.js on the first HLS stream.
             implementation(npm("hls.js", libs.versions.hlsjs.get()))
         }
     }

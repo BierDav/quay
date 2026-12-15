@@ -6,4 +6,11 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- The Cast device picker and controls (androidx.mediarouter dialogs, which need an AppCompat theme). -->
+    <style name="Theme.Quay.CastDialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="colorPrimary">#FF1C1C20</item>
+        <item name="colorPrimaryDark">#FF0A0A0C</item>
+        <item name="colorAccent">#FFFFFFFF</item>
+    </style>
 </resources>

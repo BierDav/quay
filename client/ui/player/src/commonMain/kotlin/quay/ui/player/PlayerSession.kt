@@ -1,0 +1,323 @@
+package quay.ui.player
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToOneOrNull
+import dev.nucleusframework.mediaplayer.InitialPlayerState
+import dev.nucleusframework.mediaplayer.VideoPlayerState
+import dev.nucleusframework.mediaplayer.createVideoPlayerState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import quay.data.model.EpisodeId
+import quay.data.model.MarkerSource
+import quay.data.model.TitleId
+import quay.data.repository.OfflineFirstProgressRepository
+import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.IoDispatcher
+import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.tmdbArtworkUrl
+import kotlin.time.Clock
+import kotlin.time.Instant
+import quay.api.generated.models.IntroInterval as IntroRequest
+
+/** The intro's span in the video; [manual] when someone marked it by hand rather than detection. */
+data class IntroInterval(val startMs: Long, val endMs: Long, val manual: Boolean) {
+    fun contains(position: Long): Boolean = position in startMs until endMs
+}
+
+/** A stream to play: its URL, where the server last saw the profile in it, and what to free on close. */
+class PlayerStream(val url: String, val positionSeconds: Double? = null, val release: () -> Unit = {})
+
+/** Where the shared player gets its streams and saves intro markers; each app has its own. */
+interface PlayerBackend {
+    /** Opens [videoId] for playback: a local copy where there is one, the server's stream otherwise. */
+    suspend fun open(videoId: String): PlayerStream
+
+    /** Saves the intro marker of [videoId]; null removes the manual one. */
+    suspend fun setIntro(videoId: String, interval: IntroRequest?)
+}
+
+/**
+ * One playback session: owns the Nucleus player (AVFoundation on macOS, the page's `<video>` in the
+ * browser), resumes from the saved position, writes progress back to the local database, and edits
+ * the intro marker.
+ */
+class PlayerSession(
+    private val request: PlaybackRequest,
+    private val store: ProfileSyncStore,
+    private val backend: PlayerBackend,
+    /** Outlives the player so the final progress write still lands after it closes. */
+    private val hostScope: CoroutineScope,
+    private val scope: CoroutineScope,
+) {
+    val title: String get() = request.title
+    val episode: String? get() = request.subtitle
+    val player: VideoPlayerState = createVideoPlayerState()
+
+    internal val intro = store.session.database.markersQueries.selectIntro(request.videoId)
+        .asFlow()
+        .mapToOneOrNull(IoDispatcher)
+        .map { marker ->
+            marker?.let {
+                IntroInterval(it.start_seconds.millis(), it.end_seconds.millis(), it.source == MarkerSource.MANUAL)
+            }
+        }
+
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var preparing by mutableStateOf(true)
+
+    /** Whether playback stands where it resumes: the resume seek landed, gave up, or wasn't needed. */
+    private var settled by mutableStateOf(false)
+    val loading: Boolean get() = error == null && (preparing || player.isLoading)
+    var introStart by mutableStateOf<Long?>(null)
+        private set
+    var introOverride by mutableStateOf<IntroInterval?>(null)
+        private set
+    var introMessage by mutableStateOf<String?>(null)
+        private set
+    var introSaving by mutableStateOf(false)
+        private set
+    var ignoreSyncedManualIntro by mutableStateOf(false)
+        private set
+
+    val positionMs: Long get() = player.playback.positionMs.coerceAtLeast(0)
+    val durationMs: Long get() = player.playback.durationMs.coerceAtLeast(0)
+
+    private val sends = Channel<Position>(Channel.CONFLATED)
+    private val titleId = TitleId(request.titleId)
+    private val episodeId = request.episodeId?.let(::EpisodeId)
+    private var lastSave: Position? = null
+    private var startingPosition = 0L
+    private var loaded = false
+    private var watched = false
+    private var loadJob: Job? = null
+    private var stream: PlayerStream? = null
+
+    /** The URL of the stream that plays, once it opened; for handing it on to a Cast receiver. */
+    val streamUrl: String? get() = stream?.url
+
+    init {
+        hostScope.launch {
+            val repository = OfflineFirstProgressRepository(store.session.database)
+            for (position in sends) {
+                try {
+                    repository.saveProgress(
+                        store.profileId,
+                        titleId,
+                        episodeId,
+                        position.seconds,
+                        position.duration,
+                        position.watched,
+                        position.at,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A missed write is retried by the next periodic save.
+                }
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(10_000)
+                if (player.isPlaying) savePosition()
+            }
+        }
+        scope.launch {
+            snapshotFlow { player.isPlaying }.drop(1).collect { playing -> if (!playing) savePosition() }
+        }
+        scope.launch {
+            snapshotFlow { player.error }.collect { failure ->
+                if (failure != null && loaded) error = "Playback stopped."
+            }
+        }
+        player.onPlaybackEnded = { savePosition() }
+    }
+
+    fun load() {
+        loadJob?.cancel()
+        val retryPosition = positionMs.takeIf { loaded }
+        loaded = false
+        settled = false
+        preparing = true
+        error = null
+        player.clearError()
+        loadJob = scope.launch {
+            try {
+                stream?.release()
+                stream = null
+                val opened = backend.open(request.videoId)
+                stream = opened
+                val saved = withContext(IoDispatcher) {
+                    store.session.database.progressQueries
+                        .selectSlot(store.profileId.value, request.titleId, request.episodeId)
+                        .awaitAsOneOrNull()
+                }
+                watched = watched || saved?.watched == true
+                startingPosition = retryPosition
+                    ?: saved?.position_seconds?.millis()
+                    ?: opened.positionSeconds?.millis()
+                    ?: 0L
+                val savedDuration = saved?.duration_seconds?.millis()
+                if (retryPosition == null && savedDuration != null && startingPosition >= savedDuration - 1_000) {
+                    startingPosition = 0L
+                }
+                player.openUri(opened.url, InitialPlayerState.PLAY)
+                loaded = true
+                if (startingPosition > 0) {
+                    // AVPlayer drops seeks issued before the item knows its duration.
+                    snapshotFlow { durationMs }.first { it > 0 }
+                    player.playback.seekToMillis(startingPosition)
+                    // The frame it opened on would flash before the one it resumes at; give the seek a moment.
+                    withTimeoutOrNull(RESUME_WAIT_MS) {
+                        snapshotFlow { positionMs }.first { it >= startingPosition - RESUME_SLACK_MS }
+                    }
+                }
+                settled = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "Could not start playback."
+            } finally {
+                preparing = false
+            }
+        }
+    }
+
+    /** Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. */
+    val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && settled
+
+    /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
+    internal suspend fun preview(): PlayerPreview = withContext(IoDispatcher) {
+        val row = runCatching {
+            store.session.database.titlesQueries.selectVideoById(request.videoId).awaitAsOneOrNull()
+        }.getOrNull() ?: return@withContext PlayerPreview()
+        PlayerPreview(
+            aspect = row.video?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height },
+            coverUrl = tmdbArtworkUrl(row.backdrop, "w1280") ?: tmdbArtworkUrl(row.still, "original"),
+        )
+    }
+
+    /** The episode still, or the title's backdrop, for Now Playing; null when neither is known. */
+    suspend fun artworkUrl(): String? = withContext(IoDispatcher) {
+        val row = runCatching {
+            store.session.database.titlesQueries.selectVideoById(request.videoId).awaitAsOneOrNull()
+        }.getOrNull()
+        tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
+    }
+
+    fun togglePlay() {
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (durationMs > 0 && positionMs >= durationMs - 250) seekTo(0)
+            player.play()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val duration = durationMs
+        if (duration <= 0) return
+        player.playback.seekToMillis(positionMs.coerceIn(0, duration))
+    }
+
+    fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
+
+    fun markIntroStart() {
+        introStart = positionMs
+        introMessage = "Seek to the end of the intro, then mark the end."
+    }
+
+    fun markIntroEnd() {
+        val start = introStart ?: return
+        val end = positionMs
+        if (end <= start || end >= durationMs) {
+            introMessage = "Choose an end after the start and before the video ends."
+            return
+        }
+        saveIntro(IntroInterval(start, end, manual = true))
+    }
+
+    fun clearIntro() = saveIntro(null)
+
+    fun cancelIntro() {
+        introStart = null
+        introMessage = null
+    }
+
+    private fun saveIntro(interval: IntroInterval?) {
+        if (introSaving) return
+        introSaving = true
+        introMessage = null
+        scope.launch {
+            try {
+                backend.setIntro(
+                    request.videoId,
+                    interval?.let {
+                        IntroRequest(it.startMs / 1_000.0, it.endMs / 1_000.0)
+                    },
+                )
+                introOverride = interval
+                ignoreSyncedManualIntro = interval == null
+                introStart = null
+                introMessage = if (interval == null) "Custom intro removed." else "Intro saved."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                introMessage = "Could not save the intro. Try again."
+            } finally {
+                introSaving = false
+            }
+        }
+    }
+
+    private fun savePosition() {
+        val duration = durationMs.takeIf { it > 0 } ?: return
+        val position = positionMs.coerceIn(0, duration)
+        if (!loaded || (lastSave == null && position == startingPosition)) return
+        watched = watched || position >= duration * 0.9
+        val snapshot = Position(position / 1_000.0, duration / 1_000.0, watched, Clock.System.now())
+        if (lastSave?.seconds == snapshot.seconds && lastSave?.watched == snapshot.watched) return
+        if (sends.trySend(snapshot).isSuccess) lastSave = snapshot
+    }
+
+    fun close() {
+        loadJob?.cancel()
+        savePosition()
+        sends.close()
+        stream?.release()
+        stream = null
+        player.onPlaybackEnded = {}
+        player.dispose()
+    }
+
+    private data class Position(val seconds: Double, val duration: Double, val watched: Boolean, val at: Instant)
+
+    private companion object {
+        fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
+    }
+}
+
+/** What the player knows before the stream opens: the video's aspect ratio and the show's cover. */
+internal data class PlayerPreview(val aspect: Float? = null, val coverUrl: String? = null)
+
+/** How far short of the resume point the video may land and still count as there. */
+private const val RESUME_SLACK_MS = 2_000L
+
+/** How long the cover waits for the resume seek to land before showing whatever the video shows. */
+private const val RESUME_WAIT_MS = 2_000L
