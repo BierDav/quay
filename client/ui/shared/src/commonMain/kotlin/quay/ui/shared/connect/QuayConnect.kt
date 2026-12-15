@@ -49,8 +49,8 @@ data class RemotePlayback(val device: ConnectDevice, val playback: ConnectPlayba
  * This app's side of Quay Connect: keeps the device online and the list of the profile's devices current,
  * reports what plays here, carries out commands sent to this device ([receiver]), and sends commands to others.
  *
- * Like Spotify Connect, playback starts on the profile's active device: [play] hands a title to whichever
- * device plays now, wherever it is, and plays here only when this device is the active one or none is.
+ * Like Spotify Connect, playback follows the device that plays: while another device plays (the Connect bar shows
+ * it), [play] hands a title to that device; otherwise it plays here.
  */
 class QuayConnect(
     val identity: ConnectIdentity,
@@ -184,16 +184,20 @@ class QuayConnect(
         }
     }
 
-    /** The active device, if another device is it and can play. */
-    val activeRemote: ConnectDevice?
-        get() = devicesState.value.firstOrNull { it.active && it.id != identity.id && it.canPlay }
+    /**
+     * Where [play] sends a title: the device the Connect bar shows ([nowPlaying]), the last one that played, while
+     * it is still online and can play. Null while nothing plays elsewhere or that device dropped out.
+     */
+    val playTarget: ConnectDevice?
+        get() = devicesState.value.firstOrNull { it.active && it.id != identity.id && it.playback != null }
+            ?.takeIf { it.canPlay }
 
     /**
-     * Plays [request] on the active device: sends it there when that is another device, otherwise (or when
-     * sending fails, or for a YouTube trailer, which only this app can open) hands it to [playHere].
+     * Plays [request] on [playTarget] when there is one; otherwise (or when sending fails, or for a YouTube
+     * trailer, which only this app can open) hands it to [playHere].
      */
     fun play(request: PlaybackRequest, playHere: (PlaybackRequest) -> Unit) {
-        val target = activeRemote.takeUnless { alwaysPlayHere || request.trailer }
+        val target = playTarget.takeUnless { alwaysPlayHere || request.trailer }
         if (target == null) {
             playHere(request)
             return

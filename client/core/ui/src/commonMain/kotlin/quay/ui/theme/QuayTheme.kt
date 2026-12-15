@@ -120,6 +120,15 @@ val QuayDarkColorScheme = darkColorScheme(
 
 @Composable
 fun rememberGoogleSansFontFamily(): FontFamily {
+    // The font is no thinner than 400; its grade axis thins the strokes for a light weight without changing widths.
+    val light = Font(
+        resource = Res.font.google_sans,
+        weight = FontWeight.Light,
+        variationSettings = FontVariation.Settings(
+            FontVariation.weight(FontWeight.Normal.weight),
+            FontVariation.grade(LIGHT_GRADE),
+        ),
+    )
     val regular = Font(
         resource = Res.font.google_sans,
         weight = FontWeight.Normal,
@@ -140,8 +149,8 @@ fun rememberGoogleSansFontFamily(): FontFamily {
         weight = FontWeight.Bold,
         variationSettings = FontVariation.Settings(FontVariation.weight(FontWeight.Bold.weight)),
     )
-    return remember(regular, medium, semiBold, bold) {
-        FontFamily(regular, medium, semiBold, bold)
+    return remember(light, regular, medium, semiBold, bold) {
+        FontFamily(light, regular, medium, semiBold, bold)
     }
 }
 
@@ -277,3 +286,6 @@ fun QuayTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+/** The font's lowest grade, which [rememberGoogleSansFontFamily] uses for [FontWeight.Light]. */
+private const val LIGHT_GRADE = -50

@@ -73,7 +73,6 @@ import quay.ui.resources.nav_home
 import quay.ui.resources.nav_search
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.ConnectOverlay
-import quay.ui.shared.connect.LocalConnectHost
 import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
@@ -126,28 +125,26 @@ fun QuayApp(
     connect: ConnectHost? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-    // With Connect, starting a title plays it on the active device, wherever that is.
+    // With Connect, starting a title plays it on the device the Connect bar shows, while it shows one.
     val routed = remember(platform, connect) { connect?.let { ConnectRoutedBridge(platform, it.connect) } ?: platform }
     val content: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalConnectHost provides connect) {
-            QuayAppContent(
-                homeState = homeState,
-                session = session,
-                platform = routed,
-                onSignOut = onSignOut,
-                chrome = ShellChrome(
-                    windowInsets = windowInsets,
-                    imeInsets = imeInsets,
-                    railTopPadding = railTopPadding,
-                    railModifier = railModifier,
-                    contentModifier = contentModifier,
-                ),
-                modifier = modifier,
-                searchRequests = searchRequests,
-                forwardHistory = forwardHistory,
-                connect = connect,
-            )
-        }
+        QuayAppContent(
+            homeState = homeState,
+            session = session,
+            platform = routed,
+            onSignOut = onSignOut,
+            chrome = ShellChrome(
+                windowInsets = windowInsets,
+                imeInsets = imeInsets,
+                railTopPadding = railTopPadding,
+                railModifier = railModifier,
+                contentModifier = contentModifier,
+            ),
+            modifier = modifier,
+            searchRequests = searchRequests,
+            forwardHistory = forwardHistory,
+            connect = connect,
+        )
     }
     if (applyTheme) {
         QuayTheme(content = content)
