@@ -290,6 +290,67 @@ func (c *Client) Logo(ctx context.Context, mediaType string, id int32, language 
 	return "", nil
 }
 
+// Video is one clip TMDB lists for a title, such as a trailer on YouTube.
+type Video struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Site        string `json:"site"`
+	Type        string `json:"type"`
+	Language    string `json:"iso_639_1"`
+	Official    bool   `json:"official"`
+	PublishedAt string `json:"published_at"`
+}
+
+// Trailer picks the title's best YouTube trailer: an official trailer before any other, then a teaser, preferring
+// the requested language, then English, then any. ok is false when TMDB lists none.
+func (c *Client) Trailer(ctx context.Context, mediaType string, id int32, language string) (Video, bool, error) {
+	lang, _, _ := strings.Cut(strings.ToLower(language), "-")
+	if lang == "" {
+		lang = "en"
+	}
+	var result struct {
+		Results []Video `json:"results"`
+	}
+	path := fmt.Sprintf("/%s/%d/videos", mediaType, id)
+	err := c.cachedGet(ctx, path, url.Values{"include_video_language": {lang + ",en,null"}}, &result)
+	if err != nil {
+		return Video{}, false, err
+	}
+	best, bestRank := Video{}, -1
+	for _, v := range result.Results {
+		if rank := trailerRank(v, lang); rank > bestRank {
+			best, bestRank = v, rank
+		}
+	}
+	return best, bestRank >= 0, nil
+}
+
+// trailerRank orders candidate videos; -1 means the video is no YouTube trailer or teaser at all.
+func trailerRank(v Video, lang string) int {
+	if v.Site != "YouTube" || v.Key == "" {
+		return -1
+	}
+	rank := 0
+	switch v.Type {
+	case "Trailer":
+		rank += 8
+	case "Teaser":
+		rank += 4
+	default:
+		return -1
+	}
+	if v.Official {
+		rank += 16
+	}
+	switch v.Language {
+	case lang:
+		rank += 2
+	case "en":
+		rank++
+	}
+	return rank
+}
+
 // Person is a cast or crew member credited on a title.
 type Person struct {
 	ID         int32   `json:"id"`
