@@ -60,6 +60,7 @@ import quay.ui.resources.connect_collapse
 import quay.ui.resources.connect_devices
 import quay.ui.resources.connect_forward_30
 import quay.ui.resources.connect_open
+import quay.ui.resources.connect_other_device
 import quay.ui.resources.connect_other_devices
 import quay.ui.resources.connect_pause
 import quay.ui.resources.connect_play
@@ -179,7 +180,11 @@ internal fun ConnectPill(others: Int, onClick: () -> Unit, modifier: Modifier = 
     ) {
         Icon(Icons.Rounded.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Text(
-            quayString(Res.string.connect_other_devices, others),
+            if (others == 1) {
+                quayString(Res.string.connect_other_device)
+            } else {
+                quayString(Res.string.connect_other_devices, others)
+            },
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

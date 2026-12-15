@@ -112,5 +112,6 @@
     <string name="connect_forward_30">Forward 30 seconds</string>
     <string name="connect_stop">Stop</string>
     <string name="connect_collapse">Collapse</string>
+    <string name="connect_other_device">1 device available</string>
     <string name="connect_other_devices">%1$d devices available</string>
 </resources>
