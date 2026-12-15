@@ -6,16 +6,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -62,6 +64,7 @@ import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
 import org.jetbrains.compose.resources.StringResource
+import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.nav_account
@@ -102,7 +105,8 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
  * [RAIL_MIN_WIDTH] the destinations are a bottom bar; wider, on every platform, they are the same transparent side
  * rail that pages draw under. Platforms implement [QuayPlatformBridge] and may add room above the rail
  * ([railTopPadding], the Mac's traffic lights) or handle it ([railModifier], dragging the Mac window).
- * [windowInsets] is the safe area the shell keeps its chrome and pages' content in.
+ * [windowInsets] is the safe area the shell keeps its chrome (rail, bottom bar, Connect) and pages' content in;
+ * [imeInsets], the keyboard, only pushes pages' content up, never the chrome.
  */
 @Composable
 fun QuayApp(
@@ -115,7 +119,8 @@ fun QuayApp(
     contentModifier: Modifier = Modifier,
     applyTheme: Boolean = true,
     railTopPadding: Dp = 0.dp,
-    windowInsets: WindowInsets = WindowInsets.safeDrawing,
+    windowInsets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+    imeInsets: WindowInsets = WindowInsets.ime,
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
     connect: ConnectHost? = null,
@@ -130,7 +135,13 @@ fun QuayApp(
                 session = session,
                 platform = routed,
                 onSignOut = onSignOut,
-                chrome = ShellChrome(railTopPadding, windowInsets, railModifier, contentModifier),
+                chrome = ShellChrome(
+                    windowInsets = windowInsets,
+                    imeInsets = imeInsets,
+                    railTopPadding = railTopPadding,
+                    railModifier = railModifier,
+                    contentModifier = contentModifier,
+                ),
                 modifier = modifier,
                 searchRequests = searchRequests,
                 forwardHistory = forwardHistory,
@@ -147,8 +158,9 @@ fun QuayApp(
 
 /** What a platform adds to the shell's navigation chrome; see [QuayApp]. */
 internal class ShellChrome(
-    val railTopPadding: Dp = 0.dp,
     val windowInsets: WindowInsets,
+    val imeInsets: WindowInsets = WindowInsets(0),
+    val railTopPadding: Dp = 0.dp,
     val railModifier: Modifier = Modifier,
     val contentModifier: Modifier = Modifier,
 )
@@ -219,25 +231,13 @@ private fun QuayAppContent(
         )
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        if (maxWidth >= RAIL_MIN_WIDTH) {
+        val wide = maxWidth >= RAIL_MIN_WIDTH
+        if (wide) {
             RailShell(items, activeDestination, onSelect, chrome, pages)
-            AppConnectOverlay(
-                connect,
-                session,
-                wide = true,
-                modifier = Modifier.windowInsetsPadding(chrome.windowInsets.only(WindowInsetsSides.Start))
-                    .padding(start = QuayRail.Width),
-            )
         } else {
             BarShell(items, activeDestination, onSelect, chrome, pages)
-            AppConnectOverlay(
-                connect,
-                session,
-                wide = false,
-                barBottom = NavigationBarHeight +
-                    chrome.windowInsets.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding(),
-            )
         }
+        ShellConnectOverlay(connect, session.store, wide, chrome.windowInsets)
     }
 }
 
@@ -257,7 +257,8 @@ internal fun RailShell(
     val background = colors.background
     val density = LocalDensity.current
     val insets = chrome.windowInsets
-    val pagePadding = remember(insets, density) { RailPagePadding(insets, density, QuayRail.Width) }
+    val ime = chrome.imeInsets
+    val pagePadding = remember(insets, ime, density) { RailPagePadding(insets.union(ime), density, QuayRail.Width) }
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
             Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
@@ -278,7 +279,7 @@ internal fun RailShell(
             colors = itemColors,
         )
         QuayNavigationRail(
-            insets = insets.exclude(WindowInsets.ime),
+            insets = insets,
             // Taps between the items stop at the rail rather than reaching a card that scrolled under it.
             modifier = chrome.railModifier.blockPointerInput(),
             topPadding = chrome.railTopPadding,
@@ -290,7 +291,7 @@ internal fun RailShell(
 
 /** Phones upright: pages above Material's navigation bar, which sits on the navigation bar's inset. */
 @Composable
-private fun BarShell(
+internal fun BarShell(
     items: List<NavItem>,
     active: TopLevelDestination,
     onSelect: (NavItem) -> Unit,
@@ -301,9 +302,12 @@ private fun BarShell(
     val background = colors.background
     val density = LocalDensity.current
     val insets = chrome.windowInsets
-    // The bar takes the navigation bar's inset; the keyboard, taller, still pushes a page's content up past it.
-    val navigationBar = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-    val pageInsets = remember(insets, navigationBar) { insets.exclude(navigationBar) }
+    val ime = chrome.imeInsets
+    // The bar sits on the bottom inset; the keyboard pushes a page's content up only where it rises past the bar.
+    val pageInsets = remember(insets, ime) {
+        val bar = insets.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = NavigationBarHeight))
+        insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top).union(ime.exclude(bar))
+    }
     val pagePadding = remember(pageInsets, density) { RailPagePadding(pageInsets, density, 0.dp) }
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = colors.onPrimary,
@@ -316,9 +320,7 @@ private fun BarShell(
         }
         NavigationBar(
             containerColor = background,
-            windowInsets = insets.exclude(
-                WindowInsets.ime,
-            ).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         ) {
             for (item in items) {
                 NavigationBarItem(
@@ -356,19 +358,28 @@ private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
 }
 
 /**
- * Connect over the app, when it has one: at the bottom right beside a rail, above the bottom bar ([barBottom]
- * from the bottom) on phones.
+ * Connect over the app, when it has one, beside the safe area [insets] (never moved by the keyboard): at the
+ * bottom right beside the rail, above the bottom bar on phones.
  */
 @Composable
-private fun AppConnectOverlay(
-    connect: ConnectHost?,
-    session: QuaySession,
-    wide: Boolean,
-    modifier: Modifier = Modifier,
-    barBottom: Dp = 0.dp,
-) {
+internal fun ShellConnectOverlay(connect: ConnectHost?, store: ProfileSyncStore?, wide: Boolean, insets: WindowInsets) {
     if (connect == null) return
-    ConnectOverlay(connect, session.store, wide = wide, modifier = modifier, barBottom = if (wide) 0.dp else barBottom)
+    if (wide) {
+        ConnectOverlay(
+            connect,
+            store,
+            wide = true,
+            modifier = Modifier.windowInsetsPadding(insets.only(WindowInsetsSides.Start))
+                .padding(start = QuayRail.Width),
+        )
+    } else {
+        ConnectOverlay(
+            connect,
+            store,
+            wide = false,
+            barBottom = NavigationBarHeight + insets.asPaddingValues().calculateBottomPadding(),
+        )
+    }
 }
 
 /** Material 3's navigation bar, which the mini player sits on. */

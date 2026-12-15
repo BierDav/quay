@@ -205,6 +205,44 @@ class QuayRailTest {
         }
     }
 
+    @Test
+    fun `the keyboard pushes only page content, never the rail or the bottom bar off the navigation bar`() {
+        // A gesture bar 48dp tall, and a keyboard far taller: it must not cancel the bar's inset out.
+        val insets = WindowInsets(bottom = 48.dp)
+        val keyboard = WindowInsets(bottom = 300.dp)
+        for (wide in listOf(true, false)) {
+            val width = if (wide) 1280 else 412
+            val height = 860
+            var pageBottom = (-1).dp
+            runDesktopComposeUiTest(width, height, testTimeout = 2.minutes) {
+                setContent {
+                    QuayTheme {
+                        Surface {
+                            val chrome = ShellChrome(windowInsets = insets, imeInsets = keyboard)
+                            val page: @Composable () -> Unit = {
+                                pageBottom = pagePadding().calculateBottomPadding()
+                            }
+                            if (wide) {
+                                RailShell(testItems(), TopLevelDestination.HOME, {}, chrome, page)
+                            } else {
+                                BarShell(testItems(), TopLevelDestination.HOME, {}, chrome, page)
+                            }
+                        }
+                    }
+                }
+                waitForIdle()
+                val lowest = onNodeWithText("Account", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom
+                assertTrue(lowest <= height.dp - 48.dp, "wide=$wide: Account clears the navigation bar: $lowest")
+                if (wide) {
+                    assertEquals(300.dp, pageBottom, "the page clears the keyboard")
+                } else {
+                    // Above the 80dp bar on its 48dp inset, the keyboard covers 300 - 128 = 172dp of the page.
+                    assertEquals(172.dp, pageBottom, "the page clears the keyboard where it rises past the bar")
+                }
+            }
+        }
+    }
+
     /** The white page shows through the scrim at [pixel]: lighter than the bare page, but darkened. */
     private fun assertPageUnderScrim(pixel: Color) {
         val page = QuayDarkColors.background
