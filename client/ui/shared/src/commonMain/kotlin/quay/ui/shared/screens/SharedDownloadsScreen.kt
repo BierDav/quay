@@ -55,10 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
@@ -90,7 +90,7 @@ private suspend fun resolveDownloadItems(
     platform: QuayPlatformBridge,
     progressMap: Map<String, Float>,
     language: String,
-): List<DownloadItemUi> = withContext(Dispatchers.IO) {
+): List<DownloadItemUi> = withContext(IoDispatcher) {
     progressMap.map { (videoId, progress) ->
         val row = runCatching {
             store.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
@@ -133,7 +133,7 @@ fun SharedDownloadsScreen(
     var items by remember { mutableStateOf<List<DownloadItemUi>>(emptyList()) }
 
     LaunchedEffect(platform) {
-        val onDisk = withContext(Dispatchers.IO) { platform.listDownloadedVideoIds() }
+        val onDisk = withContext(IoDispatcher) { platform.listDownloadedVideoIds() }
         platform.refreshCompletedDownloads(onDisk)
     }
     LaunchedEffect(progressMap, store, language) {

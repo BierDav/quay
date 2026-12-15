@@ -23,6 +23,7 @@ class QuayLintPlugin : Plugin<Project> {
                 "src/commonMain/kotlin",
                 "src/androidMain/kotlin",
                 "src/jvmMain/kotlin",
+                "src/wasmJsMain/kotlin",
                 "src/main/kotlin",
                 "src/commonTest/kotlin",
                 "src/jvmTest/kotlin",

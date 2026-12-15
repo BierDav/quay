@@ -32,6 +32,9 @@ interface QuayPlatformBridge {
     val downloadSpeedBytesPerSec: StateFlow<Map<String, Long>>
     val pauseOnMetered: StateFlow<Boolean>
 
+    /** Whether this platform keeps offline copies; the browser streams only, so it hides every download control. */
+    val supportsDownloads: Boolean get() = true
+
     fun setPauseOnMetered(enabled: Boolean)
     fun isSeriesTracked(titleId: String): Boolean
     fun setSeriesTracked(titleId: String, tracked: Boolean)
