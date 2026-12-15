@@ -56,6 +56,9 @@ internal object MacPip {
 
     external fun airPlayActive(sessionId: Long): Boolean
 
+    /** Whether an AirPlay menu is open. */
+    external fun airPlayPickerOpen(): Boolean
+
     /** Opens the AirPlay menu under [x], [y], [width], [height] (points from the content view's top left). */
     @Suppress("LongParameterList")
     external fun showAirPlayPicker(

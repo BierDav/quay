@@ -507,6 +507,27 @@ void QuayPipSetPlayback(BOOL playing, double elapsed, double duration, double ra
 static AVRouteDetector *routeDetector;
 static NSMapTable<NSWindow *, AVRoutePickerView *> *pickers;
 
+/** Follows whether a picker's menu is open, so the player can keep its controls up meanwhile. */
+@interface QuayRoutePickerWatcher : NSObject <AVRoutePickerViewDelegate>
+@property (atomic) BOOL presenting;
+@end
+
+@implementation QuayRoutePickerWatcher
+- (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView {
+    self.presenting = YES;
+}
+
+- (void)routePickerViewDidEndPresentingRoutes:(AVRoutePickerView *)routePickerView {
+    self.presenting = NO;
+}
+@end
+
+static QuayRoutePickerWatcher *pickerWatcher;
+
+BOOL QuayAirPlayPickerOpen(void) {
+    return pickerWatcher.presenting;
+}
+
 BOOL QuayAirPlaySupported(void) {
     return NSClassFromString(@"AVRoutePickerView") != nil;
 }
@@ -551,6 +572,8 @@ BOOL QuayAirPlayShowPicker(NSWindow *window, AVPlayer *player, NSRect anchor) {
         picker = [[AVRoutePickerView alloc] initWithFrame:NSZeroRect];
         // Present but not seen: the Compose button draws the icon, the picker only anchors its menu.
         picker.alphaValue = 0.011;
+        if (!pickerWatcher) pickerWatcher = [QuayRoutePickerWatcher new];
+        picker.delegate = pickerWatcher;
         [pickers setObject:picker forKey:window];
     }
     if (player) {
@@ -661,6 +684,10 @@ JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_showAirPlayPicker(
 ) {
     if (![NSThread isMainThread]) return JNI_FALSE;
     return QuayAirPlayShowPicker(windowFrom(handle), QuayPipPlayer(sid), NSMakeRect(x, y, width, height));
+}
+
+JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_airPlayPickerOpen(JNIEnv *env, jobject self) {
+    return QuayAirPlayPickerOpen();
 }
 
 JNIEXPORT void JNICALL Java_quay_desktop_pip_MacPip_releaseAirPlay(JNIEnv *env, jobject self, jlong handle) {

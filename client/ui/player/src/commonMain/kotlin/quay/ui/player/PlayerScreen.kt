@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,6 +98,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -235,7 +237,11 @@ fun PlayerScreen(
     PlayerOverlayEffects(overlay)
     val pointerInside = rememberPointerInside(overlay, window)
     // The HUD holds still through a fullscreen transition and catches up once it's over.
-    val hudVisible = heldWhile(fullscreen.settling, overlay.controls && overlay.panel == null)
+    val hostExtras = extras(playback)
+    // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
+    // while the host asks, e.g. with its AirPlay menu open.
+    val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls
+    val hudVisible = hudPinned || heldWhile(fullscreen.settling, overlay.controls && overlay.panel == null)
     // Back (the swipe, the mouse's back button, the browser's Esc) closes a side card, following the swipe as
     // it goes, and otherwise the player; never the screens underneath.
     val back = rememberNavigationEventState(NavigationEventInfo.None)
@@ -251,7 +257,6 @@ fun PlayerScreen(
         }?.let { TrafficLightLayout(it.trafficLightMetrics() ?: TrafficLightMetrics.Default) }
     }
     PlayerWindowChrome(window, playback, preview.aspect, lights, hudVisible, pointerInside.value, fullscreen.active)
-    val hostExtras = extras(playback)
 
     Box(
         modifier.fillMaxSize().clipToBounds().background(Color.Black)
@@ -267,7 +272,7 @@ fun PlayerScreen(
             playback,
             zoom,
             preview.coverUrl,
-            hostExtras.videoElsewhere,
+            hostExtras.elsewhere != null,
             Modifier.fillMaxSize().hazeSource(haze),
         )
         PlayerSubtitles(playback, hudVisible, hudMargin, Modifier.matchParentSize())
@@ -530,11 +535,15 @@ private fun PlayerChrome(
                 enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
                 exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
             ) {
+                val elsewhere = extras.elsewhere
                 PlayPauseButton(
-                    playback.player.isPlaying,
-                    onToggle = playback::togglePlay,
+                    elsewhere?.playing ?: playback.player.isPlaying,
+                    onToggle = elsewhere?.togglePlay ?: playback::togglePlay,
                     modifier = Modifier.chromeHover(overlay).pointerHoverIcon(PointerIcon.Hand),
                 )
+            }
+            extras.elsewhere?.let { elsewhere ->
+                ElsewhereBadge(elsewhere, Modifier.align(Alignment.Center).belowPlayButton())
             }
         }
         AnimatedVisibility(
@@ -904,7 +913,7 @@ private fun PlayerVideo(
     playback: PlayerSession,
     zoom: VideoZoom,
     coverUrl: String?,
-    elsewhere: String?,
+    elsewhere: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.background(Color.Black)) {
@@ -912,26 +921,49 @@ private fun PlayerVideo(
         // The show's cover instead of black until the video has a frame of its own to show, and while it
         // plays somewhere else (picture in picture, AirPlay, Cast).
         AnimatedVisibility(
-            elsewhere != null || (coverUrl != null && !playback.showsVideo),
+            elsewhere || (coverUrl != null && !playback.showsVideo),
             Modifier.matchParentSize(),
             enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
             exit = fadeOut(MaterialTheme.motionScheme.slowEffectsSpec()),
         ) {
-            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                AsyncImage(
-                    coverUrl,
-                    contentDescription = null,
-                    Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    alpha = if (elsewhere != null) ELSEWHERE_COVER_ALPHA else 1f,
-                )
-                elsewhere?.let { Text(it, color = playerInk, style = MaterialTheme.typography.titleMedium) }
-            }
+            AsyncImage(
+                coverUrl,
+                contentDescription = null,
+                Modifier.fillMaxSize().background(Color.Black),
+                contentScale = ContentScale.Crop,
+                alpha = if (elsewhere) ELSEWHERE_COVER_ALPHA else 1f,
+            )
         }
     }
 }
 
 private const val ELSEWHERE_COVER_ALPHA = 0.35f
+
+/** Says where the video plays (AirPlay, Cast, picture in picture), in a pill under the play button. */
+@Composable
+private fun ElsewhereBadge(elsewhere: PlayerElsewhere, modifier: Modifier = Modifier) {
+    Row(
+        modifier.playerBackdrop(
+            CircleShape,
+            playerShade,
+        ).padding(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(elsewhere.icon, contentDescription = null, tint = playerInk, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(elsewhere.label, color = playerInk, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** Centered in its parent, moves the element down to just under the centered play button. */
+private fun Modifier.belowPlayButton(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        placeable.place(0, (PlayPauseSize / 2 + BadgeGap).roundToPx() + placeable.height / 2)
+    }
+}
+
+private val BadgeGap = 16.dp
 
 @Composable
 private fun PlayerSubtitles(playback: PlayerSession, hudVisible: Boolean, margin: Dp, modifier: Modifier = Modifier) {
