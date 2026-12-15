@@ -22,29 +22,29 @@ import quay.ui.resources.google_sans
  * Compose for TV without pulling mobile Material 3 into `:ui:tv`.
  */
 object QuayPalette {
-    val Primary = Color(0xFFFFB2BB)
-    val OnPrimary = Color(0xFF561D28)
-    val PrimaryContainer = Color(0xFF72333D)
-    val OnPrimaryContainer = Color(0xFFFFD9DD)
-    val Secondary = Color(0xFFE5BDC0)
-    val OnSecondary = Color(0xFF43292D)
-    val SecondaryContainer = Color(0xFF5C3F43)
-    val OnSecondaryContainer = Color(0xFFFFD9DD)
-    val Tertiary = Color(0xFFE9BF8F)
-    val OnTertiary = Color(0xFF452B07)
-    val Background = Color(0xFF0A0A0C) // Cinema Obsidian
-    val OnBackground = Color(0xFFF4F6F8) // Cinema Alabaster
-    val Surface = Color(0xFF0A0A0C)
-    val OnSurface = Color(0xFFF4F6F8)
-    val SurfaceVariant = Color(0xFF171920)
-    val OnSurfaceVariant = Color(0xFF949BA8) // Harbour Mist
-    val SurfaceContainerLowest = Color(0xFF060608)
-    val SurfaceContainerLow = Color(0xFF111216) // Elevated Charcoal
-    val SurfaceContainer = Color(0xFF171920)
-    val SurfaceContainerHigh = Color(0xFF1F222B)
-    val SurfaceContainerHighest = Color(0xFF282C37)
-    val Outline = Color(0xFF3A404F)
-    val OutlineVariant = Color(0xFF242832) // Slate Hairline
+    val Primary = Color(0xFFD8D8D8)
+    val OnPrimary = Color(0xFF252525)
+    val PrimaryContainer = Color(0xFF434343)
+    val OnPrimaryContainer = Color(0xFFF3F3F3)
+    val Secondary = Color(0xFFC4C4C4)
+    val OnSecondary = Color(0xFF303030)
+    val SecondaryContainer = Color(0xFF363636)
+    val OnSecondaryContainer = Color(0xFFE8E8E8)
+    val Tertiary = Color(0xFFBABABA)
+    val OnTertiary = Color(0xFF292929)
+    val Background = Color(0xFF121212)
+    val OnBackground = Color(0xFFF1F1F1)
+    val Surface = Background
+    val OnSurface = OnBackground
+    val SurfaceVariant = Color(0xFF292929)
+    val OnSurfaceVariant = Color(0xFFBDBDBD)
+    val SurfaceContainerLowest = Color(0xFF0C0C0C)
+    val SurfaceContainerLow = Color(0xFF191919)
+    val SurfaceContainer = Color(0xFF202020)
+    val SurfaceContainerHigh = Color(0xFF2A2A2A)
+    val SurfaceContainerHighest = Color(0xFF343434)
+    val Outline = Color(0xFF777777)
+    val OutlineVariant = Color(0xFF444444)
 }
 
 /**
@@ -70,8 +70,7 @@ data class QuayTypographyTokens(
 )
 
 /**
- * Cinema-first near-black dark palette anchored to Quay's brand identity:
- * artwork carries color while OLED-friendly surfaces stay quiet and legible in dim rooms.
+ * Neutral surfaces and controls let the artwork carry the color.
  */
 val QuayDarkColorScheme = darkColorScheme(
     primary = QuayPalette.Primary,
@@ -84,17 +83,37 @@ val QuayDarkColorScheme = darkColorScheme(
     onSecondaryContainer = QuayPalette.OnSecondaryContainer,
     tertiary = QuayPalette.Tertiary,
     onTertiary = QuayPalette.OnTertiary,
+    tertiaryContainer = QuayPalette.SecondaryContainer,
+    onTertiaryContainer = QuayPalette.OnSecondaryContainer,
     background = QuayPalette.Background,
     onBackground = QuayPalette.OnBackground,
     surface = QuayPalette.Surface,
     onSurface = QuayPalette.OnSurface,
     surfaceVariant = QuayPalette.SurfaceVariant,
     onSurfaceVariant = QuayPalette.OnSurfaceVariant,
+    surfaceTint = QuayPalette.Primary,
+    inverseSurface = QuayPalette.OnSurface,
+    inverseOnSurface = QuayPalette.OnPrimary,
+    inversePrimary = Color(0xFF555555),
+    surfaceDim = QuayPalette.Surface,
+    surfaceBright = Color(0xFF3B3B3B),
     surfaceContainerLowest = QuayPalette.SurfaceContainerLowest,
     surfaceContainerLow = QuayPalette.SurfaceContainerLow,
     surfaceContainer = QuayPalette.SurfaceContainer,
     surfaceContainerHigh = QuayPalette.SurfaceContainerHigh,
     surfaceContainerHighest = QuayPalette.SurfaceContainerHighest,
+    primaryFixed = QuayPalette.OnPrimaryContainer,
+    primaryFixedDim = QuayPalette.Primary,
+    onPrimaryFixed = QuayPalette.OnPrimary,
+    onPrimaryFixedVariant = QuayPalette.PrimaryContainer,
+    secondaryFixed = QuayPalette.OnSecondaryContainer,
+    secondaryFixedDim = QuayPalette.Secondary,
+    onSecondaryFixed = QuayPalette.OnSecondary,
+    onSecondaryFixedVariant = QuayPalette.SecondaryContainer,
+    tertiaryFixed = QuayPalette.OnSecondaryContainer,
+    tertiaryFixedDim = QuayPalette.Tertiary,
+    onTertiaryFixed = QuayPalette.OnTertiary,
+    onTertiaryFixedVariant = QuayPalette.SecondaryContainer,
     outline = QuayPalette.Outline,
     outlineVariant = QuayPalette.OutlineVariant,
 )

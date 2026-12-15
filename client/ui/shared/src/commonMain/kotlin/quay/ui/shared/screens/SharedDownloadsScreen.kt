@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -149,7 +150,7 @@ fun SharedDownloadsScreen(
     ) {
         val thumbWidth = if (maxWidth >= 600.dp) 148.dp else 128.dp
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
             contentPadding = PaddingValues(horizontal = adaptiveHorizontalPadding(maxWidth), vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

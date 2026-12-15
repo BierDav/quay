@@ -74,6 +74,15 @@ func TestPhoneSignInExchangesOnlyOneCodeAndRevokesSession(t *testing.T) {
 	if err := json.Unmarshal(exchange.Body.Bytes(), &session); err != nil || session.Profile.Username != "test-viewer" {
 		t.Fatalf("unexpected session profile: %v", err)
 	}
+	if session.Profile.AvatarURL == nil || *session.Profile.AvatarURL != testAvatarURL {
+		t.Fatalf("session profile is missing its OIDC avatar")
+	}
+	me := request(t, router, http.MethodGet, "/v1/me", session.Token, "", http.StatusOK)
+	var profile api.ProfileDTO
+	if err := json.Unmarshal(me.Body.Bytes(), &profile); err != nil || profile.AvatarURL == nil ||
+		*profile.AvatarURL != testAvatarURL {
+		t.Fatalf("authenticated profile is missing its OIDC avatar: %v", err)
+	}
 	verifySyncJWT(t, router, session)
 	request(t, router, http.MethodDelete, "/v1/auth/session", session.Token, "", http.StatusNoContent)
 	request(t, router, http.MethodGet, "/v1/me", session.Token, "", http.StatusUnauthorized)
@@ -125,6 +134,8 @@ func request(
 	return w
 }
 
+const testAvatarURL = "https://identity.example.test/profile-photo.png"
+
 func newTestIssuer(t *testing.T) string {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -164,6 +175,7 @@ func newTestIssuer(t *testing.T) string {
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{
 			"sub": "test-oidc-subject", "username": "test-viewer", "roles": []string{"media"},
+			"picture": testAvatarURL,
 		})
 	})
 	return s.URL

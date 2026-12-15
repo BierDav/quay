@@ -6,13 +6,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.powersync.DatabaseDriverFactory
@@ -27,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
@@ -273,6 +278,9 @@ class SharedScreensRenderTest {
                     onAllNodesWithText("For you", useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
                     "top filter chips should be removed",
                 )
+                if (name == "desktop") {
+                    assertTrue(onNodeWithText("Account").getUnclippedBoundsInRoot().bottom > 1_550.dp)
+                }
             }
         }
     }
@@ -436,6 +444,12 @@ class SharedScreensRenderTest {
             "https://www.youtube.com/results?search_query=Test%20Movie%202023%20trailer",
             platform.opened.single(),
         )
+        render("title-movie-desktop", 1280, 820, waitFor = "87%", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            onNodeWithText("Continue watching").assertIsDisplayed()
+            onNodeWithText("Trailer").assertIsDisplayed()
+        }
     }
 
     @Test
@@ -472,6 +486,32 @@ class SharedScreensRenderTest {
             SharedSignInScreen(server = "https://quay.test", error = null, onSignIn = {})
         }) {
             expect("Continue to sign in")
+        }
+    }
+
+    @Test
+    fun `desktop search shortcut opens search focused and keeps the query on repeat`() {
+        val searchRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        render("search-desktop", 1280, 820, waitFor = "Watch now", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(
+                viewModel,
+                session,
+                platform,
+                onSignOut = {},
+                applyTheme = false,
+                railWidth = 92.dp,
+                searchRequests = searchRequests,
+            )
+        }) {
+            searchRequests.tryEmit(Unit)
+            waitForIdle()
+            val field = onNodeWithText("Search movies and shows")
+            field.assertIsFocused().performTextInput("Harbour")
+            searchRequests.tryEmit(Unit)
+            waitForIdle()
+            onNodeWithText("Harbour").assertIsFocused()
+            captureScreenshot("search-desktop")
         }
     }
 

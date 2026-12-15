@@ -49,6 +49,7 @@ type Principal struct {
 	ProfileID   uuid.UUID
 	Username    string
 	DisplayName *string
+	AvatarURL   *string
 }
 
 type principalContextKey struct{}
@@ -223,6 +224,7 @@ type ProfileDTO struct {
 	ID          uuid.UUID `json:"id" format:"uuid" doc:"Profile UUIDv7."`
 	Username    string    `json:"username" doc:"Display handle from the OIDC provider."`
 	DisplayName *string   `json:"displayName,omitempty" doc:"Optional human display name."`
+	AvatarURL   *string   `json:"avatarUrl,omitempty" doc:"HTTPS profile photo URL from the OIDC provider."`
 }
 
 type getMeOutput struct {
@@ -247,6 +249,7 @@ func registerProfileRoutes(api huma.API, _ Dependencies) {
 				ID:          p.ProfileID,
 				Username:    p.Username,
 				DisplayName: p.DisplayName,
+				AvatarURL:   p.AvatarURL,
 			},
 		}, nil
 	})

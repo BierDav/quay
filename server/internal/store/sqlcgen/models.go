@@ -105,6 +105,7 @@ type Profile struct {
 	DisplayName *string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	AvatarUrl   *string
 }
 
 type Progress struct {
