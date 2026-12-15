@@ -137,6 +137,14 @@ internal fun HomeHeroCarousel(
     }
 }
 
+/** An advance already sliding when the hero stops being [visible] jumps to its page, so nothing animates unseen. */
+@Composable
+private fun FinishSlideWhenHidden(pagerState: PagerState, visible: Boolean) {
+    LaunchedEffect(visible) {
+        if (!visible && pagerState.isScrollInProgress) pagerState.scrollToPage(pagerState.targetPage)
+    }
+}
+
 @Suppress("LongMethod")
 @Composable
 private fun HeroPager(
@@ -173,10 +181,7 @@ private fun HeroPager(
         }
     }
 
-    // An advance already sliding when the hero gets covered jumps to its page, so nothing animates unseen.
-    LaunchedEffect(visible) {
-        if (!visible && pagerState.isScrollInProgress) pagerState.scrollToPage(pagerState.targetPage)
-    }
+    FinishSlideWhenHidden(pagerState, visible)
 
     // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
     LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, visible, items) {
