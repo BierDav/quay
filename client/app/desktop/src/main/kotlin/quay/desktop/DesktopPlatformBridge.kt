@@ -1,25 +1,27 @@
 package quay.desktop
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import quay.api.QuayApiClient
-import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import java.awt.Desktop
 import java.net.URI
 
-/** macOS implementation of the shared screens' platform contract: IINA playback, Application Support storage. */
-internal class DesktopPlatformBridge(
-    private val auth: DesktopAuth,
-    private val store: ProfileSyncStore,
-    private val hostScope: CoroutineScope,
-    private val uiScope: CoroutineScope,
-    private val onError: suspend (String) -> Unit,
-) : QuayPlatformBridge {
+/** macOS implementation of the shared screens' platform contract: in-app playback, Application Support storage. */
+internal class DesktopPlatformBridge(private val auth: DesktopAuth, private val hostScope: CoroutineScope) :
+    QuayPlatformBridge {
     override val downloadProgress = DesktopDownloads.progress
     override val downloadSpeedBytesPerSec = DesktopDownloads.speedBytesPerSec
     override val pauseOnMetered = DesktopDownloads.pauseOnMetered
+    override val playsTrailers = true
+
+    private val _nowPlaying = MutableStateFlow<PlaybackRequest?>(null)
+
+    /** The episode the full-window player shows, or null while browsing. */
+    val nowPlaying: StateFlow<PlaybackRequest?> = _nowPlaying.asStateFlow()
 
     override fun setPauseOnMetered(enabled: Boolean) = DesktopDownloads.setPauseOnMetered(enabled)
     override fun isSeriesTracked(titleId: String) = DesktopDownloads.isSeriesTracked(titleId)
@@ -32,20 +34,11 @@ internal class DesktopPlatformBridge(
     override fun removeDownload(videoId: String) = DesktopDownloads.remove(videoId)
 
     override fun play(request: PlaybackRequest) {
-        uiScope.launch {
-            DesktopIinaLauncher.launch(
-                DesktopPlaybackRequest(
-                    titleId = request.titleId,
-                    episodeId = request.episodeId,
-                    videoId = request.videoId,
-                    title = request.title,
-                    subtitle = request.subtitle,
-                ),
-                store,
-                auth,
-                hostScope,
-            ).onFailure { err -> onError(err.message ?: "Could not open IINA.") }
-        }
+        _nowPlaying.value = request
+    }
+
+    fun closePlayer() {
+        _nowPlaying.value = null
     }
 
     override fun openExternalUrl(url: String) {

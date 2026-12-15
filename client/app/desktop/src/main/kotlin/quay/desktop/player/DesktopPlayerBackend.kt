@@ -1,0 +1,72 @@
+package quay.desktop.player
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import quay.data.sync.ProfileSyncStore
+import quay.desktop.DesktopAuth
+import quay.desktop.DesktopDownloads
+import quay.desktop.DesktopPlatformBridge
+import quay.ui.player.PlayerBackend
+import quay.ui.player.PlayerScreen
+import quay.ui.player.PlayerStream
+import quay.youtube.YouTubeStreamResolver
+import quay.api.generated.models.IntroInterval as IntroRequest
+
+/**
+ * Streams for the macOS player: a finished download through the local HLS server, otherwise the
+ * server's stream, with downloads paused while it plays. Trailers stream straight from YouTube.
+ */
+internal class DesktopPlayerBackend(
+    private val auth: DesktopAuth,
+    private val youtube: YouTubeStreamResolver = YouTubeStreamResolver(),
+) : PlayerBackend {
+    override suspend fun open(videoId: String): PlayerStream {
+        val local = withContext(Dispatchers.IO) { LocalHlsServer.playlistUrl(videoId) }
+        if (local != null) return PlayerStream(local)
+        val hold = DesktopDownloads.gate.holdForStream()
+        val remote = runCatching { auth.startPlayback(videoId) }.onFailure { hold.release() }.getOrThrow()
+        return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release)
+    }
+
+    override suspend fun openTrailer(youtubeId: String): PlayerStream {
+        val hold = DesktopDownloads.gate.holdForStream()
+        val stream = runCatching { youtube.resolve(youtubeId) }.onFailure { hold.release() }.getOrThrow()
+        return PlayerStream(stream.url, release = hold::release)
+    }
+
+    override suspend fun setIntro(videoId: String, interval: IntroRequest?) {
+        auth.setIntro(videoId, interval)
+    }
+}
+
+/** Shows the full-window player over the app while the bridge has something to play. */
+@Composable
+internal fun NowPlaying(
+    platform: DesktopPlatformBridge,
+    store: ProfileSyncStore,
+    auth: DesktopAuth,
+    hostScope: CoroutineScope,
+    window: TaoPlayerWindow,
+) {
+    val request by platform.nowPlaying.collectAsStateWithLifecycle()
+    val backend = remember(auth) { DesktopPlayerBackend(auth) }
+    request?.let { current ->
+        key(current) {
+            PlayerScreen(
+                request = current,
+                store = store,
+                backend = backend,
+                hostScope = hostScope,
+                window = window,
+                close = platform::closePlayer,
+                extras = { rememberDesktopPlayerExtras(it, window) },
+            )
+        }
+    }
+}

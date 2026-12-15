@@ -1,0 +1,411 @@
+package quay.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+internal val playerShade = Color(0xD9232323)
+internal val playerInk = Color(0xFFF7F7F7)
+internal val playerControlBackground = Color(0x80202020)
+
+internal sealed interface PlayerCue {
+    data class Seek(val millis: Long, val at: Long) : PlayerCue
+    data class Volume(val level: Float, val at: Long) : PlayerCue
+}
+
+@Suppress("CompositionLocalAllowlist") // Every overlay samples the same player surface.
+internal val LocalPlayerBackdrop = staticCompositionLocalOf<HazeState?> { null }
+
+@Composable
+internal fun Modifier.playerBackdrop(shape: Shape, tint: Color = playerControlBackground): Modifier {
+    val source = LocalPlayerBackdrop.current
+    val clipped = clip(shape)
+    if (source == null) return clipped.background(tint)
+    val style = remember(tint) {
+        HazeBlurStyle {
+            val overlay = HazeColorEffect.tint(tint)
+            blurRadius(22.dp)
+            noiseFactor(0f)
+            backgroundColor(Color.Black)
+            colorEffects(listOf(overlay))
+            fallbackColorEffect(overlay)
+        }
+    }
+    return clipped.hazeBlur(input = HazeInput.Sources(source), style = style)
+}
+
+/** The round play button's diameter. */
+internal val PlayPauseSize = 84.dp
+
+@Composable
+internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val shown = rememberSteadyPlaying(playing)
+    val progress by animateFloatAsState(
+        if (shown.value) 1f else 0f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "play-pause",
+    )
+    val label = if (shown.value) "Pause" else "Play"
+    IconButton(
+        onClick = {
+            shown.toggle()
+            onToggle()
+        },
+        modifier = modifier.size(PlayPauseSize).playerBackdrop(CircleShape)
+            .semantics { contentDescription = label },
+    ) {
+        Canvas(Modifier.size(42.dp)) {
+            val rounding = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round)
+            for (path in listOf(
+                morphIcon(playLeft, pauseLeft, progress, size),
+                morphIcon(playRight, pauseRight, progress, size),
+            )) {
+                drawPath(path, playerInk)
+                drawPath(path, playerInk, style = rounding)
+            }
+        }
+    }
+}
+
+/**
+ * What the play button shows: a click turns it over at once and it waits (up to [PENDING_TIMEOUT_MS]) for
+ * the player to follow; changes the player makes on its own (buffering, the end, picture in picture's
+ * buttons) show once they have held for [SETTLE_MS], so brief stalls don't flick it back and forth.
+ */
+@Stable
+private class SteadyPlaying(initial: Boolean) {
+    var value by mutableStateOf(initial)
+    var pending by mutableStateOf<Boolean?>(null)
+
+    fun toggle() {
+        value = !value
+        pending = value
+    }
+}
+
+@Composable
+private fun rememberSteadyPlaying(playing: Boolean): SteadyPlaying {
+    val state = remember { SteadyPlaying(playing) }
+    LaunchedEffect(playing, state.pending) {
+        val pending = state.pending
+        if (pending != null && pending != playing) {
+            delay(PENDING_TIMEOUT_MS)
+        } else if (pending == null) {
+            delay(SETTLE_MS)
+        }
+        state.value = playing
+        state.pending = null
+    }
+    return state
+}
+
+private const val SETTLE_MS = 250L
+private const val PENDING_TIMEOUT_MS = 1_500L
+
+private val playLeft = listOf(Offset(.27f, .16f), Offset(.57f, .34f), Offset(.57f, .66f), Offset(.27f, .84f))
+private val playRight = listOf(Offset(.562f, .335f), Offset(.84f, .5f), Offset(.84f, .5f), Offset(.562f, .665f))
+private val pauseLeft = listOf(Offset(.25f, .19f), Offset(.42f, .19f), Offset(.42f, .81f), Offset(.25f, .81f))
+private val pauseRight = listOf(Offset(.58f, .19f), Offset(.75f, .19f), Offset(.75f, .81f), Offset(.58f, .81f))
+
+private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, size: Size): Path = Path().apply {
+    start.forEachIndexed { index, point ->
+        val x = lerp(point.x, end[index].x, progress) * size.width
+        val y = lerp(point.y, end[index].y, progress) * size.height
+        if (index == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+/**
+ * The mobile seeker, adapted for a pointer: the thumb grows on hover, and a timestamp bubble follows
+ * the cursor so a click target can be read before committing to it.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun PlayerSeeker(
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    onScrub: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scrubbing = rememberUpdatedState(onScrub)
+    val seek = rememberUpdatedState(onSeek)
+    var drag by remember { mutableStateOf<Float?>(null) }
+    var hoverX by remember { mutableStateOf<Float?>(null) }
+    var width by remember { mutableIntStateOf(0) }
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val position = if (durationMs > 0) (positionMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
+    val shown = drag ?: position
+    val inset = with(LocalDensity.current) { SeekInset.toPx() }
+    val track = SeekTrack(inset, width)
+
+    // Laid out as just its line, edge to edge, so the HUD's margins measure to what shows; the touch area,
+    // the thumb's room at the ends and the hover preview above spill out around it.
+    Box(
+        modifier.fillMaxWidth().layout { measurable, constraints ->
+            val line = SeekLineHeight.roundToPx()
+            val end = SeekInset.roundToPx()
+            val lineCenter = (SeekPreviewRoom + SeekTouchHeight / 2).roundToPx()
+            val content = measurable.measure(
+                Constraints.fixed(constraints.maxWidth + 2 * end, (SeekPreviewRoom + SeekTouchHeight).roundToPx()),
+            )
+            layout(constraints.maxWidth, line) { content.place(-end, line / 2 - lineCenter) }
+        },
+    ) {
+        val previewX = drag?.let(track::xAt) ?: hoverX?.takeIf { hovered }
+        if (previewX != null && durationMs > 0) {
+            SeekPreview(durationMs, drag ?: track.fractionAt(previewX), previewX)
+        }
+        Canvas(
+            Modifier.fillMaxWidth().padding(top = SeekPreviewRoom).height(SeekTouchHeight)
+                .onSizeChanged { width = it.width }
+                .hoverable(hover)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            when (event.type) {
+                                PointerEventType.Move -> hoverX = event.changes.first().position.x
+                                PointerEventType.Exit -> hoverX = null
+                            }
+                        }
+                    }
+                }
+                .semantics {
+                    contentDescription = "Seek"
+                    progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
+                    setProgress {
+                        seek.value((durationMs * it.toDouble()).toLong())
+                        true
+                    }
+                }.pointerInput(durationMs, width) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        scrubbing.value(true)
+                        try {
+                            val value = trackDrag(down, track) { drag = it }
+                            seek.value((durationMs * value.toDouble()).toLong())
+                        } finally {
+                            drag = null
+                            scrubbing.value(false)
+                        }
+                    }
+                },
+        ) {
+            drawSeeker(shown, expanded = drag != null || hovered)
+        }
+    }
+}
+
+/** The seeker's line, the room its thumb needs past either end, its touch area, and room for the preview. */
+private val SeekLineHeight = 4.dp
+private val SeekInset = 10.dp
+private val SeekTouchHeight = 36.dp
+private val SeekPreviewRoom = 26.dp
+
+private class SeekTrack(private val inset: Float, private val width: Int) {
+    private val span get() = (width - 2 * inset).coerceAtLeast(1f)
+
+    fun fractionAt(x: Float): Float = ((x - inset) / span).coerceIn(0f, 1f)
+
+    fun xAt(fraction: Float): Float = inset + fraction * span
+}
+
+/** Follows the pointer from press to release and returns the fraction it let go at. */
+private suspend fun AwaitPointerEventScope.trackDrag(
+    down: PointerInputChange,
+    track: SeekTrack,
+    onDrag: (Float) -> Unit,
+): Float {
+    down.consume()
+    var value = track.fractionAt(down.position.x)
+    onDrag(value)
+    var pressed = true
+    while (pressed) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+        if (change != null) {
+            value = track.fractionAt(change.position.x)
+            onDrag(value)
+            change.consume()
+        }
+        pressed = change?.pressed == true
+    }
+    return value
+}
+
+@Composable
+private fun SeekPreview(durationMs: Long, fraction: Float, x: Float) {
+    Text(
+        timestamp((durationMs * fraction.toDouble()).toLong()),
+        color = playerInk,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier
+            .offset { IntOffset((x - 28.dp.toPx()).toInt(), 0) }
+            .playerBackdrop(CircleShape, playerShade)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+private fun DrawScope.drawSeeker(fraction: Float, expanded: Boolean) {
+    val inset = SeekInset.toPx()
+    val left = Offset(inset, center.y)
+    val right = Offset(size.width - inset, center.y)
+    val thumb = Offset(left.x + (right.x - left.x) * fraction, center.y)
+    val trackWidth = if (expanded) 6.dp.toPx() else SeekLineHeight.toPx()
+    drawLine(playerInk.copy(alpha = .28f), left, right, trackWidth, StrokeCap.Round)
+    if (thumb.x > left.x) drawLine(playerInk, left, thumb, trackWidth, StrokeCap.Round)
+    drawCircle(playerInk, if (expanded) inset else 7.dp.toPx(), thumb)
+}
+
+internal fun timestamp(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1_000
+    val hours = seconds / 3_600
+    val minutes = (seconds / 60 % 60).toString().padStart(2, '0')
+    val remainder = (seconds % 60).toString().padStart(2, '0')
+    return if (hours > 0) "$hours:$minutes:$remainder" else "$minutes:$remainder"
+}
+
+@Composable
+internal fun PlayerFeedback(cue: PlayerCue?, modifier: Modifier = Modifier) {
+    var previous by remember { mutableStateOf<PlayerCue?>(null) }
+    SideEffect { if (cue != null) previous = cue }
+    Box(modifier.fillMaxSize()) {
+        when (val shown = cue ?: previous) {
+            is PlayerCue.Seek -> SeekHud(shown, cue is PlayerCue.Seek, Modifier.fillMaxSize())
+            is PlayerCue.Volume -> VolumeHud(shown, cue is PlayerCue.Volume, Modifier.align(Alignment.TopCenter))
+            null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun SeekHud(seek: PlayerCue.Seek, visible: Boolean, modifier: Modifier = Modifier) {
+    val forwards = seek.millis > 0
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(seek.at) {
+        pulse.snapTo(0f)
+        pulse.animateTo(1f, tween(480))
+    }
+    Box(modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width * if (forwards) .87f else .13f, size.height / 2)
+            drawCircle(
+                playerInk.copy(alpha = .13f * (1f - pulse.value)),
+                size.minDimension * (.08f + .48f * pulse.value),
+                center,
+            )
+        }
+        AnimatedVisibility(
+            visible,
+            modifier = Modifier.align(if (forwards) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 48.dp),
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = .85f),
+            exit = fadeOut(tween(190)) + scaleOut(targetScale = .93f),
+        ) {
+            Column(
+                modifier = Modifier.playerBackdrop(RoundedCornerShape(20.dp), playerShade).padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(if (forwards) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null, tint = playerInk)
+                Text(
+                    (if (forwards) "+" else "−") + (abs(seek.millis) / 1_000) + " s",
+                    color = playerInk,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VolumeHud(volume: PlayerCue.Volume, visible: Boolean, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
+        Text(
+            text = if (volume.level <= 0f) "Muted" else "Volume ${(volume.level * 100).toInt()}%",
+            modifier = Modifier.padding(top = 88.dp).playerBackdrop(CircleShape, playerShade)
+                .padding(horizontal = 18.dp, vertical = 7.dp),
+            color = playerInk,
+        )
+    }
+}

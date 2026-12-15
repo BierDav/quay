@@ -2,15 +2,16 @@ package quay.web
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeViewport
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
@@ -37,8 +38,17 @@ fun main() {
         QuayTheme {
             val authState by auth.state.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
-            val snackbarHostState = remember { SnackbarHostState() }
-            Box(modifier = Modifier.fillMaxSize()) {
+            val playerWindow = remember { WebPlayerWindow() }
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    // The player follows the mouse anywhere on the page; touches reveal it by tapping.
+                    .onPointerEvent(PointerEventType.Move) { event ->
+                        if (event.changes.first().type == PointerType.Mouse) playerWindow.pointerMoved()
+                    }
+                    .onPointerEvent(PointerEventType.Exit) { event ->
+                        if (event.changes.first().type == PointerType.Mouse) playerWindow.pointerLeft()
+                    },
+            ) {
                 when (val state = authState) {
                     WebAuthState.Starting -> SharedLoadingScreen()
 
@@ -51,11 +61,7 @@ fun main() {
 
                     is WebAuthState.SignedIn -> {
                         val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
-                        val platform = remember(state.store) {
-                            WebPlatformBridge(auth, state.store, hostScope) { message ->
-                                snackbarHostState.showSnackbar(message)
-                            }
-                        }
+                        val platform = remember(state.store) { WebPlatformBridge(auth) }
                         QuayApp(
                             homeViewModel = viewModel,
                             session = QuaySession(
@@ -68,10 +74,13 @@ fun main() {
                             platform = platform,
                             onSignOut = { scope.launch { auth.signOut() } },
                             applyTheme = false,
+                            // No traffic lights to clear: the same gap above the first item as below the last,
+                            // as the desktop rail has in fullscreen.
+                            railTopPadding = 19.5.dp,
                         )
+                        NowPlaying(platform, state.store, auth, hostScope, playerWindow)
                     }
                 }
-                SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
     }

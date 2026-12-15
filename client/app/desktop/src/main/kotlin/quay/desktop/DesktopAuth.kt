@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
+import quay.api.generated.models.IntroInterval
 import quay.api.generated.models.PlaybackOutputBody
 import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
@@ -157,6 +158,15 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         val response = client.videos.startPlayback(videoId)
         if (!response.success) throw IOException("Could not start playback.")
         response.body()
+    }
+
+    suspend fun setIntro(videoId: String, interval: IntroInterval?) = withSignedInApi { client ->
+        val response = if (interval == null) {
+            client.videos.deleteVideoIntro(videoId)
+        } else {
+            client.videos.putVideoIntro(videoId, interval)
+        }
+        if (!response.success) throw IOException("Could not save the intro marker.")
     }
 
     suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {

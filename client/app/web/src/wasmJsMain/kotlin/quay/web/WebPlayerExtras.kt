@@ -1,0 +1,67 @@
+package quay.web
+
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import quay.ui.player.PlayerElsewhere
+import quay.ui.player.PlayerExtras
+import quay.ui.player.PlayerSession
+import quay.ui.player.videoElement
+import quay.web.cast.BrowserCast
+import quay.web.cast.BrowserPictureInPicture
+import quay.web.cast.CastButton
+import quay.web.cast.CastMedia
+import quay.web.cast.PictureInPictureButton
+import quay.web.cast.rememberBrowserCast
+import quay.web.cast.rememberBrowserPictureInPicture
+import kotlin.js.ExperimentalWasmJsInterop
+
+/** The browser player's picture in picture and Cast. */
+private class WebPlayerExtras(private val pip: BrowserPictureInPicture, private val cast: BrowserCast) : PlayerExtras {
+    override val elsewhere: PlayerElsewhere?
+        get() = when {
+            cast.isConnected -> PlayerElsewhere(
+                label = cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
+                icon = Icons.Rounded.CastConnected,
+                playing = !cast.remotePaused,
+                togglePlay = cast::togglePlay,
+            )
+
+            pip.isActive -> PlayerElsewhere("Playing in picture in picture", Icons.Rounded.PictureInPictureAlt)
+
+            else -> null
+        }
+
+    @Composable
+    override fun RowScope.Actions() {
+        CastButton(cast)
+        if (!cast.isConnected) PictureInPictureButton(pip)
+    }
+}
+
+/** Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. */
+@OptIn(ExperimentalWasmJsInterop::class)
+@Composable
+internal fun rememberWebPlayerExtras(session: PlayerSession): PlayerExtras {
+    // The <video> exists once the stream has opened; look again when it shows frames.
+    val video = remember(session, session.showsVideo) { session.videoElement() }
+    val pip = rememberBrowserPictureInPicture(video)
+    val cast = rememberBrowserCast(
+        media = {
+            session.streamUrl?.let { url ->
+                CastMedia(url, session.title, session.episode, startSeconds = session.positionMs / MILLIS_PER_SECOND)
+            }
+        },
+        onStart = {
+            pip.exit()
+            if (session.player.isPlaying) session.togglePlay()
+        },
+        onEnd = { seconds -> session.seekTo((seconds * MILLIS_PER_SECOND).toLong()) },
+    )
+    return remember(pip, cast) { WebPlayerExtras(pip, cast) }
+}
+
+private const val MILLIS_PER_SECOND = 1_000.0

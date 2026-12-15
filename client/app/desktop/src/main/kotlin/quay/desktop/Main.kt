@@ -1,6 +1,7 @@
 package quay.desktop
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -13,12 +14,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -29,7 +34,11 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.rememberWindowState
@@ -47,6 +56,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.di.ActiveProfileHost
+import quay.desktop.player.NowPlaying
+import quay.desktop.player.TaoPlayerWindow
+import quay.ui.player.fullscreenMotion
+import quay.ui.player.rememberFullscreen
+import quay.ui.shared.ForwardHistory
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
@@ -69,9 +83,13 @@ private fun applyDevDockIcon() {
     Taskbar.getTaskbar().iconImage = icon
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Suppress("LongMethod")
 fun main(args: Array<String>) {
     System.setProperty("apple.awt.application.name", "Quay")
+    // A trackpad pan ends as the fingers lift and Compose flings from its own velocity; the trackpad monitor
+    // drops macOS's momentum, so Nucleus has none to wait for.
+    System.setProperty("nucleus.tao.trackpadMomentumGraceMillis", "0")
     nucleusApplication(args = args) {
         val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
         val driverFactory = remember { DatabaseDriverFactory() }
@@ -87,11 +105,13 @@ fun main(args: Array<String>) {
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
 
         val searchRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+        val playerWindow = remember { TaoPlayerWindow() }
         QuayTheme {
             val baseTitleBarStyle = rememberMaterialTitleBarStyle(MaterialTheme.colorScheme)
-            val titleBarStyle = remember(baseTitleBarStyle) {
+            val titleBarHeight = playerWindow.titleBarHeight
+            val titleBarStyle = remember(baseTitleBarStyle, titleBarHeight) {
                 baseTitleBarStyle.copy(
-                    metrics = baseTitleBarStyle.metrics.copy(height = 52.dp),
+                    metrics = baseTitleBarStyle.metrics.copy(height = titleBarHeight + 4.dp),
                     colors = baseTitleBarStyle.colors.copy(
                         background = Color.Transparent,
                         inactiveBackground = Color.Transparent,
@@ -126,8 +146,19 @@ fun main(args: Array<String>) {
                 val scope = rememberCoroutineScope()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val startWindowDrag: () -> Unit = { nucleusWindow.unsafe.taoWindow?.dragWindow() }
+                SideEffect {
+                    playerWindow.attach { nucleusWindow.unsafe.taoWindow }
+                    playerWindow.restButtonsCentered(RAIL_WIDTH)
+                }
+                val railTopPadding by railTopPadding(playerWindow)
 
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                        .onPointerEvent(PointerEventType.Move, PointerEventPass.Initial) {
+                            playerWindow.pointerAt(it.changes.first().position, size)
+                        }
+                        .onPointerEvent(PointerEventType.Exit, PointerEventPass.Initial) { playerWindow.pointerLeft() },
+                ) {
                     // Fade from the splash into sign-in or the app instead of cutting over.
                     updateTransition(authState, label = "auth").Crossfade(contentKey = { it::class }) { auth ->
                         when (auth) {
@@ -152,15 +183,15 @@ fun main(args: Array<String>) {
                                     error = auth.error,
                                 )
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
-                                    DesktopPlatformBridge(desktopAuth, auth.store, hostScope, scope) { message ->
-                                        snackbarHostState.showSnackbar(message)
-                                    }
+                                    DesktopPlatformBridge(desktopAuth, hostScope)
                                 }
-                                DesktopOverscroll { overscroll, endPan ->
+                                val forward = remember { ForwardHistory() }
+                                DesktopOverscroll { overscroll, trackpad ->
                                     DesktopBack(
                                         nucleusWindow.unsafe.taoWindow?.nsWindowHandle,
                                         edgeWidth = 128f,
-                                        onTrackpadCapture = endPan,
+                                        trackpad = trackpad,
+                                        forward = forward,
                                     ) { backInput ->
                                         QuayApp(
                                             homeViewModel = viewModel,
@@ -169,12 +200,15 @@ fun main(args: Array<String>) {
                                             onSignOut = { scope.launch { desktopAuth.signOut() } },
                                             modifier = backInput,
                                             applyTheme = false,
-                                            railWidth = 92.dp,
-                                            railTopPadding = 56.dp,
+                                            railWidth = RAIL_WIDTH,
+                                            railTopPadding = railTopPadding,
                                             railModifier = Modifier.windowDragArea(startWindowDrag),
                                             searchRequests = searchRequests,
+                                            forwardHistory = forward,
                                             desktopContentModifier = overscroll,
                                         )
+                                        // Inside the back dispatcher, so the trackpad back swipe reaches the player.
+                                        NowPlaying(platform, auth.store, desktopAuth, hostScope, playerWindow)
                                     }
                                 }
                             }
@@ -182,8 +216,8 @@ fun main(args: Array<String>) {
                     }
                     MaterialTitleBar(
                         modifier = Modifier
-                            .width(92.dp)
-                            .height(48.dp)
+                            .width(playerWindow.titleBarWidth)
+                            .height(titleBarHeight)
                             .align(Alignment.TopStart),
                         style = titleBarStyle,
                         backgroundContent = {},
@@ -211,3 +245,30 @@ private fun Modifier.windowDragArea(onDrag: () -> Unit): Modifier = pointerInput
         onDrag()
     }
 }
+
+/** In fullscreen the traffic lights live in macOS's strip, so the rail needn't make room for them. */
+@Composable
+private fun railTopPadding(window: TaoPlayerWindow): State<Dp> {
+    val fullscreen = rememberFullscreen(window)
+    return animateDpAsState(
+        if (fullscreen.active) RAIL_FULLSCREEN_TOP_PADDING else RAIL_TOP_PADDING,
+        fullscreenMotion(),
+        label = "rail-top-padding",
+    )
+}
+
+/** Width of the navigation rail, which the traffic lights sit centered over. */
+private val RAIL_WIDTH = 92.dp
+
+/**
+ * Room the navigation rail leaves above its items for the traffic lights, outside fullscreen: the lights rest
+ * 18dp below the top, so the first item's indicator starts 18dp below their 12dp circles. The rail itself
+ * already leaves 8dp above that indicator.
+ */
+private val RAIL_TOP_PADDING = 40.dp
+
+/**
+ * In fullscreen, the same gap above the first item's indicator as below the last item's label: the rail's
+ * 12dp bottom spacer plus the 7.5dp an item leaves under its label but not above its indicator.
+ */
+private val RAIL_FULLSCREEN_TOP_PADDING = 19.5.dp
