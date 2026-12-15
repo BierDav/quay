@@ -371,12 +371,7 @@ JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_holdCursorHidden
         static BOOL holding;
         if (hold == holding) return;
         holding = hold;
-        if (hold) {
-            [NSCursor hide];
-        } else {
-            [NSCursor unhide];
-            [NSCursor setHiddenUntilMouseMoves:YES];
-        }
+        if (hold) [NSCursor hide]; else [NSCursor unhide];
     });
 }
 
