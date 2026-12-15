@@ -22,12 +22,11 @@ import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -60,7 +59,7 @@ import kotlin.time.Instant
 
 /**
  * Renders every Quay Connect surface in Quay's own theme and measures each text and icon against what is really
- * behind it: WCAG's 4.5:1 for text, 3:1 for icons and the scrubber. The screenshots and the measurements land in
+ * behind it: WCAG's 4.5:1 for text, 3:1 for icons. The screenshots and the measurements land in
  * `build/connect-contrast`.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -93,19 +92,21 @@ class ConnectContrastTest {
 
     @Test
     fun `every Connect surface reads well in Quay's theme`() {
-        // Phone: the mini bar, plain and tinted by a bright and a dark cover, then the full-screen controller.
+        // Phone: the bar, plain and tinted by a bright and a dark cover, then open into its devices.
         for ((name, cover) in listOf("phone-bar" to null, "phone-bar-bright" to BRIGHT, "phone-bar-dark" to DARK)) {
             render(name, 420, 860, wide = false, playing = true, cover = cover) { bar(name) }
         }
-        for ((name, cover) in listOf("phone-sheet-bright" to BRIGHT, "phone-sheet-dark" to DARK)) {
-            render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { sheet(name) }
+        for ((name, cover) in listOf("phone-open-bright" to BRIGHT, "phone-open-dark" to DARK)) {
+            render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { open(name) }
         }
-        // Wide windows (web, desktop): the bar, tinted both ways and hovered, and the device select on its own.
+        // Wide windows (web, desktop): the bar, tinted both ways, hovered and open, and the device select on its own.
         render("wide-bar-bright", 1100, 800, wide = true, playing = true, cover = BRIGHT) { bar("wide-bar-bright") }
         render("wide-bar-dark", 1100, 800, wide = true, playing = true, cover = DARK) { bar("wide-bar-dark") }
-        render("wide-bar-hovered", 1100, 800, wide = true, playing = true, cover = BRIGHT, hover = CHIP_TAG) {
+        render("wide-bar-hovered", 1100, 800, wide = true, playing = true, cover = BRIGHT, hover = BAR_TAG) {
             bar("wide-bar-hovered")
-            chip("wide-bar-hovered")
+        }
+        render("wide-open-bright", 1100, 800, wide = true, playing = true, open = true, cover = BRIGHT) {
+            open("wide-open-bright")
         }
         render("wide-chip", 1100, 800, wide = true, playing = false) { chip("wide-chip") }
         render("wide-chip-hovered", 1100, 800, wide = true, playing = false, hover = CHIP_TAG) {
@@ -189,15 +190,20 @@ class ConnectContrastTest {
         return background(ring)
     }
 
-    /** The device select: its label and caret against its own fill (or, in the bar, the bar's). */
+    /** The device select: its label and caret against its own fill. */
     private fun ComposeUiTest.chip(surface: String) {
         val bounds = onNodeWithTag(CHIP_TAG).fetchSemanticsNode().boundsInRoot
         measure(surface, "device select", bounds.deflate(2f * SCALE), TEXT)
     }
 
-    /** The leading device icon of the menu item that names [name] and, when [active], its trailing check. */
+    /**
+     * The leading device icon of the menu item that names [name] and, when [active], its trailing check. In the open
+     * bar the header names the playing device too; the item is the one below it.
+     */
     private fun ComposeUiTest.menuIcons(surface: String, name: String, active: Boolean) {
-        val row = onAllNodesWithText(name).fetchSemanticsNodes().first().boundsInRoot
+        val header = onAllNodesWithTag(BAR_TAG).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        val row = onAllNodesWithText(name).fetchSemanticsNodes().map { it.boundsInRoot }
+            .first { header == null || it.top >= header.bottom }
         val side = 44f * SCALE
         measure(surface, "icon of \"$name\"", Rect(row.left, row.top, row.left + side, row.bottom), ICON)
         if (active) measure(surface, "check of \"$name\"", Rect(row.right - side, row.top, row.right, row.bottom), ICON)
@@ -218,25 +224,25 @@ class ConnectContrastTest {
         measured += Measurement(surface, "$element on ${fill.hex()}", glyph, fill, needs)
     }
 
-    private fun ComposeUiTest.sheet(surface: String) {
-        text(surface, "Playing on Living room")
-        icon(surface, "Collapse")
-        text(surface, "Arrival")
-        text(surface, "S1 E2 · Pilot")
-        text(surface, "29:00")
-        text(surface, "1:56:00")
-        icon(surface, "Stop")
-        icon(surface, "Back 10 seconds")
-        icon(surface, "Play")
-        icon(surface, "Forward 30 seconds")
-        text(surface, "Devices")
-        text(surface, "Living room")
+    /**
+     * The open bar: its header as the closed bar, the hint over the cover, and every device in the list below on the
+     * bar's own fill.
+     */
+    private fun ComposeUiTest.open(surface: String) {
+        bar(surface)
+        measure(
+            surface,
+            "collapse hint",
+            onNodeWithTag(HINT_TAG, useUnmergedTree = true).fetchSemanticsNode()
+                .boundsInRoot.let { it.deflate((it.height - 24f * SCALE).coerceAtLeast(0f) / 2) },
+            ICON,
+        )
+        text(surface, "Living room", nth = 1)
         text(surface, "Arrival · S1 E2 · Pilot · Paused")
-        rowIcons(surface, "Living room", active = true)
+        menuIcons(surface, "Living room", active = true)
         text(surface, "Pixel")
         text(surface, "This device")
-        rowIcons(surface, "Pixel", active = false)
-        slider(surface)
+        menuIcons(surface, "Pixel", active = false)
     }
 
     private fun render(
@@ -274,11 +280,13 @@ class ConnectContrastTest {
         }
         waitUntil(timeoutMillis = 5_000) { connect.devices.value.size == 2 }
         if (open) {
-            host.sheet.expand()
-            waitUntil(timeoutMillis = 5_000) { host.sheet.progress >= 1f }
+            host.expand()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithTag(DEVICES_TAG).fetchSemanticsNodes().isNotEmpty()
+            }
         }
         waitForIdle()
-        if (cover != null) awaitTint(width, height, open)
+        if (cover != null) awaitTint()
         hover?.let { onNodeWithTag(it).performMouseInput { moveTo(center) } }
         waitForIdle()
         capture(name)
@@ -349,7 +357,7 @@ class ConnectContrastTest {
                             Modifier.clip(RoundedCornerShape(MENU_CORNER))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(vertical = 8.dp),
                         ) {
-                            ConnectDeviceMenu(connect, devices, online = true, onPick = {})
+                            ConnectDeviceMenu(connect, devices, online = true, onPick = {}, Modifier.width(320.dp))
                         }
                     }
                 }
@@ -373,16 +381,12 @@ class ConnectContrastTest {
     private lateinit var pixels: PixelMap
 
     /** Waits for the cover to load (off the test's clock) and the fill to settle into its tint. */
-    private fun ComposeUiTest.awaitTint(width: Int, height: Int, open: Boolean) {
-        // A spot of plain fill: on the open sheet, near its bottom right; on the bar, its right end under the text.
-        val (x, y) = if (open) {
-            (width - 30) * SCALE to (height - 30) * SCALE
-        } else {
-            val bar = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot
-            (bar.left + bar.width * 0.7f).toInt() to (bar.bottom - 3 * SCALE).toInt()
-        }
-        // Quay's own fills, before the tint arrives.
-        val neutral = if (open) QuayPalette.SurfaceContainer else QuayPalette.SurfaceContainerHighest
+    private fun ComposeUiTest.awaitTint() {
+        // A spot of plain fill: the bar's right end under the text.
+        val bar = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot
+        val (x, y) = (bar.left + bar.width * 0.7f).toInt() to (bar.bottom - 3 * SCALE).toInt()
+        // Quay's own fill, before the tint arrives.
+        val neutral = QuayPalette.SurfaceContainerHighest
         waitUntil(timeoutMillis = 15_000) {
             mainClock.advanceTimeBy(100)
             onRoot().captureToImage().toPixelMap()[x, y] != neutral
@@ -404,15 +408,6 @@ class ConnectContrastTest {
         measure(surface, "text \"$text\"", nodes[nth].boundsInRoot, TEXT)
     }
 
-    private fun ComposeUiTest.icon(surface: String, description: String) {
-        val nodes = onAllNodesWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNodes()
-        check(nodes.isNotEmpty()) { "$surface: no icon \"$description\"" }
-        // The icon's glyph sits in the middle of its touch target.
-        val bounds = nodes.first().boundsInRoot
-        val inset = (bounds.width - 24f * SCALE).coerceAtLeast(0f) / 2
-        measure(surface, "icon \"$description\"", bounds.deflate(inset), ICON)
-    }
-
     /** The device icon (and, on the active row, the check) of the row that names [name]. */
     private fun ComposeUiTest.rowIcons(surface: String, name: String, active: Boolean) {
         val row = onAllNodesWithText(name).fetchSemanticsNodes().first().boundsInRoot
@@ -424,19 +419,6 @@ class ConnectContrastTest {
             val checkRight = row.right - 12f * SCALE
             measure(surface, "check of \"$name\"", Rect(checkRight - glyph, top, checkRight, top + glyph), ICON)
         }
-    }
-
-    private fun ComposeUiTest.slider(surface: String) {
-        val node = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), true)
-            .fetchSemanticsNodes().first()
-        val bounds = node.boundsInRoot
-        val bg = background(bounds)
-        val y = bounds.center.y.toInt()
-        // The thumb and the played part, and the track still to come (the position is at a quarter).
-        val played = strongest(Rect(bounds.left, bounds.top, bounds.left + bounds.width * 0.3f, bounds.bottom), bg)
-        val rest = pixels[(bounds.left + bounds.width * 0.7f).toInt(), y]
-        measured += Measurement(surface, "scrubber thumb and played track", played, bg, ICON)
-        measured += Measurement(surface, "scrubber track to come", rest, bg, ICON)
     }
 
     private fun measure(surface: String, element: String, bounds: Rect, needs: Double) {

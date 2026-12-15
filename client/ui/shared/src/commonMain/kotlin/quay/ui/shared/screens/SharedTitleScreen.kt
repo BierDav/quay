@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -120,7 +119,6 @@ import quay.ui.resources.card_mark_watched
 import quay.ui.resources.card_play
 import quay.ui.resources.card_play_from_start
 import quay.ui.resources.card_resume
-import quay.ui.resources.connect_title
 import quay.ui.resources.downloads_done
 import quay.ui.resources.downloads_in_progress
 import quay.ui.resources.title_choose_season
@@ -155,8 +153,6 @@ import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
-import quay.ui.shared.connect.LocalConnectHost
-import quay.ui.shared.connect.icon
 import quay.ui.shared.gutters
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
@@ -811,7 +807,6 @@ private fun ActionIconRow(
                 onClick = onToggleDownload,
             )
         }
-        ConnectActionButton()
         ActionIconButton(
             icon = if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
             label = quayString(if (liked) Res.string.title_liked else Res.string.title_like),
@@ -831,23 +826,6 @@ private fun ActionIconRow(
             },
         )
     }
-}
-
-/**
- * Quay Connect's "Play on": opens the device list, and names the device Play starts on when that is another
- * one (Play follows the active device, like Spotify).
- */
-@Composable
-private fun ConnectActionButton() {
-    val host = LocalConnectHost.current ?: return
-    val devices by host.connect.devices.collectAsStateWithLifecycle()
-    val target = devices.firstOrNull { it.active && it.canPlay && it.id != host.connect.identity.id }
-    ActionIconButton(
-        icon = target?.kind?.icon() ?: Icons.Rounded.Devices,
-        label = target?.name ?: quayString(Res.string.connect_title),
-        active = target != null,
-        onClick = host::openPicker,
-    )
 }
 
 @Composable
