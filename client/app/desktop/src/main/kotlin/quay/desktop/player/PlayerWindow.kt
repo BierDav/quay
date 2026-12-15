@@ -152,6 +152,10 @@ internal class TaoPlayerWindow : PlayerWindow {
         if (MacNative.loaded) MacPlayerWindow.hideCursorUntilMouseMoves()
     }
 
+    override fun holdCursorHidden(hold: Boolean) {
+        if (MacNative.loaded) MacPlayerWindow.holdCursorHidden(hold)
+    }
+
     override fun enterMovieMode(aspectRatio: Float) {
         nsWindow()?.let { MacPlayerWindow.enterMovieMode(it, aspectRatio.toDouble()) }
     }
@@ -181,6 +185,8 @@ internal object MacPlayerWindow {
     external fun releaseButtons(window: Long)
 
     external fun hideCursorUntilMouseMoves()
+
+    external fun holdCursorHidden(hold: Boolean)
 
     /** Shows the window's own title bar, lights included, in the strip macOS slides in while fullscreen. */
     external fun installFullscreenStrip(window: Long)

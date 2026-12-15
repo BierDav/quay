@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -260,9 +261,10 @@ internal fun PlayerSeeker(
                     }
                 }.pointerInput(durationMs, width) {
                     awaitEachGesture {
+                        val down = awaitFirstDown()
                         scrubbing.value(true)
                         try {
-                            val value = trackDrag(track) { drag = it }
+                            val value = trackDrag(down, track) { drag = it }
                             seek.value((durationMs * value.toDouble()).toLong())
                         } finally {
                             drag = null
@@ -291,8 +293,11 @@ private class SeekTrack(private val inset: Float, private val width: Int) {
 }
 
 /** Follows the pointer from press to release and returns the fraction it let go at. */
-private suspend fun AwaitPointerEventScope.trackDrag(track: SeekTrack, onDrag: (Float) -> Unit): Float {
-    val down = awaitFirstDown()
+private suspend fun AwaitPointerEventScope.trackDrag(
+    down: PointerInputChange,
+    track: SeekTrack,
+    onDrag: (Float) -> Unit,
+): Float {
     down.consume()
     var value = track.fractionAt(down.position.x)
     onDrag(value)

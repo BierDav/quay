@@ -75,6 +75,9 @@ interface PlayerWindow {
 
     fun hideCursorUntilMouseMoves()
 
+    /** Keeps the cursor hidden, mouse moves or not, until called with false; then hidden until it moves. */
+    fun holdCursorHidden(hold: Boolean) {}
+
     /** Remembers the window's size, then animates it to [aspectRatio] and locks it there. */
     fun enterMovieMode(aspectRatio: Float) {}
 

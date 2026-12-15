@@ -76,6 +76,14 @@ static void *multitouchFramework(void) {
     return framework;
 }
 
+/** Reports and clears an exception a Java callback threw, so it isn't left pending on AppKit's thread. */
+static BOOL clearJavaException(JNIEnv *env) {
+    if (!(*env)->ExceptionCheck(env)) return NO;
+    (*env)->ExceptionDescribe(env);
+    (*env)->ExceptionClear(env);
+    return YES;
+}
+
 // Runs on MultitouchSupport's own thread for every frame of every trackpad.
 static int quayContactFrame(CFTypeRef device, QuayMTFinger *data, int count, double timestamp, int frame) {
     int touching = 0;
@@ -92,6 +100,7 @@ static int quayContactFrame(CFTypeRef device, QuayMTFinger *data, int count, dou
         if (total == monitor.reportedFingers) return;
         monitor.reportedFingers = total;
         (*monitor.env)->CallVoidMethod(monitor.env, monitor.input, monitor.onFingers, (jint)total);
+        clearJavaException(monitor.env);
     });
     return 0;
 }
@@ -182,7 +191,8 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
             if (event.type != NSEventTypeScrollWheel) {
                 if (event.buttonNumber != 3) return event;
                 jboolean pressed = event.type == NSEventTypeOtherMouseDown;
-                return (*env)->CallBooleanMethod(env, receiver, onBackButton, pressed) ? nil : event;
+                jboolean consumed = (*env)->CallBooleanMethod(env, receiver, onBackButton, pressed);
+                return clearJavaException(env) || !consumed ? event : nil;
             }
             if (event.momentumPhase != NSEventPhaseNone) return captured ? nil : event;
             if (!event.hasPreciseScrollingDeltas) return event;
@@ -200,6 +210,7 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
             jint handled = (*env)->CallIntMethod(env, receiver, onScroll, phase,
                 (jfloat)event.locationInWindow.x, (jfloat)event.scrollingDeltaX * direction,
                 (jfloat)event.scrollingDeltaY);
+            if (clearJavaException(env)) handled = Pass;
             if (handled >= Click) [haptics playHaptic:handled];
             captured = captured || handled != Pass;
             return captured ? nil : event;
@@ -207,6 +218,7 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
     monitor.resignObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResignKeyNotification
         object:window queue:nil usingBlock:^(NSNotification *notification) {
             (*env)->CallIntMethod(env, receiver, onScroll, Cancelled, 0.f, 0.f, 0.f);
+            clearJavaException(env);
         }];
     return (jlong)(intptr_t)(__bridge_retained void *)monitor;
 }

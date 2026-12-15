@@ -363,6 +363,23 @@ JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_hideCursorUntilM
     onMain(^{ [NSCursor setHiddenUntilMouseMoves:YES]; });
 }
 
+JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_holdCursorHidden(
+    JNIEnv *env, jobject self, jboolean hold
+) {
+    onMain(^{
+        // A counted hide, which the fullscreen animation doesn't undo the way it undoes a hide until moved.
+        static BOOL holding;
+        if (hold == holding) return;
+        holding = hold;
+        if (hold) {
+            [NSCursor hide];
+        } else {
+            [NSCursor unhide];
+            [NSCursor setHiddenUntilMouseMoves:YES];
+        }
+    });
+}
+
 static void animate(NSTimeInterval duration, void (^changes)(void), void (^completion)(void)) {
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
         context.duration = duration;
