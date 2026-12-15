@@ -1,11 +1,26 @@
 package quay.ui.shared
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,14 +28,30 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventInput
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.Uri
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.request.Options
 import com.powersync.DatabaseDriverFactory
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -40,8 +71,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
 import quay.api.QuayApiClient
 import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
@@ -55,6 +90,7 @@ import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
+import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
@@ -69,6 +105,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import coil3.Image as CoilImage
 
 private const val PROFILE = "01950000-0000-7000-8000-0000000000aa"
 private const val SHOW = "01950000-0000-7000-8000-000000000101"
@@ -124,7 +161,11 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = block(client)
 }
 
-private fun mockApi(retryHomePage: Boolean = false, onHomeFeed: () -> Unit = {}): QuayApiClient {
+private fun mockApi(
+    retryHomePage: Boolean = false,
+    heroBackdrops: Boolean = false,
+    onHomeFeed: () -> Unit = {},
+): QuayApiClient {
     val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
     val catalog = """
         {"items":[
@@ -139,8 +180,9 @@ private fun mockApi(retryHomePage: Boolean = false, onHomeFeed: () -> Unit = {})
     )}","previewStartSeconds":60.0},
           {"tmdbId":20,"kind":"movie","name":"Test Movie","originalTitle":"Test Movie","overview":"A movie used by the shared screen tests.","genres":["Comedy"],"year":2023,"voteAverage":7.2,"rottenTomatoes":52,"titleId":"$MOVIE","previewStartSeconds":0.0}
         ]}
-    """.trimIndent()
-    val feed = """
+    """.trimIndent().withArtworkIf(heroBackdrops, ::withHeroBackdrops)
+    val feed =
+        """
         {"rows":[
           {"title":"Top 10 series today","style":"top10","source":"trending/tv/day","items":[
             {"tmdbId":1,"kind":"show","name":"Catalog Show","originalTitle":"Catalog Show","overview":"A thrilling drama.","voteAverage":7.5,"year":2024},
@@ -157,7 +199,7 @@ private fun mockApi(retryHomePage: Boolean = false, onHomeFeed: () -> Unit = {})
             {"tmdbId":5,"kind":"movie","name":"Quiet Tide","originalTitle":"Quiet Tide","overview":"A slow-burn coastal mystery that rewards attention.","voteAverage":8.2,"year":2022}
           ]}
         ]}
-    """.trimIndent()
+        """.trimIndent().withArtworkIf(heroBackdrops, ::withArtwork)
     val categoryPage = """
         {"items":[
           {"tmdbId":1,"kind":"show","name":"Catalog Show","originalTitle":"Catalog Show","overview":"","voteAverage":7.5,"year":2024},
@@ -213,6 +255,15 @@ private fun mockApi(retryHomePage: Boolean = false, onHomeFeed: () -> Unit = {})
     return QuayApiClient("https://quay.test", { "token" }, engine)
 }
 
+private fun String.withArtworkIf(enabled: Boolean, add: (String) -> String) = if (enabled) add(this) else this
+
+/** Gives every hero item a backdrop. */
+private fun withHeroBackdrops(json: String) = json.replace(""""titleId"""", """"backdrop":"/hero.jpg","titleId"""")
+
+/** Gives every catalog item a poster and a backdrop. */
+private fun withArtwork(json: String) =
+    json.replace(""""tmdbId":""", """"poster":"/poster.jpg","backdrop":"/backdrop.jpg","tmdbId":""")
+
 private fun homeFeedReplies(feed: String, retry: Boolean): (String?) -> Pair<String, HttpStatusCode> {
     var failedOnce = false
     return { page ->
@@ -258,6 +309,7 @@ class SharedScreensRenderTest {
 
     @AfterTest
     fun tearDown() = runBlocking {
+        SingletonImageLoader.reset()
         store.close()
         scope.cancel()
         dbDir.deleteRecursively()
@@ -571,6 +623,188 @@ class SharedScreensRenderTest {
         }
     }
 
+    @OptIn(InternalComposeTracingApi::class)
+    @Test
+    fun `a back swipe from a title to Home recomposes neither screen`() {
+        useFakeArtwork()
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        val swipe = BackSwipe()
+        val compositions = mutableListOf<String>()
+        Composer.setTracer(
+            object : CompositionTracer {
+                override fun isTraceInProgress() = true
+
+                override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                    compositions += info.substringBefore(" (")
+                }
+
+                override fun traceEventEnd() = Unit
+            },
+        )
+        try {
+            runDesktopComposeUiTest(1280, 820, testTimeout = 3.minutes) {
+                setContent {
+                    WithBackInput(swipe) {
+                        QuayTheme {
+                            Surface {
+                                val viewModel = remember { HomeViewModel(session.library) }
+                                QuayApp(viewModel, session, platform, onSignOut = {
+                                }, applyTheme = false, railWidth = 92.dp)
+                            }
+                        }
+                    }
+                }
+                waitUntil(timeoutMillis = 15_000) {
+                    onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithText("Details").performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()
+                }
+                waitForIdle()
+                mainClock.autoAdvance = false
+                repeat(30) { mainClock.advanceTimeByFrame() }
+
+                // Home waits composed under the title, so following the fingers only moves layers.
+                compositions.clear()
+                swipe.start()
+                for (step in 1..20) {
+                    swipe.move(step / 40f)
+                    mainClock.advanceTimeByFrame()
+                }
+                assertTrue(compositions.size < 100, "a swipe composed ${compositions.size} times")
+                assertScreensSkipped(compositions)
+
+                // Going back changes which page is on top, not what either page shows.
+                compositions.clear()
+                swipe.complete()
+                mainClock.advanceTimeByFrame()
+                assertTrue(compositions.size < 200, "going back composed ${compositions.size} times")
+                assertScreensSkipped(compositions)
+            }
+        } finally {
+            Composer.setTracer(
+                object : CompositionTracer {
+                    override fun isTraceInProgress() = false
+
+                    override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) = Unit
+
+                    override fun traceEventEnd() = Unit
+                },
+            )
+        }
+    }
+
+    private fun assertScreensSkipped(compositions: List<String>) {
+        val screens = compositions.filter { name ->
+            listOf("SharedHomeScreen", "HomeScreenBody", "SharedTitleScreen", "TitleHero", "EpisodeCard")
+                .any { name.endsWith(".$it") }
+        }
+        assertTrue(screens.isEmpty(), "screens recomposed: $screens")
+    }
+
+    @Test
+    fun `hero scrims cover their artwork to the last pixel wherever an edge falls between pixels`() {
+        useFakeArtwork()
+        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'") }
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        val heroes = listOf(
+            Triple(
+                quay.ui.shared.screens.TITLE_HERO_TAG,
+                "87%",
+                @Composable {
+                    SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+                },
+            ),
+            Triple(
+                quay.ui.shared.screens.HOME_HERO_TAG,
+                "Details",
+                @Composable {
+                    val viewModel = remember { HomeViewModel(session.library) }
+                    val state by viewModel.uiState.collectAsState()
+                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
+                },
+            ),
+        )
+        // A page halfway through a swipe sits between pixels, and a stretched list ends between them.
+        val transforms = listOf<Pair<String, GraphicsLayerScope.() -> Unit>>(
+            "at rest" to {},
+            "moved 0.3 px" to { translationX = 0.3f },
+            "moved 0.5 px" to { translationX = 0.5f },
+            "stretched" to {
+                scaleY = STRETCH
+                transformOrigin = TransformOrigin(0f, 0f)
+            },
+        )
+        for ((tag, waitFor, screen) in heroes) {
+            for (density in listOf(1f, 1.5f, 2f, 2.25f)) {
+                for ((name, transform) in transforms) {
+                    val edges = heroEdges(density, tag, waitFor, transform, screen)
+                    assertTrue(
+                        edges.left <= RAW_ARTWORK_LIMIT && edges.bottom <= RAW_ARTWORK_LIMIT,
+                        "$tag $name at ${density}x: artwork shows past the scrim at the left edge " +
+                            "(${edges.left}) or the bottom (${edges.bottom})",
+                    )
+                }
+            }
+        }
+    }
+
+    private class HeroEdges(val left: Float, val bottom: Float)
+
+    /** How much brighter than the page the hero's left pixel column and its last pixel rows get, at most. */
+    private fun heroEdges(
+        density: Float,
+        tag: String,
+        waitFor: String,
+        transform: GraphicsLayerScope.() -> Unit,
+        screen: @Composable () -> Unit,
+    ): HeroEdges {
+        var edges: HeroEdges? = null
+        runDesktopComposeUiTest((1100 * density).toInt(), (820 * density).toInt(), testTimeout = 3.minutes) {
+            var background = Color.Unspecified
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(density)) {
+                    QuayTheme {
+                        background = MaterialTheme.colorScheme.background
+                        Surface { Box(Modifier.graphicsLayer(transform)) { screen() } }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            // Home's hero keeps animating, so the artwork gets a few frames to arrive instead of waiting for idle.
+            mainClock.autoAdvance = false
+            repeat(5) { mainClock.advanceTimeByFrame() }
+            val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            val pixels = onRoot().captureToImage().toPixelMap()
+            fun brightness(color: Color) = (color.red + color.green + color.blue) / 3f * 255f
+            val page = brightness(background)
+            fun excess(x: Int, y: Int) = brightness(pixels[x, y]) - page
+            val left = (bounds.left.value * density).toInt()
+            val right = (bounds.right.value * density).toInt() - 4
+            val bottom = (bounds.bottom.value * density).toInt()
+            val inside = (bounds.top.value * density).toInt() + 40 until bottom - 40
+            edges = HeroEdges(
+                left = inside.step(3).maxOf { excess(left, it) },
+                bottom = (bottom - 1..(bottom * STRETCH).toInt() + 1).maxOf { y ->
+                    (left + 4 until right step 3).maxOf { excess(it, y) }
+                },
+            )
+        }
+        return requireNotNull(edges)
+    }
+
+    private fun useFakeArtwork() {
+        val artwork = fakeArtwork()
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(PlatformContext.INSTANCE).components {
+                add(FakeArtworkFetcher.Factory(artwork))
+            }.build(),
+        )
+    }
+
     // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
     private fun render(
         name: String,
@@ -669,4 +903,57 @@ private suspend fun seed(store: ProfileSyncStore) {
         VALUES ('w1', '$PROFILE', '$MOVIE', 1, 0, NULL, '$TS', '$TS')
         """.trimIndent(),
     )
+}
+
+/** Hands every artwork request the same decoded picture, the way Coil's memory cache would on a warm app. */
+private class FakeArtworkFetcher(private val image: CoilImage) : Fetcher {
+    override suspend fun fetch() = ImageFetchResult(image, false, DataSource.MEMORY)
+
+    class Factory(private val image: CoilImage) : Fetcher.Factory<Uri> {
+        override fun create(data: Uri, options: Options, imageLoader: ImageLoader) = FakeArtworkFetcher(image)
+    }
+}
+
+/** Colourful, busy artwork, so any of it that shows past a scrim stands out against the dark page. */
+private fun fakeArtwork(width: Int = 1280, height: Int = 720): CoilImage {
+    val surface = Surface.makeRasterN32Premul(width, height)
+    val paint = Paint()
+    for (y in 0 until height step 8) {
+        for (x in 0 until width step 8) {
+            paint.color = (0xFF shl 24) or ((x * 255 / width) shl 16) or ((y * 255 / height) shl 8) or
+                ((x xor y) and 0xFF)
+            surface.canvas.drawRect(Rect.makeXYWH(x.toFloat(), y.toFloat(), 8f, 8f), paint)
+        }
+    }
+    val bitmap = Bitmap()
+    bitmap.allocN32Pixels(width, height)
+    surface.makeImageSnapshot().readPixels(bitmap, 0, 0)
+    bitmap.setImmutable()
+    return bitmap.asImage()
+}
+
+/** How far the trackpad stretches a list in the seam test: its end lands between two pixels. */
+private const val STRETCH = 1.0031f
+
+/** How much brighter than the page a scrimmed edge may get; artwork showing past the scrim adds 14 to 60. */
+private const val RAW_ARTWORK_LIMIT = 4.5f
+
+/** Stands in for the trackpad: a back swipe, step by step. */
+private class BackSwipe : NavigationEventInput() {
+    fun start() = dispatchOnBackStarted(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT))
+
+    fun move(progress: Float) =
+        dispatchOnBackProgressed(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT, progress = progress))
+
+    fun complete() = dispatchOnBackCompleted()
+}
+
+@Composable
+private fun WithBackInput(input: NavigationEventInput, content: @Composable () -> Unit) {
+    val owner = rememberNavigationEventDispatcherOwner(parent = null)
+    DisposableEffect(owner) {
+        owner.navigationEventDispatcher.addInput(input)
+        onDispose { owner.navigationEventDispatcher.removeInput(input) }
+    }
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, content = content)
 }

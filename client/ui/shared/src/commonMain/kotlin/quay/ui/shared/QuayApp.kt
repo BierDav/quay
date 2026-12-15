@@ -35,6 +35,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -201,8 +202,10 @@ private fun QuayAppContent(
     val windowSize = LocalWindowInfo.current.containerSize
     val landscapeRail = rightRailInLandscape && windowSize.width > windowSize.height
     if (railWidth != null) {
-        val railArtwork = remember(currentRoute) { mutableStateOf<RailArtwork?>(null) }
-        val publishRailArtwork: (RailArtwork?) -> Unit = remember(railArtwork) { { railArtwork.value = it } }
+        // Each page publishes its own artwork under its route, and the rail shows the top page's. A page never
+        // has to change what it provides when it comes on top or leaves it, which would recompose all of it.
+        val railArtworks = remember { mutableStateMapOf<NavKey, RailArtwork>() }
+        val publishRailArtwork: (NavKey, RailArtwork?) -> Unit = remember(railArtworks) { railArtworks::publish }
         Box(modifier = modifier.fillMaxSize()) {
             Surface(
                 modifier = Modifier.padding(start = railWidth).then(desktopContentModifier).fillMaxSize(),
@@ -220,7 +223,7 @@ private fun QuayAppContent(
                     onSearchFocus = { searchFocusRequest = 0 },
                 )
             }
-            RailArtworkBackdrop(railArtwork.value, background, Modifier.width(railWidth).fillMaxHeight())
+            RailArtworkBackdrop(railArtworks[currentRoute], background, Modifier.width(railWidth).fillMaxHeight())
             NavigationRail(
                 modifier = railModifier.width(railWidth).fillMaxHeight(),
                 // The backdrop below already carries the hero's scrim; tinting again would darken the rail
@@ -403,7 +406,7 @@ private fun QuayNavHost(
     session: QuaySession,
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
-    onRailArtwork: ((RailArtwork?) -> Unit)? = null,
+    onRailArtwork: ((NavKey, RailArtwork?) -> Unit)? = null,
     searchFocusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
 ) {
@@ -423,7 +426,7 @@ private fun QuayNavHost(
                 backStack.add(QuayRoute.CategoryList(title, source))
             }
             entry<QuayRoute.Home> {
-                ActiveRailArtwork(backStack, QuayRoute.Home, onRailArtwork) {
+                RailArtworkOf(QuayRoute.Home, onRailArtwork) {
                     SharedHomeScreen(
                         homeState = homeState,
                         store = session.store,
@@ -460,7 +463,7 @@ private fun QuayNavHost(
                 SharedAccountScreen(session, platform, onSignOut)
             }
             entry<QuayRoute.TitleDetail> { route ->
-                ActiveRailArtwork(backStack, route, onRailArtwork) {
+                RailArtworkOf(route, onRailArtwork) {
                     SharedTitleScreen(
                         titleId = route.titleId,
                         summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
@@ -476,16 +479,25 @@ private fun QuayNavHost(
     )
 }
 
+/** Keeps [artwork] as [route]'s rail artwork, or forgets it on null; writes only what changed. */
+private fun MutableMap<NavKey, RailArtwork>.publish(route: NavKey, artwork: RailArtwork?) {
+    when {
+        artwork == null -> remove(route)
+        get(route) != artwork -> set(route, artwork)
+    }
+}
+
+/** Lets [route]'s hero publish the artwork the desktop rail mirrors while that route is on top. */
 @Composable
-private fun ActiveRailArtwork(
-    backStack: List<NavKey>,
+private fun RailArtworkOf(
     route: QuayRoute,
-    onRailArtwork: ((RailArtwork?) -> Unit)?,
+    onRailArtwork: ((NavKey, RailArtwork?) -> Unit)?,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalRailArtwork provides onRailArtwork.takeIf { backStack.lastOrNull() == route }) {
-        content()
+    val publish = remember(route, onRailArtwork) {
+        onRailArtwork?.let { publish -> { artwork: RailArtwork? -> publish(route, artwork) } }
     }
+    CompositionLocalProvider(LocalRailArtwork provides publish) { content() }
 }
 
 @Composable

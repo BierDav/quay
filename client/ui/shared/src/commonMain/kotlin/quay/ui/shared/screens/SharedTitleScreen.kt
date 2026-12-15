@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -605,6 +606,8 @@ internal fun encodeQueryComponent(value: String): String = buildString {
     }
 }
 
+internal const val TITLE_HERO_TAG = "title-hero"
+
 @Composable
 private fun TitleHero(
     artwork: TitleSummary?,
@@ -618,10 +621,10 @@ private fun TitleHero(
     val background = MaterialTheme.colorScheme.background
     val scrim = if (wide) HeroScrim.WIDE else HeroScrim.NARROW
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl, scrim),
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl, scrim)
+            .testTag(TITLE_HERO_TAG),
     ) {
-        artwork?.let { TitleArtwork(it, Modifier.matchParentSize()) }
-        Box(Modifier.matchParentSize().drawBehind { drawHeroScrim(scrim, background) })
+        artwork?.let { TitleArtwork(it, Modifier.matchParentSize().heroScrim(scrim, background)) }
         if (summary != null) {
             Box(
                 Modifier.align(Alignment.BottomStart)
