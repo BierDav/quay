@@ -74,6 +74,7 @@ import quay.ui.resources.hero_next
 import quay.ui.resources.hero_previous
 import quay.ui.resources.hero_unmute
 import quay.ui.resources.title_watch_now
+import quay.ui.shared.LocalPageSettled
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
 import kotlin.math.abs
@@ -153,7 +154,8 @@ private fun HeroPager(
         resumed = true
         onPauseOrDispose { resumed = false }
     }
-    val visible = heroVisible && resumed
+    // Covered by another page, the hero stays composed but neither previews nor turns.
+    val visible = heroVisible && resumed && LocalPageSettled.current
     val scrim = if (wideLayout) HeroScrim.WIDE else HeroScrim.NARROW_OVERLAY
     val goTo: (Int) -> Unit = { page ->
         scope.launch {

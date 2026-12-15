@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
@@ -53,6 +54,7 @@ class PageStackTest {
     }
 
     private val backStack = NavBackStack<NavKey>(Screen("home"))
+    private val compositions = mutableMapOf<String, Int>()
     private val forward = ForwardHistory()
     private val swipe = Swipe()
 
@@ -73,7 +75,12 @@ class PageStackTest {
                             forward = forward,
                             entryDecorators = emptyList(),
                             entryProvider = { key ->
-                                NavEntry(key) { Box(Modifier.fillMaxSize().testTag((key as Screen).name)) }
+                                NavEntry(key) {
+                                    val name = (key as Screen).name
+                                    // Counts each time the page enters composition, not each time it recomposes.
+                                    remember { compositions[name] = (compositions[name] ?: 0) + 1 }
+                                    Box(Modifier.fillMaxSize().testTag(name))
+                                }
                             },
                         )
                     }
@@ -199,5 +206,31 @@ class PageStackTest {
         assertEquals(listOf<NavKey>(Screen("home")), backStack.toList())
         assertTrue(forward.canGoForward)
         assertTrue(runCatching { left("title") }.isFailure, "the page is gone")
+    }
+
+    @Test
+    fun aBackSwipeNeverBuildsThePageBelowAgain() = runDesktopComposeUiTest {
+        showStack()
+        backStack.add(Screen("title"))
+        waitForIdle()
+        // Covered by the title, Home stays composed but out of sight.
+        assertTrue(onNodeWithTag("home").fetchSemanticsNode().layoutInfo.isPlaced.not(), "a covered page isn't placed")
+
+        mainClock.autoAdvance = false
+        swipe.start()
+        for (step in 1..30) {
+            swipe.move(step / 40f)
+            mainClock.advanceTimeByFrame()
+        }
+        swipe.cancel()
+        repeat(60) { mainClock.advanceTimeByFrame() }
+        swipe.start()
+        swipe.move(0.6f)
+        mainClock.advanceTimeByFrame()
+        swipe.complete()
+        repeat(60) { mainClock.advanceTimeByFrame() }
+
+        assertEquals(listOf<NavKey>(Screen("home")), backStack.toList())
+        assertEquals(mapOf("home" to 1, "title" to 1), compositions.toMap())
     }
 }
