@@ -2,6 +2,7 @@ package quay.ui.shared.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -95,6 +96,7 @@ fun SharedAccountScreen(
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    extra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val powerSync = session.store.powerSync
     val sync by powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(initialValue = powerSync.currentStatus)
@@ -150,6 +152,7 @@ fun SharedAccountScreen(
                     Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
                 }
             }
+            extra()
             LanguageSection()
             WatchSyncSection(platform)
             session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
