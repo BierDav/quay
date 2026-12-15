@@ -16,12 +16,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
-import quay.ui.theme.QuayTheme
 
 class MainActivity : ComponentActivity() {
     private val quayApp get() = application as QuayApplication
@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by quayApp.phoneAuth.state.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
-            QuayTheme {
+            LocalizedQuayTheme(quayApp.languageSettings) {
                 when (val auth = state) {
                     PhoneAuthState.Starting -> SharedLoadingScreen()
 

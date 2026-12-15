@@ -36,6 +36,21 @@ jobs:
         working-directory: client
         run: ./gradlew check :app:android:assembleDebug :app:desktop:compileKotlin :app:web:wasmJsBrowserDistribution
 
+      # Schmäh serves translations for the exact catalog an app was built with, so each build from main imports
+      # its strings.xml catalog for translators. An import never publishes anything; the step is skipped until
+      # the repository has the SCHMAEH_ADMIN_TOKEN secret.
+      - name: Upload the UI string catalog to Schmäh
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: client
+        env:
+          SCHMAEH_ADMIN_TOKEN: ${{ secrets.SCHMAEH_ADMIN_TOKEN }}
+        run: |
+          if [ -z "$SCHMAEH_ADMIN_TOKEN" ]; then
+            echo "SCHMAEH_ADMIN_TOKEN is not set; skipping the catalog upload."
+            exit 0
+          fi
+          ./gradlew :core:ui:uploadSchmaehCatalog
+
       - name: Upload Android test APK
         uses: actions/upload-artifact@v4
         with:

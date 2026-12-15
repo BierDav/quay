@@ -114,6 +114,39 @@ import quay.data.model.resolvePlayablePivot
 import quay.data.model.smartDownloadPlan
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.action_back
+import quay.ui.resources.downloads_done
+import quay.ui.resources.downloads_in_progress
+import quay.ui.resources.title_choose_season
+import quay.ui.resources.title_continue_watching
+import quay.ui.resources.title_dislike
+import quay.ui.resources.title_disliked
+import quay.ui.resources.title_download
+import quay.ui.resources.title_download_episode
+import quay.ui.resources.title_downloads_on
+import quay.ui.resources.title_episode
+import quay.ui.resources.title_genres
+import quay.ui.resources.title_important_information
+import quay.ui.resources.title_less
+import quay.ui.resources.title_like
+import quay.ui.resources.title_liked
+import quay.ui.resources.title_minutes
+import quay.ui.resources.title_more
+import quay.ui.resources.title_more_like_this
+import quay.ui.resources.title_no_video
+import quay.ui.resources.title_original_title
+import quay.ui.resources.title_release_year
+import quay.ui.resources.title_runtime
+import quay.ui.resources.title_season
+import quay.ui.resources.title_status
+import quay.ui.resources.title_trailer
+import quay.ui.resources.title_unavailable
+import quay.ui.resources.title_watch_now
+import quay.ui.resources.title_watched
+import quay.ui.resources.title_watchlist
+import quay.ui.resources.title_watchlisted
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -304,9 +337,10 @@ fun SharedTitleScreen(
     var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
     var recommendationsLoading by remember(titleId) { mutableStateOf(true) }
     var rottenTomatoes by remember(titleId) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(titleId) {
+    val recommendationsLang = tmdbLanguageTag()
+    LaunchedEffect(titleId, recommendationsLang) {
         recommendations = runCatching {
-            platform.withApi { it.catalog.listTitleRecommendations(titleId).body().items }
+            platform.withApi { it.catalog.listTitleRecommendations(titleId, lang = recommendationsLang).body().items }
         }.getOrDefault(emptyList())
         recommendationsLoading = false
     }
@@ -348,7 +382,9 @@ fun SharedTitleScreen(
             metadata = listOfNotNull(artwork?.year?.toString()) + genres,
             rottenTomatoes = rottenTomatoes,
             overview = title?.overview?.resolve(language).orEmpty(),
-            watchNowLabel = if (hasInProgress) "Continue watching" else "Watch now",
+            watchNowLabel = quayString(
+                if (hasInProgress) Res.string.title_continue_watching else Res.string.title_watch_now,
+            ),
             watchNow = watchNow,
             watchlisted = syncedPref?.watchlisted == true,
             watched = syncedPref?.watched == true,
@@ -422,7 +458,7 @@ fun SharedTitleScreen(
 
                     videos.isEmpty() -> item {
                         Text(
-                            "No video is available yet.",
+                            quayString(Res.string.title_no_video),
                             modifier = Modifier.fillMaxWidth().padding(20.dp),
                             textAlign = if (wide) TextAlign.Start else TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -441,7 +477,7 @@ fun SharedTitleScreen(
                 } else if (recommendations.isNotEmpty()) {
                     item {
                         CatalogShelf(
-                            title = "More like this",
+                            title = quayString(Res.string.title_more_like_this),
                             items = recommendations,
                             posterWidth = 128.dp,
                             horizontalPadding = 20.dp,
@@ -476,7 +512,9 @@ fun SharedTitleScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = CircleShape,
             ) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
+                }
             }
         }
     }
@@ -595,7 +633,7 @@ private fun TitleHero(
         }
         if (onOpenTrailer != null) {
             HeroPillButton(
-                "Trailer",
+                quayString(Res.string.title_trailer),
                 Icons.Rounded.PlayArrow,
                 onOpenTrailer,
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
@@ -677,7 +715,7 @@ private fun TitleSummaryHeader(
                 )
                 if (expandable) {
                     Text(
-                        text = if (expanded) "Less" else "More",
+                        text = quayString(if (expanded) Res.string.title_less else Res.string.title_more),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(vertical = 4.dp),
@@ -710,16 +748,19 @@ private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: Str
         verticalAlignment = Alignment.CenterVertically,
     ) {
         watchNow?.let { (subtitle, onClick) -> WatchNowPill(label, subtitle, onClick, Modifier.weight(1f)) }
-        onOpenTrailer?.let { HeroPillButton("Trailer", Icons.Rounded.PlayArrow, it) }
+        onOpenTrailer?.let { HeroPillButton(quayString(Res.string.title_trailer), Icons.Rounded.PlayArrow, it) }
     }
 }
 
-private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress: Boolean): String = when {
-    complete -> "Downloaded"
-    inProgress -> "Downloading"
-    enabled -> "Downloads on"
-    else -> "Download"
-}
+@Composable
+private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress: Boolean): String = quayString(
+    when {
+        complete -> Res.string.downloads_done
+        inProgress -> Res.string.downloads_in_progress
+        enabled -> Res.string.title_downloads_on
+        else -> Res.string.title_download
+    },
+)
 
 @Composable
 private fun ActionIconRow(
@@ -744,7 +785,7 @@ private fun ActionIconRow(
     ) {
         ActionIconButton(
             icon = if (localWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-            label = if (localWatchlisted) "Watchlisted" else "Watchlist",
+            label = quayString(if (localWatchlisted) Res.string.title_watchlisted else Res.string.title_watchlist),
             onClick = {
                 localWatchlisted = !localWatchlisted
                 onUpdate(localWatchlisted, watched, localRating)
@@ -760,7 +801,7 @@ private fun ActionIconRow(
         }
         ActionIconButton(
             icon = if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-            label = if (liked) "Liked" else "Like",
+            label = quayString(if (liked) Res.string.title_liked else Res.string.title_like),
             active = liked,
             onClick = {
                 localRating = if (liked) null else 1
@@ -769,7 +810,7 @@ private fun ActionIconRow(
         )
         ActionIconButton(
             icon = if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown,
-            label = if (disliked) "Disliked" else "Dislike",
+            label = quayString(if (disliked) Res.string.title_disliked else Res.string.title_dislike),
             active = disliked,
             onClick = {
                 localRating = if (disliked) null else -1
@@ -822,18 +863,21 @@ private fun TitleImportantInfo(
     genres: List<String>,
 ) {
     val rows = listOfNotNull(
-        originalTitle?.takeIf { it.isNotBlank() }?.let { "Original title" to it },
-        year?.let { "Release year" to it.toString() },
-        runtimeMinutes?.takeIf { it > 0 }?.let { "Runtime" to "$it min" },
-        status?.takeIf { it.isNotBlank() }?.let { "Status" to it },
-        genres.takeIf { it.isNotEmpty() }?.let { "Genres" to it.joinToString(", ") },
+        originalTitle?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_original_title) to it },
+        year?.let { quayString(Res.string.title_release_year) to it.toString() },
+        runtimeMinutes?.takeIf { it > 0 }?.let {
+            quayString(Res.string.title_runtime) to
+                quayString(Res.string.title_minutes, it)
+        },
+        status?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_status) to it },
+        genres.takeIf { it.isNotEmpty() }?.let { quayString(Res.string.title_genres) to it.joinToString(", ") },
     )
     if (rows.isEmpty()) return
     Column(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Important information", style = MaterialTheme.typography.titleMedium)
+        Text(quayString(Res.string.title_important_information), style = MaterialTheme.typography.titleMedium)
         for ((label, value) in rows) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
@@ -893,14 +937,17 @@ private fun SeasonEpisodes(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("Season $season", style = MaterialTheme.typography.labelLarge)
-                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Choose season")
+                        Text(quayString(Res.string.title_season, season), style = MaterialTheme.typography.labelLarge)
+                        Icon(
+                            Icons.Rounded.ArrowDropDown,
+                            contentDescription = quayString(Res.string.title_choose_season),
+                        )
                     }
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     for (number in seasons.keys) {
                         DropdownMenuItem(
-                            text = { Text("Season $number") },
+                            text = { Text(quayString(Res.string.title_season, number)) },
                             onClick = {
                                 selected = number
                                 menuOpen = false
@@ -944,7 +991,7 @@ private fun EpisodeCard(
     play: (String, String?, String?) -> Unit,
 ) {
     val number = episodeCode(episode.season_number, episode.episode_number).orEmpty()
-    val name = episode.name.resolve(language, "Episode " + episode.episode_number)
+    val name = episode.name.resolve(language, quayString(Res.string.title_episode, episode.episode_number))
     val video = episode.video_id
     val thumbShape = RoundedCornerShape(20.dp)
     val isWatched = epProgress?.watched == true
@@ -978,7 +1025,7 @@ private fun EpisodeCard(
                 ) {
                     Icon(
                         Icons.Rounded.CheckCircle,
-                        contentDescription = "Watched",
+                        contentDescription = quayString(Res.string.title_watched),
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
                     )
@@ -997,11 +1044,8 @@ private fun EpisodeCard(
             Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val info = listOfNotNull(
                 number,
-                episode.runtime_minutes?.let { "$it min" },
-                "Unavailable".takeIf {
-                    video ==
-                        null
-                },
+                episode.runtime_minutes?.let { quayString(Res.string.title_minutes, it) },
+                quayString(Res.string.title_unavailable).takeIf { video == null },
             )
             Text(
                 info.joinToString(" · "),
@@ -1031,7 +1075,7 @@ private fun EpisodeDownloadBadge(downloadProgress: Float?, onDownload: () -> Uni
         }
         Icon(
             if ((downloadProgress ?: 0f) >= 1f) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-            contentDescription = "Download episode",
+            contentDescription = quayString(Res.string.title_download_episode),
             tint = Color.White,
             modifier = Modifier.size(16.dp),
         )

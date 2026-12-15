@@ -384,8 +384,20 @@ and macOS.
   video; library grids show titles with at least one video, with a filter
   for the rest.
 - **Languages:** the UI is written in English as Compose resources
-  (`strings.xml`); translations come at runtime from Schmäh, a translation
-  service, through its Kotlin SDK, and are cached for offline use.
+  (`client/core/ui/.../values/strings.xml`); translations come at runtime from
+  Schmäh (`schmaeh.quickme.at`, project `quay`, channel `stable`) through its
+  Kotlin SDK, and are cached for offline use. Schmäh's Gradle plugin turns
+  `strings.xml` into a catalog whose digest is compiled into the app; CI
+  uploads that catalog from `main` (`SCHMAEH_ADMIN_TOKEN`), and a reviewer
+  translates and publishes it in Schmäh's workspace, so translations ship
+  without a rebuild. Screens read strings through `quayString(Res.string.x)`.
+  Each device picks its language in Account (or follows the system), stored
+  per device. `LanguageMapping` (`client/core/ui/.../i18n/AppLanguage.kt`)
+  is the one place that maps that BCP 47 tag to Schmäh's locale, the
+  `de`/`en` key of catalog text, and the TMDB `language` the API forwards.
+  Schmäh's SDK has no browser (wasmJs) build yet, so the web app shows the
+  English strings while still following the chosen language for catalog
+  text.
 - **Releases:** GitHub Actions packages an arm64 macOS DMG artifact on tags
   today and is structured to attach signed Android APKs (phone and TV), the
   macOS DMG, and `SHA256SUMS` to GitHub Releases once release signing secrets

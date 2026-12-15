@@ -19,6 +19,7 @@ plugins {
     alias(libs.plugins.nucleus) apply false
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.spotless) apply false
+    alias(libs.plugins.schmaeh) apply false
 }
 
 // Resolve Node.js, Yarn and Binaryen through the settings repositories instead of project repositories.

@@ -56,6 +56,13 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.action_back
+import quay.ui.resources.category_empty
+import quay.ui.resources.category_library_empty
+import quay.ui.resources.category_retry
+import quay.ui.resources.category_watchlist_empty
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 
@@ -115,7 +122,7 @@ private fun CategoryTopBar(title: String, onBack: () -> Unit) {
             shape = CircleShape,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = quayString(Res.string.action_back))
             }
         }
         Text(
@@ -157,11 +164,13 @@ private fun LocalCategoryGrid(
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    text = if (source == LOCAL_WATCHLIST_SOURCE) {
-                        "Titles you add to your watchlist appear here."
-                    } else {
-                        "Search for films or shows to add them to your library."
-                    },
+                    text = quayString(
+                        if (source == LOCAL_WATCHLIST_SOURCE) {
+                            Res.string.category_watchlist_empty
+                        } else {
+                            Res.string.category_library_empty
+                        },
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -284,7 +293,7 @@ private fun RemoteCategoryGrid(
         val rows = remember(visible, columns) { visible.chunked(columns) }
         if (visible.isEmpty() && state.nextPage == null) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text("No titles in this category.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(quayString(Res.string.category_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyColumn(
@@ -307,7 +316,12 @@ private fun RemoteCategoryGrid(
                 }
                 state.nextPage?.let { page ->
                     item(key = categoryPageKey(page)) {
-                        PaginationFooter(state.loading, state.failed, "Retry category", state.loadMore)
+                        PaginationFooter(
+                            state.loading,
+                            state.failed,
+                            quayString(Res.string.category_retry),
+                            state.loadMore,
+                        )
                     }
                 }
                 item { Spacer(Modifier.height(16.dp)) }

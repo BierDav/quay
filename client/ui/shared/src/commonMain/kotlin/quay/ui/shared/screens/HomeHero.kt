@@ -65,6 +65,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.HeroItemDTO
 import quay.player.PreviewPlayerSurface
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.hero_details
+import quay.ui.resources.hero_explore
+import quay.ui.resources.hero_mute
+import quay.ui.resources.hero_next
+import quay.ui.resources.hero_previous
+import quay.ui.resources.hero_unmute
+import quay.ui.resources.title_watch_now
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
 import kotlin.math.abs
@@ -393,12 +402,12 @@ private fun HeroCopy(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             WatchNowPill(
-                label = if (hasPreview) "Watch now" else "Explore",
+                label = quayString(if (hasPreview) Res.string.title_watch_now else Res.string.hero_explore),
                 subtitle = "",
                 onClick = if (hasPreview) onPlay else onOpenDetails,
                 modifier = Modifier.weight(1f),
             )
-            if (hasPreview) HeroPillButton("Details", Icons.Rounded.Info, onOpenDetails)
+            if (hasPreview) HeroPillButton(quayString(Res.string.hero_details), Icons.Rounded.Info, onOpenDetails)
         }
     }
 }
@@ -421,7 +430,7 @@ private fun HeroMuteButton(muted: Boolean, onToggle: () -> Unit, modifier: Modif
                 } else {
                     Icons.AutoMirrored.Rounded.VolumeUp
                 },
-                contentDescription = if (muted) "Unmute preview" else "Mute preview",
+                contentDescription = quayString(if (muted) Res.string.hero_unmute else Res.string.hero_mute),
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -479,7 +488,10 @@ private fun HeroPageIndicator(
     ) {
         if (showArrows) {
             HeroArrowButton(onClick = { step(-1) }) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous featured title")
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = quayString(Res.string.hero_previous),
+                )
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -513,7 +525,10 @@ private fun HeroPageIndicator(
         }
         if (showArrows) {
             HeroArrowButton(onClick = { step(1) }) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next featured title")
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = quayString(Res.string.hero_next),
+                )
             }
         }
     }
