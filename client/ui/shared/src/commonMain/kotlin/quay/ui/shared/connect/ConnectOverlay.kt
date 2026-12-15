@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -43,7 +45,6 @@ import kotlinx.coroutines.delay
 import quay.data.sync.ProfileSyncStore
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
-import androidx.compose.material3.MaterialTheme
 
 /** The app's Quay Connect and its controller sheet, shared by the mini player, the title page and the player. */
 @Stable
@@ -94,34 +95,56 @@ fun ConnectOverlay(
     // Read so positions advance and optimistic commands show.
     val nowPlaying = remember(devices, optimistic, tick) { connect.nowPlaying() }
     val others = devices.count { it.canPlay && it.id != connect.identity.id }
-    val progress = sheet.progress
     val showPill = nowPlaying == null && wide && others > 0
-    if (nowPlaying == null && !showPill && progress <= 0f) return
+    if (nowPlaying == null && !showPill && sheet.progress <= 0f) return
 
+    ConnectLayers(
+        host = host,
+        store = store,
+        state = OverlayState(nowPlaying, devices, online, others, showPill),
+        wide = wide,
+        barBottom = barBottom,
+        modifier = modifier,
+    )
+}
+
+/** What the overlay shows this frame. */
+private data class OverlayState(
+    val nowPlaying: RemotePlayback?,
+    val devices: List<quay.api.generated.models.ConnectDevice>,
+    val online: Boolean,
+    val others: Int,
+    val showPill: Boolean,
+)
+
+@Composable
+private fun ConnectLayers(
+    host: ConnectHost,
+    store: ProfileSyncStore?,
+    state: OverlayState,
+    wide: Boolean,
+    barBottom: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val sheet = host.sheet
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val geometry = remember(constraints.maxWidth, constraints.maxHeight, wide, barBottom, showPill, density) {
-            ConnectGeometry.of(density, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), wide, barBottom, showPill)
+        val geometry = remember(constraints.maxWidth, constraints.maxHeight, wide, barBottom, state.showPill, density) {
+            ConnectGeometry.of(
+                density,
+                constraints.maxWidth.toFloat(),
+                constraints.maxHeight.toFloat(),
+                wide,
+                barBottom,
+                state.showPill,
+            )
         }
-        val extent = (geometry.bar.top - geometry.sheet.top).coerceAtLeast(1f)
-        val origin = remember { TimeSource.Monotonic.markNow() }
-        val dragState = rememberDraggableState { delta ->
-            sheet.drag(delta, extent, origin.elapsedNow().inWholeNanoseconds)
-        }
-        LaunchedEffect(density) {
-            with(density) {
-                sheet.detachAt = 144.dp.toPx()
-                sheet.attachAt = 112.dp.toPx()
-                sheet.flingAt = 500.dp.toPx()
-                sheet.bounceLimit = 64.dp.toPx()
-            }
-        }
-        val drag = Modifier.draggable(dragState, Orientation.Vertical, onDragStopped = { v -> sheet.release(v, extent) })
+        val drag = rememberSheetDrag(sheet, (geometry.bar.top - geometry.sheet.top).coerceAtLeast(1f))
+        val progress = sheet.progress
         val rect = geometry.at(progress)
         val corner = lerp(geometry.barCorner, geometry.sheetCorner, progress)
         val colors = MaterialTheme.colorScheme
         val fill = lerp(colors.surfaceContainerHighest, colors.surfaceContainer, (progress * 1.6f).coerceAtMost(1f))
-
         if (progress > 0f) {
             Box(
                 Modifier.fillMaxSize()
@@ -139,45 +162,99 @@ fun ConnectOverlay(
             }.background(fill),
         )
         if (progress > 0f) {
-            val sheetDp = with(density) { DpRect(geometry.sheet.width.toDp(), geometry.sheet.height.toDp()) }
-            Box(
-                Modifier.offset { IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtMost(0f)).roundToInt()) }
-                    .size(sheetDp.width, sheetDp.height)
-                    .graphicsLayer {
-                        alpha = ((progress - 0.15f) / 0.45f).coerceIn(0f, 1f)
-                        clip = true
-                        shape = RectShape(Rect(0f, 0f, rect.width, rect.height), corner)
-                    },
-            ) {
-                ConnectSheetContent(
-                    connect = connect,
-                    nowPlaying = nowPlaying,
-                    devices = devices,
-                    online = online,
-                    store = store,
-                    dragHandle = drag,
-                    onCollapse = sheet::collapse,
-                )
-            }
+            SheetLayer(host, store, state, geometry.sheet.size(density), rect, corner, headerModifier = drag)
         }
         if (progress < BAR_FADE_END) {
-            val barDp = with(density) { DpRect(geometry.bar.width.toDp(), geometry.bar.height.toDp()) }
-            Box(
-                Modifier.offset { IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtLeast(0f)).roundToInt()) }
-                    .size(barDp.width, barDp.height)
-                    .graphicsLayer { alpha = (1f - progress / BAR_FADE).coerceIn(0f, 1f) }
-                    .then(drag),
-            ) {
-                val playing = nowPlaying
-                if (playing != null) {
-                    ConnectBar(connect, playing, store, onExpand = sheet::expand)
-                } else {
-                    ConnectPill(others, onClick = sheet::expand)
-                }
-            }
+            BarLayer(host, store, state, geometry.bar.size(density), rect, modifier = drag)
         }
     }
 }
+
+/** The drag that opens and closes [sheet] over a travel of [extent] pixels, with the motion's thresholds. */
+@Composable
+private fun rememberSheetDrag(sheet: ConnectSheetState, extent: Float): Modifier {
+    val density = LocalDensity.current
+    val origin = remember { TimeSource.Monotonic.markNow() }
+    val currentExtent by rememberUpdatedState(extent)
+    val state = rememberDraggableState { delta ->
+        sheet.drag(delta, currentExtent, origin.elapsedNow().inWholeNanoseconds)
+    }
+    LaunchedEffect(density) {
+        with(density) {
+            sheet.detachAt = 144.dp.toPx()
+            sheet.attachAt = 112.dp.toPx()
+            sheet.flingAt = 500.dp.toPx()
+            sheet.bounceLimit = 64.dp.toPx()
+        }
+    }
+    return Modifier.draggable(state, Orientation.Vertical, onDragStopped = { v -> sheet.release(v, currentExtent) })
+}
+
+/** The controller's content, laid out at the open sheet's size and riding the growing shape's top edge. */
+@Composable
+private fun SheetLayer(
+    host: ConnectHost,
+    store: ProfileSyncStore?,
+    state: OverlayState,
+    size: DpRect,
+    rect: Rect,
+    corner: Float,
+    modifier: Modifier = Modifier,
+    headerModifier: Modifier = Modifier,
+) {
+    val sheet = host.sheet
+    Box(
+        modifier.offset {
+            IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtMost(0f)).roundToInt())
+        }
+            .size(size.width, size.height)
+            .graphicsLayer {
+                alpha = ((sheet.progress - 0.15f) / 0.45f).coerceIn(0f, 1f)
+                clip = true
+                shape = RectShape(Rect(0f, 0f, rect.width, rect.height), corner)
+            },
+    ) {
+        ConnectSheetContent(
+            connect = host.connect,
+            nowPlaying = state.nowPlaying,
+            devices = state.devices,
+            online = state.online,
+            store = store,
+            onCollapse = sheet::collapse,
+            dragHandleModifier = headerModifier,
+        )
+    }
+}
+
+/** The mini player (or, with nothing playing elsewhere, the Connect pill), fading as the sheet grows. */
+@Composable
+private fun BarLayer(
+    host: ConnectHost,
+    store: ProfileSyncStore?,
+    state: OverlayState,
+    size: DpRect,
+    rect: Rect,
+    modifier: Modifier = Modifier,
+) {
+    val sheet = host.sheet
+    Box(
+        Modifier.offset {
+            IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtLeast(0f)).roundToInt())
+        }
+            .size(size.width, size.height)
+            .graphicsLayer { alpha = (1f - sheet.progress / BAR_FADE).coerceIn(0f, 1f) }
+            .then(modifier),
+    ) {
+        val playing = state.nowPlaying
+        if (playing != null) {
+            ConnectBar(host.connect, playing, store, onExpand = sheet::expand)
+        } else {
+            ConnectPill(state.others, onClick = sheet::expand)
+        }
+    }
+}
+
+private fun Rect.size(density: Density) = with(density) { DpRect(width.toDp(), height.toDp()) }
 
 private data class DpRect(val width: Dp, val height: Dp)
 
@@ -209,8 +286,18 @@ internal data class ConnectGeometry(val bar: Rect, val sheet: Rect, val barCorne
                     val barHeight = if (pill) 48.dp.toPx() else 72.dp.toPx()
                     val sheetWidth = minOf(400.dp.toPx(), width - 24.dp.toPx())
                     ConnectGeometry(
-                        bar = Rect(width - margin - barWidth, height - margin - barHeight, width - margin, height - margin),
-                        sheet = Rect(width - 12.dp.toPx() - sheetWidth, 12.dp.toPx(), width - 12.dp.toPx(), height - 12.dp.toPx()),
+                        bar = Rect(
+                            width - margin - barWidth,
+                            height - margin - barHeight,
+                            width - margin,
+                            height - margin,
+                        ),
+                        sheet = Rect(
+                            width - 12.dp.toPx() - sheetWidth,
+                            12.dp.toPx(),
+                            width - 12.dp.toPx(),
+                            height - 12.dp.toPx(),
+                        ),
                         barCorner = if (pill) barHeight / 2 else 20.dp.toPx(),
                         sheetCorner = 28.dp.toPx(),
                     )

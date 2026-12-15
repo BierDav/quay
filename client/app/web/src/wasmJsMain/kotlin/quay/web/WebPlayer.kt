@@ -3,6 +3,7 @@
 package quay.web
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -13,10 +14,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import quay.data.sync.ProfileSyncStore
-import quay.ui.player.FullscreenTransition
-import androidx.compose.runtime.DisposableEffect
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.ConnectPlayerReceiver
+import quay.ui.player.FullscreenTransition
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream

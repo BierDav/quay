@@ -82,7 +82,12 @@ class ConnectOverlayTest {
 
             // Pause from the bar: the command goes to the TV and the bar shows it at once.
             onNodeWithContentDescription("Pause").performClick()
-            waitUntil(timeoutMillis = 3_000) { server.sent.any { it.second.action == SendConnectCommandInputBody.Action.PAUSE } }
+            waitUntil(timeoutMillis = 3_000) {
+                server.sent.any {
+                    it.second.action ==
+                        SendConnectCommandInputBody.Action.PAUSE
+                }
+            }
             assertEquals("tv", server.sent.last().first)
             onNodeWithContentDescription("Play").assertExists()
 
@@ -94,7 +99,12 @@ class ConnectOverlayTest {
 
             // Seek forward 30 s from the controller.
             onNodeWithContentDescription("Forward 30 seconds").performClick()
-            waitUntil(timeoutMillis = 3_000) { server.sent.any { it.second.action == SendConnectCommandInputBody.Action.SEEK } }
+            waitUntil(timeoutMillis = 3_000) {
+                server.sent.any {
+                    it.second.action ==
+                        SendConnectCommandInputBody.Action.SEEK
+                }
+            }
             // 30 s past where it was paused, a moment after the bar first showed 600.
             val seek = server.sent.last { it.second.action == SendConnectCommandInputBody.Action.SEEK }.second
             assertTrue(seek.positionSeconds!! in 630.0..632.0, "seeked to ${seek.positionSeconds}")
@@ -118,7 +128,10 @@ class ConnectOverlayTest {
         server.events.trySend(ConnectEvent.Online)
         server.events.trySend(
             ConnectEvent.Devices(
-                listOf(device("tv", "Living room", ConnectDevice.Kind.TV), device("phone", "Pixel", ConnectDevice.Kind.PHONE)),
+                listOf(
+                    device("tv", "Living room", ConnectDevice.Kind.TV),
+                    device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                ),
             ),
         )
         setContent {

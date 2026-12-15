@@ -73,7 +73,9 @@ private fun AirPlayRow(airPlay: MacAirPlay) {
         },
         onClick = {
             with(density) {
-                airPlay.showPicker(DpRect(bounds.left.toDp(), bounds.top.toDp(), bounds.right.toDp(), bounds.bottom.toDp()))
+                airPlay.showPicker(
+                    DpRect(bounds.left.toDp(), bounds.top.toDp(), bounds.right.toDp(), bounds.bottom.toDp()),
+                )
             }
         },
         active = airPlay.isActive,

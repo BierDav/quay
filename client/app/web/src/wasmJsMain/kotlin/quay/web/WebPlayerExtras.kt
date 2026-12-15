@@ -10,8 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
-import quay.ui.player.PlayerReceiverRow
 import quay.ui.player.PlayerExtras
+import quay.ui.player.PlayerReceiverRow
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
 import quay.ui.shared.connect.QuayConnect

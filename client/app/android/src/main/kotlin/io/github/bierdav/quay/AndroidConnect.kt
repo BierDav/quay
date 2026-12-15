@@ -77,16 +77,16 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     private fun open(request: PlaybackRequest) {
         val profile = store?.profileId?.value ?: return
-            closePlayer()
-            app.startActivity(
-                PhonePlaybackActivity.intent(
-                    context = app,
-                    slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
-                    title = request.title,
-                    episodeTitle = request.subtitle,
-                    startPositionSeconds = request.startPositionSeconds,
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
+        closePlayer()
+        app.startActivity(
+            PhonePlaybackActivity.intent(
+                context = app,
+                slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
+                title = request.title,
+                episodeTitle = request.subtitle,
+                startPositionSeconds = request.startPositionSeconds,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     fun init() {
