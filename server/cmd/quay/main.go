@@ -149,6 +149,16 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Web:       webApp,
 	})
 
+	if episodes != nil {
+		go func() {
+			if n, backfillErr := episodes.BackfillLogos(ctx); backfillErr != nil {
+				logger.Warn("title logo backfill failed", "updated", n, "err", backfillErr)
+			} else if n > 0 {
+				logger.Info("title logos backfilled", "updated", n)
+			}
+		}()
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           recoverMiddleware(logger, handler),

@@ -100,11 +100,23 @@ SET imdb_id = EXCLUDED.imdb_id,
     runtime_minutes = EXCLUDED.runtime_minutes,
     poster = EXCLUDED.poster,
     backdrop = EXCLUDED.backdrop,
-    logo = EXCLUDED.logo,
+    -- Merge so a failed or partial logo lookup keeps the paths saved earlier.
+    logo = titles.logo || EXCLUDED.logo,
     status = EXCLUDED.status,
     fetched_at = now(),
     updated_at = now()
 RETURNING *;
+
+-- name: ListTitlesMissingLogo :many
+SELECT id, kind, tmdb_id
+FROM titles
+WHERE logo = '{}'::jsonb
+ORDER BY added_at;
+
+-- name: SetTitleLogo :exec
+UPDATE titles
+SET logo = $2, updated_at = now()
+WHERE id = $1;
 
 -- name: GetTitleKind :one
 SELECT kind

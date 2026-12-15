@@ -1,6 +1,9 @@
 package quay.ui.shared.screens
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,13 +70,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,6 +89,13 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
 import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.PutTitlePreferenceInputBody
@@ -277,15 +294,21 @@ fun SharedTitleScreen(
         platform = platform,
     )
     LaunchedEffect(downloads.videoIds) { platform.refreshCompletedDownloads(downloads.videoIds) }
+    var seasonsSyncing by remember(titleId) { mutableStateOf(true) }
     LaunchedEffect(titleId, artwork?.kind) {
-        if (artwork?.kind == TitleKind.SHOW) runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
+        if (artwork?.kind == TitleKind.SHOW) {
+            runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
+            seasonsSyncing = false
+        }
     }
     var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    var recommendationsLoading by remember(titleId) { mutableStateOf(true) }
     var rottenTomatoes by remember(titleId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(titleId) {
         recommendations = runCatching {
             platform.withApi { it.catalog.listTitleRecommendations(titleId).body().items }
         }.getOrDefault(emptyList())
+        recommendationsLoading = false
     }
     LaunchedEffect(titleId) {
         rottenTomatoes = runCatching {
@@ -295,6 +318,7 @@ fun SharedTitleScreen(
     val artworkUrl = remember(artwork) {
         artwork?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780") }
     }
+    val logoPath = artwork?.logo?.resolve(language)?.takeIf { it.isNotBlank() }
     fun play(videoId: String, episodeId: String?, subtitle: String?) {
         episodeId?.let(downloads::rotate)
         platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle))
@@ -324,6 +348,7 @@ fun SharedTitleScreen(
         val genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }
         TitleSummaryHeader(
             name = name,
+            logoPath = logoPath,
             metadata = listOfNotNull(artwork?.year?.toString()) + genres,
             rottenTomatoes = rottenTomatoes,
             overview = title?.overview?.resolve(language).orEmpty(),
@@ -350,8 +375,12 @@ fun SharedTitleScreen(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 840.dp
+            val listState = rememberLazyListState()
+            val hazeState = rememberHazeState()
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize()
+                    .hazeSource(hazeState)
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom),
                     ),
@@ -360,6 +389,8 @@ fun SharedTitleScreen(
                 item {
                     TitleHero(
                         artwork,
+                        name = name,
+                        logoPath = logoPath,
                         artworkUrl = artworkUrl,
                         onOpenTrailer = openTrailer.takeUnless { wide },
                         summary = if (wide) ({ summaryHeader(true) }) else null,
@@ -369,6 +400,15 @@ fun SharedTitleScreen(
                     item { summaryHeader(false) }
                 }
                 when {
+                    artwork?.kind == TitleKind.SHOW && episodes.isEmpty() && seasonsSyncing -> item {
+                        SkeletonShelf(
+                            cardWidth = 220.dp,
+                            aspectRatio = 16f / 9f,
+                            horizontalPadding = 20.dp,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+
                     artwork?.kind == TitleKind.SHOW -> item {
                         SeasonEpisodes(
                             titleId = titleId,
@@ -382,11 +422,7 @@ fun SharedTitleScreen(
                         )
                     }
 
-                    videos == null -> item {
-                        Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
+                    videos == null -> item { Spacer(Modifier.height(20.dp)) }
 
                     videos.isEmpty() -> item {
                         Text(
@@ -397,7 +433,16 @@ fun SharedTitleScreen(
                         )
                     }
                 }
-                if (recommendations.isNotEmpty()) {
+                if (recommendationsLoading) {
+                    item {
+                        SkeletonShelf(
+                            cardWidth = 128.dp,
+                            aspectRatio = 2f / 3f,
+                            horizontalPadding = 20.dp,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                } else if (recommendations.isNotEmpty()) {
                     item {
                         CatalogShelf(
                             title = "More like this",
@@ -422,6 +467,12 @@ fun SharedTitleScreen(
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
+            TitleStickyHeader(
+                name = name,
+                listState = listState,
+                hazeState = hazeState,
+                collapseAfter = if (wide) 300.dp else 240.dp,
+            )
             Surface(
                 modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp),
                 color = MaterialTheme.colorScheme.primary,
@@ -469,38 +520,21 @@ internal fun encodeQueryComponent(value: String): String = buildString {
 @Composable
 private fun TitleHero(
     artwork: TitleSummary?,
+    name: String,
+    logoPath: String?,
     artworkUrl: String?,
     onOpenTrailer: (() -> Unit)?,
     summary: (@Composable () -> Unit)?,
 ) {
     val wide = summary != null
     val background = MaterialTheme.colorScheme.background
+    val scrim = if (wide) HeroScrim.WIDE else HeroScrim.NARROW
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl),
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).railArtwork(artworkUrl, scrim),
     ) {
         artwork?.let { TitleArtwork(it, Modifier.matchParentSize(), shared = false) }
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.24f),
-                    0.25f to Color.Transparent,
-                    0.62f to Color.Transparent,
-                    0.86f to background.copy(alpha = 0.82f),
-                    1f to background,
-                ),
-            ),
-        )
+        Box(Modifier.matchParentSize().drawBehind { drawHeroScrim(scrim, background) })
         if (summary != null) {
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.horizontalGradient(
-                        0f to background.copy(alpha = 0.98f),
-                        0.32f to background.copy(alpha = 0.92f),
-                        0.59f to background.copy(alpha = 0.35f),
-                        1f to Color.Transparent,
-                    ),
-                ),
-            )
             Box(
                 Modifier.align(Alignment.BottomStart)
                     .padding(top = 84.dp, bottom = 32.dp)
@@ -510,28 +544,24 @@ private fun TitleHero(
                 summary()
             }
         }
-        if (onOpenTrailer != null) {
-            TrailerButton(onOpenTrailer, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+        if (summary == null && name.isNotBlank()) {
+            TitleLogo(
+                name = name,
+                logoPath = logoPath,
+                large = false,
+                centered = true,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = if (onOpenTrailer != null) 68.dp else 16.dp),
+            )
         }
-    }
-}
-
-@Composable
-private fun TrailerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text("Trailer", style = MaterialTheme.typography.labelLarge)
+        if (onOpenTrailer != null) {
+            HeroPillButton(
+                "Trailer",
+                Icons.Rounded.PlayArrow,
+                onOpenTrailer,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            )
         }
     }
 }
@@ -540,6 +570,7 @@ private fun TrailerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun TitleSummaryHeader(
     name: String,
+    logoPath: String?,
     metadata: List<String>,
     rottenTomatoes: Int?,
     overview: String,
@@ -564,14 +595,8 @@ private fun TitleSummaryHeader(
         horizontalAlignment = alignment,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            name,
-            style = MaterialTheme.typography.displayMedium.copy(
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.8).sp,
-            ),
-            textAlign = textAlignment,
-        )
+        // On narrow layouts the logo already sits on the artwork above.
+        if (wide) TitleLogo(name = name, logoPath = logoPath, large = true, centered = false)
         if (metadata.isNotEmpty() || rottenTomatoes != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -647,43 +672,7 @@ private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: Str
         verticalAlignment = Alignment.CenterVertically,
     ) {
         watchNow?.let { (subtitle, onClick) -> WatchNowPill(label, subtitle, onClick, Modifier.weight(1f)) }
-        onOpenTrailer?.let { TrailerButton(it) }
-    }
-}
-
-@Composable
-private fun WatchNowPill(label: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.height(60.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-    ) {
-        Box(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
-            Box(
-                Modifier.align(Alignment.CenterStart).size(40.dp)
-                    .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(label, style = MaterialTheme.typography.titleMedium)
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f),
-                    )
-                }
-            }
-        }
+        onOpenTrailer?.let { HeroPillButton("Trailer", Icons.Rounded.PlayArrow, it) }
     }
 }
 
@@ -1007,6 +996,62 @@ private fun EpisodeDownloadBadge(downloadProgress: Float?, onDownload: () -> Uni
             contentDescription = "Download episode",
             tint = Color.White,
             modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/**
+ * Compact header that fades and slides in once the hero's title has scrolled away: the series name over a live
+ * blur of the content scrolling beneath it, sharing the screen's floating back button.
+ */
+@Composable
+private fun TitleStickyHeader(name: String, listState: LazyListState, hazeState: HazeState, collapseAfter: Dp) {
+    val thresholdPx = with(LocalDensity.current) { collapseAfter.toPx() }
+    val collapsed by remember(listState, thresholdPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > thresholdPx }
+    }
+    val progress = animateFloatAsState(
+        targetValue = if (collapsed) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "title-header",
+    )
+    val shown by remember { derivedStateOf { progress.value > 0f } }
+    if (!shown) return
+
+    val background = MaterialTheme.colorScheme.background
+    val hairline = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val style = remember(background) {
+        HazeBlurStyle {
+            blurRadius(28.dp)
+            noiseFactor(0.04f)
+            backgroundColor(background)
+            colorEffects(listOf(HazeColorEffect.tint(background.copy(alpha = 0.58f))))
+            fallbackColorEffect(HazeColorEffect.tint(background.copy(alpha = 0.94f)))
+        }
+    }
+    Box(
+        Modifier.fillMaxWidth()
+            .graphicsLayer { alpha = progress.value }
+            .hazeBlur(input = HazeInput.Sources(hazeState), style = style)
+            .drawBehind {
+                val y = size.height - 0.5f
+                drawLine(hairline, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
+            }
+            .statusBarsPadding()
+            .height(80.dp),
+    ) {
+        Text(
+            name,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.CenterStart)
+                .padding(start = 80.dp, end = 24.dp)
+                .graphicsLayer {
+                    val p = progress.value
+                    translationY = (1f - p) * 16.dp.toPx()
+                    alpha = p
+                },
         )
     }
 }

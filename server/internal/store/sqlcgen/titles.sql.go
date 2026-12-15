@@ -293,6 +293,55 @@ func (q *Queries) ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListT
 	return items, nil
 }
 
+const listTitlesMissingLogo = `-- name: ListTitlesMissingLogo :many
+SELECT id, kind, tmdb_id
+FROM titles
+WHERE logo = '{}'::jsonb
+ORDER BY added_at
+`
+
+type ListTitlesMissingLogoRow struct {
+	ID     uuid.UUID
+	Kind   model.TitleKind
+	TmdbID int32
+}
+
+func (q *Queries) ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error) {
+	rows, err := q.db.Query(ctx, listTitlesMissingLogo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTitlesMissingLogoRow{}
+	for rows.Next() {
+		var i ListTitlesMissingLogoRow
+		if err := rows.Scan(&i.ID, &i.Kind, &i.TmdbID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setTitleLogo = `-- name: SetTitleLogo :exec
+UPDATE titles
+SET logo = $2, updated_at = now()
+WHERE id = $1
+`
+
+type SetTitleLogoParams struct {
+	ID   uuid.UUID
+	Logo model.LocalizedText
+}
+
+func (q *Queries) SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error {
+	_, err := q.db.Exec(ctx, setTitleLogo, arg.ID, arg.Logo)
+	return err
+}
+
 const upsertEpisode = `-- name: UpsertEpisode :one
 INSERT INTO episodes (season_id, title_id, number, name, overview, still, air_date, runtime_minutes)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -384,7 +433,8 @@ SET imdb_id = EXCLUDED.imdb_id,
     runtime_minutes = EXCLUDED.runtime_minutes,
     poster = EXCLUDED.poster,
     backdrop = EXCLUDED.backdrop,
-    logo = EXCLUDED.logo,
+    -- Merge so a failed or partial logo lookup keeps the paths saved earlier.
+    logo = titles.logo || EXCLUDED.logo,
     status = EXCLUDED.status,
     fetched_at = now(),
     updated_at = now()

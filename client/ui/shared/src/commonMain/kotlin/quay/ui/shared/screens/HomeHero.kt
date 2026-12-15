@@ -1,28 +1,27 @@
 package quay.ui.shared.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -31,15 +30,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,17 +45,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -66,14 +67,29 @@ import quay.api.generated.models.HeroItemDTO
 import quay.player.PreviewPlayerSurface
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.tmdbArtworkUrl
+import kotlin.math.abs
+import kotlin.math.floor
 
 private const val PREVIEW_SETTLE_DELAY_MS = 1_200L
 private const val STATIC_ADVANCE_MS = 9_000L
 private const val PREVIEW_ADVANCE_MS = 28_000L
+private const val ADVANCE_ANIMATION_MS = 1_100
+
+/** Fraction of the hero width a backdrop drifts sideways while swapping. */
+private const val BACKDROP_DRIFT = 0.08f
+
+/** Virtual pages per featured title, so the carousel wraps in both directions without a visible jump. */
+private const val LOOP_FACTOR = 2_000
+
+/** How far (per stagger step) an outgoing or incoming hero component travels sideways during a swap. */
+private val SwapTravel = 48.dp
+
+internal fun homeHeroHeight(wide: Boolean): Dp = if (wide) 520.dp else 540.dp
 
 /**
- * Full-bleed home hero carousel with Netflix-style in-place muted previews for playable library titles,
- * TMDB title logos, Rotten Tomatoes critic scores, and direct Watch/Details actions.
+ * Home hero with the title detail screen's layout: scrimmed artwork, title logo, metadata, copy and a Watch now
+ * pill. Swiping does not slide whole slides; each page stays pinned and its parts (backdrop, logo, metadata,
+ * copy, actions) swap individually, moving left or right in step with the gesture.
  */
 @Composable
 internal fun HomeHeroCarousel(
@@ -86,7 +102,41 @@ internal fun HomeHeroCarousel(
     onPlayPreviewTitle: (HeroItemDTO) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pagerState = rememberPagerState(pageCount = { items.size })
+    val count = items.size
+    if (count == 0) return
+    key(count) {
+        val pageCount = if (count > 1) count * LOOP_FACTOR else 1
+        val pagerState = rememberPagerState(initialPage = if (count > 1) count * (LOOP_FACTOR / 2) else 0) {
+            pageCount
+        }
+        HeroPager(
+            items = items,
+            pagerState = pagerState,
+            heroVisible = heroVisible,
+            wideLayout = wideLayout,
+            horizontalPadding = horizontalPadding,
+            platform = platform,
+            onOpenDetails = onOpenDetails,
+            onPlayPreviewTitle = onPlayPreviewTitle,
+            modifier = modifier,
+        )
+    }
+}
+
+@Suppress("LongMethod")
+@Composable
+private fun HeroPager(
+    items: List<HeroItemDTO>,
+    pagerState: PagerState,
+    heroVisible: Boolean,
+    wideLayout: Boolean,
+    horizontalPadding: Dp,
+    platform: QuayPlatformBridge,
+    onOpenDetails: (HeroItemDTO) -> Unit,
+    onPlayPreviewTitle: (HeroItemDTO) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val count = items.size
     val scope = rememberCoroutineScope()
     var muted by remember { mutableStateOf(true) }
     var resumed by remember { mutableStateOf(false) }
@@ -95,31 +145,45 @@ internal fun HomeHeroCarousel(
         onPauseOrDispose { resumed = false }
     }
     val visible = heroVisible && resumed
-    val heroHeight = if (wideLayout) 500.dp else 440.dp
-
-    // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
-    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress, visible, items) {
-        if (!visible || items.size <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
-        val current = items.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
-        delay(if (current.previewVideoId != null) PREVIEW_ADVANCE_MS else STATIC_ADVANCE_MS)
-        // The animation itself flips isScrollInProgress and restarts the timer.
-        scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size) }
+    val scrim = if (wideLayout) HeroScrim.WIDE else HeroScrim.NARROW_OVERLAY
+    val goTo: (Int) -> Unit = { page ->
+        scope.launch {
+            pagerState.animateScrollToPage(
+                page,
+                animationSpec = tween(ADVANCE_ANIMATION_MS, easing = FastOutSlowInEasing),
+            )
+        }
     }
 
-    val railArtwork = items.getOrNull(pagerState.settledPage)?.let { tmdbArtworkUrl(it.backdrop ?: it.poster, "w1280") }
+    // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, visible, items) {
+        if (!visible || count <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
+        val current = items[pagerState.settledPage % count]
+        delay(if (current.previewVideoId != null) PREVIEW_ADVANCE_MS else STATIC_ADVANCE_MS)
+        // Launched outside this effect: the animation flips isScrollInProgress, which restarts the effect.
+        goTo(pagerState.settledPage + 1)
+    }
+
+    val railItem = items[pagerState.currentPage % count]
     Box(
-        modifier = modifier.fillMaxWidth().height(heroHeight).clipToBounds()
-            .railArtwork(railArtwork) { pagerState.getOffsetDistanceInPages(pagerState.settledPage) },
+        modifier = modifier.fillMaxWidth().height(homeHeroHeight(wideLayout)).clipToBounds()
+            .railArtwork(tmdbArtworkUrl(railItem.backdrop ?: railItem.poster, "w1280"), scrim),
     ) {
-        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-            val item = items[page]
-            val active = visible && pagerState.currentPage == page && !pagerState.isScrollInProgress
-            HeroSlide(
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { it },
+        ) { page ->
+            val item = items[page % count]
+            val offset = { pagerState.getOffsetDistanceInPages(page) }
+            HeroPage(
                 item = item,
-                active = active,
+                offset = offset,
+                active = visible && pagerState.settledPage == page && !pagerState.isScrollInProgress,
                 muted = muted,
                 onToggleMute = { muted = !muted },
                 wideLayout = wideLayout,
+                scrim = scrim,
                 horizontalPadding = horizontalPadding,
                 platform = platform,
                 onOpenDetails = { onOpenDetails(item) },
@@ -127,55 +191,48 @@ internal fun HomeHeroCarousel(
             )
         }
 
-        if (items.size > 1) {
-            HeroCarouselControls(items.size, pagerState.currentPage, wideLayout, horizontalPadding) { page ->
-                scope.launch { pagerState.animateScrollToPage(page) }
-            }
+        if (count > 1) {
+            HeroPageIndicator(
+                count = count,
+                pagerState = pagerState,
+                showArrows = wideLayout,
+                onSelect = goTo,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+            )
         }
     }
 }
 
-@Composable
-private fun BoxScope.HeroCarouselControls(
-    count: Int,
-    current: Int,
-    wideLayout: Boolean,
-    horizontalPadding: Dp,
-    onSelect: (Int) -> Unit,
-) {
-    if (wideLayout) {
-        HeroArrowButton(
-            onClick = { onSelect((current - 1 + count) % count) },
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp),
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous featured title")
-        }
-        HeroArrowButton(
-            onClick = { onSelect((current + 1) % count) },
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next featured title")
-        }
-    }
-    HeroPageDots(
-        count = count,
-        current = current,
-        onSelect = onSelect,
-        modifier = if (wideLayout) {
-            Modifier.align(Alignment.BottomStart).padding(start = horizontalPadding, bottom = 8.dp)
-        } else {
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
-        },
-    )
+/**
+ * Keeps a pager page fixed in the viewport: the pager still tracks the gesture, but the page cancels its own
+ * slide so only the per-component swap animations move things.
+ */
+private fun Modifier.pinnedPage(offset: () -> Float): Modifier = graphicsLayer {
+    translationX = -offset() * size.width
+}
+
+/**
+ * Swap motion for one hero component. [order] staggers components: later ones travel further and fade a bit
+ * later, so logo, metadata, copy and actions peel away in sequence. Negative offsets leave to the left,
+ * positive ones arrive from the right, exactly following the swipe direction.
+ */
+private fun Modifier.heroSwap(offset: () -> Float, order: Int): Modifier = graphicsLayer {
+    val d = offset().coerceIn(-1f, 1f)
+    val distance = abs(d)
+    val delay = order * 0.06f
+    alpha = 1f - ((distance - delay) / 0.42f).coerceIn(0f, 1f)
+    translationX = d * SwapTravel.toPx() * (1f + order * 0.45f)
 }
 
 @Composable
-private fun HeroSlide(
+private fun HeroPage(
     item: HeroItemDTO,
+    offset: () -> Float,
     active: Boolean,
     muted: Boolean,
     onToggleMute: () -> Unit,
     wideLayout: Boolean,
+    scrim: HeroScrim,
     horizontalPadding: Dp,
     platform: QuayPlatformBridge,
     onOpenDetails: () -> Unit,
@@ -198,44 +255,150 @@ private fun HeroSlide(
         }
     }
 
+    val showVideo = active && videoReady && streamUrl != null
     val videoAlpha by animateFloatAsState(
-        targetValue = if (active && videoReady && streamUrl != null) 1f else 0f,
+        targetValue = if (showVideo) 1f else 0f,
         animationSpec = tween(durationMillis = 500),
         label = "hero-preview-alpha",
     )
+    val background = MaterialTheme.colorScheme.background
 
-    Box(modifier = Modifier.fillMaxSize().clickable(onClick = onOpenDetails)) {
-        HeroBackdrop(
-            backdropPath = item.backdrop ?: item.poster,
-            animateMotion = active && !videoReady,
-            modifier = Modifier.fillMaxSize(),
-        )
-        streamUrl?.takeIf { active }?.let { url ->
-            PreviewPlayerSurface(
-                streamUrl = url,
-                startPositionSeconds = item.previewStartSeconds,
-                muted = muted,
-                active = active,
-                onFirstFrame = { videoReady = true },
-                modifier = Modifier.fillMaxSize().alpha(videoAlpha),
+    val interactionSource = remember { MutableInteractionSource() }
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().pinnedPage(offset)
+            .clickable(interactionSource, indication = null, onClick = onOpenDetails),
+    ) {
+        // Backdrop: the incoming page cross-fades over the outgoing one with a slight parallax drift.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val d = offset().coerceIn(-1f, 1f)
+                alpha = if (d > 0f) 1f - d else 1f
+                translationX = d * size.width * BACKDROP_DRIFT
+                // Grow with the drift so the shifted backdrop never uncovers an edge mid-swipe.
+                val cover = 1f + 2f * BACKDROP_DRIFT * abs(d)
+                scaleX = cover
+                scaleY = cover
+            },
+        ) {
+            HeroBackdrop(
+                backdropPath = item.backdrop ?: item.poster,
+                animateMotion = active && !videoReady,
+                modifier = Modifier.fillMaxSize(),
             )
+            streamUrl?.takeIf { active }?.let { url ->
+                PreviewPlayerSurface(
+                    streamUrl = url,
+                    startPositionSeconds = item.previewStartSeconds,
+                    muted = muted,
+                    active = active,
+                    onFirstFrame = { videoReady = true },
+                    modifier = Modifier.fillMaxSize().alpha(videoAlpha),
+                )
+            }
+            Box(Modifier.fillMaxSize().drawBehind { drawHeroScrim(scrim, background) })
         }
-        HeroScrim(wideLayout)
-        HeroContentOverlay(
+
+        HeroCopy(
             item = item,
-            wideLayout = wideLayout,
-            horizontalPadding = horizontalPadding,
+            offset = offset,
+            wide = wideLayout,
             onOpenDetails = onOpenDetails,
             onPlay = onPlay,
-            modifier = Modifier.align(Alignment.BottomStart),
+            modifier = if (wideLayout) {
+                Modifier.align(Alignment.BottomStart)
+                    .widthIn(max = minOf(600.dp, maxWidth * 0.58f))
+                    .padding(start = horizontalPadding, end = 20.dp, top = 84.dp, bottom = 52.dp)
+            } else {
+                Modifier.align(Alignment.BottomCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 84.dp, bottom = 48.dp)
+            },
         )
-        if (item.previewVideoId != null && videoReady && active) {
+
+        if (showVideo) {
             HeroMuteButton(
                 muted = muted,
                 onToggle = onToggleMute,
                 modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = horizontalPadding, bottom = 36.dp),
+                    .padding(end = horizontalPadding, bottom = 52.dp)
+                    .heroSwap(offset, order = 3),
             )
+        }
+    }
+}
+
+@Composable
+private fun HeroCopy(
+    item: HeroItemDTO,
+    offset: () -> Float,
+    wide: Boolean,
+    onOpenDetails: () -> Unit,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasPreview = item.previewVideoId != null
+    val copy = item.tagline?.takeIf { it.isNotBlank() } ?: item.overview
+    val metadata = buildList {
+        item.year?.let { add(it.toString()) }
+        addAll(item.genres.take(3))
+    }
+    val textAlign = if (wide) TextAlign.Start else TextAlign.Center
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        TitleLogo(
+            name = item.name,
+            logoPath = item.logo,
+            large = wide,
+            centered = !wide,
+            modifier = Modifier.heroSwap(offset, order = 0),
+        )
+        if (metadata.isNotEmpty() || item.rottenTomatoes != null) {
+            Row(
+                modifier = Modifier.heroSwap(offset, order = 1),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (metadata.isNotEmpty()) {
+                    Text(
+                        text = metadata.joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = textAlign,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                item.rottenTomatoes?.let { score -> RottenTomatoesBadge(score = score, textColor = Color.White) }
+            }
+        }
+        if (copy.isNotBlank()) {
+            Text(
+                text = copy,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White.copy(alpha = 0.76f),
+                maxLines = if (wide) 3 else 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = textAlign,
+                modifier = Modifier.padding(top = 2.dp).heroSwap(offset, order = 2),
+            )
+        }
+        Row(
+            modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).heroSwap(offset, order = 3),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WatchNowPill(
+                label = if (hasPreview) "Watch now" else "Explore",
+                subtitle = "",
+                onClick = if (hasPreview) onPlay else onOpenDetails,
+                modifier = Modifier.weight(1f),
+            )
+            if (hasPreview) HeroPillButton("Details", Icons.Rounded.Info, onOpenDetails)
         }
     }
 }
@@ -285,192 +448,86 @@ private fun HeroBackdrop(backdropPath: String?, animateMotion: Boolean, modifier
     )
 }
 
-@Composable
-private fun HeroScrim(wideLayout: Boolean, modifier: Modifier = Modifier) {
-    val bg = MaterialTheme.colorScheme.background
-    Box(modifier = modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.42f),
-                    0.24f to Color.Transparent,
-                    0.50f to bg.copy(alpha = 0.22f),
-                    0.80f to bg.copy(alpha = 0.86f),
-                    1f to bg,
-                ),
-            ),
-        )
-        if (wideLayout) {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.horizontalGradient(
-                        0f to bg.copy(alpha = 0.82f),
-                        0.45f to bg.copy(alpha = 0.30f),
-                        0.75f to Color.Transparent,
-                        1f to Color.Transparent,
-                    ),
-                ),
-            )
-        }
-    }
+/** Wrapped distance between dot [index] and the pager's continuous position, in pages (0 = fully selected). */
+private fun dotDistance(index: Int, count: Int, pagerState: PagerState): Float {
+    val position = pagerState.currentPage + pagerState.currentPageOffsetFraction
+    val wrapped = position - floor(position / count) * count
+    val raw = abs(wrapped - index)
+    return minOf(raw, count - raw).coerceAtMost(1f)
 }
 
+private val DotSize = 6.dp
+private val ActiveDotWidth = 22.dp
+
+/**
+ * Centered page dots whose widths follow the pager position continuously, so the active pill stretches from
+ * one dot to the next in lockstep with the swipe. Widths and colors are resolved during layout and drawing.
+ */
 @Composable
-private fun HeroContentOverlay(
-    item: HeroItemDTO,
-    wideLayout: Boolean,
-    horizontalPadding: Dp,
-    onOpenDetails: () -> Unit,
-    onPlay: () -> Unit,
+private fun HeroPageIndicator(
+    count: Int,
+    pagerState: PagerState,
+    showArrows: Boolean,
+    onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hasPreview = item.previewVideoId != null
-    val copy = item.tagline?.takeIf { it.isNotBlank() } ?: item.overview
-    val metaParts = buildList {
-        item.year?.let { add(it.toString()) }
-        addAll(item.genres.take(3))
-    }
-
-    Column(
-        modifier = modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = horizontalPadding, end = horizontalPadding + if (hasPreview) 52.dp else 0.dp)
-            .padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        HeroTitleTreatment(name = item.name, logoPath = item.logo, wideLayout = wideLayout)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (metaParts.isNotEmpty()) {
-                Text(
-                    text = metaParts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-            }
-            item.rottenTomatoes?.let { score ->
-                RottenTomatoesBadge(
-                    score = score,
-                    textColor = Color.White,
-                )
-            }
-        }
-        if (copy.isNotBlank()) {
-            Text(
-                text = copy,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(
-            modifier = Modifier.padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                onClick = if (hasPreview) onPlay else onOpenDetails,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text(
-                        text = if (hasPreview) "Watch now" else "Explore",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                }
-            }
-            if (hasPreview) {
-                Surface(
-                    onClick = onOpenDetails,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("Details", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroTitleTreatment(name: String, logoPath: String?, wideLayout: Boolean) {
-    val logoUrl = tmdbArtworkUrl(logoPath, "w500")
-    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-    if (logoUrl != null && !logoFailed) {
-        AsyncImage(
-            model = logoUrl,
-            contentDescription = name,
-            contentScale = ContentScale.Fit,
-            alignment = Alignment.BottomStart,
-            onError = { logoFailed = true },
-            modifier = Modifier.widthIn(max = if (wideLayout) 320.dp else 240.dp)
-                .heightIn(max = if (wideLayout) 82.dp else 64.dp),
-        )
-    } else {
-        Text(
-            text = name,
-            style = (if (wideLayout) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium)
-                .copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp),
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun HeroArrowButton(onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
-    Surface(
-        modifier = modifier.size(40.dp),
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.45f),
-        contentColor = Color.White,
-    ) {
-        IconButton(onClick = onClick, content = icon)
-    }
-}
-
-@Composable
-private fun HeroPageDots(count: Int, current: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val step: (Int) -> Unit = { delta -> onSelect(pagerState.currentPage + delta) }
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        repeat(count) { index ->
-            val selected = index == current
-            val width by animateDpAsState(if (selected) 20.dp else 6.dp, label = "hero-dot-width")
-            Box(
-                modifier = Modifier
-                    .height(6.dp)
-                    .width(width)
-                    .clip(CircleShape)
-                    .background(if (selected) Color.White else Color.White.copy(alpha = 0.35f))
-                    .clickable { onSelect(index) },
-            )
+        if (showArrows) {
+            HeroArrowButton(onClick = { step(-1) }) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous featured title")
+            }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(count) { index ->
+                Box(
+                    modifier = Modifier
+                        .layout { measurable, _ ->
+                            val selection = 1f - dotDistance(index, count, pagerState)
+                            val width = lerp(DotSize, ActiveDotWidth, selection).roundToPx()
+                            val height = DotSize.roundToPx()
+                            val placeable = measurable.measure(
+                                Constraints.fixed(width, height),
+                            )
+                            layout(width, height) { placeable.place(0, 0) }
+                        }
+                        .drawBehind {
+                            val selection = 1f - dotDistance(index, count, pagerState)
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = lerp(0.35f, 1f, selection)),
+                                cornerRadius = CornerRadius(size.height / 2f),
+                            )
+                        }
+                        .clickable {
+                            val current = (pagerState.currentPage % count + count) % count
+                            var delta = (index - current + count) % count
+                            if (delta > count / 2) delta -= count
+                            step(delta)
+                        },
+                )
+            }
+        }
+        if (showArrows) {
+            HeroArrowButton(onClick = { step(1) }) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next featured title")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroArrowButton(onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(32.dp),
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.40f),
+        contentColor = Color.White,
+    ) {
+        Box(contentAlignment = Alignment.Center) { icon() }
     }
 }
