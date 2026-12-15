@@ -10,20 +10,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +65,7 @@ import quay.ui.resources.nav_downloads
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.pagePadding
 import quay.ui.shared.tmdbArtworkUrl
 
 private data class DownloadItemUi(
@@ -157,8 +152,7 @@ fun SharedDownloadsScreen(
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+            .padding(pagePadding()),
     ) {
         val thumbWidth = if (maxWidth >= 600.dp) 148.dp else 128.dp
         LazyColumn(

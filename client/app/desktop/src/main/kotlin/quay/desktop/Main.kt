@@ -65,6 +65,7 @@ import quay.ui.player.fullscreenMotion
 import quay.ui.player.rememberFullscreen
 import quay.ui.shared.ForwardHistory
 import quay.ui.shared.QuayApp
+import quay.ui.shared.QuayRail
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedLoadingScreen
@@ -154,7 +155,7 @@ fun main(args: Array<String>) {
                 val startWindowDrag: () -> Unit = { nucleusWindow.unsafe.taoWindow?.dragWindow() }
                 SideEffect {
                     playerWindow.attach { nucleusWindow.unsafe.taoWindow }
-                    playerWindow.restButtonsCentered(RAIL_WIDTH)
+                    playerWindow.restButtonsCentered(QuayRail.Width)
                 }
                 val railTopPadding by railTopPadding(playerWindow)
 
@@ -207,12 +208,11 @@ fun main(args: Array<String>) {
                                             onSignOut = { scope.launch { desktopAuth.signOut() } },
                                             modifier = backInput,
                                             applyTheme = false,
-                                            railWidth = RAIL_WIDTH,
                                             railTopPadding = railTopPadding,
                                             railModifier = Modifier.windowDragArea(startWindowDrag),
                                             searchRequests = searchRequests,
                                             forwardHistory = forward,
-                                            desktopContentModifier = overscroll,
+                                            contentModifier = overscroll,
                                             connect = connect.host,
                                         )
                                         // Inside the back dispatcher, so the trackpad back swipe reaches the player.
@@ -264,9 +264,6 @@ private fun railTopPadding(window: TaoPlayerWindow): State<Dp> {
         label = "rail-top-padding",
     )
 }
-
-/** Width of the navigation rail, which the traffic lights sit centered over. */
-private val RAIL_WIDTH = 92.dp
 
 /**
  * Room the navigation rail leaves above its items for the traffic lights, outside fullscreen: the lights rest

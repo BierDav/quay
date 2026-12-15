@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import quay.ui.shared.gutters
 
 private const val SHIMMER_PERIOD_MS = 1_400
 
@@ -116,14 +117,14 @@ internal fun SkeletonShelf(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showHeader) {
             Box(
-                Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp)
+                Modifier.padding(gutters(horizontalPadding)).padding(vertical = 4.dp)
                     .width(168.dp).height(18.dp)
                     .shimmerBlock(sweep, base, highlight, 9.dp),
             )
         }
         Row(
             modifier = Modifier.fillMaxWidth().clipToBounds().wrapContentWidth(Alignment.Start, unbounded = true)
-                .padding(horizontal = horizontalPadding),
+                .padding(gutters(horizontalPadding)),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             repeat(count) { SkeletonCard(sweep, cardWidth, aspectRatio, captions) }
@@ -147,7 +148,7 @@ internal fun HeroSkeleton(height: Dp, wide: Boolean, horizontalPadding: Dp, modi
     ) {
         Column(
             modifier = Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter)
-                .padding(horizontal = horizontalPadding)
+                .padding(gutters(horizontalPadding))
                 .padding(bottom = 56.dp),
             horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +47,7 @@ import quay.ui.resources.Res
 import quay.ui.resources.catalog_see_all
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
 
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
@@ -121,7 +121,7 @@ internal fun CategoryRowHeader(
         modifier.fillMaxWidth()
     }
     Row(
-        modifier = rowModifier.padding(horizontal = horizontalPadding, vertical = 2.dp),
+        modifier = rowModifier.padding(gutters(horizontalPadding)).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -164,7 +164,7 @@ internal fun CatalogShelf(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items, key = { "${it.kind}-${it.tmdbId}" }) { item ->

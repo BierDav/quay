@@ -13,12 +13,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +79,8 @@ import quay.ui.resources.hero_unmute
 import quay.ui.resources.title_watch_now
 import quay.ui.shared.LocalPageSettled
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.pagePadding
+import quay.ui.shared.pageSides
 import quay.ui.shared.tmdbArtworkUrl
 import kotlin.math.abs
 import kotlin.math.floor
@@ -192,11 +196,8 @@ private fun HeroPager(
         goTo(pagerState.settledPage + 1)
     }
 
-    val railItem = items[pagerState.currentPage % count]
     Box(
-        modifier = modifier.fillMaxWidth().height(homeHeroHeight(wideLayout)).clipToBounds()
-            .railArtwork(tmdbArtworkUrl(railItem.backdrop ?: railItem.poster, "w1280"), scrim)
-            .testTag(HOME_HERO_TAG),
+        modifier = modifier.fillMaxWidth().height(homeHeroHeight(wideLayout)).clipToBounds().testTag(HOME_HERO_TAG),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -226,7 +227,7 @@ private fun HeroPager(
                 pagerState = pagerState,
                 showArrows = wideLayout,
                 onSelect = goTo,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(pageSides()).padding(bottom = 14.dp),
             )
         }
     }
@@ -295,6 +296,11 @@ private fun HeroPage(
     val background = MaterialTheme.colorScheme.background
 
     val interactionSource = remember { MutableInteractionSource() }
+    // The artwork runs under the rail to the window's edges; the copy and controls stay clear of it.
+    val page = pagePadding()
+    val direction = LocalLayoutDirection.current
+    val pageStart = page.calculateStartPadding(direction)
+    val pageEnd = page.calculateEndPadding(direction)
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().pinnedPage(offset)
             .clickable(interactionSource, indication = null, onClick = onOpenDetails),
@@ -336,13 +342,13 @@ private fun HeroPage(
             onPlay = onPlay,
             modifier = if (wideLayout) {
                 Modifier.align(Alignment.BottomStart)
-                    .widthIn(max = minOf(600.dp, maxWidth * 0.58f))
+                    .padding(start = pageStart)
+                    .widthIn(max = minOf(600.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
                     .padding(start = horizontalPadding, end = 20.dp, top = 84.dp, bottom = 52.dp)
             } else {
                 Modifier.align(Alignment.BottomCenter)
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 84.dp, bottom = 48.dp)
+                    .padding(start = pageStart + 20.dp, end = pageEnd + 20.dp)
+                    .padding(top = page.calculateTopPadding() + 84.dp, bottom = 48.dp)
             },
         )
 
@@ -351,7 +357,7 @@ private fun HeroPage(
                 muted = muted,
                 onToggle = onToggleMute,
                 modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = horizontalPadding, bottom = 52.dp)
+                    .padding(end = pageEnd + horizontalPadding, bottom = 52.dp)
                     .heroSwap(offset, order = 3),
             )
         }

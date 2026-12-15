@@ -2,6 +2,7 @@ package quay.ui.shared.connect
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,6 +40,8 @@ import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
+import quay.ui.shared.QuayRail
+import quay.ui.shared.ShellConnectOverlay
 import quay.ui.theme.QuayTheme
 import kotlin.math.abs
 import kotlin.test.Test
@@ -80,6 +84,7 @@ class ConnectOverlayTest {
         extra: Int = 0,
         width: Int = if (wide) 1100 else 420,
         height: Int = if (wide) 800 else 860,
+        shellInsets: WindowInsets? = null,
     ): Fixture {
         val server = FakeConnectServer()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -99,7 +104,11 @@ class ConnectOverlayTest {
         setContent {
             QuayTheme {
                 Box(Modifier.size(width.dp, height.dp).background(MaterialTheme.colorScheme.background)) {
-                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
+                    if (shellInsets != null) {
+                        ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets)
+                    } else {
+                        ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
+                    }
                 }
             }
         }
@@ -111,6 +120,26 @@ class ConnectOverlayTest {
     private fun Fixture.sent(action: SendConnectCommandInputBody.Action) = server.sent.filter {
         it.second.action ==
             action
+    }
+
+    @Test
+    fun `the app keeps the bar inside the safe area, clear of a cutout and the navigation bar`() {
+        for (wide in listOf(true, false)) {
+            runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
+                // Landscape with the camera and the 3-button bar at the end; upright, a gesture bar below.
+                val insets = if (wide) WindowInsets(right = 44.dp, bottom = 24.dp) else WindowInsets(bottom = 48.dp)
+                val f = overlay(wide = wide, shellInsets = insets)
+                val bar = onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot()
+                if (wide) {
+                    assertTrue(bar.right <= 1100.dp - 44.dp, "clear of the end cutout: $bar")
+                    assertTrue(bar.bottom <= 800.dp - 24.dp, "clear of the navigation bar: $bar")
+                    assertTrue(bar.left >= QuayRail.Width, "clear of the rail: $bar")
+                } else {
+                    assertTrue(bar.bottom <= 860.dp - 48.dp - 80.dp, "above the bottom bar on its inset: $bar")
+                }
+                f.scope.cancel()
+            }
+        }
     }
 
     @Test
