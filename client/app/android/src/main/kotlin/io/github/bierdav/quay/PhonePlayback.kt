@@ -177,9 +177,8 @@ internal class PhonePlayback(
                 val handedOver = startPositionSeconds?.millis()
                 startingPosition = retryPosition ?: handedOver ?: localPosition ?: source.serverPosition?.millis() ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
-                if (retryPosition == null && handedOver == null && savedDuration != null &&
-                    startingPosition >= savedDuration - 1_000
-                ) {
+                val fresh = retryPosition == null && handedOver == null
+                if (fresh && savedDuration != null && startingPosition >= savedDuration - 1_000) {
                     startingPosition = 0L
                 }
                 val item = MediaItem.Builder()

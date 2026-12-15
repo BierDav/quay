@@ -20,23 +20,26 @@ internal fun webConnectIdentity(): ConnectIdentity {
 /** "Chrome on Mac", "Safari on iPhone" and the like, from the user agent. */
 private fun browserDeviceName(): String {
     val agent = userAgent()
-    val browser = when {
-        "Edg/" in agent -> "Edge"
-        "Firefox/" in agent -> "Firefox"
-        "Chrome/" in agent || "CriOS/" in agent -> "Chrome"
-        "Safari/" in agent -> "Safari"
-        else -> "Browser"
-    }
-    val system = when {
-        "iPhone" in agent -> "iPhone"
-        "iPad" in agent -> "iPad"
-        "Android" in agent -> "Android"
-        "Mac OS X" in agent || "Macintosh" in agent -> "Mac"
-        "Windows" in agent -> "Windows"
-        "Linux" in agent -> "Linux"
-        else -> null
-    }
-    return if (system == null) browser else "$browser on $system"
+    val system = systemName(agent)
+    return if (system == null) browserName(agent) else "${browserName(agent)} on $system"
+}
+
+private fun browserName(agent: String): String = when {
+    "Edg/" in agent -> "Edge"
+    "Firefox/" in agent -> "Firefox"
+    "Chrome/" in agent || "CriOS/" in agent -> "Chrome"
+    "Safari/" in agent -> "Safari"
+    else -> "Browser"
+}
+
+private fun systemName(agent: String): String? = when {
+    "iPhone" in agent -> "iPhone"
+    "iPad" in agent -> "iPad"
+    "Android" in agent -> "Android"
+    "Mac OS X" in agent || "Macintosh" in agent -> "Mac"
+    "Windows" in agent -> "Windows"
+    "Linux" in agent -> "Linux"
+    else -> null
 }
 
 private fun userAgent(): String = js("navigator.userAgent")

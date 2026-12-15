@@ -280,16 +280,15 @@ class PhonePlaybackActivity : ComponentActivity() {
             title: String,
             episodeTitle: String?,
             startPositionSeconds: Double? = null,
-        ): Intent =
-            Intent(context, PhonePlaybackActivity::class.java)
-                .putExtra(EXTRA_START, startPositionSeconds ?: -1.0)
-                .putExtra("profile", slot.profileId)
-                .putExtra("titleId", slot.titleId)
-                .putExtra("episodeId", slot.episodeId)
-                .putExtra("videoId", slot.videoId)
-                .putExtra("trailer", slot.trailer)
-                .putExtra("title", title)
-                .putExtra("episodeTitle", episodeTitle)
+        ): Intent = Intent(context, PhonePlaybackActivity::class.java)
+            .putExtra(EXTRA_START, startPositionSeconds ?: -1.0)
+            .putExtra("profile", slot.profileId)
+            .putExtra("titleId", slot.titleId)
+            .putExtra("episodeId", slot.episodeId)
+            .putExtra("videoId", slot.videoId)
+            .putExtra("trailer", slot.trailer)
+            .putExtra("title", title)
+            .putExtra("episodeTitle", episodeTitle)
 
         fun Intent.playbackSlot(): PlaybackSlot? {
             val profile = getStringExtra("profile") ?: return null

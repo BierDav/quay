@@ -60,7 +60,7 @@ fun formatPlaybackTime(seconds: Double): String {
 
 /**
  * The profile's devices to pick from, the active one marked. Picking one makes it active, which moves whatever
- * plays to it ([QuayConnect.activate]); [onPicked] follows, e.g. to close the panel.
+ * plays to it ([QuayConnect.activate]); [onPick] follows, e.g. to close the panel.
  */
 @Composable
 fun ConnectDeviceList(
@@ -69,7 +69,7 @@ fun ConnectDeviceList(
     online: Boolean,
     modifier: Modifier = Modifier,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    onPicked: (ConnectDevice) -> Unit = {},
+    onPick: (ConnectDevice) -> Unit = {},
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!online) {
@@ -89,7 +89,7 @@ fun ConnectDeviceList(
                 contentColor = contentColor,
                 onClick = {
                     if (!device.active) connect.activate(device)
-                    onPicked(device)
+                    onPick(device)
                 },
             )
         }

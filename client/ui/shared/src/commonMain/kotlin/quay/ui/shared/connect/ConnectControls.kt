@@ -113,7 +113,10 @@ internal fun ConnectBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Icon(playing.device.kind.icon(), null, Modifier.size(14.dp), tint = colors.primary)
                     Text(
                         playing.playback.subtitle?.let { "${playing.device.name} · $it" } ?: playing.device.name,
@@ -135,10 +138,20 @@ internal fun ConnectBar(
 
 @Composable
 private fun ProgressLine(playing: RemotePlayback, modifier: Modifier = Modifier) {
-    val fraction = if (playing.durationSeconds > 0) (playing.positionSeconds / playing.durationSeconds).toFloat() else 0f
+    val fraction = if (playing.durationSeconds >
+        0
+    ) {
+        (playing.positionSeconds / playing.durationSeconds).toFloat()
+    } else {
+        0f
+    }
     Box(modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)))
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(MaterialTheme.colorScheme.primary))
+        Box(
+            Modifier.fillMaxHeight().fillMaxWidth(
+                fraction.coerceIn(0f, 1f),
+            ).background(MaterialTheme.colorScheme.primary),
+        )
     }
 }
 
@@ -175,7 +188,7 @@ internal fun ConnectPill(others: Int, onClick: () -> Unit, modifier: Modifier = 
 
 /**
  * The full controller: what plays and where, its artwork, a scrubber and the controls, then every device to
- * move it to. With nothing playing elsewhere it is just the device list. [dragHandle] goes on the header, so
+ * move it to. With nothing playing elsewhere it is just the device list. [dragHandleModifier] goes on the header, so
  * pulling it down collapses the sheet.
  */
 @Composable
@@ -185,13 +198,13 @@ internal fun ConnectSheetContent(
     devices: List<ConnectDevice>,
     online: Boolean,
     store: ProfileSyncStore?,
-    dragHandle: Modifier,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
+    dragHandleModifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
-            dragHandle.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+            dragHandleModifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onCollapse) {
@@ -227,45 +240,49 @@ internal fun ConnectSheetContent(
 private fun NowPlayingSection(connect: QuayConnect, playing: RemotePlayback, store: ProfileSyncStore?) {
     val artwork = rememberConnectArtwork(store, playing.playback.videoId)
     val colors = MaterialTheme.colorScheme
-    AsyncImage(
-        model = artwork,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp))
-            .background(colors.surfaceContainerHigh),
-    )
-    Column {
-        Text(playing.playback.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
-        playing.playback.subtitle?.let {
-            Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AsyncImage(
+            model = artwork,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainerHigh),
+        )
+        Column {
+            Text(playing.playback.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
+            playing.playback.subtitle?.let {
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
+            }
         }
-    }
-    Scrubber(connect, playing)
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = { connect.stop(playing.device) }) {
-            Icon(Icons.Rounded.Stop, contentDescription = quayString(Res.string.connect_stop))
-        }
-        IconButton(onClick = { connect.seek(playing.device, playing.positionSeconds - BACK_SECONDS) }) {
-            Icon(Icons.Rounded.Replay10, contentDescription = quayString(Res.string.connect_back_10))
-        }
-        FilledIconButton(
-            onClick = { if (playing.paused) connect.resume(playing.device) else connect.pause(playing.device) },
-            modifier = Modifier.size(64.dp),
+        Scrubber(connect, playing)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                if (playing.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                contentDescription = quayString(if (playing.paused) Res.string.connect_play else Res.string.connect_pause),
-                modifier = Modifier.size(36.dp),
-            )
+            IconButton(onClick = { connect.stop(playing.device) }) {
+                Icon(Icons.Rounded.Stop, contentDescription = quayString(Res.string.connect_stop))
+            }
+            IconButton(onClick = { connect.seek(playing.device, playing.positionSeconds - BACK_SECONDS) }) {
+                Icon(Icons.Rounded.Replay10, contentDescription = quayString(Res.string.connect_back_10))
+            }
+            FilledIconButton(
+                onClick = { if (playing.paused) connect.resume(playing.device) else connect.pause(playing.device) },
+                modifier = Modifier.size(64.dp),
+            ) {
+                Icon(
+                    if (playing.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = quayString(
+                        if (playing.paused) Res.string.connect_play else Res.string.connect_pause,
+                    ),
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+            IconButton(onClick = { connect.seek(playing.device, playing.positionSeconds + FORWARD_SECONDS) }) {
+                Icon(Icons.Rounded.Forward30, contentDescription = quayString(Res.string.connect_forward_30))
+            }
+            Spacer(Modifier.width(48.dp))
         }
-        IconButton(onClick = { connect.seek(playing.device, playing.positionSeconds + FORWARD_SECONDS) }) {
-            Icon(Icons.Rounded.Forward30, contentDescription = quayString(Res.string.connect_forward_30))
-        }
-        Spacer(Modifier.width(48.dp))
     }
 }
 

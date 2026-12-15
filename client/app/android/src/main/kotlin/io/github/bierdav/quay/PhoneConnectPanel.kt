@@ -45,7 +45,7 @@ internal fun PhoneConnectPanel(playback: PhonePlayback, close: () -> Unit) {
             devices = devices,
             online = online,
             contentColor = playerInk,
-            onPicked = { device -> if (device.id != connect.identity.id) close() },
+            onPick = { device -> if (device.id != connect.identity.id) close() },
         )
     }
     val cast = rememberCastAvailability()

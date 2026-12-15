@@ -192,7 +192,9 @@ class QuayConnectTest {
         val connect = connect()
         assertNull(connect.nowPlaying())
 
-        server.events.trySend(ConnectEvent.Devices(listOf(device("tv", ConnectDevice.Kind.TV, true, playback(600.0)), device("phone"))))
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("tv", ConnectDevice.Kind.TV, true, playback(600.0)), device("phone"))),
+        )
         runCurrent()
         assertEquals("tv", connect.nowPlaying()?.device?.id)
         assertEquals(600.0, connect.nowPlaying()?.positionSeconds)
@@ -203,14 +205,23 @@ class QuayConnectTest {
         // Another device's report does not restart the TV's clock.
         server.events.trySend(
             ConnectEvent.Devices(
-                listOf(device("tv", ConnectDevice.Kind.TV, true, playback(600.0)), device("phone", updatedAt = T0 + 9.seconds)),
+                listOf(
+                    device("tv", ConnectDevice.Kind.TV, true, playback(600.0)),
+                    device(
+                        "phone",
+                        updatedAt =
+                        T0 + 9.seconds,
+                    ),
+                ),
             ),
         )
         runCurrent()
         assertEquals(610.0, connect.nowPlaying()?.positionSeconds)
 
         // This device playing is not the mini player's business.
-        server.events.trySend(ConnectEvent.Devices(listOf(device("phone", active = true, playback = playback(1.0)), device("tv"))))
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("phone", active = true, playback = playback(1.0)), device("tv"))),
+        )
         runCurrent()
         assertNull(connect.nowPlaying())
     }
@@ -239,7 +250,10 @@ class QuayConnectTest {
         // The TV's own report replaces the guess.
         server.events.trySend(
             ConnectEvent.Devices(
-                listOf(device("tv", ConnectDevice.Kind.TV, true, playback(1201.0, paused = true), T0 + 31.seconds), device("phone")),
+                listOf(
+                    device("tv", ConnectDevice.Kind.TV, true, playback(1201.0, paused = true), T0 + 31.seconds),
+                    device("phone"),
+                ),
             ),
         )
         runCurrent()

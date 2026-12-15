@@ -246,7 +246,10 @@ class QuayConnect(
         }
         scope.launch {
             val sent = attempt {
-                server.send(device.id, SendConnectCommandInputBody(action = action, from = identity.id, positionSeconds = position))
+                server.send(
+                    device.id,
+                    SendConnectCommandInputBody(action = action, from = identity.id, positionSeconds = position),
+                )
             }
             if (!sent) pending.value -= device.id
         }
@@ -272,6 +275,7 @@ class QuayConnect(
     /** Whether [pending] changes are waiting; the UI reads it to recompose when they do. */
     val optimistic: StateFlow<Map<String, Pending>> get() = pending
 
+    @Suppress("TooGenericExceptionCaught") // Any failure of a Connect call is a notice, never a crash.
     private suspend fun attempt(quiet: Boolean = false, block: suspend () -> Unit): Boolean = try {
         block()
         true

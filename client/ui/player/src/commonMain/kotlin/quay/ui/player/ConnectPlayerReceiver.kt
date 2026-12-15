@@ -120,7 +120,7 @@ fun ColumnScope.ConnectPlayerPanel(
         devices = devices,
         online = online,
         contentColor = PlayerIconInk,
-        onPicked = { device -> if (device.id != connect.identity.id) close() },
+        onPick = { device -> if (device.id != connect.identity.id) close() },
     )
     receivers()
 }
