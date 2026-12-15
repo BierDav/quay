@@ -341,7 +341,9 @@ private fun rememberSeekGestures(
             onSeek = { d -> seek.fraction?.let { seek.fraction = (it + d).coerceIn(0f, 1f) } },
             onSeekEnd = {
                 val to = seek.fraction
-                val target = current
+                // What plays now, not what the bar still shows: a bar sliding away after playback ended keeps the
+                // old playback on screen, and a seek must not reach a device that has stopped.
+                val target = connect.nowPlaying()
                 // Another device or video since the drag began: its fraction means nothing there.
                 if (to != null && target != null && target.seekKey() == seek.owner) {
                     seek.released = to
