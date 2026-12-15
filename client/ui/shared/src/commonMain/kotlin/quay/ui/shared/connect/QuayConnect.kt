@@ -148,7 +148,10 @@ class QuayConnect(
             val known = arrivals[device.id]
             if (known == null || known.first != device.updatedAt) arrivals[device.id] = device.updatedAt to now
         }
-        pending.value = pending.value.filter { (id, p) -> seen[id] == p.since }
+        // A command shows until the device's state reflects it: a report sent before the command arrived there
+        // (or while it seeks) would otherwise flick the controls back for a moment.
+        val byId = devices.associateBy { it.id }
+        pending.value = pending.value.filter { (id, p) -> seen[id] == p.since || p.awaiting(byId[id]?.playback) }
         devicesState.value = devices
     }
 
@@ -294,8 +297,22 @@ class QuayConnect(
         false
     }
 
-    /** A command's expected effect on a device, shown until the device reports again. */
-    data class Pending(val since: kotlin.time.Instant, val paused: Boolean, val position: Double, val at: TimeMark)
+    /**
+     * A command's expected effect on a device, shown until the device reports a state that matches it, or for at
+     * most [PENDING_HOLD] while its reports still show the old one.
+     */
+    data class Pending(val since: kotlin.time.Instant, val paused: Boolean, val position: Double, val at: TimeMark) {
+        /** Where the command expects the device to stand now. */
+        fun expected(): Double = position + if (paused) 0.0 else at.elapsedNow().seconds()
+
+        /** Whether [reported] still shows the device's old state, so this should go on showing. */
+        fun awaiting(reported: ConnectPlayback?): Boolean {
+            if (reported == null || at.elapsedNow() >= PENDING_HOLD) return false
+            val matches = reported.paused == paused &&
+                kotlin.math.abs(reported.positionSeconds - expected()) <= SEEK_SLACK_SECONDS
+            return !matches
+        }
+    }
 
     private data class Sent(val playback: ConnectPlayback?, val at: TimeMark, val stream: Int) {
         /** Where the last report expects playback to stand now. */
@@ -310,6 +327,7 @@ class QuayConnect(
         val MAX_BACKOFF: Duration = 30.seconds
         val REPORT_INTERVAL: Duration = 5.seconds
         const val SEEK_SLACK_SECONDS = 3.0
+        val PENDING_HOLD: Duration = 5.seconds
         const val UNAUTHORIZED = 401
 
         fun Duration.seconds(): Double = inWholeMilliseconds / 1_000.0

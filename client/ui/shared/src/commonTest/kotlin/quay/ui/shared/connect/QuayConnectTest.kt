@@ -266,6 +266,45 @@ class QuayConnectTest {
     }
 
     @Test
+    fun `a seek shows until the device reports near it, or for a few seconds at most`() = runTest {
+        val connect = connect()
+        val tv = device("tv", ConnectDevice.Kind.TV, true, playback(600.0, paused = true))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("phone"))))
+        runCurrent()
+        fun report(position: Double, at: Int) {
+            server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("tv", ConnectDevice.Kind.TV, true, playback(position, paused = true), T0 + at.seconds),
+                        device("phone"),
+                    ),
+                ),
+            )
+            runCurrent()
+        }
+
+        connect.seek(tv, 2400.0)
+        runCurrent()
+        // A report sent before the seek reached the TV still shows the old place: the bar keeps the target.
+        time += 1.seconds
+        report(600.0, at = 1)
+        assertEquals(2400.0, connect.nowPlaying()?.positionSeconds)
+        // The TV reports near the target: its own word wins.
+        report(2399.0, at = 2)
+        assertEquals(2399.0, connect.nowPlaying()?.positionSeconds)
+
+        // A seek the TV never takes up gives way to its reports after the hold.
+        connect.seek(tv, 3600.0)
+        runCurrent()
+        time += 2.seconds
+        report(2399.0, at = 4)
+        assertEquals(3600.0, connect.nowPlaying()?.positionSeconds)
+        time += 5.seconds // QuayConnect's hold
+        report(2399.0, at = 10)
+        assertEquals(2399.0, connect.nowPlaying()?.positionSeconds)
+    }
+
+    @Test
     fun `reports go out on changes and every few seconds, not on every frame`() = runTest {
         val connect = connect()
         connect.report(playback(10.0))
