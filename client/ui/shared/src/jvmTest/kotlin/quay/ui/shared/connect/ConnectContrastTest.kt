@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
@@ -27,7 +29,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -95,14 +100,27 @@ class ConnectContrastTest {
         for ((name, cover) in listOf("phone-sheet-bright" to BRIGHT, "phone-sheet-dark" to DARK)) {
             render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { sheet(name) }
         }
-        // Wide windows (web, desktop): the bar, the sidebar, and the pill while nothing plays elsewhere.
+        // Wide windows (web, desktop): the bar, tinted both ways and hovered, and the device select on its own.
         render("wide-bar-bright", 1100, 800, wide = true, playing = true, cover = BRIGHT) { bar("wide-bar-bright") }
-        render("wide-sidebar", 1100, 800, wide = true, playing = true, open = true) { sheet("wide-sidebar") }
-        render("wide-sidebar-dark", 1100, 800, wide = true, playing = true, open = true, cover = DARK) {
-            sheet("wide-sidebar-dark")
+        render("wide-bar-dark", 1100, 800, wide = true, playing = true, cover = DARK) { bar("wide-bar-dark") }
+        render("wide-bar-hovered", 1100, 800, wide = true, playing = true, cover = BRIGHT, hover = CHIP_TAG) {
+            bar("wide-bar-hovered")
+            chip("wide-bar-hovered")
         }
-        render("wide-pill", 1100, 800, wide = true, playing = false) {
-            text("wide-pill", "1 device available")
+        render("wide-chip", 1100, 800, wide = true, playing = false) { chip("wide-chip") }
+        render("wide-chip-hovered", 1100, 800, wide = true, playing = false, hover = CHIP_TAG) {
+            chip("wide-chip-hovered")
+        }
+        // The select's menu, as its popup draws it, and with the pointer on an item.
+        for ((name, hover) in listOf("menu" to null, "menu-hovered" to "Pixel")) {
+            renderMenu(name, hover) {
+                text(name, "Living room")
+                text(name, "Arrival · S1 E2 · Pilot · Paused")
+                menuIcons(name, "Living room", active = true)
+                text(name, "Pixel")
+                text(name, "This device")
+                menuIcons(name, "Pixel", active = false)
+            }
         }
         // The players' Play on card: playerInk on a tinted blur of the video, worst over a white frame.
         for ((name, frame) in listOf(
@@ -142,7 +160,7 @@ class ConnectContrastTest {
      * fills, the played part on the left and the part still to come.
      */
     private fun ComposeUiTest.bar(surface: String) {
-        val bar = onAllNodesWithText("Arrival").fetchSemanticsNodes().first().boundsInRoot
+        val bar = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot
         val y = (bar.bottom - 3 * SCALE).toInt()
         val played = pixels[(bar.left + bar.width * 0.12f).toInt(), y]
         val toCome = pixels[(bar.left + bar.width * 0.7f).toInt(), y]
@@ -151,11 +169,38 @@ class ConnectContrastTest {
             barElement(surface, "text \"Arrival\"", textBounds("Arrival"), fill, TEXT)
             barElement(surface, "text \"S1 E2 · Pilot\"", textBounds("S1 E2 · Pilot"), fill, TEXT)
             barElement(surface, "text \"Living room\"", textBounds("Living room"), fill, TEXT)
-            barElement(surface, "icon \"Play\"", iconBounds("Play"), fill, ICON)
+            measured += Measurement(surface, "play button on ${fill.hex()}", playContainer(), fill, ICON)
         }
+        measure(surface, "icon \"Play\" on its button", iconBounds("Play"), ICON)
         onAllNodesWithContentDescription("Quay Connect", useUnmergedTree = true).fetchSemanticsNodes().let {
             check(it.isEmpty()) { "$surface: the bar still has a Connect button" }
         }
+    }
+
+    /** The play button's own colour: the most common pixel of its middle ring, around the glyph. */
+    private fun ComposeUiTest.playContainer(): Color {
+        val bounds = onAllNodesWithContentDescription("Play").fetchSemanticsNodes().first().boundsInRoot
+        val ring = Rect(
+            bounds.left + 4f * SCALE,
+            bounds.center.y - 2f * SCALE,
+            bounds.left + 10f * SCALE,
+            bounds.center.y + 2f * SCALE,
+        )
+        return background(ring)
+    }
+
+    /** The device select: its label and caret against its own fill (or, in the bar, the bar's). */
+    private fun ComposeUiTest.chip(surface: String) {
+        val bounds = onNodeWithTag(CHIP_TAG).fetchSemanticsNode().boundsInRoot
+        measure(surface, "device select", bounds.deflate(2f * SCALE), TEXT)
+    }
+
+    /** The leading device icon of the menu item that names [name] and, when [active], its trailing check. */
+    private fun ComposeUiTest.menuIcons(surface: String, name: String, active: Boolean) {
+        val row = onAllNodesWithText(name).fetchSemanticsNodes().first().boundsInRoot
+        val side = 44f * SCALE
+        measure(surface, "icon of \"$name\"", Rect(row.left, row.top, row.left + side, row.bottom), ICON)
+        if (active) measure(surface, "check of \"$name\"", Rect(row.right - side, row.top, row.right, row.bottom), ICON)
     }
 
     private fun ComposeUiTest.textBounds(text: String) =
@@ -202,6 +247,7 @@ class ConnectContrastTest {
         playing: Boolean,
         open: Boolean = false,
         cover: ByteArray? = null,
+        hover: String? = null,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 3.minutes) {
         val server = FakeConnectServer()
@@ -233,6 +279,8 @@ class ConnectContrastTest {
         }
         waitForIdle()
         if (cover != null) awaitTint(width, height, open)
+        hover?.let { onNodeWithTag(it).performMouseInput { moveTo(center) } }
+        waitForIdle()
         capture(name)
         checks()
         scope.cancel()
@@ -277,6 +325,44 @@ class ConnectContrastTest {
             scope.cancel()
         }
 
+    /** The device select's menu as its popup draws it: on surfaceContainerHigh, with [hover] on that item. */
+    private fun renderMenu(name: String, hover: String?, checks: ComposeUiTest.() -> Unit) =
+        runDesktopComposeUiTest(420 * SCALE, 300 * SCALE, testTimeout = 3.minutes) {
+            val server = FakeConnectServer()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, scope)
+            connect.start()
+            server.events.trySend(ConnectEvent.Online)
+            server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival),
+                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                    ),
+                ),
+            )
+            setContent {
+                Scaled {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
+                        val devices by connect.devices.collectAsState()
+                        Box(
+                            Modifier.clip(RoundedCornerShape(MENU_CORNER))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(vertical = 8.dp),
+                        ) {
+                            ConnectDeviceMenu(connect, devices, online = true, onPick = {})
+                        }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { connect.devices.value.size == 2 }
+            waitForIdle()
+            hover?.let { onAllNodesWithText(it).onFirst().performMouseInput { moveTo(center) } }
+            waitForIdle()
+            capture(name)
+            checks()
+            scope.cancel()
+        }
+
     @Composable
     private fun Scaled(content: @Composable () -> Unit) {
         QuayTheme {
@@ -292,7 +378,7 @@ class ConnectContrastTest {
         val (x, y) = if (open) {
             (width - 30) * SCALE to (height - 30) * SCALE
         } else {
-            val bar = onAllNodesWithText("Arrival").fetchSemanticsNodes().first().boundsInRoot
+            val bar = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot
             (bar.left + bar.width * 0.7f).toInt() to (bar.bottom - 3 * SCALE).toInt()
         }
         // Quay's own fills, before the tint arrives.

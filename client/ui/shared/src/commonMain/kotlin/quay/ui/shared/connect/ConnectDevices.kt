@@ -116,18 +116,7 @@ private fun ConnectDeviceRow(
     onClick: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val remote = connect.remoteOf(device)
-    val status = when {
-        remote != null -> buildString {
-            append(remote.playback.title)
-            remote.playback.subtitle?.let { append(" · ").append(it) }
-            if (remote.paused) append(" · ").append(quayString(Res.string.connect_paused))
-        }
-
-        isThis -> quayString(Res.string.connect_this_device)
-
-        else -> quayString(Res.string.connect_idle)
-    }
+    val status = deviceStatus(connect, device, isThis)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if (device.active) accent.copy(alpha = ACTIVE_ALPHA) else Color.Transparent)
@@ -152,7 +141,7 @@ private fun ConnectDeviceRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (isThis && remote != null) "${quayString(Res.string.connect_this_device)} · $status" else status,
+                status,
                 style = MaterialTheme.typography.bodySmall,
                 color = contentColor.copy(alpha = SECONDARY_ALPHA),
                 maxLines = 1,
@@ -162,6 +151,29 @@ private fun ConnectDeviceRow(
         if (device.active) Icon(Icons.Rounded.Check, contentDescription = null, tint = accent)
     }
 }
+
+/** What [device] does now, for its row or menu item: what it plays (and whether paused), or that it is idle. */
+@Composable
+internal fun deviceStatus(connect: QuayConnect, device: ConnectDevice, isThis: Boolean): String {
+    val remote = connect.remoteOf(device)
+    val status = when {
+        remote != null -> buildString {
+            append(remote.playback.title)
+            remote.playback.subtitle?.let { append(" · ").append(it) }
+            if (remote.paused) append(" · ").append(quayString(Res.string.connect_paused))
+        }
+
+        isThis -> quayString(Res.string.connect_this_device)
+
+        else -> quayString(Res.string.connect_idle)
+    }
+    return if (isThis && remote != null) "${quayString(Res.string.connect_this_device)} · $status" else status
+}
+
+/** Why the list has no other device: still connecting, or nothing else is online. */
+@Composable
+internal fun connectEmptyMessage(online: Boolean): String =
+    quayString(if (online) Res.string.connect_no_devices else Res.string.connect_offline)
 
 /** How strongly the active device's row is tinted: enough to see, not so much that its text fades. */
 private const val ACTIVE_ALPHA = 0.10f
