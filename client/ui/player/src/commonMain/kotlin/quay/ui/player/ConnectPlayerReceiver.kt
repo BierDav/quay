@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,40 +41,53 @@ import quay.ui.shared.connect.toConnectPlayback
 class ConnectPlayerReceiver(private val open: (PlaybackRequest) -> Unit) : ConnectReceiver {
     private var session: PlayerSession? = null
     private var close: () -> Unit = {}
+    private var away: () -> Boolean = { false }
 
-    /** Makes [session] the one commands act on until [unbind]; [close] closes its player. */
-    fun bind(session: PlayerSession, close: () -> Unit) {
+    /**
+     * Makes [session] the one commands act on until [unbind]; [close] closes its player. While [away] is true the
+     * session plays somewhere Connect cannot follow (e.g. Google Cast), and commands leave it alone.
+     */
+    fun bind(session: PlayerSession, close: () -> Unit, away: () -> Boolean = { false }) {
         this.session = session
         this.close = close
+        this.away = away
     }
 
     fun unbind(session: PlayerSession) {
         if (this.session === session) {
             this.session = null
             close = {}
+            away = { false }
         }
     }
+
+    /** The session commands act on, unless it plays elsewhere. */
+    private val here: PlayerSession? get() = session?.takeUnless { away() }
 
     override fun play(request: PlaybackRequest) = open(request)
 
     override fun pause() {
-        session?.player?.takeIf { it.isPlaying }?.pause()
+        here?.player?.takeIf { it.isPlaying }?.pause()
     }
 
     override fun resume() {
-        session?.let { if (!it.player.isPlaying) it.togglePlay() }
+        here?.let { if (!it.player.isPlaying) it.togglePlay() }
     }
 
     override fun seek(positionSeconds: Double) {
-        session?.seekTo((positionSeconds * MILLIS_PER_SECOND).toLong())
+        here?.seekTo((positionSeconds * MILLIS_PER_SECOND).toLong())
     }
 
-    override fun stop() = close()
+    override fun stop() {
+        if (here != null) close()
+    }
 }
 
 /**
  * Connects the open player to Quay Connect: commands for this device act on [session], and what it plays is
- * reported as it changes; closing the player reports that nothing plays here any more.
+ * reported as it changes; closing the player reports that nothing plays here any more. While [away] is true
+ * (e.g. Google Cast plays it while the page's player waits paused), Connect sees nothing playing here and
+ * commands leave the player alone.
  */
 @Composable
 fun ConnectPlayerEffect(
@@ -82,9 +96,11 @@ fun ConnectPlayerEffect(
     request: PlaybackRequest,
     session: PlayerSession,
     close: () -> Unit,
+    away: () -> Boolean = { false },
 ) {
+    val currentAway by rememberUpdatedState(away)
     DisposableEffect(receiver, session) {
-        receiver.bind(session, close)
+        receiver.bind(session, close) { currentAway() }
         onDispose {
             receiver.unbind(session)
             connect.report(null)
@@ -93,6 +109,7 @@ fun ConnectPlayerEffect(
     LaunchedEffect(connect, session) {
         snapshotFlow {
             val player = session.player
+            if (currentAway()) return@snapshotFlow null
             request.toConnectPlayback(
                 positionSeconds = session.positionMs / MILLIS_PER_SECOND,
                 durationSeconds = session.durationMs / MILLIS_PER_SECOND,
