@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ type sseEvent struct {
 // connectedDevice is one app's open event stream.
 type connectedDevice struct {
 	events chan sseEvent
+	ended  chan struct{} // closed when the server ends the stream
 }
 
 func openDevice(t *testing.T, server *httptest.Server, token, id, kind string) *connectedDevice {
@@ -59,8 +61,9 @@ func openDevice(t *testing.T, server *httptest.Server, token, id, kind string) *
 	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
 		t.Fatalf("events content type %q", ct)
 	}
-	d := &connectedDevice{events: make(chan sseEvent, 64)}
+	d := &connectedDevice{events: make(chan sseEvent, 64), ended: make(chan struct{})}
 	go func() {
+		defer close(d.ended)
 		defer func() { _ = resp.Body.Close() }()
 		scanner := bufio.NewScanner(resp.Body)
 		var ev sseEvent
@@ -281,5 +284,53 @@ func TestConnectEventsRejectABadDevice(t *testing.T) {
 	status, _ := call(t, server, "alice", http.MethodGet, "/v1/connect/events?id=tv&name=TV&kind=fridge", "")
 	if status != http.StatusBadRequest {
 		t.Fatalf("unknown kind: %d, want 400", status)
+	}
+}
+
+// revocableAuth knows one token until it is revoked.
+type revocableAuth struct {
+	mu      sync.Mutex
+	token   string
+	profile uuid.UUID
+}
+
+func (a *revocableAuth) Authenticate(_ context.Context, token string) (api.Principal, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if token == "" || token != a.token {
+		return api.Principal{}, api.ErrInvalidToken
+	}
+	return api.Principal{ProfileID: a.profile}, nil
+}
+
+func TestConnectEventsEndOnceTheTokenIsRevoked(t *testing.T) {
+	t.Parallel()
+	hub := connect.NewHub()
+	t.Cleanup(hub.Close)
+	auth := &revocableAuth{token: "alice", profile: uuid.New()}
+	handler, _ := api.New(api.Dependencies{
+		Auth: auth, Connect: hub, ConnectRecheck: 20 * time.Millisecond, Version: "test",
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	tv := openDevice(t, server, "alice", "tv", "tv")
+
+	// A valid token keeps the stream open across rechecks.
+	select {
+	case <-tv.ended:
+		t.Fatal("the stream ended while its token was valid")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	auth.mu.Lock()
+	auth.token = ""
+	auth.mu.Unlock()
+	select {
+	case <-tv.ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream outlived its revoked token")
+	}
+	if devices := hub.Devices(auth.profile); len(devices) != 0 {
+		t.Fatalf("the signed-out device is still online: %+v", devices)
 	}
 }

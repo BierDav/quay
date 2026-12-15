@@ -257,7 +257,11 @@ the server relays everything (no LAN discovery).
   every 15 s). The stream sends `devices`, every online device of the
   profile with what it plays, whenever that changes, and `command` for each
   command sent to it. Devices are kept in memory per profile and never
-  written to PostgreSQL; one profile never sees another's.
+  written to PostgreSQL; one profile never sees another's. The server
+  checks the stream's token again every 5 minutes and ends the stream once
+  it is revoked or expired, and drops a client that takes more than 10 s to
+  take an event. The apps reconnect when a stream ends or stays silent for
+  45 s.
 - **State:** a device reports what it plays (`PUT …/playback`: title,
   episode, video, position, duration, paused, volume) on every change and
   every 5 s while playing. Others advance the position themselves from the
@@ -269,7 +273,9 @@ the server relays everything (no LAN discovery).
   the laptop plays, switches what the laptop plays. Picking a device
   (`PUT /v1/connect/active`) makes it active and moves whatever plays there
   at the same position (`POST /v1/connect/transfer`: the target plays, the
-  source stops).
+  source stops). Until a device told to stop reports that nothing plays,
+  the server ignores its reports of playback, so one already on its way
+  cannot take playback back.
 - **Commands:** play (title, episode, video, position), pause, resume, seek
   and stop. The target applies each to its own player and reports its new
   state.
