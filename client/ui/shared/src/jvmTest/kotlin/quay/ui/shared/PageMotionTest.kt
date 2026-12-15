@@ -26,6 +26,7 @@ import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TestTimeSource
@@ -186,16 +187,42 @@ class PageMotionTest {
         val fast = record("fast")
 
         // Flicked from further back, the page is still nearly out of sight no later.
-        val slowOut = slow.first { (it.title ?: 1f) >= 0.9f }.ms
-        val fastOut = fast.first { (it.title ?: 1f) >= 0.9f }.ms
+        assertTrue((slow.take(2) + fast.take(2)).all { it.title != null }, "both pages start in sight")
+        val slowOut = slow.first { it.title == null || it.title >= 0.9f }.ms
+        val fastOut = fast.first { it.title == null || it.title >= 0.9f }.ms
         assertTrue(fastOut <= slowOut, "a flick from further back is out of sight no later: $fastOut vs $slowOut ms")
-        // The page carries on at the fingers' speed on the very next frame, rather than pausing to start again.
-        val firstStep = (fast[1].title ?: 1f) - 0.25f
-        assertTrue(firstStep >= 3.5f * FRAME_MS / 1000f, "a flicked page carries on at least as fast: $firstStep")
-        val slowStep = (slow[1].title ?: 1f) - 0.45f
-        assertTrue(slowStep >= 0.5f * FRAME_MS / 1000f, "a slowly released page carries on at once: $slowStep")
         assertRevealedPageComesToRest(slow)
         assertRevealedPageComesToRest(fast)
+    }
+
+    @Test
+    fun aFasterReleaseCarriesThePageFurtherOnItsFirstFrame() = runDesktopComposeUiTest {
+        start()
+        openTitle()
+        // Let go at the same place, with the fingers moving once a frame, slowly and then quickly: the spring pulls
+        // both the same way, so only the fingers' speed can tell the first frames apart.
+        swipeBack(speed = 0.6f, until = 0.3f)
+        fingers.complete()
+        val slow = record("same-place-slow", frames = 2)
+        repeat(30) { frame() }
+        backStack.add(Screen("title"))
+        repeat(60) { frame() }
+        swipeBack(speed = 3f, until = 0.3f)
+        fingers.complete()
+        val fast = record("same-place-fast", frames = 2)
+
+        val slowStep = firstStep(slow, from = 0.3f)
+        val fastStep = firstStep(fast, from = 0.3f)
+        // By a good part of what the extra 2.4 widths a second cover in a frame (0.038), less what damping takes.
+        assertTrue(fastStep - slowStep > 0.01f, "a faster release moves further at once: $fastStep vs $slowStep")
+    }
+
+    /** How far the page moved on the first frame after letting go at [from]; it has to be in sight on both. */
+    private fun firstStep(samples: List<Sample>, from: Float): Float {
+        val start = assertNotNull(samples[0].title, "the page is in sight when let go")
+        val next = assertNotNull(samples[1].title, "the page is in sight a frame later")
+        assertEquals(from, start, 1e-4f)
+        return next - start
     }
 
     @Test
