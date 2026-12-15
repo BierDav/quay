@@ -436,6 +436,59 @@ class QuayConnectTest {
     }
 
     @Test
+    fun `a device picked while another plays shows that playback until it reports its own`() = runTest {
+        val connect = connect()
+        val tv = device("tv", ConnectDevice.Kind.TV, active = true, playback = playback(600.0))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("laptop"), device("phone"))))
+        runCurrent()
+        time += 10.seconds
+        connect.activate(device("laptop"))
+        runCurrent()
+        // The server moved playback: the laptop is active but its player has not started, and the TV stopped.
+        val moved = listOf(device("laptop", active = true), device("tv", ConnectDevice.Kind.TV), device("phone"))
+        server.events.trySend(ConnectEvent.Devices(moved))
+        runCurrent()
+        assertEquals("laptop", connect.nowPlaying()?.device?.id, "the bar stays, on the laptop")
+        assertEquals(610.0, connect.nowPlaying()?.positionSeconds)
+        assertEquals("laptop", connect.playTarget?.id)
+        time += 5.seconds
+        assertEquals(615.0, connect.nowPlaying()?.positionSeconds)
+
+        // Its own report wins, and once it stops the handoff is long gone.
+        val started = device("laptop", active = true, playback = playback(612.0), updatedAt = T0 + 15.seconds)
+        server.events.trySend(ConnectEvent.Devices(listOf(started, device("tv"), device("phone"))))
+        runCurrent()
+        assertEquals(612.0, connect.nowPlaying()?.positionSeconds)
+        server.events.trySend(ConnectEvent.Devices(moved))
+        runCurrent()
+        assertNull(connect.nowPlaying())
+    }
+
+    @Test
+    fun `a handoff the device never starts, or one to this device, lets the bar go`() = runTest {
+        val connect = connect()
+        val tv = device("tv", ConnectDevice.Kind.TV, active = true, playback = playback(600.0))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("laptop"), device("phone"))))
+        runCurrent()
+        connect.activate(device("laptop"))
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("laptop", active = true), device("tv"), device("phone"))),
+        )
+        runCurrent()
+        time += 16.seconds
+        assertNull(connect.nowPlaying(), "it never started")
+
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("laptop"), device("phone"))))
+        runCurrent()
+        connect.activate(device("phone"))
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("phone", active = true), device("tv"), device("laptop"))),
+        )
+        runCurrent()
+        assertNull(connect.nowPlaying(), "this device's own player takes over")
+    }
+
+    @Test
     fun `picking a device activates it and moving playback transfers it`() = runTest {
         val connect = connect()
         connect.activate(device("tv"))
