@@ -46,7 +46,9 @@ private class WebPlayerExtras(private val pip: BrowserPictureInPicture, private 
 @OptIn(ExperimentalWasmJsInterop::class)
 @Composable
 internal fun rememberWebPlayerExtras(session: PlayerSession): PlayerExtras {
-    val pip = rememberBrowserPictureInPicture(remember(session) { session.videoElement() })
+    // The <video> exists once the stream has opened; look again when it shows frames.
+    val video = remember(session, session.showsVideo) { session.videoElement() }
+    val pip = rememberBrowserPictureInPicture(video)
     val cast = rememberBrowserCast(
         media = {
             session.streamUrl?.let { url ->
