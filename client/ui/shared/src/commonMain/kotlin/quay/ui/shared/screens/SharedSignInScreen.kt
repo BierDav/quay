@@ -42,16 +42,6 @@ import org.jetbrains.compose.resources.painterResource
 import quay.ui.resources.Res
 import quay.ui.resources.quay_mark
 
-/** Full-screen spinner shown while a stored session is restored. */
-@Composable
-fun SharedLoadingScreen(modifier: Modifier = Modifier) {
-    Surface(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-    }
-}
-
 /**
  * Server address entry plus browser-based OpenID Connect sign-in. [onSignIn] opens the browser; the screen
  * shows progress while it runs and while [waitingForBrowser] is true. The browser app signs in to the server it

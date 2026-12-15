@@ -1,5 +1,7 @@
 package quay.desktop
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -51,31 +53,20 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.theme.QuayTheme
-import java.awt.RenderingHints
 import java.awt.Taskbar
-import java.awt.geom.Arc2D
-import java.awt.geom.RoundRectangle2D
-import java.awt.image.BufferedImage
 import java.util.concurrent.atomic.AtomicBoolean
-import java.awt.Color as AwtColor
+import javax.imageio.ImageIO
 
-private fun buildQuayDockIcon(size: Int = 512): BufferedImage {
-    val img = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
-    val g = img.createGraphics()
-    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    val pad = size * 0.098
-    val box = size - pad * 2
-    // RoundRectangle2D arcw/arch are diameters (2 * corner radius); 0.45 == 22.5% macOS icon radius.
-    val arc = box * 0.45
-    g.color = AwtColor(0x0A, 0x0A, 0x0C)
-    g.fill(RoundRectangle2D.Double(pad, pad, box, box, arc, arc))
-    val scale = box / 108.0
-    g.color = AwtColor(0xF2, 0x5C, 0x7A)
-    val r = 21.0 * scale
-    g.fill(Arc2D.Double(pad + 28.0 * scale, pad + (51.75 - 21.0) * scale, r * 2, r * 2, 0.0, 180.0, Arc2D.CHORD))
-    g.fill(Arc2D.Double(pad + 38.0 * scale, pad + (56.25 - 21.0) * scale, r * 2, r * 2, 180.0, 180.0, Arc2D.CHORD))
-    g.dispose()
-    return img
+/**
+ * The packaged app already shows icon.icns, so replacing the Dock icon there makes it visibly swap after launch.
+ * Only `gradle run` (a bare JVM with the Java icon) needs the bundled artwork set at runtime.
+ */
+private fun applyDevDockIcon() {
+    val command = ProcessHandle.current().info().command().orElse("")
+    if (".app/Contents/" in command) return
+    if (!Taskbar.isTaskbarSupported() || !Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_IMAGE)) return
+    val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")?.use(ImageIO::read) ?: return
+    Taskbar.getTaskbar().iconImage = icon
 }
 
 @Suppress("LongMethod")
@@ -91,11 +82,7 @@ fun main(args: Array<String>) {
         val desktopAuth = remember(profileHost, driverFactory) { DesktopAuth(profileHost, driverFactory) }
 
         LaunchedEffect(Unit) {
-            runCatching {
-                if (Taskbar.isTaskbarSupported() && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_IMAGE)) {
-                    Taskbar.getTaskbar().iconImage = buildQuayDockIcon()
-                }
-            }
+            runCatching { applyDevDockIcon() }
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
 
@@ -141,51 +128,54 @@ fun main(args: Array<String>) {
                 val startWindowDrag: () -> Unit = { nucleusWindow.unsafe.taoWindow?.dragWindow() }
 
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    when (val auth = authState) {
-                        DesktopAuthState.Starting -> SharedLoadingScreen()
+                    // Fade from the splash into sign-in or the app instead of cutting over.
+                    updateTransition(authState, label = "auth").Crossfade(contentKey = { it::class }) { auth ->
+                        when (auth) {
+                            DesktopAuthState.Starting -> SharedLoadingScreen()
 
-                        is DesktopAuthState.SignedOut -> {
-                            SharedSignInScreen(
-                                server = auth.server,
-                                error = auth.error,
-                                waitingForBrowser = auth.waitingForBrowser,
-                                onSignIn = { server -> scope.launch { desktopAuth.signInWithBrowser(server) } },
-                            )
-                        }
-
-                        is DesktopAuthState.SignedIn -> {
-                            val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
-                            val session = QuaySession(
-                                name = auth.name,
-                                server = auth.server,
-                                store = auth.store,
-                                library = profileHost.libraryRepository,
-                                error = auth.error,
-                            )
-                            val platform = remember(auth.store, desktopAuth, hostScope) {
-                                DesktopPlatformBridge(desktopAuth, auth.store, hostScope, scope) { message ->
-                                    snackbarHostState.showSnackbar(message)
-                                }
+                            is DesktopAuthState.SignedOut -> {
+                                SharedSignInScreen(
+                                    server = auth.server,
+                                    error = auth.error,
+                                    waitingForBrowser = auth.waitingForBrowser,
+                                    onSignIn = { server -> scope.launch { desktopAuth.signInWithBrowser(server) } },
+                                )
                             }
-                            DesktopOverscroll { overscroll, endPan ->
-                                DesktopBack(
-                                    nucleusWindow.unsafe.taoWindow?.nsWindowHandle,
-                                    edgeWidth = 128f,
-                                    onTrackpadCapture = endPan,
-                                ) { backInput ->
-                                    QuayApp(
-                                        homeViewModel = viewModel,
-                                        session = session,
-                                        platform = platform,
-                                        onSignOut = { scope.launch { desktopAuth.signOut() } },
-                                        modifier = backInput,
-                                        applyTheme = false,
-                                        railWidth = 92.dp,
-                                        railTopPadding = 56.dp,
-                                        railModifier = Modifier.windowDragArea(startWindowDrag),
-                                        searchRequests = searchRequests,
-                                        desktopContentModifier = overscroll,
-                                    )
+
+                            is DesktopAuthState.SignedIn -> {
+                                val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
+                                val session = QuaySession(
+                                    name = auth.name,
+                                    server = auth.server,
+                                    store = auth.store,
+                                    library = profileHost.libraryRepository,
+                                    error = auth.error,
+                                )
+                                val platform = remember(auth.store, desktopAuth, hostScope) {
+                                    DesktopPlatformBridge(desktopAuth, auth.store, hostScope, scope) { message ->
+                                        snackbarHostState.showSnackbar(message)
+                                    }
+                                }
+                                DesktopOverscroll { overscroll, endPan ->
+                                    DesktopBack(
+                                        nucleusWindow.unsafe.taoWindow?.nsWindowHandle,
+                                        edgeWidth = 128f,
+                                        onTrackpadCapture = endPan,
+                                    ) { backInput ->
+                                        QuayApp(
+                                            homeViewModel = viewModel,
+                                            session = session,
+                                            platform = platform,
+                                            onSignOut = { scope.launch { desktopAuth.signOut() } },
+                                            modifier = backInput,
+                                            applyTheme = false,
+                                            railWidth = 92.dp,
+                                            railTopPadding = 56.dp,
+                                            railModifier = Modifier.windowDragArea(startWindowDrag),
+                                            searchRequests = searchRequests,
+                                            desktopContentModifier = overscroll,
+                                        )
+                                    }
                                 }
                             }
                         }

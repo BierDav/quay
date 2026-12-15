@@ -106,6 +106,17 @@ SET imdb_id = EXCLUDED.imdb_id,
     updated_at = now()
 RETURNING *;
 
+-- name: ListTitlesMissingLogo :many
+SELECT id, kind, tmdb_id
+FROM titles
+WHERE logo = '{}'::jsonb
+ORDER BY added_at;
+
+-- name: SetTitleLogo :exec
+UPDATE titles
+SET logo = $2, updated_at = now()
+WHERE id = $1;
+
 -- name: GetTitleKind :one
 SELECT kind
 FROM titles

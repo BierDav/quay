@@ -22,12 +22,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,6 +84,7 @@ private const val NO_NEXT_PAGE = -1L
 
 private data class HomeFeedState(
     val heroes: List<HeroItemDTO>,
+    val heroesLoading: Boolean,
     val rows: List<HomeRowDTO>,
     val nextPage: Long?,
     val loadingMore: Boolean,
@@ -116,6 +117,7 @@ private fun rememberHomeFeedState(
     var nextPage by pages.nextPage
     var loadingMore by remember(platform, langTag) { mutableStateOf(false) }
     var failed by pages.failed
+    var heroesLoading by remember(platform, langTag) { mutableStateOf(heroes.isEmpty()) }
 
     LaunchedEffect(platform, langTag) {
         if (heroes.isEmpty()) {
@@ -123,6 +125,7 @@ private fun rememberHomeFeedState(
                 platform.withApi { it.home.listHomeHero(lang = langTag).body().items }
             }.getOrDefault(emptyList())
         }
+        heroesLoading = false
     }
 
     suspend fun loadNextPage() {
@@ -164,6 +167,7 @@ private fun rememberHomeFeedState(
 
     return HomeFeedState(
         heroes = effectiveHeroes,
+        heroesLoading = heroesLoading,
         rows = effectiveRows,
         nextPage = nextPage.takeIf { it >= 0L },
         loadingMore = loadingMore,
@@ -425,6 +429,8 @@ private fun HomeScreenBody(
                         onPlayPreviewTitle = callbacks.onPlayHeroTitle,
                     )
                 }
+            } else if (feed.heroesLoading) {
+                item(key = "hero-loading") { HeroSkeleton(homeHeroHeight(wide), wide, pad) }
             } else {
                 item(key = "top-spacer") {
                     Spacer(Modifier.statusBarsPadding().height(8.dp))
@@ -459,9 +465,7 @@ private fun HomeScreenBody(
 
             when {
                 homeState.isLoading -> item(key = "library-loading") {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+                    SkeletonShelf(cardWidth = libraryCardWidth, aspectRatio = 16f / 10f, horizontalPadding = pad)
                 }
 
                 homeState.titles.isNotEmpty() -> item(key = "library") {
@@ -488,10 +492,31 @@ private fun HomeScreenBody(
                 )
             }
 
-            feed.nextPage?.let { page ->
-                item(key = feedPageKey(page)) {
-                    PaginationFooter(feed.loadingMore, feed.failed, "Retry suggestions", feed.loadNextPage)
-                }
+            feedLoadingItems(feed, posterWidth, cardWidth, pad)
+        }
+    }
+}
+
+/**
+ * Shimmering shelves while the feed loads: a short run in the feed's usual rhythm before the first page, then
+ * one shelf as the footer that fetches the next page when it scrolls into view.
+ */
+private fun LazyListScope.feedLoadingItems(feed: HomeFeedState, posterWidth: Dp, cardWidth: Dp, pad: Dp) {
+    if (feed.rows.isEmpty() && feed.nextPage == 0L && !feed.failed) {
+        items(2, key = { "feed-loading-$it" }) { index ->
+            SkeletonShelf(
+                cardWidth = if (index % 2 == 0) cardWidth else posterWidth,
+                aspectRatio = if (index % 2 == 0) 16f / 9f else 2f / 3f,
+                horizontalPadding = pad,
+            )
+        }
+    }
+    feed.nextPage?.let { page ->
+        item(key = feedPageKey(page)) {
+            if (feed.failed) {
+                PaginationFooter(loading = false, failed = true, "Retry suggestions", feed.loadNextPage)
+            } else {
+                SkeletonShelf(cardWidth = posterWidth, aspectRatio = 2f / 3f, horizontalPadding = pad)
             }
         }
     }

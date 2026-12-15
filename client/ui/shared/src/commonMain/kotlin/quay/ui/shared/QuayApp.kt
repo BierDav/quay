@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
@@ -205,7 +206,9 @@ private fun QuayAppContent(
             RailArtworkBackdrop(railArtwork.value, background, Modifier.width(railWidth).fillMaxHeight())
             NavigationRail(
                 modifier = railModifier.width(railWidth).fillMaxHeight(),
-                containerColor = background.copy(alpha = 0.62f),
+                // The backdrop below already carries the hero's scrim; tinting again would darken the rail
+                // past the hero's edge and break the blend.
+                containerColor = Color.Transparent,
             ) {
                 if (railTopPadding > 0.dp) {
                     Spacer(Modifier.height(railTopPadding))
