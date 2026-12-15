@@ -155,6 +155,10 @@ type Session struct {
 	changed  chan struct{}
 	done     chan struct{}
 	once     sync.Once
+	// stopping is set while the hub has told the device to stop and the device has not yet reported that
+	// nothing plays. Reports of playback it sends meanwhile were on their way before the stop, so they must
+	// not take playback back from the device it moved to.
+	stopping bool
 }
 
 // Commands delivers the commands sent to this device.
@@ -277,6 +281,13 @@ func (h *Hub) Report(profile uuid.UUID, deviceID string, playback *Playback) err
 		return ErrUnknownDevice
 	}
 	state := h.profiles[profile]
+	if s.stopping {
+		if playback != nil {
+			// Sent before the device took its stop: playback has moved on without it.
+			return nil
+		}
+		s.stopping = false
+	}
 	had := s.device.Playback != nil
 	if playback != nil {
 		p := *playback
@@ -305,10 +316,11 @@ func (h *Hub) stopOthersLocked(state *profileState, keep string) {
 	}
 }
 
-// stopLocked tells s to stop and, trusting it to, forgets what it played. Best effort: a device too far
-// behind to take the command shows up again with what it plays when it next reports.
+// stopLocked tells s to stop and, trusting it to, forgets what it played; until s reports that nothing plays,
+// its reports of playback are ignored ([Session.stopping]). Best effort: a device too far behind to take the
+// command shows up again with what it plays when it next reports.
 func (s *Session) stopLocked(from string) {
-	_ = s.sendLocked(Command{ID: uuid.NewString(), From: from, Action: ActionStop})
+	s.stopping = s.sendLocked(Command{ID: uuid.NewString(), From: from, Action: ActionStop}) == nil
 	s.device.Playback = nil
 	s.device.UpdatedAt = s.hub.now()
 }
@@ -330,6 +342,10 @@ func (h *Hub) Send(profile uuid.UUID, target string, cmd Command) (Command, erro
 	cmd.ID = uuid.NewString()
 	if err := s.sendLocked(cmd); err != nil {
 		return Command{}, err
+	}
+	if cmd.Action == ActionPlay {
+		// What it reports after this play is the new playback.
+		s.stopping = false
 	}
 	if cmd.Action == ActionPlay && h.profiles[profile].active != target {
 		h.profiles[profile].active = target
@@ -399,6 +415,7 @@ func (h *Hub) transferLocked(state *profileState, source, target *Session) (Comm
 	if err := target.sendLocked(play); err != nil {
 		return Command{}, err
 	}
+	target.stopping = false
 	source.stopLocked(from)
 	state.active = target.device.ID
 	h.notifyLocked(source.profile)
