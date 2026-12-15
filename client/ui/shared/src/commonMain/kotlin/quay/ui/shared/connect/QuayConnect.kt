@@ -1,0 +1,359 @@
+package quay.ui.shared.connect
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import quay.api.connect.ConnectEvent
+import quay.api.connect.ConnectIdentity
+import quay.api.connect.ConnectStreamException
+import quay.api.generated.models.ConnectCommand
+import quay.api.generated.models.ConnectDevice
+import quay.api.generated.models.ConnectMedia
+import quay.api.generated.models.ConnectPlayback
+import quay.api.generated.models.SendConnectCommandInputBody
+import quay.ui.shared.PlaybackRequest
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/**
+ * How this app carries out commands from other devices: [play] opens the player at a position, the rest act on
+ * the player that is open (and do nothing while none is).
+ */
+interface ConnectReceiver {
+    fun play(request: PlaybackRequest)
+    fun pause()
+    fun resume()
+    fun seek(positionSeconds: Double)
+    fun stop()
+}
+
+/** Another device's playback as the controls show it: [positionSeconds] advances on its own while it plays. */
+data class RemotePlayback(val device: ConnectDevice, val playback: ConnectPlayback, val positionSeconds: Double) {
+    val paused: Boolean get() = playback.paused
+    val durationSeconds: Double get() = playback.durationSeconds
+}
+
+/**
+ * This app's side of Quay Connect: keeps the device online and the list of the profile's devices current,
+ * reports what plays here, carries out commands sent to this device ([receiver]), and sends commands to others.
+ *
+ * Like Spotify Connect, playback starts on the profile's active device: [play] hands a title to whichever
+ * device plays now, wherever it is, and plays here only when this device is the active one or none is.
+ */
+class QuayConnect(
+    val identity: ConnectIdentity,
+    private val server: ConnectServer,
+    private val scope: CoroutineScope,
+    private val time: TimeSource = TimeSource.Monotonic,
+    /** Whether [play] always plays here: a TV is the screen in front of whoever presses Play. */
+    private val alwaysPlayHere: Boolean = false,
+) {
+    private val devicesState = MutableStateFlow<List<ConnectDevice>>(emptyList())
+    private val onlineState = MutableStateFlow(false)
+    private val errorState = MutableStateFlow<String?>(null)
+
+    /** The profile's online devices, this one included, the active one first. */
+    val devices: StateFlow<List<ConnectDevice>> = devicesState.asStateFlow()
+
+    /** Whether this device's stream is open. */
+    val online: StateFlow<Boolean> = onlineState.asStateFlow()
+
+    /** The last command that failed, for a moment's notice; [clearError] dismisses it. */
+    val error: StateFlow<String?> = errorState.asStateFlow()
+
+    /** Carries out commands for this device; the app sets it while it can play. */
+    var receiver: ConnectReceiver? = null
+
+    /** When each device's current report arrived here, so positions advance from there. */
+    private val arrivals = mutableMapOf<String, Pair<kotlin.time.Instant, TimeMark>>()
+
+    /** Optimistic state for a device just commanded, until its next report. */
+    private val pending = MutableStateFlow<Map<String, Pending>>(emptyMap())
+
+    private val reports = Channel<ConnectPlayback?>(Channel.CONFLATED)
+    private var latestLocal: ConnectPlayback? = null
+    private var lastSent: Sent? = null
+    private var job: Job? = null
+
+    /** Starts keeping this device online, reconnecting with a growing pause whenever the stream drops. */
+    fun start() {
+        if (job != null) return
+        job = scope.launch {
+            launch { sendReports() }
+            var backoff = INITIAL_BACKOFF
+            while (isActive) {
+                try {
+                    server.stream(identity) { event ->
+                        backoff = INITIAL_BACKOFF
+                        handle(event)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (refused: ConnectStreamException) {
+                    // Signed out or not allowed: trying again soon would not help.
+                    if (refused.status == UNAUTHORIZED) backoff = MAX_BACKOFF
+                } catch (_: Exception) {
+                    // Offline or the server restarted: reconnect below.
+                }
+                onlineState.value = false
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        onlineState.value = false
+        devicesState.value = emptyList()
+    }
+
+    private suspend fun handle(event: ConnectEvent) {
+        when (event) {
+            ConnectEvent.Online -> {
+                onlineState.value = true
+                // The server forgets a device's playback with its stream; tell it again.
+                lastSent = null
+                latestLocal?.let { reports.send(it) }
+            }
+
+            is ConnectEvent.Devices -> updateDevices(event.devices)
+
+            is ConnectEvent.Command -> apply(event.command)
+        }
+    }
+
+    private fun updateDevices(devices: List<ConnectDevice>) {
+        val now = time.markNow()
+        val seen = devices.associate { it.id to it.updatedAt }
+        arrivals.keys.retainAll(seen.keys)
+        for (device in devices) {
+            val known = arrivals[device.id]
+            if (known == null || known.first != device.updatedAt) arrivals[device.id] = device.updatedAt to now
+        }
+        pending.value = pending.value.filter { (id, p) -> seen[id] == p.since }
+        devicesState.value = devices
+    }
+
+    private fun apply(command: ConnectCommand) {
+        val target = receiver ?: return
+        when (command.action) {
+            ConnectCommand.Action.PLAY -> command.media?.let { target.play(it.toRequest(command.positionSeconds)) }
+            ConnectCommand.Action.PAUSE -> target.pause()
+            ConnectCommand.Action.RESUME -> target.resume()
+            ConnectCommand.Action.SEEK -> command.positionSeconds?.let(target::seek)
+            ConnectCommand.Action.STOP -> target.stop()
+        }
+    }
+
+    /** The active device, if another device is it and can play. */
+    val activeRemote: ConnectDevice?
+        get() = devicesState.value.firstOrNull { it.active && it.id != identity.id && it.canPlay }
+
+    /**
+     * Plays [request] on the active device: sends it there when that is another device, otherwise (or when
+     * sending fails, or for a YouTube trailer, which only this app can open) hands it to [playHere].
+     */
+    fun play(request: PlaybackRequest, playHere: (PlaybackRequest) -> Unit) {
+        val target = activeRemote.takeUnless { alwaysPlayHere || request.trailer }
+        if (target == null) {
+            playHere(request)
+            return
+        }
+        scope.launch {
+            val sent = attempt {
+                server.send(
+                    target.id,
+                    SendConnectCommandInputBody(
+                        action = SendConnectCommandInputBody.Action.PLAY,
+                        from = identity.id,
+                        media = request.toMedia(),
+                        positionSeconds = request.startPositionSeconds,
+                    ),
+                )
+            }
+            if (!sent) playHere(request)
+        }
+    }
+
+    /** Reports what plays here now; null when nothing does. Cheap to call on every change. */
+    fun report(playback: ConnectPlayback?) {
+        latestLocal = playback
+        reports.trySend(playback)
+    }
+
+    private suspend fun sendReports() {
+        for (playback in reports) {
+            val previous = lastSent
+            val due = previous == null || previous.playback?.differs(playback) != false ||
+                playback == null || previous.at.elapsedNow() >= REPORT_INTERVAL ||
+                kotlin.math.abs(previous.expected() - playback.positionSeconds) > SEEK_SLACK_SECONDS
+            if (!due || !onlineState.value) continue
+            if (attempt(quiet = true) { server.report(identity.id, playback) }) {
+                lastSent = Sent(playback, time.markNow())
+            }
+        }
+    }
+
+    fun pause(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.PAUSE, paused = true)
+
+    fun resume(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.RESUME, paused = false)
+
+    fun seek(device: ConnectDevice, positionSeconds: Double) =
+        command(device, SendConnectCommandInputBody.Action.SEEK, position = positionSeconds.coerceAtLeast(0.0))
+
+    fun stop(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.STOP)
+
+    /** Makes [device] the active one; what plays elsewhere moves there at the same position. */
+    fun activate(device: ConnectDevice) {
+        scope.launch { attempt { server.activate(device.id) } }
+    }
+
+    /** Moves what [from] plays to [to]: [to] carries on where [from] stands, then [from] stops. */
+    fun transfer(from: ConnectDevice, to: ConnectDevice) {
+        scope.launch { attempt { server.transfer(from.id, to.id) } }
+    }
+
+    fun clearError() {
+        errorState.value = null
+    }
+
+    private fun command(
+        device: ConnectDevice,
+        action: SendConnectCommandInputBody.Action,
+        paused: Boolean? = null,
+        position: Double? = null,
+    ) {
+        if (paused != null || position != null) {
+            val current = remoteOf(device)
+            pending.value += device.id to Pending(
+                since = device.updatedAt,
+                paused = paused ?: current?.paused ?: false,
+                position = position ?: current?.positionSeconds ?: 0.0,
+                at = time.markNow(),
+            )
+        }
+        scope.launch {
+            val sent = attempt {
+                server.send(device.id, SendConnectCommandInputBody(action = action, from = identity.id, positionSeconds = position))
+            }
+            if (!sent) pending.value -= device.id
+        }
+    }
+
+    /** What [device] plays now as the controls show it, with the position advanced to this moment. */
+    fun remoteOf(device: ConnectDevice): RemotePlayback? {
+        val playback = device.playback ?: return null
+        pending.value[device.id]?.let { optimistic ->
+            val position = optimistic.position + if (optimistic.paused) 0.0 else optimistic.at.elapsedNow().seconds()
+            return RemotePlayback(device, playback.copy(paused = optimistic.paused), position.clampTo(playback))
+        }
+        val arrived = arrivals[device.id]?.second
+        val elapsed = if (playback.paused || arrived == null) 0.0 else arrived.elapsedNow().seconds()
+        return RemotePlayback(device, playback, (playback.positionSeconds + elapsed).clampTo(playback))
+    }
+
+    /** The playback the mini player controls: the active device's, when that is another device that plays. */
+    fun nowPlaying(): RemotePlayback? = devicesState.value
+        .firstOrNull { it.active && it.id != identity.id && it.playback != null }
+        ?.let(::remoteOf)
+
+    /** Whether [pending] changes are waiting; the UI reads it to recompose when they do. */
+    val optimistic: StateFlow<Map<String, Pending>> get() = pending
+
+    private suspend fun attempt(quiet: Boolean = false, block: suspend () -> Unit): Boolean = try {
+        block()
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        if (!quiet) errorState.value = e.message ?: "Quay Connect could not reach that device."
+        false
+    }
+
+    /** A command's expected effect on a device, shown until the device reports again. */
+    data class Pending(val since: kotlin.time.Instant, val paused: Boolean, val position: Double, val at: TimeMark)
+
+    private data class Sent(val playback: ConnectPlayback?, val at: TimeMark) {
+        /** Where the last report expects playback to stand now. */
+        fun expected(): Double {
+            val p = playback ?: return 0.0
+            return p.positionSeconds + if (p.paused) 0.0 else at.elapsedNow().seconds()
+        }
+    }
+
+    private companion object {
+        val INITIAL_BACKOFF: Duration = 1.seconds
+        val MAX_BACKOFF: Duration = 30.seconds
+        val REPORT_INTERVAL: Duration = 5.seconds
+        const val SEEK_SLACK_SECONDS = 3.0
+        const val UNAUTHORIZED = 401
+
+        fun Duration.seconds(): Double = inWholeMilliseconds / 1_000.0
+
+        fun Double.clampTo(playback: ConnectPlayback): Double =
+            if (playback.durationSeconds > 0) coerceIn(0.0, playback.durationSeconds) else coerceAtLeast(0.0)
+    }
+}
+
+/** Whether [other] is a different title, video or pause state, or nothing at all. */
+private fun ConnectPlayback.differs(other: ConnectPlayback?): Boolean =
+    other == null || other.videoId != videoId || other.paused != paused || other.titleId != titleId
+
+private fun PlaybackRequest.toMedia() = ConnectMedia(
+    titleId = titleId,
+    videoId = videoId,
+    title = title,
+    episodeId = episodeId,
+    subtitle = subtitle,
+)
+
+private fun ConnectMedia.toRequest(position: Double?) = PlaybackRequest(
+    titleId = titleId,
+    episodeId = episodeId,
+    videoId = videoId,
+    title = title,
+    subtitle = subtitle,
+    startPositionSeconds = position,
+)
+
+/** What plays here, as Connect reports it. */
+fun PlaybackRequest.toConnectPlayback(
+    positionSeconds: Double,
+    durationSeconds: Double,
+    paused: Boolean,
+    volume: Double? = null,
+): ConnectPlayback? = if (trailer) {
+    null
+} else {
+    ConnectPlayback(
+        durationSeconds = durationSeconds.coerceAtLeast(0.0),
+        paused = paused,
+        positionSeconds = positionSeconds.coerceAtLeast(0.0),
+        title = title,
+        titleId = titleId,
+        videoId = videoId,
+        episodeId = episodeId,
+        subtitle = subtitle,
+        volume = volume?.coerceIn(0.0, 1.0),
+    )
+}
+
+/** Keeps a session's identity polite to the server: a short, trimmed name. */
+fun connectDeviceName(name: String): String = name.trim().take(MAX_NAME).ifEmpty { "Quay" }
+
+private const val MAX_NAME = 80
+
+/** How long a notice about a failed command stays. */
+val ConnectErrorDuration: Duration = 4_000.milliseconds

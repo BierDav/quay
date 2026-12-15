@@ -15,6 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import quay.api.generated.apis.AuthApi
 import quay.api.generated.apis.CatalogApi
+import quay.api.generated.apis.ConnectApi
 import quay.api.generated.apis.HomeApi
 import quay.api.generated.apis.ProgressApi
 import quay.api.generated.apis.SyncApi
@@ -85,6 +86,10 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
     val progress: ProgressApi = ProgressApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val sync: SyncApi = SyncApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
     val videos: VideosApi = VideosApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
+    val connect: ConnectApi = ConnectApi(baseUrl = normalizedBaseUrl, httpClient = httpClient)
+
+    /** The server's base URL without a trailing slash, for requests the generated SDK does not cover. */
+    val baseUrl: String get() = normalizedBaseUrl
 
     fun close() {
         httpClient.close()

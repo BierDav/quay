@@ -1,0 +1,57 @@
+package quay.ui.shared.connect
+
+import quay.api.connect.ConnectEvent
+import quay.api.connect.ConnectIdentity
+import quay.api.connect.connectEvents
+import quay.api.generated.models.ActivateDeviceInputBody
+import quay.api.generated.models.ConnectPlayback
+import quay.api.generated.models.ReportPlaybackInputBody
+import quay.api.generated.models.SendConnectCommandInputBody
+import quay.api.generated.models.TransferPlaybackInputBody
+import quay.ui.shared.QuayPlatformBridge
+
+/** Thrown when the server refuses a Connect request, e.g. because the device went offline. */
+class ConnectException(message: String) : Exception(message)
+
+/** The server side of Quay Connect, as [QuayConnect] uses it; [ApiConnectServer] in the apps, a fake in tests. */
+interface ConnectServer {
+    /** Keeps this device online, handing every event to [onEvent], until the stream ends. */
+    suspend fun stream(identity: ConnectIdentity, onEvent: suspend (ConnectEvent) -> Unit)
+
+    suspend fun report(deviceId: String, playback: ConnectPlayback?)
+
+    suspend fun send(target: String, command: SendConnectCommandInputBody)
+
+    suspend fun activate(deviceId: String)
+
+    suspend fun transfer(from: String, to: String)
+}
+
+/** [ConnectServer] over the signed-in profile's API client. */
+class ApiConnectServer(private val platform: QuayPlatformBridge) : ConnectServer {
+    override suspend fun stream(identity: ConnectIdentity, onEvent: suspend (ConnectEvent) -> Unit) =
+        platform.withApi { client -> client.connectEvents(identity, onEvent) }
+
+    override suspend fun report(deviceId: String, playback: ConnectPlayback?) = platform.withApi { client ->
+        check(client.connect.reportConnectPlayback(deviceId, ReportPlaybackInputBody(playback = playback)).success)
+    }
+
+    override suspend fun send(target: String, command: SendConnectCommandInputBody) = platform.withApi { client ->
+        val response = client.connect.sendConnectCommand(target, command)
+        if (!response.success) throw ConnectException("The device did not take the command (${response.status}).")
+    }
+
+    override suspend fun activate(deviceId: String) = platform.withApi { client ->
+        val response = client.connect.activateConnectDevice(ActivateDeviceInputBody(deviceId))
+        if (!response.success) throw ConnectException("Could not switch to that device (${response.status}).")
+    }
+
+    override suspend fun transfer(from: String, to: String) = platform.withApi { client ->
+        val response = client.connect.transferConnectPlayback(TransferPlaybackInputBody(from = from, to = to))
+        if (!response.success) throw ConnectException("Could not move playback (${response.status}).")
+    }
+
+    private fun check(success: Boolean) {
+        if (!success) throw ConnectException("The server refused the report.")
+    }
+}
