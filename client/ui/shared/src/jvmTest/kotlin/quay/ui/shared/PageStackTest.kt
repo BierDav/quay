@@ -1,5 +1,6 @@
 package quay.ui.shared
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -14,11 +15,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Dp
@@ -167,9 +172,8 @@ class PageStackTest {
         swipe.start()
         swipe.move(0.5f)
         waitForIdle()
-        // The page below sits partly aside, under the one being moved.
-        val below = left("home")
-        assertTrue(below < 0.dp && below > (-50).dp, "the page below shifts aside: $below")
+        // The page below sits partly aside under the one being moved: halfway back from 30% of the width.
+        assertEquals(-60f, left("home").value, 1f)
 
         swipe.complete()
         waitForIdle()
@@ -238,6 +242,68 @@ class PageStackTest {
         assertEquals(listOf<NavKey>(Screen("home")), backStack.toList())
         assertTrue(forward.canGoForward)
         assertTrue(runCatching { left("title") }.isFailure, "the page is gone")
+    }
+
+    @Test
+    fun aForwardSwipeCatchesThePageTheLastOneSentBackOut() = runDesktopComposeUiTest {
+        showStack()
+        backStack.add(Screen("title"))
+        waitForIdle()
+        swipe.start()
+        swipe.complete()
+        waitForIdle()
+
+        mainClock.autoAdvance = false
+        swipe.startForward()
+        swipe.moveForward(0.3f)
+        mainClock.advanceTimeByFrame()
+        swipe.moveForward(0.5f)
+        mainClock.advanceTimeByFrame()
+        swipe.cancelForward()
+        repeat(4) { mainClock.advanceTimeByFrame() }
+        val leaving = left("title")
+        assertTrue(leaving > 0.dp && leaving < 400.dp, "still sliding back out: $leaving")
+
+        // A second swipe takes the page up where it is, and going through settles it at its place.
+        swipe.startForward()
+        swipe.moveForward(0.1f)
+        mainClock.advanceTimeByFrame()
+        val caught = left("title")
+        assertTrue(caught <= leaving + 1.dp, "the page doesn't jump back to the edge: $caught after $leaving")
+        swipe.moveForward(0.5f)
+        mainClock.advanceTimeByFrame()
+        swipe.completeForward()
+        repeat(60) { mainClock.advanceTimeByFrame() }
+        assertEquals(listOf<NavKey>(Screen("home"), Screen("title")), backStack.toList())
+        assertEquals(0f, left("title").value, 0.5f)
+    }
+
+    @Test
+    fun pagesSentBackOneAfterTheOtherKeepTheirOrder() = runDesktopComposeUiTest {
+        val colors = mapOf("a" to Color.Green, "b" to Color.Blue, "c" to Color.Red)
+        backStack[0] = Screen("a")
+        showStack { Box(Modifier.fillMaxSize().background(colors.getValue(it)).testTag(it)) }
+        backStack.add(Screen("b"))
+        waitForIdle()
+        backStack.add(Screen("c"))
+        waitForIdle()
+
+        mainClock.autoAdvance = false
+        backStack.removeAt(backStack.lastIndex)
+        mainClock.advanceTimeByFrame()
+        backStack.removeAt(backStack.lastIndex)
+        var overlapping = 0
+        repeat(40) {
+            mainClock.advanceTimeByFrame()
+            val c = runCatching { left("c") }.getOrNull() ?: return@repeat
+            val b = runCatching { left("b") }.getOrNull() ?: return@repeat
+            if (c >= 398.dp) return@repeat
+            overlapping++
+            // At the right edge both pages are there; the one that left first stays on top until it's gone.
+            val edge = onRoot().captureToImage().toPixelMap()[398, 200]
+            assertEquals(Color.Red, edge, "b ($b) draws over c ($c) at the right edge")
+        }
+        assertTrue(overlapping > 3, "c and b were both on screen for $overlapping frames")
     }
 
     @Test
