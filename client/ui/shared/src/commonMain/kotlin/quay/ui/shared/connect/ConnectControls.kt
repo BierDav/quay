@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -294,6 +295,8 @@ private fun Scrubber(connect: QuayConnect, playing: RemotePlayback) {
     Column {
         Slider(
             value = fraction,
+            // The default track still to come (secondaryContainer) all but vanishes on the sheet.
+            colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.outline),
             onValueChange = { dragging = it },
             onValueChangeFinished = {
                 dragging?.let { connect.seek(playing.device, it * duration) }

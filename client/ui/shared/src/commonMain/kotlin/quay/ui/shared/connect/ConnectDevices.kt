@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,7 +61,9 @@ fun formatPlaybackTime(seconds: Double): String {
 
 /**
  * The profile's devices to pick from, the active one marked. Picking one makes it active, which moves whatever
- * plays to it ([QuayConnect.activate]); [onPick] follows, e.g. to close the panel.
+ * plays to it ([QuayConnect.activate]); [onPick] follows, e.g. to close the panel. [contentColor] is the ink of
+ * the surface the list sits on; secondary lines are a step quieter, never so faint that they fail WCAG's 4.5:1,
+ * even on the players' card over a bright frame.
  */
 @Composable
 fun ConnectDeviceList(
@@ -68,7 +71,7 @@ fun ConnectDeviceList(
     devices: List<ConnectDevice>,
     online: Boolean,
     modifier: Modifier = Modifier,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    contentColor: Color = LocalContentColor.current,
     onPick: (ConnectDevice) -> Unit = {},
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -76,7 +79,7 @@ fun ConnectDeviceList(
             Text(
                 quayString(Res.string.connect_offline),
                 style = MaterialTheme.typography.bodyMedium,
-                color = contentColor.copy(alpha = 0.72f),
+                color = contentColor.copy(alpha = SECONDARY_ALPHA),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -97,7 +100,7 @@ fun ConnectDeviceList(
             Text(
                 quayString(Res.string.connect_no_devices),
                 style = MaterialTheme.typography.bodyMedium,
-                color = contentColor.copy(alpha = 0.72f),
+                color = contentColor.copy(alpha = SECONDARY_ALPHA),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -113,7 +116,6 @@ private fun ConnectDeviceRow(
     onClick: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val tint = if (device.active) accent else contentColor
     val remote = connect.remoteOf(device)
     val status = when {
         remote != null -> buildString {
@@ -128,7 +130,7 @@ private fun ConnectDeviceRow(
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (device.active) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (device.active) accent.copy(alpha = ACTIVE_ALPHA) else Color.Transparent)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { selected = device.active }
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -136,23 +138,23 @@ private fun ConnectDeviceRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
-            Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)),
+            Modifier.size(40.dp).clip(CircleShape).background(contentColor.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(device.kind.icon(), contentDescription = null, tint = tint)
+            Icon(device.kind.icon(), contentDescription = null, tint = contentColor)
         }
         Column(Modifier.weight(1f)) {
             Text(
                 device.name,
                 style = MaterialTheme.typography.titleSmall,
-                color = tint,
+                color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 if (isThis && remote != null) "${quayString(Res.string.connect_this_device)} · $status" else status,
                 style = MaterialTheme.typography.bodySmall,
-                color = contentColor.copy(alpha = 0.72f),
+                color = contentColor.copy(alpha = SECONDARY_ALPHA),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -160,3 +162,9 @@ private fun ConnectDeviceRow(
         if (device.active) Icon(Icons.Rounded.Check, contentDescription = null, tint = accent)
     }
 }
+
+/** How strongly the active device's row is tinted: enough to see, not so much that its text fades. */
+private const val ACTIVE_ALPHA = 0.10f
+
+/** The status lines under each device's name. */
+private const val SECONDARY_ALPHA = 0.85f

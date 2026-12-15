@@ -169,7 +169,7 @@ fun PlayerReceiverRow(
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.titleSmall, color = tint)
             detail?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = PlayerIconInk.copy(alpha = 0.72f))
+                Text(it, style = MaterialTheme.typography.bodySmall, color = PlayerIconInk.copy(alpha = 0.85f))
             }
         }
     }
