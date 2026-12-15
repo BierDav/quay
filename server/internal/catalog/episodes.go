@@ -76,6 +76,7 @@ func (s *Episodes) Resolve(ctx context.Context, imdbID string, season, episode i
 
 func (s *Episodes) saveSeason(ctx context.Context, imdbID string, showEN, showDE tmdb.Show, seasonEN, seasonDE tmdb.Season, episode int32) (sqlcgen.FindShowEpisodeByIMDbRow, error) {
 	var slot sqlcgen.FindShowEpisodeByIMDbRow
+	logo := s.titleLogo(ctx, model.TitleKindShow, showEN.ID)
 	translated := make(map[int32]tmdb.Episode, len(seasonDE.Episodes))
 	for _, item := range seasonDE.Episodes {
 		translated[item.Number] = item
@@ -92,7 +93,7 @@ func (s *Episodes) saveSeason(ctx context.Context, imdbID string, showEN, showDE
 			Name: localized(showEN.Name, showDE.Name), Overview: localized(showEN.Overview, showDE.Overview),
 			Tagline: localized(showEN.Tagline, showDE.Tagline), Genres: model.LocalizedTextList{},
 			Year: year, Poster: localized(showEN.PosterPath, showDE.PosterPath),
-			Backdrop: present(showEN.BackdropPath), Status: present(showEN.Status),
+			Backdrop: present(showEN.BackdropPath), Logo: logo, Status: present(showEN.Status),
 		})
 		if err != nil {
 			return err
@@ -185,7 +186,8 @@ func (s *Episodes) ImportTMDBTitle(ctx context.Context, kind model.TitleKind, tm
 			Name: localized(movieEN.Title, movieDE.Title), Overview: localized(movieEN.Overview, movieDE.Overview),
 			Tagline: localized(movieEN.Tagline, movieDE.Tagline), Genres: localizedGenres(movieEN.Genres, movieDE.Genres),
 			Year: year, RuntimeMinutes: movieEN.Runtime, Poster: localized(movieEN.PosterPath, movieDE.PosterPath),
-			Backdrop: present(movieEN.BackdropPath), Status: present(movieEN.Status),
+			Backdrop: present(movieEN.BackdropPath), Logo: s.titleLogo(ctx, model.TitleKindMovie, movieEN.ID),
+			Status: present(movieEN.Status),
 		})
 		if err != nil {
 			return uuid.Nil, err
@@ -212,7 +214,8 @@ func (s *Episodes) ImportTMDBTitle(ctx context.Context, kind model.TitleKind, tm
 		Name: localized(showEN.Name, showDE.Name), Overview: localized(showEN.Overview, showDE.Overview),
 		Tagline: localized(showEN.Tagline, showDE.Tagline), Genres: localizedGenres(showEN.Genres, showDE.Genres),
 		Year: year, Poster: localized(showEN.PosterPath, showDE.PosterPath),
-		Backdrop: present(showEN.BackdropPath), Status: present(showEN.Status),
+		Backdrop: present(showEN.BackdropPath), Logo: s.titleLogo(ctx, model.TitleKindShow, showEN.ID),
+		Status: present(showEN.Status),
 	})
 	if err != nil {
 		return uuid.Nil, err
@@ -259,6 +262,39 @@ func localizedGenres(en, de []tmdb.Genre) model.LocalizedTextList {
 		out = append(out, model.LocalizedText{En: g.Name, De: deMap[g.ID]})
 	}
 	return out
+}
+
+// titleLogo looks up the English and German TMDB title logos. Logos are decoration, so lookup failures leave
+// the title without one instead of failing the import.
+func (s *Episodes) titleLogo(ctx context.Context, kind model.TitleKind, tmdbID int32) model.LocalizedText {
+	mediaType := "movie"
+	if kind == model.TitleKindShow {
+		mediaType = "tv"
+	}
+	en, _ := s.TMDB.Logo(ctx, mediaType, tmdbID, "en-US")
+	de, _ := s.TMDB.Logo(ctx, mediaType, tmdbID, "de-DE")
+	return localized(en, de)
+}
+
+// BackfillLogos stores TMDB logos on titles imported before Quay saved them, so detail screens can show the
+// title treatment instead of plain text. Titles TMDB has no logo for stay empty and are retried next time.
+func (s *Episodes) BackfillLogos(ctx context.Context) (int, error) {
+	titles, err := s.DB.Queries().ListTitlesMissingLogo(ctx)
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, title := range titles {
+		logo := s.titleLogo(ctx, title.Kind, title.TmdbID)
+		if logo == (model.LocalizedText{}) {
+			continue
+		}
+		if err := s.DB.Queries().SetTitleLogo(ctx, sqlcgen.SetTitleLogoParams{ID: title.ID, Logo: logo}); err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	return updated, nil
 }
 
 func localized(en, de string) model.LocalizedText { return model.LocalizedText{En: en, De: de} }
