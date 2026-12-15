@@ -9,18 +9,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -44,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -78,7 +75,10 @@ import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
+import quay.ui.shared.gutters
 import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.pagePadding
+import quay.ui.shared.pageSides
 
 /** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
 data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
@@ -426,12 +426,13 @@ private fun HomeScreenBody(
     callbacks: HomeScreenCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(
-        modifier = modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom)),
-    ) {
-        val wide = maxWidth >= 840.dp
-        val pad = adaptiveHorizontalPadding(maxWidth)
+    // Home runs under the rail and the system bars: the hero to every edge, rows scrolling under the rail.
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val page = pagePadding()
+        val direction = LocalLayoutDirection.current
+        val contentWidth = maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction)
+        val wide = contentWidth >= 840.dp
+        val pad = adaptiveHorizontalPadding(contentWidth)
         val posterWidth = if (wide) 152.dp else 128.dp
         val cardWidth = if (wide) 300.dp else 232.dp
         val libraryCardWidth = if (wide) 248.dp else 188.dp
@@ -442,7 +443,7 @@ private fun HomeScreenBody(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(24.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = page.calculateBottomPadding() + 24.dp),
         ) {
             if (feed.heroes.isNotEmpty()) {
                 item(key = "hero") {
@@ -460,7 +461,7 @@ private fun HomeScreenBody(
                 item(key = "hero-loading") { HeroSkeleton(homeHeroHeight(wide), wide, pad) }
             } else {
                 item(key = "top-spacer") {
-                    Spacer(Modifier.statusBarsPadding().height(8.dp))
+                    Spacer(Modifier.height(page.calculateTopPadding() + 8.dp))
                 }
             }
 
@@ -541,12 +542,14 @@ private fun LazyListScope.feedLoadingItems(feed: HomeFeedState, posterWidth: Dp,
     feed.nextPage?.let { page ->
         item(key = feedPageKey(page)) {
             if (feed.failed) {
-                PaginationFooter(
-                    loading = false,
-                    failed = true,
-                    quayString(Res.string.home_retry_suggestions),
-                    feed.loadNextPage,
-                )
+                Box(Modifier.padding(pageSides())) {
+                    PaginationFooter(
+                        loading = false,
+                        failed = true,
+                        quayString(Res.string.home_retry_suggestions),
+                        feed.loadNextPage,
+                    )
+                }
             } else {
                 SkeletonShelf(cardWidth = posterWidth, aspectRatio = 2f / 3f, horizontalPadding = pad)
             }
@@ -566,10 +569,10 @@ private fun ContinueWatchingRow(
         Text(
             text = quayString(Res.string.title_continue_watching),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.padding(horizontal = horizontalPadding),
+            modifier = Modifier.padding(gutters(horizontalPadding)),
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items, key = { it.title.id.value }) { entry ->

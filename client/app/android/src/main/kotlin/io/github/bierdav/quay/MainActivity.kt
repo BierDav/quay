@@ -68,7 +68,6 @@ class MainActivity : ComponentActivity() {
                             platform = platform,
                             onSignOut = { scope.launch { quayApp.phoneAuth.signOut() } },
                             applyTheme = false,
-                            rightRailInLandscape = true,
                             connect = connect,
                         )
                     }

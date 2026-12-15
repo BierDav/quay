@@ -1,16 +1,22 @@
 package quay.ui.shared
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -19,31 +25,27 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +61,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
+import org.jetbrains.compose.resources.StringResource
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.nav_account
@@ -73,9 +76,6 @@ import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
-import quay.ui.shared.screens.LocalRailArtwork
-import quay.ui.shared.screens.RailArtwork
-import quay.ui.shared.screens.RailArtworkBackdrop
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
@@ -98,8 +98,11 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
 }
 
 /**
- * The phone, tablet and macOS app shell: one navigation model and one set of shared screens. Platforms only
- * choose the navigation chrome (bottom bar, side rail, macOS rail) and implement [QuayPlatformBridge].
+ * The phone, tablet, macOS and browser app shell: one navigation model and one set of shared screens. Below
+ * [RAIL_MIN_WIDTH] the destinations are a bottom bar; wider, on every platform, they are the same transparent side
+ * rail that pages draw under. Platforms implement [QuayPlatformBridge] and may add room above the rail
+ * ([railTopPadding], the Mac's traffic lights) or handle it ([railModifier], dragging the Mac window).
+ * [windowInsets] is the safe area the shell keeps its chrome and pages' content in.
  */
 @Composable
 fun QuayApp(
@@ -109,11 +112,10 @@ fun QuayApp(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     railModifier: Modifier = Modifier,
-    desktopContentModifier: Modifier = Modifier,
+    contentModifier: Modifier = Modifier,
     applyTheme: Boolean = true,
-    rightRailInLandscape: Boolean = false,
-    railWidth: Dp? = null,
     railTopPadding: Dp = 0.dp,
+    windowInsets: WindowInsets = WindowInsets.safeDrawing,
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
     connect: ConnectHost? = null,
@@ -128,13 +130,9 @@ fun QuayApp(
                 session = session,
                 platform = routed,
                 onSignOut = onSignOut,
-                rightRailInLandscape = rightRailInLandscape,
-                railWidth = railWidth,
-                railTopPadding = railTopPadding,
-                railModifier = railModifier,
+                chrome = ShellChrome(railTopPadding, windowInsets, railModifier, contentModifier),
                 modifier = modifier,
                 searchRequests = searchRequests,
-                desktopContentModifier = desktopContentModifier,
                 forwardHistory = forwardHistory,
                 connect = connect,
             )
@@ -147,6 +145,17 @@ fun QuayApp(
     }
 }
 
+/** What a platform adds to the shell's navigation chrome; see [QuayApp]. */
+internal class ShellChrome(
+    val railTopPadding: Dp = 0.dp,
+    val windowInsets: WindowInsets,
+    val railModifier: Modifier = Modifier,
+    val contentModifier: Modifier = Modifier,
+)
+
+/** Windows at least this wide show the side rail; narrower ones (phones upright) the bottom bar. */
+internal val RAIL_MIN_WIDTH = 600.dp
+
 /** Plays through Quay Connect; everything else goes to the platform as it is. */
 private class ConnectRoutedBridge(val inner: QuayPlatformBridge, private val connect: QuayConnect) :
     QuayPlatformBridge by inner {
@@ -157,19 +166,23 @@ private class ConnectRoutedBridge(val inner: QuayPlatformBridge, private val con
 private val QuayPlatformBridge.local: QuayPlatformBridge
     get() = (this as? ConnectRoutedBridge)?.inner ?: this
 
-@Suppress("LongMethod")
+/** One top-level destination as the rail and the bottom bar show it. */
+@Immutable
+internal class NavItem(
+    val destination: TopLevelDestination,
+    val route: QuayRoute,
+    val label: StringResource,
+    val icon: @Composable () -> Unit,
+)
+
 @Composable
 private fun QuayAppContent(
     homeState: HomeUiState,
     session: QuaySession,
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
-    rightRailInLandscape: Boolean,
-    railWidth: Dp?,
-    railTopPadding: Dp,
+    chrome: ShellChrome,
     modifier: Modifier = Modifier,
-    railModifier: Modifier = Modifier,
-    desktopContentModifier: Modifier = Modifier,
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
     connect: ConnectHost? = null,
@@ -183,165 +196,162 @@ private fun QuayAppContent(
             searchFocusRequest++
         }
     }
-    val currentRoute = (backStack.lastOrNull() as? QuayRoute) ?: QuayRoute.Home
     val activeDestination = when (backStack.firstOrNull()) {
         QuayRoute.Search -> TopLevelDestination.SEARCH
         QuayRoute.Downloads -> TopLevelDestination.DOWNLOADS
         QuayRoute.Account -> TopLevelDestination.ACCOUNT
         else -> TopLevelDestination.HOME
     }
+    val avatarUrl = rememberAccountAvatar(session, platform)
+    // Kept across back stack changes, so moving between pages leaves the rail's items alone.
+    val items = remember(platform.supportsDownloads, avatarUrl) { navItems(platform.supportsDownloads, avatarUrl) }
+    val onSelect: (NavItem) -> Unit = remember(backStack) { { switchTab(backStack, it.route) } }
+    val pages: @Composable () -> Unit = {
+        QuayNavHost(
+            backStack = backStack,
+            forwardHistory = forwardHistory,
+            homeState = homeState,
+            session = session,
+            platform = platform,
+            onSignOut = onSignOut,
+            searchFocusRequest = searchFocusRequest,
+            onSearchFocus = { searchFocusRequest = 0 },
+        )
+    }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (maxWidth >= RAIL_MIN_WIDTH) {
+            RailShell(items, activeDestination, onSelect, chrome, pages)
+            AppConnectOverlay(
+                connect,
+                session,
+                wide = true,
+                modifier = Modifier.windowInsetsPadding(chrome.windowInsets.only(WindowInsetsSides.Start))
+                    .padding(start = QuayRail.Width),
+            )
+        } else {
+            BarShell(items, activeDestination, onSelect, chrome, pages)
+            AppConnectOverlay(
+                connect,
+                session,
+                wide = false,
+                barBottom = NavigationBarHeight +
+                    chrome.windowInsets.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding(),
+            )
+        }
+    }
+}
 
+/**
+ * Pages fill the whole window, under the rail and any cutout beside it, and keep their content clear of both
+ * through [LocalPagePadding]. The rail has no surface: a scrim from the window's edge keeps it readable.
+ */
+@Composable
+internal fun RailShell(
+    items: List<NavItem>,
+    active: TopLevelDestination,
+    onSelect: (NavItem) -> Unit,
+    chrome: ShellChrome,
+    pages: @Composable () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val background = colors.background
-    val avatarUrl = rememberAccountAvatar(session, platform)
-    val railItemColors = NavigationRailItemDefaults.colors(
+    val density = LocalDensity.current
+    val insets = chrome.windowInsets
+    val pagePadding = remember(insets, density) { RailPagePadding(insets, density, QuayRail.Width) }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalPagePadding provides pagePadding) {
+            Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
+        }
+        Box(Modifier.fillMaxSize().railScrim(background, insets))
+        val itemColors = NavigationRailItemDefaults.colors(
+            selectedIconColor = colors.onPrimary,
+            selectedTextColor = colors.primary,
+            indicatorColor = colors.primary,
+        )
+
+        @Composable
+        fun Item(item: NavItem) = NavigationRailItem(
+            selected = active == item.destination,
+            onClick = { onSelect(item) },
+            icon = item.icon,
+            label = { Text(quayString(item.label)) },
+            colors = itemColors,
+        )
+        QuayNavigationRail(
+            insets = insets.exclude(WindowInsets.ime),
+            // Taps between the items stop at the rail rather than reaching a card that scrolled under it.
+            modifier = chrome.railModifier.blockPointerInput(),
+            topPadding = chrome.railTopPadding,
+            mainItems = { items.filter { it.destination != TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
+            account = { items.filter { it.destination == TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
+        )
+    }
+}
+
+/** Phones upright: pages above Material's navigation bar, which sits on the navigation bar's inset. */
+@Composable
+private fun BarShell(
+    items: List<NavItem>,
+    active: TopLevelDestination,
+    onSelect: (NavItem) -> Unit,
+    chrome: ShellChrome,
+    pages: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val background = colors.background
+    val density = LocalDensity.current
+    val insets = chrome.windowInsets
+    // The bar takes the navigation bar's inset; the keyboard, taller, still pushes a page's content up past it.
+    val navigationBar = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+    val pageInsets = remember(insets, navigationBar) { insets.exclude(navigationBar) }
+    val pagePadding = remember(pageInsets, density) { RailPagePadding(pageInsets, density, 0.dp) }
+    val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = colors.onPrimary,
         selectedTextColor = colors.primary,
         indicatorColor = colors.primary,
     )
-    val windowSize = LocalWindowInfo.current.containerSize
-    val landscapeRail = rightRailInLandscape && windowSize.width > windowSize.height
-    if (railWidth != null) {
-        // Each page publishes its own artwork under its route, and the rail shows the top page's. A page never
-        // has to change what it provides when it comes on top or leaves it, which would recompose all of it.
-        val railArtworks = remember { mutableStateMapOf<NavKey, RailArtwork>() }
-        val publishRailArtwork: (NavKey, RailArtwork?) -> Unit = remember(railArtworks) { railArtworks::publish }
-        Box(modifier = modifier.fillMaxSize()) {
-            Surface(
-                modifier = Modifier.padding(start = railWidth).then(desktopContentModifier).fillMaxSize(),
-                color = background,
-            ) {
-                QuayNavHost(
-                    backStack = backStack,
-                    forwardHistory = forwardHistory,
-                    homeState = homeState,
-                    session = session,
-                    platform = platform,
-                    onSignOut = onSignOut,
-                    onRailArtwork = publishRailArtwork,
-                    searchFocusRequest = searchFocusRequest,
-                    onSearchFocus = { searchFocusRequest = 0 },
-                )
-            }
-            RailArtworkBackdrop(railArtworks[currentRoute], background, Modifier.width(railWidth).fillMaxHeight())
-            NavigationRail(
-                modifier = railModifier.width(railWidth).fillMaxHeight(),
-                // The backdrop below already carries the hero's scrim; tinting again would darken the rail
-                // past the hero's edge and break the blend.
-                containerColor = Color.Transparent,
-            ) {
-                if (railTopPadding > 0.dp) {
-                    Spacer(Modifier.height(railTopPadding))
-                }
-                NavigationRailItem(
-                    colors = railItemColors,
-                    selected = activeDestination == TopLevelDestination.HOME,
-                    onClick = { switchTab(backStack, QuayRoute.Home) },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text(quayString(Res.string.nav_home)) },
-                )
-                NavigationRailItem(
-                    colors = railItemColors,
-                    selected = activeDestination == TopLevelDestination.SEARCH,
-                    onClick = { switchTab(backStack, QuayRoute.Search) },
-                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text(quayString(Res.string.nav_search)) },
-                )
-                if (platform.supportsDownloads) {
-                    NavigationRailItem(
-                        colors = railItemColors,
-                        selected = activeDestination == TopLevelDestination.DOWNLOADS,
-                        onClick = { switchTab(backStack, QuayRoute.Downloads) },
-                        icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                        label = { Text(quayString(Res.string.nav_downloads)) },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                NavigationRailItem(
-                    colors = railItemColors,
-                    selected = activeDestination == TopLevelDestination.ACCOUNT,
-                    onClick = { switchTab(backStack, QuayRoute.Account) },
-                    icon = { AccountNavigationIcon(avatarUrl) },
-                    label = { Text(quayString(Res.string.nav_account)) },
-                )
-                Spacer(Modifier.height(12.dp))
-            }
-            AppConnectOverlay(connect, session, wide = true, modifier = Modifier.padding(start = railWidth))
+    Column(Modifier.fillMaxSize().background(background)) {
+        CompositionLocalProvider(LocalPagePadding provides pagePadding) {
+            Surface(chrome.contentModifier.weight(1f).fillMaxWidth(), color = background, content = pages)
         }
-        return
-    }
-
-    val suiteItemColors = NavigationSuiteDefaults.itemColors(
-        navigationBarItemColors = NavigationBarItemDefaults.colors(
-            selectedIconColor = colors.onPrimary,
-            selectedTextColor = colors.primary,
-            indicatorColor = colors.primary,
-        ),
-        navigationRailItemColors = railItemColors,
-    )
-    val layoutType = quayNavigationType(rightRailInLandscape, landscapeRail)
-    Box(modifier.fillMaxSize()) {
-        NavigationSuiteScaffold(
-            modifier = Modifier.fillMaxSize(),
-            layoutType = layoutType,
+        NavigationBar(
             containerColor = background,
-            navigationSuiteColors = NavigationSuiteDefaults.colors(
-                navigationBarContainerColor = background,
-                navigationRailContainerColor = background,
-            ),
-            navigationSuiteItems = {
-                item(
-                    colors = suiteItemColors,
-                    selected = activeDestination == TopLevelDestination.HOME,
-                    onClick = { switchTab(backStack, QuayRoute.Home) },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text(quayString(Res.string.nav_home)) },
-                )
-                item(
-                    colors = suiteItemColors,
-                    selected = activeDestination == TopLevelDestination.SEARCH,
-                    onClick = { switchTab(backStack, QuayRoute.Search) },
-                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text(quayString(Res.string.nav_search)) },
-                )
-                if (platform.supportsDownloads) {
-                    item(
-                        colors = suiteItemColors,
-                        selected = activeDestination == TopLevelDestination.DOWNLOADS,
-                        onClick = { switchTab(backStack, QuayRoute.Downloads) },
-                        icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                        label = { Text(quayString(Res.string.nav_downloads)) },
-                    )
-                }
-                item(
-                    colors = suiteItemColors,
-                    selected = activeDestination == TopLevelDestination.ACCOUNT,
-                    onClick = { switchTab(backStack, QuayRoute.Account) },
-                    icon = { AccountNavigationIcon(avatarUrl) },
-                    label = { Text(quayString(Res.string.nav_account)) },
-                )
-            },
+            windowInsets = insets.exclude(
+                WindowInsets.ime,
+            ).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = background,
-            ) {
-                QuayNavHost(
-                    backStack = backStack,
-                    forwardHistory = forwardHistory,
-                    homeState = homeState,
-                    session = session,
-                    platform = platform,
-                    onSignOut = onSignOut,
+            for (item in items) {
+                NavigationBarItem(
+                    selected = active == item.destination,
+                    onClick = { onSelect(item) },
+                    icon = item.icon,
+                    label = { Text(quayString(item.label)) },
+                    colors = itemColors,
                 )
             }
         }
-        AppConnectOverlay(
-            connect,
-            session,
-            wide = layoutType != NavigationSuiteType.NavigationBar,
-            barBottom = NavigationBarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-        )
+    }
+}
+
+private fun navItems(downloads: Boolean, avatarUrl: String?): List<NavItem> = listOfNotNull(
+    NavItem(TopLevelDestination.HOME, QuayRoute.Home, Res.string.nav_home) {
+        Icon(Icons.Rounded.Home, contentDescription = null)
+    },
+    NavItem(TopLevelDestination.SEARCH, QuayRoute.Search, Res.string.nav_search) {
+        Icon(Icons.Rounded.Search, contentDescription = null)
+    },
+    NavItem(TopLevelDestination.DOWNLOADS, QuayRoute.Downloads, Res.string.nav_downloads) {
+        Icon(Icons.Rounded.Download, contentDescription = null)
+    }.takeIf { downloads },
+    NavItem(TopLevelDestination.ACCOUNT, QuayRoute.Account, Res.string.nav_account) {
+        AccountNavigationIcon(avatarUrl)
+    },
+)
+
+/** Takes every pointer event over this node, so nothing beneath it receives them. */
+private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent()
     }
 }
 
@@ -406,7 +416,6 @@ private fun QuayNavHost(
     session: QuaySession,
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
-    onRailArtwork: ((NavKey, RailArtwork?) -> Unit)? = null,
     searchFocusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
 ) {
@@ -426,15 +435,13 @@ private fun QuayNavHost(
                 backStack.add(QuayRoute.CategoryList(title, source))
             }
             entry<QuayRoute.Home> {
-                RailArtworkOf(QuayRoute.Home, onRailArtwork) {
-                    SharedHomeScreen(
-                        homeState = homeState,
-                        store = session.store,
-                        platform = platform,
-                        onSelectTitle = openTitle,
-                        onOpenCategory = openCategory,
-                    )
-                }
+                SharedHomeScreen(
+                    homeState = homeState,
+                    store = session.store,
+                    platform = platform,
+                    onSelectTitle = openTitle,
+                    onOpenCategory = openCategory,
+                )
             }
             entry<QuayRoute.CategoryList> { route ->
                 SharedCategoryScreen(
@@ -463,52 +470,22 @@ private fun QuayNavHost(
                 SharedAccountScreen(session, platform, onSignOut)
             }
             entry<QuayRoute.TitleDetail> { route ->
-                RailArtworkOf(route, onRailArtwork) {
-                    SharedTitleScreen(
-                        titleId = route.titleId,
-                        summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
-                        store = session.store,
-                        library = session.library,
-                        platform = platform,
-                        onOpenTitle = openTitle,
-                        onBack = { backFrom(route) },
-                    )
-                }
+                SharedTitleScreen(
+                    titleId = route.titleId,
+                    summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                    store = session.store,
+                    library = session.library,
+                    platform = platform,
+                    onOpenTitle = openTitle,
+                    onBack = { backFrom(route) },
+                )
             }
         },
     )
 }
 
-/** Keeps [artwork] as [route]'s rail artwork, or forgets it on null; writes only what changed. */
-private fun MutableMap<NavKey, RailArtwork>.publish(route: NavKey, artwork: RailArtwork?) {
-    when {
-        artwork == null -> remove(route)
-        get(route) != artwork -> set(route, artwork)
-    }
-}
-
-/** Lets [route]'s hero publish the artwork the desktop rail mirrors while that route is on top. */
-@Composable
-private fun RailArtworkOf(
-    route: QuayRoute,
-    onRailArtwork: ((NavKey, RailArtwork?) -> Unit)?,
-    content: @Composable () -> Unit,
-) {
-    val publish = remember(route, onRailArtwork) {
-        onRailArtwork?.let { publish -> { artwork: RailArtwork? -> publish(route, artwork) } }
-    }
-    CompositionLocalProvider(LocalRailArtwork provides publish) { content() }
-}
-
 @Composable
 private fun whenSearchIsVisible(request: Int): Int = if (LocalPageSettled.current) request else 0
-
-@Composable
-private fun quayNavigationType(usePhoneLayout: Boolean, showRightRail: Boolean): NavigationSuiteType = when {
-    showRightRail -> NavigationSuiteType.NavigationRail
-    usePhoneLayout -> NavigationSuiteType.NavigationBar
-    else -> NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
-}
 
 private fun switchTab(backStack: MutableList<NavKey>, destination: QuayRoute) {
     backStack.clear()

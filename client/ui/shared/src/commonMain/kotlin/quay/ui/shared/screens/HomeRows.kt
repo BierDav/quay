@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +39,7 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleSummary
 import quay.ui.shared.TitleArtwork
+import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
 
 /**
@@ -113,7 +113,7 @@ private fun LandscapeCatalogShelf(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items, key = { "${it.kind}-${it.tmdbId}" }) { item ->
@@ -188,7 +188,7 @@ private fun Top10CatalogShelf(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             itemsIndexed(items, key = { _, item -> "${item.kind}-${item.tmdbId}" }) { index, item ->
@@ -278,7 +278,7 @@ private fun SpotlightCatalogShelf(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(items, key = { "${it.kind}-${it.tmdbId}" }) { item ->
@@ -364,7 +364,7 @@ internal fun LibraryShelfRow(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(titles, key = { it.id.value }) { entry ->

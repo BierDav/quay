@@ -59,9 +59,8 @@ internal enum class HeroScrim {
 }
 
 /**
- * Draws the hero scrim over a [size]d artwork. The desktop rail redraws the same scrim over its mirrored copy
- * of the artwork, so both must come from here to blend seamlessly. The gradients are laid out over [size] alone;
- * [bleed] only paints their end colours further past every edge.
+ * Draws the hero scrim over a [size]d artwork. The gradients are laid out over [size] alone; [bleed] only paints
+ * their end colours further past every edge.
  */
 internal fun DrawScope.drawHeroScrim(
     scrim: HeroScrim,
