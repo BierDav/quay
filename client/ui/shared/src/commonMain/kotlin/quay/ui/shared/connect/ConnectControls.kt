@@ -93,8 +93,10 @@ internal fun rememberConnectLook(model: Any?): ConnectLook {
     val state by painter.state.collectAsState()
     val loaded = (state as? AsyncImagePainter.State.Success)?.painter
     val seed = remember(loaded) { loaded?.themeColor() }
-    val target = seed?.let(ConnectTint::from)
-        ?: ConnectTint.neutral(colors.surfaceContainerHighest, colors.surfaceContainer, colors.primary)
+    val target = remember(seed, colors) {
+        seed?.let(ConnectTint::from)
+            ?: ConnectTint.neutral(colors.surfaceContainerHighest, colors.surfaceContainer, colors.primary)
+    }
     // Colour is an effect: the theme's slow effects spec, so a new show's colour washes in rather than cuts.
     val spec = MaterialTheme.motionScheme.slowEffectsSpec<Color>()
     val tint = ConnectTint(
