@@ -1,5 +1,6 @@
 package io.github.bierdav.quay
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -146,6 +147,9 @@ class PhonePlaybackActivity : ComponentActivity() {
         session.load()
     }
 
+    // Activity.dispatchKeyEvent is public API; lint trips on the @RestrictTo
+    // copy in androidx.core (a known false positive).
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val key = event.playerKey()
         if (key == null || playback == null || pip) return super.dispatchKeyEvent(event)
