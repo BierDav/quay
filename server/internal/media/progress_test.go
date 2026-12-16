@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -124,7 +125,7 @@ func TestReadFFmpegProgress(t *testing.T) {
 	}, "\n")
 	var positions []float64
 	readFFmpegProgress(strings.NewReader(report), func(seconds float64) { positions = append(positions, seconds) })
-	if want := []float64{10, 36}; !reflect.DeepEqual(positions, want) {
+	if want := []float64{10, 36, math.Inf(1)}; !reflect.DeepEqual(positions, want) {
 		t.Fatalf("positions %v, want %v", positions, want)
 	}
 }
