@@ -209,6 +209,8 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
                 moveTo(Offset(300f, 300f))
                 press()
             }
+            mainClock.advanceTimeByFrame()
+            assertEquals(1, ended.size, "the press ended the drag at once")
             mainClock.advanceTimeBy(IDLE_MS)
             onNodeWithTag("page").performMouseInput { release() }
             mainClock.autoAdvance = true
