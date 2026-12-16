@@ -28,6 +28,7 @@ import quay.api.generated.models.ConnectDevice
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.connect.ApiConnectServer
+import quay.ui.shared.connect.ConnectDeviceStore
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.ConnectReceiver
 import quay.ui.shared.connect.QuayConnect
@@ -150,6 +151,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
                 ApiConnectServer { block -> app.phoneAuth.withSignedInApi(block) },
                 app.appScope,
                 alwaysPlayHere = isTv,
+                store = watchOn,
             )
             connect.receiver = receiver
             ConnectHost(connect)
@@ -235,6 +237,15 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         }
     }
 
+    /** The device this phone last watched on, kept beside its Connect ID. */
+    private val watchOn = object : ConnectDeviceStore {
+        private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        override fun load(): String? = prefs.getString(KEY_WATCH_ON, null)
+
+        override fun save(deviceId: String) = prefs.edit().putString(KEY_WATCH_ON, deviceId).apply()
+    }
+
     private fun identity(): ConnectIdentity {
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val id = prefs.getString(KEY_DEVICE, null) ?: "android-${UUID.randomUUID()}".also {
@@ -271,6 +282,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         const val TAG = "QuayConnect"
         const val PREFS = "quay_connect"
         const val KEY_DEVICE = "device_id"
+        const val KEY_WATCH_ON = "watch_on"
         const val MILLIS = 1_000.0
         val OFFLINE_AFTER = 60.seconds
     }

@@ -226,9 +226,9 @@ class QuayRailTest {
                                 pageBottom = pagePadding().calculateBottomPadding()
                             }
                             if (wide) {
-                                RailShell(testItems(), TopLevelDestination.HOME, {}, chrome, page)
+                                RailShell(testItems(), TopLevelDestination.HOME, {}, chrome, pages = page)
                             } else {
-                                BarShell(testItems(), TopLevelDestination.HOME, {}, chrome, page)
+                                BarShell(testItems(), TopLevelDestination.HOME, {}, chrome, pages = page)
                             }
                         }
                     }

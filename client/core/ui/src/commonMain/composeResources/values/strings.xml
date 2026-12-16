@@ -97,8 +97,8 @@
     <string name="sign_in_waiting">Waiting for browser sign-in…</string>
     <string name="sign_in_continue">Continue to sign in</string>
     <string name="sign_in_server">Server address</string>
-    <string name="connect_title">Play on</string>
     <string name="connect_open">Quay Connect</string>
+    <string name="connect_watch_on">Watch on</string>
     <string name="connect_this_device">This device</string>
     <string name="connect_idle">Ready to play</string>
     <string name="connect_paused">Paused</string>

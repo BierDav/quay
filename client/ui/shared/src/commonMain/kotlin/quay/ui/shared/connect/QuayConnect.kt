@@ -46,11 +46,30 @@ data class RemotePlayback(val device: ConnectDevice, val playback: ConnectPlayba
 }
 
 /**
+ * Where this install keeps the device it last watched on or picked, so the choice outlives the app: Android's
+ * shared preferences, the Mac's Java preferences or the browser's `localStorage`, beside Connect's device ID.
+ */
+interface ConnectDeviceStore {
+    fun load(): String?
+
+    fun save(deviceId: String)
+}
+
+/** Keeps the choice in memory only; for tests and previews. */
+class InMemoryConnectDeviceStore(private var deviceId: String? = null) : ConnectDeviceStore {
+    override fun load(): String? = deviceId
+
+    override fun save(deviceId: String) {
+        this.deviceId = deviceId
+    }
+}
+
+/**
  * This app's side of Quay Connect: keeps the device online and the list of the profile's devices current,
  * reports what plays here, carries out commands sent to this device ([receiver]), and sends commands to others.
  *
- * Like Spotify Connect, playback follows the device that plays: while another device plays (the Connect bar shows
- * it), [play] hands a title to that device; otherwise it plays here.
+ * Like Spotify Connect, playback goes to the [selected] device: the one playing elsewhere, else the one this app
+ * last watched on or picked ([remembered], kept in [store]), else this one.
  */
 class QuayConnect(
     val identity: ConnectIdentity,
@@ -59,6 +78,7 @@ class QuayConnect(
     private val time: TimeSource = TimeSource.Monotonic,
     /** Whether [play] always plays here: a TV is the screen in front of whoever presses Play. */
     private val alwaysPlayHere: Boolean = false,
+    private val store: ConnectDeviceStore = InMemoryConnectDeviceStore(),
 ) {
     private val devicesState = MutableStateFlow<List<ConnectDevice>>(emptyList())
     private val onlineState = MutableStateFlow(false)
@@ -72,6 +92,11 @@ class QuayConnect(
 
     /** The last command that failed, for a moment's notice; [clearError] dismisses it. */
     val error: StateFlow<String?> = errorState.asStateFlow()
+
+    private val rememberedState = MutableStateFlow(store.load())
+
+    /** The device this app last watched on or picked, whether or not it is online now. */
+    val remembered: StateFlow<String?> = rememberedState.asStateFlow()
 
     /** Carries out commands for this device; the app sets it while it can play. */
     var receiver: ConnectReceiver? = null
@@ -191,22 +216,28 @@ class QuayConnect(
     }
 
     /**
-     * Where [play] sends a title: the device the Connect bar shows ([nowPlaying]), the last one that played, while
-     * it is still online and can play. Null while nothing plays elsewhere or that device dropped out.
+     * The device the Connect bar shows and [play] plays on: the one playing elsewhere ([nowPlaying]); else the
+     * [remembered] one while it is online and can play; else this one, without forgetting the remembered one, which
+     * is selected again once it is back. Null while this device is not in the list (offline).
      */
-    val playTarget: ConnectDevice?
-        get() = nowPlaying()?.device?.takeIf { it.canPlay }
+    fun selected(): ConnectDevice? {
+        val devices = devicesState.value
+        return nowPlaying()?.device?.takeIf { it.canPlay }
+            ?: devices.firstOrNull { it.id == rememberedState.value && it.canPlay }
+            ?: devices.firstOrNull { it.id == identity.id }
+    }
 
     /**
-     * Plays [request] on [playTarget] when there is one; otherwise (or when sending fails, or for a YouTube
-     * trailer, which only this app can open) hands it to [playHere].
+     * Plays [request] on the [selected] device, which it remembers; this device's own plays, YouTube trailers
+     * (which only this app can open) and a send that fails go to [playHere].
      */
     fun play(request: PlaybackRequest, playHere: (PlaybackRequest) -> Unit) {
-        val target = playTarget.takeUnless { alwaysPlayHere || request.trailer }
-        if (target == null) {
+        val target = selected().takeUnless { alwaysPlayHere || request.trailer }
+        if (target == null || target.id == identity.id) {
             playHere(request)
             return
         }
+        remember(target)
         scope.launch {
             val sent = attempt {
                 server.send(
@@ -253,10 +284,28 @@ class QuayConnect(
 
     fun stop(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.STOP)
 
-    /** Makes [device] the active one; what plays elsewhere moves there at the same position. */
+    /**
+     * Picks [device] in the bar: while something plays elsewhere or here, it moves there ([activate]); otherwise
+     * the device is only selected for the next play, and nothing is sent.
+     */
+    fun pick(device: ConnectDevice) {
+        val moving = nowPlaying() != null || latestLocal != null
+        if (moving && !device.active) activate(device) else remember(device)
+    }
+
+    /**
+     * Makes [device] the active one and the one to watch on; what plays elsewhere moves there at the same position.
+     */
     fun activate(device: ConnectDevice) {
+        remember(device)
         handOff(nowPlaying(), device)
         scope.launch { if (!attempt { server.activate(device.id) }) handoff = null }
+    }
+
+    private fun remember(device: ConnectDevice) {
+        if (rememberedState.value == device.id) return
+        rememberedState.value = device.id
+        store.save(device.id)
     }
 
     /** Moves what [from] plays to [to]: [to] carries on where [from] stands, then [from] stops. */

@@ -74,6 +74,7 @@ import quay.ui.resources.nav_search
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.ConnectOverlay
 import quay.ui.shared.connect.QuayConnect
+import quay.ui.shared.connect.connectBarClearance
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
@@ -229,10 +230,11 @@ private fun QuayAppContent(
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wide = maxWidth >= RAIL_MIN_WIDTH
+        val clearance = connectBarClearance(connect, wide)
         if (wide) {
-            RailShell(items, activeDestination, onSelect, chrome, pages)
+            RailShell(items, activeDestination, onSelect, chrome, clearance, pages)
         } else {
-            BarShell(items, activeDestination, onSelect, chrome, pages)
+            BarShell(items, activeDestination, onSelect, chrome, clearance, pages)
         }
         ShellConnectOverlay(connect, session.store, wide, chrome.windowInsets)
     }
@@ -240,7 +242,8 @@ private fun QuayAppContent(
 
 /**
  * Pages fill the whole window, under the rail and any cutout beside it, and keep their content clear of both
- * through [LocalPagePadding]. The rail has no surface: a scrim from the window's edge keeps it readable.
+ * through [LocalPagePadding], and of the Connect bar by [bottomClearance]. The rail has no surface: a scrim from the
+ * window's edge keeps it readable.
  */
 @Composable
 internal fun RailShell(
@@ -248,6 +251,7 @@ internal fun RailShell(
     active: TopLevelDestination,
     onSelect: (NavItem) -> Unit,
     chrome: ShellChrome,
+    bottomClearance: Dp = 0.dp,
     pages: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -255,7 +259,9 @@ internal fun RailShell(
     val density = LocalDensity.current
     val insets = chrome.windowInsets
     val ime = chrome.imeInsets
-    val pagePadding = remember(insets, ime, density) { RailPagePadding(insets.union(ime), density, QuayRail.Width) }
+    val pagePadding = remember(insets, ime, density, bottomClearance) {
+        RailPagePadding(insets.union(ime), density, QuayRail.Width, bottomClearance)
+    }
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
             Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
@@ -286,13 +292,17 @@ internal fun RailShell(
     }
 }
 
-/** Phones upright: pages above Material's navigation bar, which sits on the navigation bar's inset. */
+/**
+ * Phones upright: pages above Material's navigation bar, which sits on the navigation bar's inset, their content
+ * clear of the Connect bar above it by [bottomClearance].
+ */
 @Composable
 internal fun BarShell(
     items: List<NavItem>,
     active: TopLevelDestination,
     onSelect: (NavItem) -> Unit,
     chrome: ShellChrome,
+    bottomClearance: Dp = 0.dp,
     pages: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -305,7 +315,9 @@ internal fun BarShell(
         val bar = insets.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = NavigationBarHeight))
         insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top).union(ime.exclude(bar))
     }
-    val pagePadding = remember(pageInsets, density) { RailPagePadding(pageInsets, density, 0.dp) }
+    val pagePadding = remember(pageInsets, density, bottomClearance) {
+        RailPagePadding(pageInsets, density, 0.dp, bottomClearance)
+    }
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = colors.onPrimary,
         selectedTextColor = colors.primary,
