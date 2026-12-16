@@ -75,19 +75,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
@@ -102,6 +107,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -123,14 +129,20 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.LocalTvRemote
+import quay.ui.shared.tv.RemoteMediaKey
+import quay.ui.shared.tv.TvVerticalKeys
 import kotlin.time.Clock
 
 private const val SEEK_STEP_MS = 10_000L
@@ -239,23 +251,24 @@ fun PlayerScreen(
     val haze = rememberHazeState()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val tv = LocalTvMode.current
+    // On a TV, whether the remote has moved focus from the video onto one of the HUD's controls.
+    var onControls by remember { mutableStateOf(false) }
+    TvRemoteMediaKeys(overlay, close)
+    TvPanelFocus(overlay)
+    val enterControls = rememberEnterControls(overlay)
+    // Up and Down from the video go to the play button, whatever else the HUD shows; from a control they move focus.
+    TvVerticalKeys { event -> !onControls && handleTvKey(event.key, overlay, onControls = false, enterControls) }
     PlayerOverlayEffects(overlay)
     val pointerInside = rememberPointerInside(overlay, window, fullscreen)
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hostExtras = extras(playback)
     // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
     // while the host asks, e.g. with its AirPlay menu open.
-    val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls
+    val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls || overlay.pinnedBy(onControls)
     val hudVisible = hudPinned || heldWhile(fullscreen.settling, overlay.controls && overlay.panel == null)
     val loading = rememberSteadyLoading(playback.loading)
-    // Back (the swipe, the mouse's back button, the browser's Esc) closes a side card, following the swipe as
-    // it goes, and otherwise the player; never the screens underneath.
-    val back = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        back,
-        isBackEnabled = true,
-        onBackCompleted = { if (overlay.panel != null) overlay.closePanel() else close() },
-    )
+    val back = playerBackHandler(overlay, { onControls }, { runCatching { focus.requestFocus() } }, close)
     val backProgress = (back.transitionState as? NavigationEventTransitionState.InProgress)?.latestEvent?.progress ?: 0f
     val lights = remember(window) {
         window.takeIf {
@@ -267,11 +280,11 @@ fun PlayerScreen(
 
     Box(
         modifier.fillMaxSize().clipToBounds().background(Color.Black)
+            .onFocusChanged { onControls = tv && it.isOnChild() }
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
-                event.type == KeyEventType.KeyDown &&
-                    handleKey(event.key, event.isMetaPressed, overlay, fullscreen, close)
+                handlePlayerKey(event, tv, overlay, onControls, enterControls, fullscreen, close)
             }
             .pointerHoverIcon(PointerIcon.Default),
     ) {
@@ -280,11 +293,12 @@ fun PlayerScreen(
             zoom,
             preview.coverUrl,
             hostExtras.elsewhere != null,
-            Modifier.fillMaxSize().hazeSource(haze),
+            // A TV's web engine can't afford the HUD's live blur: its controls sit on their plain tint there.
+            Modifier.fillMaxSize().hazeSourceUnless(tv, haze),
         )
         PlayerSubtitles(playback, hudVisible, hudMargin, Modifier.matchParentSize())
         PlayerTapLayer(playback, overlay, window, fullscreen, Modifier.matchParentSize())
-        CompositionLocalProvider(LocalPlayerBackdrop provides haze) {
+        CompositionLocalProvider(LocalPlayerBackdrop provides haze.takeUnless { tv }) {
             PlayerChrome(
                 playback = playback,
                 overlay = overlay,
@@ -313,6 +327,7 @@ fun PlayerScreen(
                 dismissProgress = backProgress,
                 modifier = Modifier.matchParentSize(),
                 extras = hostExtras,
+                focus = overlay.panelFocus.takeIf { tv },
             )
             // Last, so neither the HUD's scrims nor a side card's scrim dim the spinner.
             PlayerStatus(playback, loading, Modifier.align(Alignment.Center))
@@ -404,6 +419,136 @@ private fun PlayerTapLayer(
     )
 }
 
+/**
+ * Back (the swipe, the mouse's back button, the browser's Esc, a TV remote's Back) closes a side card, following the
+ * swipe as it goes, then on a TV takes focus from the HUD's controls back to the video ([toVideo]), and otherwise
+ * closes the player; never the screens underneath. [onControls] says whether a HUD control has a TV remote's focus.
+ */
+@Composable
+private fun playerBackHandler(
+    overlay: PlayerOverlay,
+    onControls: () -> Boolean,
+    toVideo: () -> Unit,
+    close: () -> Unit,
+) = rememberNavigationEventState(NavigationEventInfo.None).also { back ->
+    NavigationBackHandler(
+        back,
+        isBackEnabled = true,
+        onBackCompleted = {
+            when {
+                overlay.panel != null -> overlay.closePanel()
+
+                onControls() -> {
+                    toVideo()
+                    overlay.hideNow()
+                }
+
+                else -> close()
+            }
+        },
+    )
+}
+
+/** Whether focus is on something inside this node rather than on the node itself. */
+private fun FocusState.isOnChild(): Boolean = hasFocus && !isFocused
+
+private fun Modifier.hazeSourceUnless(off: Boolean, haze: HazeState): Modifier = if (off) this else hazeSource(haze)
+
+@Suppress("LongParameterList") // Routes a key to the TV remote's handling or the keyboard's, each with its own needs.
+private fun handlePlayerKey(
+    event: KeyEvent,
+    tv: Boolean,
+    overlay: PlayerOverlay,
+    onControls: Boolean,
+    enterControls: () -> Unit,
+    fullscreen: FullscreenState,
+    close: () -> Unit,
+): Boolean = event.type == KeyEventType.KeyDown && if (tv) {
+    handleTvKey(event.key, overlay, onControls, enterControls)
+} else {
+    handleKey(event.key, event.isMetaPressed, overlay, fullscreen, close)
+}
+
+/**
+ * The remote on a TV, while the video has focus: OK plays and pauses, left and right seek, and up or down bring the
+ * HUD up with focus on its play button, from where the D-pad reaches every control. While a control has focus the
+ * keys are the control's and the D-pad's; Back returns to the video.
+ */
+private fun handleTvKey(key: Key, overlay: PlayerOverlay, onControls: Boolean, enterControls: () -> Unit): Boolean {
+    if (onControls) {
+        overlay.reveal()
+        return false
+    }
+    when (key) {
+        Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar -> {
+            overlay.playback.togglePlay()
+            overlay.reveal()
+        }
+
+        Key.DirectionLeft -> overlay.seek(-SEEK_STEP_MS)
+
+        Key.DirectionRight -> overlay.seek(SEEK_STEP_MS)
+
+        Key.DirectionUp, Key.DirectionDown -> enterControls()
+
+        else -> return false
+    }
+    return true
+}
+
+/** Shows the HUD and, once it is laid out, moves focus onto its play button (or its first control without one). */
+@Composable
+private fun rememberEnterControls(overlay: PlayerOverlay): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    return remember(overlay, scope, focusManager) {
+        {
+            overlay.reveal()
+            scope.launch {
+                // The HUD may be hidden and not composed yet: give it a frame to appear.
+                withFrameNanos {}
+                withFrameNanos {}
+                if (runCatching { overlay.controlsFocus.requestFocus() }.getOrDefault(false) != true) {
+                    focusManager.moveFocus(FocusDirection.Enter)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * On a TV, an opened panel takes the remote's focus onto its first option, and keeps it there (see
+ * [PlayerOptionsDrawer]); when the panel closes, focus goes back to the HUD button that opened it.
+ */
+@Composable
+private fun TvPanelFocus(overlay: PlayerOverlay) {
+    if (!LocalTvMode.current) return
+    var opened by remember { mutableStateOf<PlayerPanel?>(null) }
+    LaunchedEffect(overlay, overlay.panel) {
+        val panel = overlay.panel
+        val previous = opened
+        opened = panel
+        // The card, or the HUD around the opener, may only be composed in the next frames.
+        withFrameNanos {}
+        withFrameNanos {}
+        if (panel != null) {
+            runCatching { overlay.panelFocus.requestFocus(FocusDirection.Enter) }
+        } else if (previous != null) {
+            runCatching { overlay.panelOpeners.getValue(previous).requestFocus() }
+        }
+    }
+}
+
+/** A TV remote's media keys play, pause, seek and stop while the player shows. */
+@Composable
+private fun TvRemoteMediaKeys(overlay: PlayerOverlay, close: () -> Unit) {
+    val remote = LocalTvRemote.current ?: return
+    val latestClose by rememberUpdatedState(close)
+    LaunchedEffect(remote, overlay) {
+        remote.mediaKeys.collect { key -> overlay.media(key, latestClose) }
+    }
+}
+
 private fun handleKey(
     key: Key,
     meta: Boolean,
@@ -448,6 +593,15 @@ private class PlayerOverlay(val playback: PlayerSession) {
         if (panel == null && !scrubbing) controls = false
     }
 
+    /** On a TV, the HUD's buttons that open each panel, so focus goes back to the opener when the panel closes. */
+    val panelOpeners = PlayerPanel.entries.associateWith { FocusRequester() }
+
+    /** The open panel's card, which a TV remote's focus moves into while the panel shows. */
+    val panelFocus = FocusRequester()
+
+    /** Whether a TV remote's focus on the player's controls keeps the HUD up: not while it is in a panel. */
+    fun pinnedBy(onControls: Boolean): Boolean = onControls && panel == null
+
     fun openPanel(next: PlayerPanel) {
         panel = next
         reveal()
@@ -455,6 +609,22 @@ private class PlayerOverlay(val playback: PlayerSession) {
 
     fun closePanel() {
         panel = null
+        reveal()
+    }
+
+    /** The play button, where a TV remote's focus lands when it moves from the video onto the HUD. */
+    val controlsFocus = FocusRequester()
+
+    fun media(key: RemoteMediaKey, close: () -> Unit) {
+        val player = playback.player
+        when (key) {
+            RemoteMediaKey.PLAY_PAUSE -> playback.togglePlay()
+            RemoteMediaKey.PLAY -> if (!player.isPlaying) playback.togglePlay()
+            RemoteMediaKey.PAUSE -> if (player.isPlaying) playback.togglePlay()
+            RemoteMediaKey.STOP -> close()
+            RemoteMediaKey.REWIND -> seek(-SEEK_STEP_MS)
+            RemoteMediaKey.FAST_FORWARD -> seek(SEEK_STEP_MS)
+        }
         reveal()
     }
 
@@ -574,7 +744,8 @@ private fun PlayerChrome(
                 PlayPauseButton(
                     elsewhere?.playing ?: playback.player.isPlaying,
                     onToggle = elsewhere?.togglePlay ?: playback::togglePlay,
-                    modifier = Modifier.chromeHover(overlay).pointerHoverIcon(PointerIcon.Hand),
+                    modifier = Modifier.chromeHover(overlay).pointerHoverIcon(PointerIcon.Hand)
+                        .focusRequester(overlay.controlsFocus),
                 )
             }
             extras.elsewhere?.let { elsewhere ->
@@ -710,11 +881,26 @@ private fun PlayerTopBar(
             )
         }
         if (extras.hasConnect) {
-            PlayerIconButton(Icons.Rounded.Devices, "Play on", { overlay.openPanel(PlayerPanel.CONNECT) })
+            PlayerIconButton(
+                Icons.Rounded.Devices,
+                "Play on",
+                { overlay.openPanel(PlayerPanel.CONNECT) },
+                Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.CONNECT)),
+            )
         }
         with(extras) { Actions() }
-        PlayerIconButton(Icons.Rounded.ClosedCaption, "Audio and subtitles", { overlay.openPanel(PlayerPanel.TRACKS) })
-        PlayerIconButton(Icons.Rounded.Settings, "Playback settings", { overlay.openPanel(PlayerPanel.SETTINGS) })
+        PlayerIconButton(
+            Icons.Rounded.ClosedCaption,
+            "Audio and subtitles",
+            { overlay.openPanel(PlayerPanel.TRACKS) },
+            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.TRACKS)),
+        )
+        PlayerIconButton(
+            Icons.Rounded.Settings,
+            "Playback settings",
+            { overlay.openPanel(PlayerPanel.SETTINGS) },
+            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.SETTINGS)),
+        )
         if (window.canFullscreen) {
             PlayerIconButton(
                 if (fullscreen.active) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,

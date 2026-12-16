@@ -66,8 +66,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import quay.ui.shared.tv.tvRememberFocus
 import kotlin.math.roundToInt
 
 /** Windows at least this wide show a card's actions as a menu at the pointer; narrower ones as a bottom sheet. */
@@ -183,6 +187,7 @@ internal fun MediaCard(
     val actions = menu?.actions.orEmpty()
     Box(
         modifier = modifier
+            .tvRememberFocus()
             .mediaCardClickable(motion, enabled, state.takeIf { actions.isNotEmpty() }, onClick)
             .cardMenuSemantics(actions),
     ) {
@@ -219,6 +224,9 @@ internal fun Modifier.clickableWithMenu(
 @Composable
 internal fun BoxScope.CardMenu(state: CardMenuState, menu: CardMenuContent) {
     if (menu.actions.isEmpty()) return
+    // A TV remote's Back arrives as a back event rather than the Escape the menu closes on: it closes the menu too.
+    val back = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(back, isBackEnabled = state.anchor != null, onBackCompleted = state::close)
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     if (windowWidth >= MENU_MIN_WINDOW_WIDTH) {
         CardDropdownMenu(state, menu)
