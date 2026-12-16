@@ -115,6 +115,20 @@ internal class PhoneAuth(
     /** [input] as a server address the TV can pair with, or null. */
     fun serverOrigin(input: String): String? = httpsOrigin(input)
 
+    /** Makes [input] the server to sign in to, while signed out, without signing in yet. */
+    suspend fun useServer(input: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (mutableState.value !is PhoneAuthState.SignedOut) return@withLock
+            val server = httpsOrigin(input)
+            mutableState.value = if (server == null) {
+                PhoneAuthState.SignedOut(input, "Enter a valid HTTPS server address.")
+            } else {
+                prefs.edit().putString(SERVER, server).apply()
+                PhoneAuthState.SignedOut(server)
+            }
+        }
+    }
+
     /**
      * Keeps [session], which another device approved for this TV, as if the TV had signed in itself; true once
      * signed in.

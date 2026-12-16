@@ -73,10 +73,11 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
 }
 
 /**
- * Opens [url], such as the TV's own pairing page, outside the app: in this tab for now. On a Samsung TV this is where
- * the launcher's bridge to the TV's system browser belongs.
+ * Opens a URL, such as the TV's own pairing page, in a browser apart from the app, so the app keeps running (and
+ * keeps polling) behind it; null where the TV has none. On a Samsung TV the launcher's bridge to the system browser
+ * goes here. Opening the pairing page in the app's own tab would stop the TV waiting for the approval it gives.
  */
-internal fun openTvExternal(url: String) = navigateTo(url)
+internal val openTvExternal: ((String) -> Unit)? = null
 
 /** What this TV is called on the phone that signs it in. */
 internal fun tvDeviceName(): String = if (isTizenApp()) "Samsung TV" else "TV browser"
