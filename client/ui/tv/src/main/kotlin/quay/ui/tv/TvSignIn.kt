@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +40,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import quay.api.generated.models.SessionDTO
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.tv_pair_declined
@@ -54,7 +52,6 @@ import quay.ui.resources.tv_pair_step_open
 import quay.ui.resources.tv_pair_unreachable
 import quay.ui.shared.pairing.QrCodeImage
 import quay.ui.shared.pairing.TvPairing
-import quay.ui.shared.pairing.TvPairingApi
 import quay.ui.shared.pairing.shortAddress
 
 internal const val SIGN_IN_FOCUS = "sign-in"
@@ -62,37 +59,24 @@ private const val SERVER_FOCUS = "server"
 
 /**
  * Signs the TV in. [start] opens the server's sign-in page on the TV and finishes sign-in when that page returns.
- * [useServer] makes an address the server the TV signs in to, without signing in yet. [pairingOrigin] is a server
- * as the origin another device can sign the TV in through (null where it can't), [pairing] that origin's pairing
- * API, and [finishPaired] keeps the session a device approved there, true once the TV is signed in with it.
+ * [useServer] makes an address the server the TV signs in to, without signing in yet. [pairing] is the running
+ * pairing that lets another device sign the TV in to [server] (null where it can't); it runs, and keeps the session,
+ * outside this screen.
  */
 interface TvSignIn {
     fun start(server: String)
 
     fun useServer(server: String) = Unit
 
-    fun pairingOrigin(server: String): String? = null
-
-    fun pairing(origin: String): TvPairingApi? = null
-
-    suspend fun finishPaired(origin: String, session: SessionDTO): Boolean = false
+    fun pairing(server: String): TvPairing? = null
 }
 
 @Composable
 internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, modifier: Modifier = Modifier) {
     var address by rememberSaveable(server) { mutableStateOf(server.ifBlank { "https://" }) }
     val focus = remember(server) { TvFocusMemory(if (server.isBlank()) SERVER_FOCUS else SIGN_IN_FOCUS) }
-    // The code shown is always for the server in use: the same origin starts the pairing and keeps its session.
-    val origin = remember(server, signIn) { signIn.pairingOrigin(server) }
-    val pairing = remember(origin, signIn) { origin?.let(signIn::pairing)?.let { TvPairing(it) } }
-    if (origin != null && pairing != null) {
-        LaunchedEffect(pairing) {
-            // A session that fails to open leaves the TV signed out with an error; it shows a new code meanwhile.
-            do {
-                val signedIn = signIn.finishPaired(origin, pairing.awaitSession())
-            } while (!signedIn)
-        }
-    }
+    // The code shown is always for the server in use; asking again for the same server keeps the same pairing.
+    val pairing = remember(server, signIn) { signIn.pairing(server) }
     Row(
         modifier = modifier.fillMaxSize().padding(horizontal = TvSafeHorizontal * 2, vertical = TvSafeVertical * 2),
         horizontalArrangement = Arrangement.spacedBy(64.dp),

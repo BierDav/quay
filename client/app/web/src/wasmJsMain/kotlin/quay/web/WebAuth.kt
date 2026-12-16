@@ -89,15 +89,16 @@ internal class WebAuth(
 
     /**
      * Signs in with [session], which another device approved for this TV (see [quay.ui.shared.pairing.TvPairing]);
-     * it is kept like a session from the normal sign-in.
+     * it is kept like a session from the normal sign-in. True once signed in with it.
      */
-    suspend fun signInPaired(session: SessionDTO) = mutex.withLock {
-        if (mutableState.value !is WebAuthState.SignedOut) return@withLock
+    suspend fun signInPaired(session: SessionDTO): Boolean = mutex.withLock {
+        if (mutableState.value !is WebAuthState.SignedOut) return@withLock false
         val paired = session.toWebSession()
+        // The session is kept only once its profile opened, so a failure leaves nothing behind to retry it with.
         mutableState.value = recover(WebAuthState.SignedOut("Sign-in failed. Try again.")) {
-            saveSession(paired)
-            connect(paired)
+            connect(paired).also { saveSession(paired) }
         }
+        mutableState.value is WebAuthState.SignedIn
     }
 
     /** Leaves the page for the identity provider; it comes back to [server] with `?code=…`. */

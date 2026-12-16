@@ -22,7 +22,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
@@ -35,7 +34,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.PairingApprovalDialog
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.SharedTvSignInScreen
-import quay.ui.shared.pairing.TvPairing
+import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
 
@@ -46,12 +45,23 @@ fun main() {
     val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
     val languageSettings = LanguageSettings(LocalStorageLanguageStore())
     val tvRemote = createTvRemote()
+    // The TV's pairing runs in the host's scope from poll to kept session, whatever the sign-in screen does.
+    val tvPairing = TvPairingRunner(hostScope)
 
     ComposeViewport {
         LaunchedEffect(auth) { auth.start() }
         LocalizedQuayTheme(languageSettings) {
             if (tvRemote != null) {
-                TvHost(tvRemote) { WebApp(auth, profileHost, hostScope, tv = true, openExternal = openTvExternal) }
+                TvHost(tvRemote) {
+                    WebApp(
+                        auth,
+                        profileHost,
+                        hostScope,
+                        tv = true,
+                        tvPairing = tvPairing,
+                        openExternal = openTvExternal,
+                    )
+                }
             } else {
                 WebApp(auth, profileHost, hostScope, tv = false)
             }
@@ -66,6 +76,7 @@ private fun WebApp(
     profileHost: ActiveProfileHost,
     hostScope: CoroutineScope,
     tv: Boolean,
+    tvPairing: TvPairingRunner? = null,
     openExternal: ((String) -> Unit)? = null,
 ) {
     val authState by auth.state.collectAsStateWithLifecycle()
@@ -84,8 +95,8 @@ private fun WebApp(
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
-            is WebAuthState.SignedOut -> if (tv) {
-                WebTvSignIn(auth, state.error, hostScope, openExternal)
+            is WebAuthState.SignedOut -> if (tv && tvPairing != null) {
+                WebTvSignIn(auth, state.error, tvPairing, openExternal)
             } else {
                 SharedSignInScreen(
                     server = auth.server,
@@ -132,22 +143,18 @@ private fun WebApp(
 
 /**
  * Signing in on a TV: a code and QR code to approve from a phone or computer, polled until someone does; the
- * identity provider's page on the TV stays a button away.
+ * identity provider's page on the TV stays a button away. The pairing itself runs in [tvPairing], so this screen
+ * going away as the TV signs in can't lose an approval the server already handed out.
  */
 @Composable
-private fun WebTvSignIn(auth: WebAuth, error: String?, hostScope: CoroutineScope, openExternal: ((String) -> Unit)?) {
-    val pairing = remember(auth) { TvPairing(QuayTvPairingApi(auth.server, tvDeviceName())) }
+private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunner, openExternal: ((String) -> Unit)?) {
+    val pairing = remember(auth, tvPairing) {
+        tvPairing.pair(auth.server, { QuayTvPairingApi(auth.server, tvDeviceName()) }) { _, session ->
+            auth.signInPaired(session)
+        }
+    }
     val state by pairing.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(pairing) {
-        // A session that fails to open leaves the TV signed out with an error; it shows a new code meanwhile. The
-        // server hands the session out once, so keeping it runs in the host's scope: this screen goes away as
-        // the TV signs in, which must not cancel that halfway.
-        do {
-            val session = pairing.awaitSession()
-            hostScope.async { auth.signInPaired(session) }.await()
-        } while (auth.state.value is WebAuthState.SignedOut)
-    }
     SharedTvSignInScreen(
         state,
         error,
