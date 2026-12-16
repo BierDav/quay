@@ -8,6 +8,7 @@ import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
 import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.shared.connect.ApiConnectServer
+import quay.ui.shared.connect.ConnectDeviceStore
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.connect.connectDeviceName
@@ -24,7 +25,13 @@ internal class DesktopConnect(val connect: QuayConnect, val receiver: ConnectPla
 internal fun rememberDesktopConnect(platform: DesktopPlatformBridge, scope: CoroutineScope): DesktopConnect {
     val connect = remember(platform) {
         val receiver = ConnectPlayerReceiver(open = platform::play)
-        DesktopConnect(QuayConnect(desktopConnectIdentity(), ApiConnectServer(platform), scope), receiver).also {
+        val quayConnect = QuayConnect(
+            desktopConnectIdentity(),
+            ApiConnectServer(platform),
+            scope,
+            store = DesktopWatchOn,
+        )
+        DesktopConnect(quayConnect, receiver).also {
             it.connect.receiver = receiver
         }
     }
@@ -45,6 +52,18 @@ private fun desktopConnectIdentity(): ConnectIdentity {
     return ConnectIdentity(id, connectDeviceName(computerName() ?: "Mac"), ConnectDevice.Kind.DESKTOP)
 }
 
+/** The device this Mac last watched on, kept beside its Connect ID. */
+private object DesktopWatchOn : ConnectDeviceStore {
+    private val prefs get() = Preferences.userRoot().node(CONNECT_NODE)
+
+    override fun load(): String? = prefs.get(KEY_WATCH_ON, null)
+
+    override fun save(deviceId: String) {
+        prefs.put(KEY_WATCH_ON, deviceId)
+        runCatching { prefs.flush() }
+    }
+}
+
 /** The name macOS shows for this computer ("David's MacBook Pro"), or null if it can't be read. */
 private fun computerName(): String? = runCatching {
     val process = ProcessBuilder("/usr/sbin/scutil", "--get", "ComputerName").redirectErrorStream(true).start()
@@ -57,3 +76,4 @@ private fun computerName(): String? = runCatching {
 
 private const val CONNECT_NODE = "io/github/bierdav/quay/desktop/connect"
 private const val KEY_DEVICE = "deviceId"
+private const val KEY_WATCH_ON = "watchOn"

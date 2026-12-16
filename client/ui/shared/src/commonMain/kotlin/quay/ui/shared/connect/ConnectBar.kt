@@ -17,12 +17,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,25 +31,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.SelectableMenuItemColors
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,8 +61,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -76,26 +74,29 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.connect_pause
 import quay.ui.resources.connect_play
-import quay.ui.resources.connect_title
+import quay.ui.resources.connect_this_device
+import quay.ui.resources.connect_watch_on
 
 /**
- * The bar's content: the show's cover, what plays with its episode beside it, the device it plays on (a menu of
- * every device) and play/pause. Its fill, the gestures (seek sideways, on a phone open upward) and the shape are
- * the caller's. While a drag seeks, the device line shows the time it seeks to. [stagger] fades the parts in one
- * after another as the bar arrives; [hideShared] hides the cover and title while the phone's controller carries
- * them between the bar and the sheet.
+ * The bar's content: the show's cover, what plays with its episode beside it, the device it plays on and
+ * play/pause. Its fill, the gestures (seek sideways, open and close up and down), the tap and the shape are the
+ * caller's. While a drag seeks, the device line shows the time it seeks to. [stagger] fades the parts in one after
+ * another as the bar arrives; while [expanded], the cover shows that a tap folds the bar again.
+ *
+ * With nothing [playing] on it, the bar is a quiet device select: the [device] to watch on, its icon where the cover
+ * goes and a caret where play/pause goes.
  */
 @Composable
 internal fun ConnectBar(
-    host: ConnectHost,
-    playing: RemotePlayback,
+    connect: QuayConnect,
+    playing: RemotePlayback?,
+    device: ConnectDevice,
     state: BarState,
     look: ConnectLook,
     sizes: BarSizes,
     modifier: Modifier = Modifier,
     stagger: List<Float> = List(STAGGERED) { 1f },
-    shared: SharedBounds? = null,
-    hideShared: Boolean = false,
+    expanded: Boolean = false,
 ) {
     Row(
         modifier.fillMaxSize().padding(start = sizes.inset, end = (sizes.height - PLAY_SIZE) / 2),
@@ -105,25 +106,93 @@ internal fun ConnectBar(
         ConnectCover(
             look,
             corner = sizes.coverCorner,
-            modifier = Modifier.height(sizes.cover).staggered(stagger[0])
-                .then(shared?.measure(SharedBounds.Part.BarCover) ?: Modifier)
-                .graphicsLayer { if (hideShared) alpha = 0f },
-        )
-        Column(Modifier.weight(1f).staggered(stagger[1]), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AnimatedTitle(
-                playing,
-                Modifier.then(shared?.measure(SharedBounds.Part.BarTitle) ?: Modifier)
-                    .graphicsLayer { if (hideShared) alpha = 0f },
-            )
-            SeekOrDevice(host, playing, state, look)
+            modifier = Modifier.height(sizes.cover).staggered(stagger[0]),
+        ) {
+            IdleIcon(device.takeIf { playing == null }, look.tint.accent)
+            CollapseHint(expanded && playing != null)
         }
-        PlayPauseToggle(host.connect, playing, look, Modifier.staggered(stagger[2]))
+        Column(Modifier.weight(1f).staggered(stagger[1]), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            AnimatedTitle(playing)
+            SeekOrDevice(playing, device, state, look, isThis = device.id == connect.identity.id)
+        }
+        Box(Modifier.size(PLAY_SIZE).staggered(stagger[2]), contentAlignment = Alignment.Center) {
+            if (playing != null) PlayPauseToggle(connect, playing, look) else OpenCaret(expanded)
+        }
+    }
+}
+
+/** Over the empty cover while nothing plays: the [device]'s icon in the accent; it fades as a cover takes over. */
+@Composable
+private fun BoxScope.IdleIcon(device: ConnectDevice?, accent: Color) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = device?.kind,
+        modifier = Modifier.matchParentSize(),
+        transitionSpec = { fadeIn(motion.defaultEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) },
+        contentAlignment = Alignment.Center,
+        label = "idle-icon",
+    ) { kind ->
+        // Its own box: the cover's size passes down as a fixed one, which would blow the icon up to fill it.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (kind !=
+                null
+            ) {
+                Icon(kind.icon(), contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+/** The idle bar's caret: up, the way the bar opens, turning down while it is open. */
+@Composable
+private fun OpenCaret(expanded: Boolean) {
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, MaterialTheme.motionScheme.fastSpatialSpec())
+    Icon(
+        Icons.Rounded.KeyboardArrowUp,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = turn },
+    )
+}
+
+/** Over the cover while the bar is open: a slight dim and a chevron pointing down, for the tap that folds it. */
+@Composable
+private fun BoxScope.CollapseHint(visible: Boolean) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.matchParentSize(),
+        enter = fadeIn(motion.defaultEffectsSpec()),
+        exit = fadeOut(motion.fastEffectsSpec()),
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = HINT_DIM)).testTag(HINT_TAG),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(HINT_SIZE).animateEnterExit(
+                    enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.4f) +
+                        slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },
+                    exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.4f) +
+                        slideOutVertically(motion.fastSpatialSpec()) { -it / 2 },
+                ),
+            )
+        }
     }
 }
 
 /** The device line, or while a drag seeks, the time it seeks to. */
 @Composable
-private fun SeekOrDevice(host: ConnectHost, playing: RemotePlayback, state: BarState, look: ConnectLook) {
+private fun SeekOrDevice(
+    playing: RemotePlayback?,
+    device: ConnectDevice,
+    state: BarState,
+    look: ConnectLook,
+    isThis: Boolean,
+) {
     val seeking = state.seek.fraction
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
@@ -137,57 +206,76 @@ private fun SeekOrDevice(host: ConnectHost, playing: RemotePlayback, state: BarS
         label = "seek-or-device",
     ) { scrubbing ->
         if (scrubbing) {
-            val to = (state.seek.fraction ?: 0f) * playing.durationSeconds
+            val duration = playing?.durationSeconds ?: 0.0
+            val to = (state.seek.fraction ?: 0f) * duration
             Text(
-                "${formatPlaybackTime(to)} / ${formatPlaybackTime(playing.durationSeconds)}",
+                "${formatPlaybackTime(to)} / ${formatPlaybackTime(duration)}",
                 style = MaterialTheme.typography.labelLarge.tabular(),
                 color = look.tint.accent,
                 maxLines = 1,
             )
         } else {
-            DeviceChip(
-                host,
-                state,
-                look.tint.accent,
-                standalone = false,
-                label = playing.device,
-                ownsMenu = state.ownsMenu,
-            )
+            DeviceLine(device, isThis, look.tint.accent)
         }
     }
 }
 
-/** The title and episode, sliding up into place when another title starts. */
+/**
+ * The device it plays on (or will), in [accent], starting where the title does; it slides to the next one as
+ * playback moves. This device goes by "This device".
+ */
 @Composable
-private fun AnimatedTitle(playing: RemotePlayback, modifier: Modifier = Modifier) {
+private fun DeviceLine(device: ConnectDevice, isThis: Boolean, accent: Color) {
+    val here = quayString(Res.string.connect_this_device)
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
-        targetState = playing.playback.title to playing.playback.subtitle,
+        targetState = device,
+        contentKey = { it.id },
         transitionSpec = { slideUp(motion) },
-        modifier = modifier,
+        label = "device",
+    ) {
+        Text(
+            if (it.id == device.id && isThis) here else it.name,
+            style = MaterialTheme.typography.bodySmall,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(DEVICE_LINE_TAG),
+        )
+    }
+}
+
+/** The title and episode, sliding up into place when another title starts; "Watch on" while nothing plays. */
+@Composable
+private fun AnimatedTitle(playing: RemotePlayback?) {
+    val motion = MaterialTheme.motionScheme
+    val idle = quayString(Res.string.connect_watch_on)
+    AnimatedContent(
+        targetState = playing?.let { it.playback.title to it.playback.subtitle } ?: (idle to null),
+        transitionSpec = { slideUp(motion) },
         label = "title",
     ) { (title, subtitle) -> TitleLine(title, subtitle) }
 }
 
 /**
- * The title and, after it on the same line, the episode in the quieter subtitle colour. The title gives way first:
- * the episode keeps its room unless the title would shrink below [TITLE_SHARE] of the line.
+ * The title in a bold weight and, after it on the same line, the episode in the same colour but the thinnest
+ * weight. The title gives way first: the episode keeps its room unless the title would shrink below [TITLE_SHARE]
+ * of the line.
  */
 @Composable
-internal fun TitleLine(title: String, subtitle: String?, modifier: Modifier = Modifier, style: TextStyle? = null) {
+internal fun TitleLine(title: String, subtitle: String?, modifier: Modifier = Modifier) {
     Layout(
         content = {
             Text(
                 title,
-                style = style ?: MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle != null) {
                 Text(
                     subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Light),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -217,15 +305,24 @@ internal fun TitleLine(title: String, subtitle: String?, modifier: Modifier = Mo
     }
 }
 
-/** The show's cover in a 16:9 frame, crossfading to the next title's and tinted while it loads. */
+/**
+ * The show's cover in a 16:9 frame, crossfading to the next title's and tinted while it loads, with [overlay]
+ * drawn over it inside its corners.
+ */
 @Composable
-internal fun ConnectCover(look: ConnectLook, corner: Dp, modifier: Modifier = Modifier) {
+internal fun ConnectCover(
+    look: ConnectLook,
+    corner: Dp,
+    modifier: Modifier = Modifier,
+    overlay: @Composable BoxScope.() -> Unit = {},
+) {
     Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(corner)).background(look.tint.progress)) {
         Crossfade(look.artwork, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "cover") {
             if (it != null) {
                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
+        overlay()
     }
 }
 
@@ -297,102 +394,6 @@ internal fun PlayPauseIcon(paused: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The device it plays on, as a select: its icon and name and a caret, opening a menu of every device. Picking one
- * moves playback there. [standalone] is the wide window's own pill while nothing plays elsewhere; in the bar it is
- * a quieter line in [accent].
- */
-@Composable
-internal fun DeviceChip(
-    host: ConnectHost,
-    state: BarState,
-    accent: Color,
-    standalone: Boolean,
-    label: ConnectDevice?,
-    modifier: Modifier = Modifier,
-    ownsMenu: Boolean = true,
-) {
-    val motion = MaterialTheme.motionScheme
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        when {
-            pressed -> PRESSED_SCALE
-            hovered -> HOVERED_SCALE
-            else -> 1f
-        },
-        motion.fastSpatialSpec(),
-        label = "chip-scale",
-    )
-    val open = host.menuOpen && ownsMenu
-    val turn by animateFloatAsState(if (open) 180f else 0f, motion.fastSpatialSpec(), label = "caret")
-    Box(modifier) {
-        Row(
-            Modifier.graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-                .clip(CircleShape)
-                .background(if (standalone) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = ripple(),
-                    role = Role.DropdownList,
-                    onClickLabel = quayString(Res.string.connect_title),
-                ) { host.menuOpen = !host.menuOpen }
-                .testTag(CHIP_TAG)
-                .padding(
-                    horizontal = if (standalone) 16.dp else 6.dp,
-                    vertical = if (standalone) 12.dp else 4.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (standalone) 10.dp else 4.dp),
-        ) {
-            val tint = if (standalone) MaterialTheme.colorScheme.primary else accent
-            ChipDevice(label, standalone, tint, accent)
-            Icon(
-                Icons.Rounded.ArrowDropDown,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(if (standalone) 20.dp else 16.dp).graphicsLayer { rotationZ = turn },
-            )
-        }
-        DropdownMenu(
-            expanded = host.menuOpen && ownsMenu,
-            onDismissRequest = { host.menuOpen = false },
-            shape = RoundedCornerShape(MENU_CORNER),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            ConnectDeviceMenu(host.connect, state.devices, state.online, onPick = { host.menuOpen = false })
-        }
-    }
-}
-
-/** The chip's device, sliding to the next one as playback moves. */
-@Composable
-private fun ChipDevice(label: ConnectDevice?, standalone: Boolean, tint: Color, accent: Color) {
-    val motion = MaterialTheme.motionScheme
-    AnimatedContent(
-        targetState = label,
-        contentKey = { it?.id },
-        transitionSpec = { slideUp(motion) },
-        label = "chip-device",
-    ) { device ->
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            device?.let { Icon(it.kind.icon(), null, Modifier.size(if (standalone) 20.dp else 14.dp), tint = tint) }
-            Text(
-                device?.name ?: quayString(Res.string.connect_title),
-                style = if (standalone) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
-                color = if (standalone) LocalContentColor.current else accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp),
-            )
-        }
-    }
-}
-
 /** In from below and out above on the theme's springs, for a title or device giving way to the next. */
 private fun AnimatedContentTransitionScope<*>.slideUp(motion: MotionScheme): ContentTransform =
     (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it })
@@ -400,8 +401,9 @@ private fun AnimatedContentTransitionScope<*>.slideUp(motion: MotionScheme): Con
         .using(SizeTransform(clip = false))
 
 /**
- * The menu's items: every device that can play, its icon, name and what it plays, the active one selected with a
- * check that springs in. They arrive one after another.
+ * The devices to pick from, as the open bar lists them: every device that can play, its icon, name and what it
+ * plays, the [selected] one with a check that springs in. Picking one is [QuayConnect.pick]. They arrive one after
+ * another. The caller sets the width and may set the [colors] for the surface the items sit on.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -409,12 +411,14 @@ internal fun ConnectDeviceMenu(
     connect: QuayConnect,
     devices: List<ConnectDevice>,
     online: Boolean,
+    selected: String?,
     onPick: (ConnectDevice) -> Unit,
     modifier: Modifier = Modifier,
+    colors: SelectableMenuItemColors = MenuDefaults.selectableItemColors(),
 ) {
     val motion = MaterialTheme.motionScheme
     val playable = devices.filter { it.canPlay }
-    Column(modifier.widthIn(min = 240.dp, max = 360.dp)) {
+    Column(modifier) {
         if (!online || playable.none { it.id != connect.identity.id }) {
             Text(
                 connectEmptyMessage(online),
@@ -430,10 +434,11 @@ internal fun ConnectDeviceMenu(
                 delay(STAGGER_MS * index)
                 appear.animateTo(1f, motion.fastSpatialSpec())
             }
+            val picked = device.id == selected
             SelectableDropdownMenuItem(
-                selected = device.active,
+                selected = picked,
                 onClick = {
-                    if (!device.active) connect.activate(device)
+                    connect.pick(device)
                     onPick(device)
                 },
                 text = { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -445,11 +450,12 @@ internal fun ConnectDeviceMenu(
                     )
                 },
                 shapes = MenuDefaults.itemShape(index, playable.size),
+                colors = colors,
                 leadingIcon = { Icon(device.kind.icon(), contentDescription = null) },
                 selectedLeadingIcon = { Icon(device.kind.icon(), contentDescription = null) },
                 trailingContent = {
                     AnimatedVisibility(
-                        visible = device.active,
+                        visible = picked,
                         enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
                         exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
                     ) { Icon(Icons.Rounded.Check, contentDescription = null) }
@@ -509,12 +515,16 @@ internal fun Modifier.staggered(progress: Float): Modifier = graphicsLayer {
 /** Digits of one width, so times don't jitter as they count. */
 internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
-internal const val CHIP_TAG = "connect-device-chip"
+internal const val DEVICE_LINE_TAG = "connect-device-line"
+internal const val HINT_TAG = "connect-collapse-hint"
+
+/** Enough dim that the white chevron keeps 3:1 even over a sunlit cover. */
+private const val HINT_DIM = 0.45f
+private val HINT_SIZE = 24.dp
 internal val PLAY_SIZE = 48.dp
 private const val ICON_SHARE = 0.55f
 private const val PRESSED_SCALE = 0.92f
 private const val HOVERED_SCALE = 1.04f
-internal val MENU_CORNER = 20.dp
 private val TITLE_GAP = 6.dp
 private const val TITLE_SHARE = 0.4f
 internal const val STAGGERED = 3

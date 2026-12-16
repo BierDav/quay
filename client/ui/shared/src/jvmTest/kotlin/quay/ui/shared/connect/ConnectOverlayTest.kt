@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,12 +16,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +40,10 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
+import androidx.navigationevent.NavigationEventInput
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,77 +63,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 @OptIn(ExperimentalTestApi::class)
-class ConnectOverlayTest {
-    private val t0 = Instant.parse("2026-12-15T20:00:00Z")
-
-    private fun device(id: String, name: String, kind: ConnectDevice.Kind, playback: ConnectPlayback? = null) =
-        ConnectDevice(
-            active = playback != null,
-            canPlay = true,
-            connectedAt = t0,
-            id = id,
-            kind = kind,
-            name = name,
-            updatedAt = t0,
-            playback = playback,
-        )
-
-    private val arrival = ConnectPlayback(
-        durationSeconds = 6960.0,
-        paused = false,
-        positionSeconds = 600.0,
-        title = "Arrival",
-        subtitle = "S1 E2 · Pilot",
-        titleId = "0195a000-0000-7000-8000-000000000001",
-        videoId = "0195a000-0000-7000-8000-000000000002",
-    )
-
-    private class Fixture(val host: ConnectHost, val server: FakeConnectServer, val scope: CoroutineScope)
-
-    /** The overlay on a phone ([wide] false) or a wide window, the TV playing [playback] unless it is null. */
-    private fun ComposeUiTest.overlay(
-        wide: Boolean,
-        playback: ConnectPlayback? = arrival,
-        extra: Int = 0,
-        width: Int = if (wide) 1100 else 420,
-        height: Int = if (wide) 800 else 860,
-        shellInsets: WindowInsets? = null,
-    ): Fixture {
-        val server = FakeConnectServer()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, scope)
-        val host = ConnectHost(connect)
-        connect.start()
-        server.events.trySend(ConnectEvent.Online)
-        val others = List(extra) { device("d$it", "Device $it", ConnectDevice.Kind.WEB) }
-        server.events.trySend(
-            ConnectEvent.Devices(
-                listOf(
-                    device("tv", "Living room", ConnectDevice.Kind.TV, playback),
-                    device("phone", "Pixel", ConnectDevice.Kind.PHONE),
-                ) + others,
-            ),
-        )
-        setContent {
-            QuayTheme {
-                Box(Modifier.size(width.dp, height.dp).background(MaterialTheme.colorScheme.background)) {
-                    if (shellInsets != null) {
-                        ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets)
-                    } else {
-                        ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
-                    }
-                }
-            }
-        }
-        waitUntil(timeoutMillis = 3_000) { connect.devices.value.size == 2 + extra }
-        waitForIdle()
-        return Fixture(host, server, scope)
-    }
-
-    private fun Fixture.sent(action: SendConnectCommandInputBody.Action) = server.sent.filter {
-        it.second.action ==
-            action
-    }
+internal class ConnectOverlayTest : ConnectOverlayHarness() {
 
     @Test
     fun `the app keeps the bar inside the safe area, clear of a cutout and the navigation bar`() {
@@ -143,86 +86,315 @@ class ConnectOverlayTest {
     }
 
     @Test
-    fun `the phone's bar shows what plays and where, and opens into the controller`() =
-        runDesktopComposeUiTest(420, 860) {
-            val f = overlay(wide = false)
-            // The title with the episode beside it, the TV as the device, one play/pause and no Connect button.
-            val title = onNodeWithText("Arrival", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val episode = onNodeWithText("S1 E2 · Pilot", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertTrue(episode.left >= title.right, "the episode follows the title: $title, $episode")
-            assertTrue(abs(episode.bottom - title.bottom) < 4f, "on the same line: $title, $episode")
-            onNodeWithText("Living room", useUnmergedTree = true).assertExists()
-            onNodeWithContentDescription("Quay Connect").assertDoesNotExist()
-
-            // Pause from the bar: the command goes to the TV and the bar shows it at once.
-            onNodeWithContentDescription("Pause").performClick()
-            waitUntil(timeoutMillis = 3_000) { f.sent(SendConnectCommandInputBody.Action.PAUSE).isNotEmpty() }
-            assertEquals("tv", f.server.sent.last().first)
-            onNodeWithContentDescription("Play").assertExists()
-
-            // A tap on the bar (on its cover) opens the controller.
-            onNodeWithTag(BAR_TAG).performTouchInput { click(Offset(30f, centerY)) }
-            waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress >= 1f }
-            onNodeWithText("Playing on Living room").assertExists()
-
-            // Picking this phone in the controller moves playback here.
-            onNodeWithText("Pixel").performClick()
-            waitUntil(timeoutMillis = 3_000) { f.server.activated == listOf("phone") }
-            onNodeWithContentDescription("Collapse").performClick()
-            waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress <= 0f && !f.host.sheet.springing }
-            f.scope.cancel()
+    fun `the bar shows what plays and where, its device line under the title`() {
+        for (wide in listOf(false, true)) {
+            runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
+                val f = overlay(wide)
+                // The title with the episode beside it, the TV under it, one play/pause and no Connect button.
+                val title = onNodeWithText("Arrival", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                val episode = onNodeWithText("S1 E2 · Pilot", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                val device = onNodeWithTag(DEVICE_LINE_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                assertTrue(episode.left >= title.right, "the episode follows the title: $title, $episode")
+                assertTrue(abs(episode.bottom - title.bottom) < 4f, "on the same line: $title, $episode")
+                assertEquals(title.left, device.left, 0.5f, "the device line starts where the title does")
+                assertTrue(device.top >= title.bottom, "under it: $title, $device")
+                onNodeWithText("Living room", useUnmergedTree = true).assertExists()
+                onNodeWithContentDescription("Quay Connect").assertDoesNotExist()
+                f.scope.cancel()
+            }
         }
+    }
 
     @Test
-    fun `an upward drag on the phone's bar opens the controller`() = runDesktopComposeUiTest(420, 860) {
-        val f = overlay(wide = false)
-        onNodeWithTag(BAR_TAG).performTouchInput {
-            swipeUp(startY = centerY, endY = centerY - 300f, durationMillis = 200)
+    fun `a tap on the bar opens it into the devices, and a tap on its header closes it`() {
+        for (wide in listOf(false, true)) {
+            runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
+                val f = overlay(wide)
+                val closed = onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot()
+                assertTrue(!exists(DEVICES_TAG))
+                open(f)
+                // Every device that can play, with what it does; the bar's row is the header, moved up on top.
+                onNodeWithText("Arrival · S1 E2 · Pilot", useUnmergedTree = true).assertExists()
+                onNodeWithText("This device", useUnmergedTree = true).assertExists()
+                val header = onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot()
+                val list = onNodeWithTag(DEVICES_TAG).getUnclippedBoundsInRoot()
+                assertTrue(header.top < closed.top - 60.dp, "the header rose: $closed -> $header")
+                assertEquals(closed.width, header.width, "as wide as the bar")
+                assertEquals(header.left, list.left, "the list is the same container")
+                assertTrue(list.top >= header.bottom, "the list is below the header: $header, $list")
+
+                tapCover()
+                awaitClosed(f)
+                assertEquals(closed.top, onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot().top)
+                f.scope.cancel()
+            }
         }
-        waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress >= 1f && !f.host.sheet.springing }
+    }
+
+    @Test
+    fun `play and pause only play and pause, open or closed`() = runDesktopComposeUiTest(420, 860) {
+        val f = overlay(wide = false)
+        onNodeWithContentDescription("Pause").performClick()
+        waitUntil(timeoutMillis = 3_000) { f.sent(SendConnectCommandInputBody.Action.PAUSE).isNotEmpty() }
+        assertEquals("tv", f.server.sent.last().first)
+        onNodeWithContentDescription("Play").assertExists()
+        waitForIdle()
+        assertTrue(!f.host.expanded, "the tap on play/pause left the bar closed")
+
+        open(f)
+        onNodeWithContentDescription("Play").performClick()
+        waitUntil(timeoutMillis = 3_000) { f.sent(SendConnectCommandInputBody.Action.RESUME).isNotEmpty() }
+        waitForIdle()
+        assertTrue(f.host.expanded, "the tap on play/pause left the bar open")
         f.scope.cancel()
     }
 
     @Test
-    fun `a slow drag up from the bar past where it hands over still settles open`() =
-        runDesktopComposeUiTest(420, 860) {
-            val f = overlay(wide = false)
-            val sheet = f.host.sheet
-            // The bar sits at 708..772 and the sheet travels 708 px: two thirds of it, too slowly to fling.
-            onRoot().performTouchInput {
-                swipe(Offset(210f, 740f), Offset(210f, 270f), durationMillis = 2_500)
+    fun `the cover shows that a tap closes the bar only while it is open`() = runDesktopComposeUiTest(420, 860) {
+        val f = overlay(wide = false)
+        assertTrue(!exists(HINT_TAG))
+        open(f)
+        val hint = onNodeWithTag(HINT_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val bar = onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot()
+        assertTrue(hint.left < bar.left + 40.dp && hint.top >= bar.top, "over the cover: $hint in $bar")
+        tapCover()
+        awaitClosed(f)
+        assertTrue(!exists(HINT_TAG), "the hint left with the list")
+        f.scope.cancel()
+    }
+
+    @Test
+    fun `picking a device in the open bar moves playback there and closes it`() {
+        for (wide in listOf(false, true)) {
+            runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
+                val f = overlay(wide)
+                open(f)
+                onNodeWithText("Pixel").performClick()
+                waitUntil(timeoutMillis = 3_000) { f.server.activated == listOf("phone") }
+                awaitClosed(f)
+                f.scope.cancel()
             }
-            waitUntil(timeoutMillis = 3_000) { sheet.progress >= 1f && !sheet.springing && !sheet.dragging }
+        }
+    }
+
+    @Test
+    fun `back, a tap beside it and a downward drag close the open bar, an upward drag opens it`() =
+        runDesktopComposeUiTest(420, 860) {
+            val back = Back()
+            val f = overlay(wide = false, back = back)
+            open(f)
+            back.press()
+            awaitClosed(f)
+
+            open(f)
+            onRoot().performTouchInput { click(Offset(210f, 120f)) }
+            awaitClosed(f)
+
+            // Quick flicks, the finger staying on the container: the way they go decides.
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                swipeUp(startY = centerY, endY = centerY - 60f, durationMillis = 60)
+            }
+            waitUntil(timeoutMillis = 3_000) { f.host.expanded && exists(DEVICES_TAG) }
+            waitForIdle()
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                swipeDown(startY = centerY, endY = centerY + 60f, durationMillis = 60)
+            }
+            awaitClosed(f)
             f.scope.cancel()
         }
 
     @Test
-    fun `a bar drag whose handler goes away mid-gesture still ends, so the controller settles`() =
-        runDesktopComposeUiTest(400, 400) {
-            var attached by mutableStateOf(true)
-            val ended = mutableListOf<Float>()
-            val gestures = BarGestures(
-                onSeekStart = {},
-                onSeek = {},
-                onSeekEnd = {},
-                onVertical = {},
-                onVerticalEnd = { ended += it },
-            )
-            setContent {
-                Box(
-                    Modifier.size(400.dp).testTag("pad")
-                        .then(if (attached) Modifier.barGestures { gestures } else Modifier),
-                )
-            }
-            onNodeWithTag("pad").performTouchInput {
-                down(center)
-                repeat(10) { moveBy(Offset(0f, -10f)) }
-            }
-            // The handler leaves while the finger is still down: it still hands the drag back, once.
-            attached = false
-            waitForIdle()
-            assertEquals(1, ended.size)
+    fun `the bar follows a drag up or down and settles open or closed by where it was let go`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false)
+            val closed = barTop()
+            val range = measureRange(f)
+            val opened = closed - range
+            assertTrue(range > 60f, "the list grows the bar: $range")
+
+            hold(-range * 0.3f)
+            assertEquals(closed - range * 0.3f, barTop(), 1.5f, "the header rose with the finger")
+            assertTrue(!f.host.expanded)
+            release()
+            assertEquals(closed, barTop(), 0.5f, "let go short of halfway, it fell back closed")
+            assertTrue(!f.host.expanded)
+
+            hold(-range * 0.7f)
+            assertEquals(closed - range * 0.7f, barTop(), 1.5f)
+            release()
+            assertTrue(f.host.expanded, "past halfway it opened")
+            assertEquals(opened, barTop(), 0.5f)
+
+            hold(range * 0.3f)
+            assertEquals(opened + range * 0.3f, barTop(), 1.5f, "the header came down with the finger")
+            release()
+            assertTrue(f.host.expanded)
+            assertEquals(opened, barTop(), 0.5f)
+
+            hold(range * 0.7f)
+            release()
+            awaitClosed(f)
+            assertEquals(closed, barTop(), 0.5f)
+            f.scope.cancel()
         }
+
+    @Test
+    fun `a seek whose finger leaves the bar is given up, and seeks nothing`() {
+        for (wide in listOf(false, true)) {
+            runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
+                val f = overlay(wide)
+                // A quarter of the bar sideways, then up off it, then let go.
+                onNodeWithTag(BAR_TAG).performTouchInput {
+                    down(center)
+                    repeat(DRAG_STEPS) { moveBy(Offset(width * 0.25f / DRAG_STEPS, 0f), delayMillis = SLOW_MS) }
+                    repeat(DRAG_STEPS) { moveBy(Offset(0f, -height.toFloat() / DRAG_STEPS), delayMillis = SLOW_MS) }
+                    up()
+                }
+                waitForIdle()
+                assertEquals(emptyList(), f.sent(SendConnectCommandInputBody.Action.SEEK), "nothing seeked")
+                assertTrue(!f.host.expanded, "a seek given up opens nothing")
+
+                // Let go on the bar: the seek still goes through.
+                onNodeWithTag(BAR_TAG).performTouchInput {
+                    down(center)
+                    repeat(DRAG_STEPS) { moveBy(Offset(width * 0.25f / DRAG_STEPS, 0f), delayMillis = SLOW_MS) }
+                    up()
+                }
+                waitForIdle()
+                assertEquals(1, f.sent(SendConnectCommandInputBody.Action.SEEK).size, "a seek let go on the bar")
+                f.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `Escape during a drag or a seek gives it up, and otherwise closes the open bar`() =
+        runDesktopComposeUiTest(420, 860) {
+            // The desktop window turns Escape into a completed back, which is what this sends.
+            val keys = Back()
+            val f = overlay(wide = false, back = keys)
+            val closed = barTop()
+            hold(-60f)
+            assertTrue(barTop() < closed - 50f)
+            escape(keys)
+            assertTrue(!f.host.expanded)
+            assertEquals(closed, barTop(), 0.5f, "back to closed with the finger still down")
+            hold(-60f, start = false)
+            assertEquals(closed, barTop(), 0.5f, "the finger moves nothing more")
+            release()
+            assertTrue(!f.host.expanded)
+
+            open(f)
+            val opened = barTop()
+            hold(40f)
+            escape(keys)
+            assertTrue(f.host.expanded)
+            assertEquals(opened, barTop(), 0.5f)
+            release()
+            assertTrue(f.host.expanded)
+            assertEquals(opened, barTop(), 0.5f)
+
+            escape(keys)
+            awaitClosed(f)
+
+            // Mid-seek, Escape gives the seek up: letting go afterwards seeks nothing, and the bar stays closed.
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                down(center)
+                repeat(DRAG_STEPS) { moveBy(Offset(width * 0.25f / DRAG_STEPS, 0f), delayMillis = SLOW_MS) }
+            }
+            waitForIdle()
+            escape(keys)
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                moveBy(Offset(20f, 0f), delayMillis = SLOW_MS)
+                up()
+            }
+            waitForIdle()
+            assertEquals(emptyList(), f.sent(SendConnectCommandInputBody.Action.SEEK), "nothing seeked")
+            assertTrue(!f.host.expanded)
+            f.scope.cancel()
+        }
+
+    @Test
+    fun `the container keeps the bar's corners as it opens`() = runDesktopComposeUiTest(420, 860) {
+        val f = overlay(wide = false)
+        runOnIdle { f.host.expand() }
+        waitUntil(timeoutMillis = 3_000) { exists(DEVICES_TAG) }
+        waitForIdle()
+        val header = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot
+        val image = onRoot().captureToImage().toPixelMap()
+        // 7 px in from the top-left on both axes lies inside the bar's 20 dp corner but outside a 28 dp one: the
+        // played part of the fill shows there just as it does at the header's middle.
+        val x = (header.left + 7).toInt()
+        assertEquals(image[x, header.center.y.toInt()], image[x, (header.top + 7).toInt()], "rounded like the bar")
+        f.scope.cancel()
+    }
+
+    @Test
+    fun `picking another device keeps the bar, on that device with what plays, until it reports`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false, extra = 1)
+            open(f)
+            onNodeWithText("Device 0").performClick()
+            waitUntil(timeoutMillis = 3_000) { f.server.activated == listOf("d0") }
+            awaitClosed(f)
+            // The server moved playback: Device 0 is active and its player is starting; the TV stopped.
+            f.server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("d0", "Device 0", ConnectDevice.Kind.WEB).copy(active = true),
+                        device("tv", "Living room", ConnectDevice.Kind.TV),
+                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                    ),
+                ),
+            )
+            waitUntil(timeoutMillis = 3_000) { f.host.connect.devices.value.first().id == "d0" }
+            waitForIdle()
+            onNodeWithTag(BAR_TAG).assertExists()
+            onNodeWithText("Arrival", useUnmergedTree = true).assertExists()
+            onNodeWithTag(DEVICE_LINE_TAG, useUnmergedTree = true).assert(hasText("Device 0"))
+            f.scope.cancel()
+        }
+
+    @Test
+    fun `with more devices than fit, the open list scrolls inside 60 percent of the window`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false, extra = 14)
+            open(f)
+            val header = onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot()
+            val list = onNodeWithTag(DEVICES_TAG).getUnclippedBoundsInRoot()
+            assertTrue(list.bottom - header.top <= 860.dp * 0.6f + 1.dp, "capped: $header, $list")
+            onNodeWithTag(
+                DEVICES_TAG,
+            ).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            f.scope.cancel()
+        }
+
+    @Test
+    fun `a bar drag whose handler goes away mid-gesture still ends, once`() = runDesktopComposeUiTest(400, 400) {
+        var attached by mutableStateOf(true)
+        val ended = mutableListOf<Float>()
+        val gestures = BarGestures(
+            onSeekStart = {},
+            onSeek = {},
+            onSeekEnd = {},
+            onVertical = {},
+            onVerticalEnd = { ended += it },
+        )
+        setContent {
+            Box(
+                Modifier.size(400.dp).testTag("pad")
+                    .then(if (attached) Modifier.barGestures { gestures } else Modifier),
+            )
+        }
+        onNodeWithTag("pad").performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, -10f)) }
+        }
+        // The handler leaves while the finger is still down: it still hands the drag back, once.
+        attached = false
+        waitForIdle()
+        assertEquals(1, ended.size)
+    }
 
     @Test
     fun `a seek let go while the bar slides away after playback ended seeks nothing`() =
@@ -279,37 +451,6 @@ class ConnectOverlayTest {
     }
 
     @Test
-    fun `the device menu closes when the bar takes over, and only one ever opens`() =
-        runDesktopComposeUiTest(1100, 800) {
-            val f = overlay(wide = true, playback = null)
-            onNodeWithTag(CHIP_TAG).performClick()
-            waitUntil(timeoutMillis = 3_000) {
-                onAllNodesWithText("Ready to play", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            // Something starts on the TV while the menu is open: the bar arrives and the menu closes.
-            f.server.events.trySend(
-                ConnectEvent.Devices(
-                    listOf(
-                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival),
-                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
-                    ),
-                ),
-            )
-            waitUntil(timeoutMillis = 3_000) { !f.host.menuOpen }
-            waitUntil(timeoutMillis = 3_000) {
-                onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
-            }
-            // Opened again from the bar, there is one menu, not one per chip.
-            onNodeWithTag(CHIP_TAG).performClick()
-            waitUntil(timeoutMillis = 3_000) {
-                onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            waitForIdle()
-            assertEquals(1, onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().size)
-            f.scope.cancel()
-        }
-
-    @Test
     fun `dragging sideways on the bar seeks once, to where the fill was let go`() {
         for (wide in listOf(false, true)) {
             runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
@@ -327,53 +468,18 @@ class ConnectOverlayTest {
                 // Playback stood at 600 s of 6960 s; a quarter of the bar is 1740 s more.
                 val position = seeks.single().second.positionSeconds!!
                 assertTrue(position in 2300.0..2400.0, "seeked to $position on a ${bar.width} px bar")
-                assertEquals(0f, f.host.sheet.progress, "a sideways drag leaves the controller closed")
+                assertTrue(!f.host.expanded, "a sideways drag leaves the bar closed")
                 f.scope.cancel()
             }
         }
     }
 
     @Test
-    fun `the device dropdown lists every device and moves playback to the one picked`() =
-        runDesktopComposeUiTest(1100, 800) {
-            // With nothing playing elsewhere a wide window shows only the dropdown.
-            val f = overlay(wide = true, playback = null)
-            onNodeWithTag(BAR_TAG).assertDoesNotExist()
-            onNodeWithTag(CHIP_TAG).performClick()
-            waitUntil(timeoutMillis = 3_000) { onAllNodesWithText("Living room").fetchSemanticsNodes().isNotEmpty() }
-            onNodeWithText("Ready to play", useUnmergedTree = true).assertExists()
-            onAllNodesWithText("Living room").fetchSemanticsNodes().size.let {
-                onAllNodesWithText("Living room")[it - 1]
-            }.performClick()
-            waitUntil(timeoutMillis = 3_000) { f.server.activated == listOf("tv") }
-            waitUntil(timeoutMillis = 3_000) { !f.host.menuOpen }
-            f.scope.cancel()
-        }
-
-    @Test
-    fun `inside the bar the dropdown shows the device that plays and switches it`() =
-        runDesktopComposeUiTest(1100, 800) {
-            val f = overlay(wide = true)
-            onNodeWithTag(CHIP_TAG).performClick()
-            waitUntil(timeoutMillis = 3_000) {
-                onAllNodesWithText("This device", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            onNodeWithText("Arrival · S1 E2 · Pilot", useUnmergedTree = true).assertExists()
-            onAllNodesWithText("Pixel").fetchSemanticsNodes().size.let {
-                onAllNodesWithText("Pixel")[it - 1]
-            }.performClick()
-            waitUntil(timeoutMillis = 3_000) { f.server.activated == listOf("phone") }
-            // Wide windows never grow the bar into a controller.
-            assertEquals(0f, f.host.sheet.progress)
-            f.scope.cancel()
-        }
-
-    @Test
     fun `hovering paints its state layer inside the rounded shape only`() {
         for (wide in listOf(true, false)) {
             runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
                 val f = overlay(wide, playback = if (wide) null else arrival)
-                val tag = if (wide) CHIP_TAG else BAR_TAG
+                val tag = BAR_TAG
                 val node = onNodeWithTag(tag)
                 val bounds = node.fetchSemanticsNode().boundsInRoot
                 val before = onRoot().captureToImage().toPixelMap()
@@ -406,72 +512,4 @@ class ConnectOverlayTest {
         Offset(r.left + 1, r.bottom - 2),
         Offset(r.right - 2, r.bottom - 2),
     )
-
-    @Test
-    fun `nothing shows on a phone while no other device plays`() = runDesktopComposeUiTest(420, 860) {
-        val f = overlay(wide = false, playback = null)
-        onNodeWithTag(BAR_TAG).assertDoesNotExist()
-        onNodeWithTag(CHIP_TAG).assertDoesNotExist()
-        f.scope.cancel()
-    }
-
-    /** The phone's controller, open, with [extra] more idle devices in its list. */
-    private fun ComposeUiTest.openController(extra: Int = 0): Fixture {
-        val f = overlay(wide = false, extra = extra)
-        f.host.sheet.expand()
-        waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress >= 1f && !f.host.sheet.springing }
-        return f
-    }
-
-    @Test
-    fun `dragging down anywhere on the phone's controller collapses it`() = runDesktopComposeUiTest(420, 860) {
-        // On the cover and title, inside the scrolling content, not on a handle.
-        val f = openController()
-        val title = onAllNodesWithText("Arrival").fetchSemanticsNodes().last().boundsInRoot
-        onRoot().performTouchInput {
-            swipeDown(startY = title.center.y, endY = title.center.y + 420f, durationMillis = 200)
-        }
-        waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress <= 0f && !f.host.sheet.springing }
-
-        // And on the header, beside its Collapse button.
-        f.host.sheet.expand()
-        waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress >= 1f && !f.host.sheet.springing }
-        onRoot().performTouchInput { swipeDown(startY = 30f, endY = 450f, durationMillis = 200) }
-        waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress <= 0f && !f.host.sheet.springing }
-        f.scope.cancel()
-    }
-
-    @Test
-    fun `the controller's list scrolls back first, and only a pull past its top collapses it`() =
-        runDesktopComposeUiTest(420, 860) {
-            val f = openController(extra = 14)
-            // Scroll the list down, then pull back down by less than it scrolled: the list scrolls, the sheet stays.
-            onRoot().performTouchInput { swipeUp(startY = 760f, endY = 360f, durationMillis = 600) }
-            waitForIdle()
-            val scrolled = onNodeWithText("Devices").fetchSemanticsNode().boundsInRoot.top
-            onRoot().performTouchInput { swipeDown(startY = 360f, endY = 480f, durationMillis = 600) }
-            waitForIdle()
-            assertEquals(1f, f.host.sheet.progress, "a pull the list can still scroll leaves the sheet open")
-            val back = onNodeWithText("Devices").fetchSemanticsNode().boundsInRoot.top
-            assertTrue(back > scrolled + 60f, "the list scrolled back: $scrolled -> $back")
-
-            // A long pull: the list reaches its top, then the rest of the pull collapses the sheet.
-            onRoot().performTouchInput { swipeDown(startY = 200f, endY = 840f, durationMillis = 250) }
-            waitUntil(timeoutMillis = 3_000) { f.host.sheet.progress <= 0f && !f.host.sheet.springing }
-            f.scope.cancel()
-        }
-
-    @Test
-    fun `the controller follows the finger one to one`() = runDesktopComposeUiTest(420, 860) {
-        val f = openController()
-        val sheet = f.host.sheet
-        // Mid-drag, no spring: 200 px of an extent of (bar top - 0) moves it by exactly that share.
-        sheet.drag(200f, 1000f)
-        assertEquals(0.8f, sheet.progress, 0.001f)
-        sheet.drag(-100f, 1000f)
-        assertEquals(0.9f, sheet.progress, 0.001f)
-        sheet.release(0f, 1000f)
-        waitUntil(timeoutMillis = 3_000) { sheet.progress >= 1f && !sheet.springing }
-        f.scope.cancel()
-    }
 }
