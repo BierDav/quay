@@ -2,6 +2,7 @@ package io.github.bierdav.quay
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -12,7 +13,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import quay.api.generated.models.SessionDTO
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.tv.QuayTvApp
 import quay.ui.tv.TvAuthState
 import quay.ui.tv.TvConnectAccess
@@ -50,11 +53,21 @@ class TvActivity : ComponentActivity() {
                     TvAuthState.SignedIn(session)
                 }
             }
-            val signIn = TvSignIn { server ->
-                scope.launch {
-                    app.phoneAuth.startSignIn(server)?.let {
-                        startActivity(TvLoginActivity.intent(this@TvActivity, it))
+            val signIn = remember(scope) {
+                object : TvSignIn {
+                    override fun start(server: String) {
+                        scope.launch {
+                            app.phoneAuth.startSignIn(server)?.let {
+                                startActivity(TvLoginActivity.intent(this@TvActivity, it))
+                            }
+                        }
                     }
+
+                    override fun pairing(server: String) =
+                        app.phoneAuth.serverOrigin(server)?.let { QuayTvPairingApi(it, tvName()) }
+
+                    override suspend fun finishPaired(server: String, session: SessionDTO) =
+                        app.phoneAuth.signInPaired(server, session)
                 }
             }
             QuayTvApp(
@@ -65,6 +78,13 @@ class TvActivity : ComponentActivity() {
             )
         }
     }
+
+    /** What the phone that signs this TV in calls it: its maker and model, as Android TV's settings do. */
+    private fun tvName(): String = listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL)
+        .filter { it.isNotBlank() }
+        .distinct()
+        .joinToString(" ")
+        .ifBlank { "Android TV" }
 
     /** "Display over other apps" lets a phone's Play open the player while Quay is in the background. */
     private fun connectAccess() = TvConnectAccess(

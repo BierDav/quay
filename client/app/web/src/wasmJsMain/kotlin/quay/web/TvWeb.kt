@@ -72,6 +72,9 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
     }
 }
 
+/** What this TV is called on the phone that signs it in. */
+internal fun tvDeviceName(): String = if (isTizenApp()) "Samsung TV" else "TV browser"
+
 /**
  * Whether this is a TV: the Quay TV app's launcher opens the web app with `?tv=tizen`, and `?tv=1` tries TV mode in
  * any browser; the choice is kept for the tab (`?tv=0` turns it off again; other values are ignored). Packaged Tizen

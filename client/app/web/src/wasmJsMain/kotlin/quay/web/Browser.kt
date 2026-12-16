@@ -17,6 +17,12 @@ internal fun queryParameter(name: String): String? = js("new URLSearchParams(win
 /** Drops the sign-in query (`?code=…`) from the address bar without reloading. */
 internal fun clearQuery(): Unit = js("window.history.replaceState(null, '', window.location.pathname)")
 
+internal fun pagePath(): String = js("window.location.pathname")
+
+/** Changes the address bar to [path], keeping the fragment, without reloading. */
+internal fun replaceAddress(path: String): Unit =
+    js("window.history.replaceState(null, '', path + window.location.hash)")
+
 internal fun navigateTo(url: String): Unit = js("window.location.assign(url)")
 
 internal fun openInNewTab(url: String): Unit = js("{ window.open(url, '_blank', 'noopener'); }")
