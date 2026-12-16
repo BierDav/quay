@@ -20,8 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -64,24 +62,11 @@ interface ConnectCastTargets {
     fun casting(): Boolean
 }
 
-/**
- * While this device casts, it is the one to watch on, so what plays next starts here and goes on to the receiver;
- * once it stops casting, the device remembered before comes back. Only a session the platform confirms counts: a
- * pick alone changes nothing, since its picker may yet be dismissed.
- */
+/** Tells [connect] whether this device casts ([QuayConnect.castingHere]), as the platform's session goes. */
 @Composable
 internal fun CastWatch(connect: QuayConnect, cast: ConnectCastTargets) {
     val casting = cast.casting()
-    val before = remember { mutableStateOf<QuayConnect.Remembered?>(null) }
-    LaunchedEffect(casting) {
-        val held = before.value
-        if (casting && held == null) {
-            before.value = connect.watchHere()
-        } else if (!casting && held != null) {
-            connect.rememberAgain(held)
-            before.value = null
-        }
-    }
+    LaunchedEffect(connect, casting) { connect.casting(casting) }
 }
 
 /**

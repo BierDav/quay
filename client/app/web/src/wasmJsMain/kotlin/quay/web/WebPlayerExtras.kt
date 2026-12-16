@@ -99,7 +99,7 @@ internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnec
     )
     // A session that ran before this player opened (started from the Connect bar, say) takes the video once it plays.
     LaunchedEffect(cast, session) {
-        snapshotFlow { cast.isConnected && session.showsVideo }.first { it }
+        snapshotFlow { cast.isConnected && cast.pickedHere && session.showsVideo }.first { it }
         cast.join()
     }
     return remember(pip, cast, connect) { WebPlayerExtras(pip, cast, connect) }

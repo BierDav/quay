@@ -98,6 +98,8 @@ class QuayConnect(
     /** The device this app last watched on or picked, whether or not it is online now. */
     val remembered: StateFlow<String?> = rememberedState.asStateFlow()
 
+    private val castingHereState = MutableStateFlow(false)
+
     /** Carries out commands for this device; the app sets it while it can play. */
     var receiver: ConnectReceiver? = null
 
@@ -216,13 +218,15 @@ class QuayConnect(
     }
 
     /**
-     * The device the Connect bar shows and [play] plays on: the one playing elsewhere ([nowPlaying]); else the
-     * [remembered] one while it is online and can play; else this one, without forgetting the remembered one, which
-     * is selected again once it is back. Null while this device is not in the list (offline).
+     * The device the Connect bar shows and [play] plays on: the one playing elsewhere ([nowPlaying]); else this one
+     * while it casts ([castingHere]); else the [remembered] one while it is online and can play; else this one,
+     * without forgetting the remembered one, which is selected again once it is back. Null while this device is not
+     * in the list (offline).
      */
     fun selected(): ConnectDevice? {
         val devices = devicesState.value
         return nowPlaying()?.device?.takeIf { it.canPlay }
+            ?: devices.firstOrNull { it.id == identity.id }?.takeIf { castingHereState.value }
             ?: devices.firstOrNull { it.id == rememberedState.value && it.canPlay }
             ?: devices.firstOrNull { it.id == identity.id }
     }
@@ -294,27 +298,15 @@ class QuayConnect(
     }
 
     /**
-     * Casting from here: unless something plays on another device, this device becomes the one to watch on, so what
-     * plays next starts here and goes on to the receiver this device casts to. Nothing moves. Returns the device it
-     * replaced, for [rememberAgain] once casting stops; null when it changed nothing.
+     * Whether this device casts to a receiver outside Quay Connect (a Chromecast, say). While it does it is the one to
+     * watch on, ahead of the [remembered] one, so what plays next starts here and goes on to the receiver. It is not
+     * remembered: once casting stops, the remembered one is again.
      */
-    fun watchHere(): Remembered? {
-        val before = rememberedState.value
-        if (nowPlaying() != null || before == null || before == identity.id) return null
-        val here = devicesState.value.firstOrNull { it.id == identity.id } ?: return null
-        remember(here)
-        return Remembered(before)
-    }
+    val castingHere: StateFlow<Boolean> get() = castingHereState.asStateFlow()
 
-    /** Back to the device to watch on that [watchHere] replaced, unless another was picked since. */
-    fun rememberAgain(previous: Remembered) {
-        if (rememberedState.value != identity.id) return
-        rememberedState.value = previous.deviceId
-        store.save(previous.deviceId)
+    fun casting(here: Boolean) {
+        castingHereState.value = here
     }
-
-    /** A device that was the one to watch on. */
-    class Remembered(val deviceId: String)
 
     /**
      * Makes [device] the active one and the one to watch on; what plays elsewhere, or here, moves there at the same

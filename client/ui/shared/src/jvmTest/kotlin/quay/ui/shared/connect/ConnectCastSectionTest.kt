@@ -69,9 +69,10 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
             assertEquals("tv", f.host.connect.remembered.value, "the picker may yet be dismissed")
 
             cast.connected = true
-            waitUntil(timeoutMillis = 3_000) { f.host.connect.remembered.value == "phone" }
+            waitUntil(timeoutMillis = 3_000) { f.host.connect.selected()?.id == "phone" }
+            assertEquals("tv", f.host.connect.remembered.value, "casting is not remembered")
             cast.connected = false
-            waitUntil(timeoutMillis = 3_000) { f.host.connect.remembered.value == "tv" }
+            waitUntil(timeoutMillis = 3_000) { f.host.connect.selected()?.id == "tv" }
             assertTrue(f.server.activated.isEmpty() && f.server.sent.isEmpty(), "sent ${f.server.sent}")
             f.scope.cancel()
         }
