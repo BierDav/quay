@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,10 @@ func TestServiceFeedListAndHero(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"logos": []map[string]any{{"file_path": "/logo.png", "iso_639_1": "en"}},
 			})
+		case strings.HasSuffix(r.URL.Path, "/tv/1396/content_ratings"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
+				{"iso_3166_1": "US", "rating": "TV-MA"}, {"iso_3166_1": "DE", "rating": "16"},
+			}})
 		case strings.HasSuffix(r.URL.Path, "/credits"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"cast": []map[string]any{{"id": 500, "name": "Bryan Cranston", "order": 0}},
@@ -251,6 +256,26 @@ func TestServiceFeedListAndHero(t *testing.T) {
 	}
 	if heroes[0].RottenTomatoes == nil || *heroes[0].RottenTomatoes != 96 {
 		t.Errorf("expected RottenTomatoes=96, got %v", heroes[0].RottenTomatoes)
+	}
+	if cert := heroes[0].AgeRating; cert == nil || cert.Region != "DE" || cert.MinimumAge == nil || *cert.MinimumAge != 16 {
+		t.Errorf("expected Germany's 16 as the age rating, got %+v", cert)
+	}
+}
+
+func TestCertificationRegionsLeadWithAustria(t *testing.T) {
+	t.Parallel()
+	cases := map[string][]string{
+		"de-DE": {"AT", "DE", "US"},
+		"en-US": {"AT", "DE", "US"},
+		"de-AT": {"AT", "DE", "US"},
+		"en":    {"AT", "DE", "US"},
+		"en-GB": {"GB", "AT", "DE", "US"},
+		"de-ch": {"CH", "AT", "DE", "US"},
+	}
+	for language, want := range cases {
+		if got := home.CertificationRegions(language); !slices.Equal(got, want) {
+			t.Errorf("CertificationRegions(%q) = %v, want %v", language, got, want)
+		}
 	}
 }
 
