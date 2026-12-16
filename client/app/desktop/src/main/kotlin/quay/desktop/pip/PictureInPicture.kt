@@ -47,6 +47,8 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
     /** Whether this Mac offers picture in picture (PIP.framework present and the helpers loaded). */
     val isSupported: Boolean = MacNative.loaded && runCatching { MacPip.pipSupported() }.getOrDefault(false)
 
+    /** Whether frames advance, for the panel's button and clock; a stall for media counts as paused. */
+    internal var playing: () -> Boolean = { player.isPlaying && !player.isLoading }
     internal var onPlay: () -> Unit = { player.play() }
     internal var onPause: () -> Unit = { player.pause() }
     internal var onStop: () -> Unit = { player.pause() }
@@ -69,7 +71,7 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
             rect.top.value.toDouble(),
             (rect.right - rect.left).value.toDouble(),
             (rect.bottom - rect.top).value.toDouble(),
-            player.isPlaying,
+            playing(),
             ::onEvent,
         )
         if (entered) phase = PipPhase.ACTIVE
@@ -130,19 +132,23 @@ internal class MacPictureInPicture(private val player: VideoPlayerState, private
 
 /**
  * Remembers picture in picture for [player] in the window [nsWindow] gives (`TaoPlayerWindow.nsWindow()`).
- * The panel's play and pause buttons call [onPlay] and [onPause] (route them through the player session so
- * its state stays right); its close button calls [onStop]. Leaving composition brings the video back.
+ * The panel shows [playing] (pass the session's shared status, so it agrees with Now Playing and Connect); its
+ * play and pause buttons call [onPlay] and [onPause] (route them through the player session so its state stays
+ * right); its close button calls [onStop]. Leaving composition brings the video back.
  */
 @Composable
 internal fun rememberMacPictureInPicture(
     player: VideoPlayerState,
     nsWindow: () -> Long?,
+    playing: () -> Boolean = { player.isPlaying && !player.isLoading },
     onPlay: () -> Unit = { player.play() },
     onPause: () -> Unit = { player.pause() },
     onStop: () -> Unit = { player.pause() },
     onSkip: (seconds: Double) -> Unit = {},
 ): MacPictureInPicture {
     val pip = remember(player) { MacPictureInPicture(player, nsWindow) }
+    val currentPlaying by rememberUpdatedState(playing)
+    pip.playing = { currentPlaying() }
     val play by rememberUpdatedState(onPlay)
     val pause by rememberUpdatedState(onPause)
     val stop by rememberUpdatedState(onStop)
@@ -153,7 +159,7 @@ internal fun rememberMacPictureInPicture(
     pip.onSkip = { skip(it) }
     if (!pip.isSupported) return pip
     LaunchedEffect(pip) {
-        snapshotFlow { (pip.phase == PipPhase.ACTIVE) to player.isPlaying }
+        snapshotFlow { (pip.phase == PipPhase.ACTIVE) to currentPlaying() }
             .distinctUntilChanged()
             .collect { (active, playing) ->
                 if (active) pip.publish(playing)
@@ -163,7 +169,7 @@ internal fun rememberMacPictureInPicture(
         // The panel's progress follows the rate; a periodic update corrects seeks and stalls.
         while (true) {
             delay(PROGRESS_INTERVAL_MS)
-            pip.publish(player.isPlaying)
+            pip.publish(currentPlaying())
         }
     }
     DisposableEffect(pip) {

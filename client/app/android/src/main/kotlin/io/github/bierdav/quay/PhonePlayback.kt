@@ -39,6 +39,9 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.player.PlaybackStatus
+import quay.player.playbackStatus
+import quay.ui.shared.tmdbArtworkUrl
 import quay.youtube.YouTubeStreamResolver
 import kotlin.math.roundToLong
 import kotlin.time.Clock
@@ -97,8 +100,34 @@ internal class PhonePlayback(
 
     var error by mutableStateOf<String?>(null)
         private set
-    var loading by mutableStateOf(true)
-        private set
+
+    /** Fetching the stream, before the player has it; from then on the player's own state says. */
+    private var opening by mutableStateOf(true)
+
+    /** The player's state as of its last event, mirrored so Compose sees [status] change. */
+    private var flags by mutableStateOf(PlayerFlags(player))
+
+    /**
+     * What playback does, from the shared model every platform uses: the screen's controls, the Connect report
+     * and the media session read it. Its phase follows player events; its position is read on each call.
+     */
+    val status: PlaybackStatus
+        get() {
+            val flags = flags
+            return playbackStatus(
+                opening = opening,
+                failed = error != null,
+                ended = flags.state == Player.STATE_ENDED,
+                // Idle after the stream opened means the item is not prepared yet: still loading.
+                buffering = flags.state == Player.STATE_BUFFERING || flags.state == Player.STATE_IDLE,
+                playWhenReady = flags.playWhenReady,
+                positionMs = player.currentPosition,
+                durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
+                suppressed = flags.state == Player.STATE_READY && !flags.isPlaying,
+            )
+        }
+
+    val loading: Boolean get() = status.loading
     var tracks by mutableStateOf(Tracks.EMPTY)
         private set
     var introStart by mutableStateOf<Long?>(null)
@@ -157,7 +186,7 @@ internal class PhonePlayback(
         scope.launch {
             while (isActive) {
                 delay(10_000)
-                if (player.isPlaying) savePosition()
+                if (status.playing) savePosition()
             }
         }
         scope.launch {
@@ -172,7 +201,7 @@ internal class PhonePlayback(
         loadJob?.cancel()
         val retryPosition = player.currentPosition.takeIf { loaded }
         loaded = false
-        loading = true
+        opening = true
         error = null
         loadJob = scope.launch {
             try {
@@ -199,17 +228,19 @@ internal class PhonePlayback(
                     .setMediaId(slot.videoId)
                     .setUri(source.uri)
                     .setMimeType(source.mimeType)
-                    .setMediaMetadata(MediaMetadata.Builder().setTitle(episode ?: title).setSubtitle(title).build())
+                    .setMediaMetadata(metadata())
                     .build()
                 player.setMediaItem(item, startingPosition)
                 loaded = true
                 player.prepare()
                 player.play()
+                opening = false
             } catch (cancelled: CancellationException) {
+                // A newer load took over; it says when it opened.
                 throw cancelled
             } catch (_: Exception) {
                 error = "Could not start playback."
-                loading = false
+                opening = false
             }
         }
     }
@@ -250,10 +281,47 @@ internal class PhonePlayback(
 
     private class Source(val uri: Uri, val mimeType: String, val serverPosition: Double?, val castable: Boolean)
 
+    /**
+     * What the media notification, the lock screen and a Cast receiver show: the episode (or the film) over the
+     * show's name, and the episode still or the title's backdrop.
+     */
+    private suspend fun metadata(): MediaMetadata {
+        val artwork = if (trailer) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                val row = runCatching {
+                    store.session.database.titlesQueries.selectVideoById(slot.videoId).awaitAsOneOrNull()
+                }.getOrNull()
+                tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
+            }
+        }
+        return MediaMetadata.Builder()
+            .setTitle(episode ?: title)
+            .setDisplayTitle(episode ?: title)
+            .setArtist(title.takeIf { episode != null })
+            .setSubtitle(title)
+            .setArtworkUri(artwork?.let(Uri::parse))
+            .setMediaType(if (episode != null) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE)
+            .build()
+    }
+
     override fun onPlaybackStateChanged(state: Int) {
-        loading = state == Player.STATE_BUFFERING
         if (state == Player.STATE_ENDED) savePosition()
     }
+
+    /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
+    fun togglePlay() {
+        if (status.showsPause) pause() else play()
+    }
+
+    /** Plays, from the start when it stands at the end. */
+    fun play() {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        player.play()
+    }
+
+    fun pause() = player.pause()
 
     fun seekToFraction(fraction: Float) {
         pendingSeekFraction = fraction.coerceIn(0f, 1f)
@@ -261,6 +329,7 @@ internal class PhonePlayback(
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        flags = PlayerFlags(player)
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             applyPendingSeek()
         }
@@ -276,7 +345,6 @@ internal class PhonePlayback(
 
     override fun onPlayerError(error: PlaybackException) {
         this.error = "Playback stopped."
-        loading = false
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -362,6 +430,11 @@ internal class PhonePlayback(
     }
 
     private data class Position(val seconds: Double, val duration: Double, val watched: Boolean, val at: Instant)
+
+    /** What [status] takes from the player besides its position. */
+    private data class PlayerFlags(val state: Int, val playWhenReady: Boolean, val isPlaying: Boolean) {
+        constructor(player: Player) : this(player.playbackState, player.playWhenReady, player.isPlaying)
+    }
 
     private companion object {
         /** Shared so the visitor ID YouTube hands out is reused across trailers. */

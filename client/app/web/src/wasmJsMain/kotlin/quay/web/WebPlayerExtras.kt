@@ -81,7 +81,7 @@ internal fun rememberWebPlayerExtras(session: PlayerSession, connect: WebConnect
         },
         onStart = {
             pip.exit()
-            if (session.player.isPlaying) session.togglePlay()
+            session.pause()
         },
         onEnd = { seconds -> session.seekTo((seconds * MILLIS_PER_SECOND).toLong()) },
     )
