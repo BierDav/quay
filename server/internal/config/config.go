@@ -38,18 +38,12 @@ type Server struct {
 	// WebDir holds the browser app build served at the site root; empty or missing serves none.
 	WebDir string
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header names the client (QUAY_TRUSTED_PROXIES:
-	// comma-separated addresses or CIDRs, "none" for none). By default loopback and private networks, where a
-	// cluster's ingress runs.
+	// comma-separated addresses or CIDRs, such as the nodes a host-network ingress runs on). None by default: the
+	// connection's peer is the client, and nobody can claim another address.
 	TrustedProxies []netip.Prefix
 }
 
-// defaultTrustedProxies is loopback and the private and unique-local networks.
-const defaultTrustedProxies = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
-
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
-	if strings.EqualFold(value, "none") {
-		return nil, nil
-	}
 	var prefixes []netip.Prefix
 	for _, item := range strings.Split(value, ",") {
 		item = strings.TrimSpace(item)
@@ -145,7 +139,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
-	proxies, err := parseTrustedProxies(getString(lookup, "QUAY_TRUSTED_PROXIES", defaultTrustedProxies))
+	proxies, err := parseTrustedProxies(getString(lookup, "QUAY_TRUSTED_PROXIES", ""))
 	if err != nil {
 		return Server{}, err
 	}

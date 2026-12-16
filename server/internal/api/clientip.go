@@ -19,29 +19,43 @@ func ClientIPFromContext(ctx context.Context) netip.Addr {
 	return addr
 }
 
-// clientIP is the request's client: the connection's peer, or, when that peer is a trusted proxy, the address
-// X-Forwarded-For names before the trusted proxies, read from the right so a client can't spoof it by sending its
-// own header.
-func clientIP(remoteAddr, forwardedFor string, trusted []netip.Prefix) netip.Addr {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		host = remoteAddr
+// parseHop reads one address as proxies write it: bare, with a port, or bracketed IPv6 with or without one. An
+// IPv4-mapped IPv6 address is its IPv4 address.
+func parseHop(value string) (netip.Addr, bool) {
+	value = strings.TrimSpace(value)
+	if host, _, err := net.SplitHostPort(value); err == nil {
+		value = host
+	} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		value = value[1 : len(value)-1]
 	}
-	peer, err := netip.ParseAddr(host)
+	addr, err := netip.ParseAddr(value)
 	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.WithZone("").Unmap(), true
+}
+
+// clientIP is the request's client: the connection's peer, unless that peer is a trusted proxy. Then it is the
+// nearest address in X-Forwarded-For (all of its fields, in order) that is not a trusted proxy, read from the right,
+// since only the hops our own proxies appended can be believed; a value that can't be read stops the walk at the
+// last trusted hop. With no trusted proxies the peer is always the client.
+func clientIP(remoteAddr string, forwardedFor []string, trusted []netip.Prefix) netip.Addr {
+	peer, ok := parseHop(remoteAddr)
+	if !ok {
 		return netip.Addr{}
 	}
-	peer = peer.Unmap()
 	if !isTrusted(peer, trusted) {
 		return peer
 	}
-	hops := strings.Split(forwardedFor, ",")
+	hops := strings.Split(strings.Join(forwardedFor, ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
-		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
+		if strings.TrimSpace(hops[i]) == "" {
+			continue
+		}
+		hop, ok := parseHop(hops[i])
+		if !ok {
 			return peer
 		}
-		hop = hop.Unmap()
 		if !isTrusted(hop, trusted) {
 			return hop
 		}
@@ -61,8 +75,15 @@ func isTrusted(addr netip.Addr, trusted []netip.Prefix) bool {
 
 func clientIPMiddleware(trusted []netip.Prefix) func(ctx huma.Context, next func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
-		ip := clientIP(ctx.RemoteAddr(), ctx.Header("X-Forwarded-For"), trusted)
-		next(huma.WithValue(ctx, clientIPKey{}, ip))
+		var forwarded []string
+		if len(trusted) > 0 {
+			ctx.EachHeader(func(name, value string) {
+				if strings.EqualFold(name, "X-Forwarded-For") {
+					forwarded = append(forwarded, value)
+				}
+			})
+		}
+		next(huma.WithValue(ctx, clientIPKey{}, clientIP(ctx.RemoteAddr(), forwarded, trusted)))
 	}
 }
 
@@ -72,6 +93,9 @@ func clientIPMiddleware(trusted []netip.Prefix) func(ctx huma.Context, next func
 type ipLimiter struct {
 	rate, burst float64
 	now         func() time.Time
+	// maxClients bounds the buckets a flood of addresses can create; once full, only addresses that already have
+	// a bucket are served until a sweep frees room.
+	maxClients int
 
 	mu        sync.Mutex
 	buckets   map[netip.Addr]*tokenBucket
@@ -83,33 +107,32 @@ type tokenBucket struct {
 	seen   time.Time
 }
 
-// maxLimiterClients bounds the buckets a flood of addresses can create between sweeps.
-const maxLimiterClients = 100_000
+const (
+	defaultLimiterClients = 100_000
+	// limiterSweepEvery is how often, at most, the buckets are scanned for ones that have refilled.
+	limiterSweepEvery = 30 * time.Second
+)
 
 func newIPLimiter(rate, burst float64) *ipLimiter {
-	return &ipLimiter{rate: rate, burst: burst, now: time.Now, buckets: map[netip.Addr]*tokenBucket{}}
+	return &ipLimiter{
+		rate: rate, burst: burst, now: time.Now, maxClients: defaultLimiterClients,
+		buckets: map[netip.Addr]*tokenBucket{},
+	}
 }
 
-// allow takes a token for addr, reporting false when its bucket is empty.
+// allow takes a token for addr, reporting false when its bucket is empty or there is no room for a new one.
 func (l *ipLimiter) allow(addr netip.Addr) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	full := time.Duration(l.burst / l.rate * float64(time.Second))
-	if now.Sub(l.lastSweep) > full || len(l.buckets) >= maxLimiterClients {
-		// A bucket idle long enough to refill completely is the same as no bucket.
-		for key, b := range l.buckets {
-			if now.Sub(b.seen) >= full {
-				delete(l.buckets, key)
-			}
-		}
-		l.lastSweep = now
-		if len(l.buckets) >= maxLimiterClients {
-			return false
-		}
-	}
 	b, ok := l.buckets[addr]
 	if !ok {
+		if now.Sub(l.lastSweep) >= limiterSweepEvery {
+			l.sweep(now)
+		}
+		if len(l.buckets) >= l.maxClients {
+			return false
+		}
 		b = &tokenBucket{tokens: l.burst, seen: now}
 		l.buckets[addr] = b
 	}
@@ -120,4 +143,15 @@ func (l *ipLimiter) allow(addr netip.Addr) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// sweep drops buckets idle long enough to have refilled, which are the same as no bucket.
+func (l *ipLimiter) sweep(now time.Time) {
+	full := time.Duration(l.burst / l.rate * float64(time.Second))
+	for key, b := range l.buckets {
+		if now.Sub(b.seen) >= full {
+			delete(l.buckets, key)
+		}
+	}
+	l.lastSweep = now
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -370,5 +371,39 @@ func TestTVPairingAnswersRacingPollsAreNeverLost(t *testing.T) {
 		if last.Status != want {
 			t.Fatalf("round %d: poll after answer = %s, want %s", round, last.Status, want)
 		}
+	}
+}
+
+// Behind trusted proxies the client is the last untrusted X-Forwarded-For hop, across every field of the header.
+func TestTVPairingLimitsClientsBehindTrustedProxies(t *testing.T) {
+	s := storetest.OpenTestStore(t)
+	router, _ := api.New(api.Dependencies{
+		Store: s, Auth: auth.NewTokenAuthenticator(s), Pairing: auth.NewPairing(s, "https://quay.example.test"),
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.240.0.0/16")},
+	})
+	poll := func(fields ...string) int {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/auth/pairings/poll",
+			strings.NewReader(`{"pollToken":"`+strings.Repeat("A", 43)+`"}`))
+		req.RemoteAddr = "10.240.0.5:443"
+		req.Header.Set("Content-Type", "application/json")
+		for _, field := range fields {
+			req.Header.Add("X-Forwarded-For", field)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	limited := 0
+	for range 15 {
+		// The client's own field claims a fresh address every time; the ingress appends the real one.
+		if poll(fmt.Sprintf("192.0.2.%d", limited+1), "198.51.100.1") == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Fatal("a client behind the ingress escaped the limit by claiming other addresses")
+	}
+	if status := poll("198.51.100.2"); status != http.StatusOK {
+		t.Fatalf("another client behind the ingress: status %d, want 200", status)
 	}
 }
