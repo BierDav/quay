@@ -122,46 +122,42 @@ class HlsDownloads(
                     )
                     )
         }
-        job.invokeOnCompletion {
-            jobs.update { current ->
-                if (current[videoId] ===
-                    job
-                ) {
-                    current - videoId
-                } else {
-                    current
-                }
-            }
-        }
+        job.invokeOnCompletion { jobs.forget(videoId, job) }
         job.start()
     }
 
     /** Starts a failed download again where it stopped. */
     fun retry(videoId: String) = enqueue(videoId)
 
-    /** Stops [videoId] and deletes what it downloaded. */
+    /**
+     * Stops [videoId] and deletes what it downloaded. A download enqueued again meanwhile starts once the deletion
+     * finished, so it never writes into the folder being deleted.
+     */
     fun remove(videoId: String) {
         if (!isSafeFileName(videoId)) return
-        val running = jobs.value[videoId]
-        states.update { it - videoId }
-        val removal = scope.launch(io) {
+        var running: Job? = null
+        var earlier: Job? = null
+        val removal = scope.launch(io, start = CoroutineStart.LAZY) {
+            earlier?.join()
             running?.cancelAndJoin()
             dir(videoId).deleteRecursively()
-            if (jobs.value[videoId] == null) states.update { it - videoId }
         }
-        removals.update { it + (videoId to removal) }
-        removal.invokeOnCompletion {
-            removals.update { current ->
-                if (current[videoId] ===
-                    removal
-                ) {
-                    current - videoId
-                } else {
-                    current
-                }
-            }
+        // Published before the job is let go, so a download enqueued from now on waits for the deletion.
+        removals.update { current ->
+            earlier = current[videoId]
+            current + (videoId to removal)
         }
+        removal.invokeOnCompletion { removals.forget(videoId, removal) }
+        jobs.update { current ->
+            running = current[videoId]
+            current - videoId
+        }
+        states.update { it - videoId }
+        removal.start()
     }
+
+    private fun MutableStateFlow<Map<String, Job>>.forget(videoId: String, job: Job) =
+        update { current -> if (current[videoId] === job) current - videoId else current }
 
     /**
      * Reads what is on disk: finished downloads, and downloads that stopped before they finished (such as when the

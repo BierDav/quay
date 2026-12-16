@@ -88,6 +88,29 @@ class StreamCacheTest {
     }
 
     @Test
+    fun itsSizeWinsOverTheMinuteBehind() = runBlocking<Unit> {
+        // Room for the playlists and about 30 seconds: less than the minute it would keep behind.
+        maxBytes.value = 16_000
+        val cache = cache()
+        val session = play(cache, "v1")
+        session.position(0.0)
+        delay(500)
+        for (i in 10..20) session.file(server.segmentName("main", i))
+        session.position(126.0)
+        delay(12_000) // past the grace for what the player just read
+        eventually("it shrank back to its size") { cache.usedBytes.value <= maxBytes.value }
+    }
+
+    @Test
+    fun reopeningAVideoKeepsServingIt() = runBlocking<Unit> {
+        val cache = cache()
+        play(cache, "v1")
+        val again = play(cache, "v1")
+        assertEquals(Path(root, "v1", server.segmentName("main", 2)), again.file(server.segmentName("main", 2)))
+        assertTrue(Path(root, "v1", server.segmentName("main", 2)).exists())
+    }
+
+    @Test
     fun dropsVideosNoLongerPlayingFirst() = runBlocking<Unit> {
         val cache = cache()
         val first = play(cache, "old")
