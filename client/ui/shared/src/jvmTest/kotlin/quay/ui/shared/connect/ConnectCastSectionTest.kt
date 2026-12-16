@@ -33,6 +33,7 @@ import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.PlaybackRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The open bar's own section for what else this device can cast to, below the profile's Quay devices. */
@@ -194,7 +195,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
         }
 
     @Test
-    fun `a receiver only another device reaches is cast to through it, with what plays`() =
+    fun `a receiver only another device reaches is cast to through it, which routes what it plays there`() =
         runDesktopComposeUiTest(420, 860) {
             val f = overlay(wide = false, cast = null, tvReceivers = listOf(DEN), tvCasting = null)
             open(f)
@@ -204,8 +205,8 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
             waitUntil(timeoutMillis = 3_000) { f.server.sent.isNotEmpty() }
             val command = f.server.sent.single().second
             assertEquals("den", command.receiverId)
-            assertEquals(arrival.videoId, command.media?.videoId, "what the TV plays goes on to the receiver")
-            assertTrue((command.positionSeconds ?: 0.0) >= arrival.positionSeconds)
+            // The TV plays it already: it routes its own player there rather than being sent the video again.
+            assertNull(command.media, "the TV is not sent what it plays")
             f.scope.cancel()
         }
 
