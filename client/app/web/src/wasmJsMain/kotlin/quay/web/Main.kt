@@ -36,9 +36,11 @@ import quay.ui.shared.screens.SharedSignInScreen
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
+    // The sign-in window of the Samsung TV app has handed its answer back and closes (tv.js).
+    if (isSignInWindow()) return
     val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val profileHost = ActiveProfileHost(scope = hostScope)
-    val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
+    val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin(), scope = hostScope)
     val languageSettings = LanguageSettings(LocalStorageLanguageStore())
     val tvRemote = createTvRemote()
 

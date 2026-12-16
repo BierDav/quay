@@ -9,12 +9,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import quay.ui.shared.tv.RemoteMediaKey
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
+import quay.ui.shared.tv.leavesApp
+import quay.ui.shared.tv.webOrigin
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.js
 
@@ -44,14 +48,14 @@ internal fun createTvRemote(): TvRemote? {
 
 /**
  * [content] as the TV shows it: [TvRemoteScope] for the remote, drawn at the 10-foot scale. Back at the app's root
- * leaves the TV app ([exitTvApp]).
+ * leaves the TV app ([exitTvApp]), and links open as [openLink] opens them.
  */
 @Composable
 internal fun TvHost(remote: TvRemote, content: @Composable () -> Unit) {
     val width = LocalWindowInfo.current.containerSize.width
     val fontScale = LocalDensity.current.fontScale
     val density = remember(width, fontScale) { Density(width.coerceAtLeast(1) / TV_WIDTH_DP, fontScale) }
-    CompositionLocalProvider(LocalDensity provides density) {
+    CompositionLocalProvider(LocalDensity provides density, LocalUriHandler provides TvUriHandler) {
         TvRemoteScope(remote, onExit = ::exitTvApp) { content() }
     }
 }
@@ -176,11 +180,52 @@ private fun keepKeyboardFocus(): Unit = js(
 )
 
 /**
- * Leaves the TV app: through Tizen's application API where the page may use it, otherwise back through the tab's
- * history to the TV app's launcher page, which closes the app when it shows again. In a desktop browser trying
- * `?tv=1` there is nothing to leave.
+ * Opens [url] where the app opens links: a web address on another origin than the app's in the TV's own browser when
+ * the Quay TV app hosts this page ([openInTvBrowser]), anything else in a new tab as in any browser. Off a Samsung TV,
+ * and in a TV app whose launcher predates the bridge, that is a new tab.
  */
-internal fun exitTvApp(): Unit = js(
+internal fun openLink(url: String) {
+    if (!leavesApp(url, pageOrigin()) || !openInTvBrowser(url)) openInNewTab(url)
+}
+
+private object TvUriHandler : UriHandler {
+    override fun openUri(uri: String) = openLink(uri)
+}
+
+/**
+ * Whether the Quay TV app hosts this page: on a Samsung TV its launcher shows the web app in a frame and answered the
+ * page's hello (`tv.js`), which it does as soon as the page has loaded, before the app starts.
+ */
+internal fun hasTvBridge(): Boolean = js("typeof window.quayTvBridge === 'function'")
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun tvBridge(action: String, url: String?): Unit = js("window.quayTvBridge(action, url)")
+
+/**
+ * Opens [url], an http or https address, in the TV's own browser, outside the app, when the Quay TV app hosts this
+ * page ([hasTvBridge]); false, opening nothing, anywhere else. The browser comes to the front; Quay stays open behind
+ * it, where the remote's Back or the TV's app bar returns to it.
+ *
+ * For the TV's sign-in by pairing too: the verification page on the app's own server, where someone signs in and
+ * approves the TV, opens in the TV's browser with this, so it can be done with the remote when no phone is at hand.
+ */
+internal fun openInTvBrowser(url: String): Boolean {
+    if (!hasTvBridge() || webOrigin(url) == null) return false
+    tvBridge("open", url)
+    return true
+}
+
+/**
+ * Leaves the TV app: through the TV app's launcher where it hosts this page ([hasTvBridge]), through Tizen's
+ * application API where the page may use it, otherwise back through the tab's history to the launcher page of a TV
+ * app from before the bridge, which closes the app when it shows again. In a desktop browser trying `?tv=1` there is
+ * nothing to leave.
+ */
+internal fun exitTvApp() {
+    if (hasTvBridge()) tvBridge("exit", null) else exitWithoutBridge()
+}
+
+private fun exitWithoutBridge(): Unit = js(
     """{
         let done = false;
         try {
@@ -197,3 +242,38 @@ internal fun exitTvApp(): Unit = js(
         }
     }""",
 )
+
+/**
+ * Opens the server's sign-in at [url] in a window of the TV app's own and calls [onResult] with the identity
+ * provider's answer (its `code` or `error`) once the window hands it back and closes (`tv.js`). For a page the Quay TV
+ * app hosts ([hasTvBridge]): the identity provider's pages refuse to show inside the launcher's frame
+ * (`X-Frame-Options`), and the frame keeps its own storage, apart from a whole-window page of the same server, so the
+ * answer has to come back to this page. False when no window opened. Another call replaces the earlier window's
+ * listener.
+ */
+@Suppress("UnusedParameter") // read by the JavaScript body
+internal fun openSignInWindow(url: String, onResult: (code: String?, error: String?) -> Unit): Boolean = js(
+    """(() => {
+        if (window.quaySignInListener) window.removeEventListener('message', window.quaySignInListener);
+        window.quaySignInListener = null;
+        const popup = window.open(url, 'quay-sign-in');
+        if (!popup) return false;
+        const listener = (event) => {
+            const data = event.data;
+            if (event.origin !== window.location.origin || event.source !== popup) return;
+            if (!data || data.type !== 'quay-sign-in') return;
+            window.removeEventListener('message', listener);
+            window.quaySignInListener = null;
+            onResult(
+                typeof data.code === 'string' ? data.code : null,
+                typeof data.error === 'string' ? data.error : null,
+            );
+        };
+        window.quaySignInListener = listener;
+        window.addEventListener('message', listener);
+        return true;
+    })()""",
+)
+
+/** Whether this page is the sign-in window, which handed its answer back to the app and closes (`tv.js`). */
+internal fun isSignInWindow(): Boolean = js("window.quaySignInHandedOff === true")
