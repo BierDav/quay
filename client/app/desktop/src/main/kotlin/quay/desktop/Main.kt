@@ -209,7 +209,7 @@ fun main(args: Array<String>) {
                                     error = auth.error,
                                 )
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
-                                    DesktopPlatformBridge(desktopAuth, hostScope)
+                                    DesktopPlatformBridge(desktopAuth)
                                 }
                                 DisposableEffect(platform) {
                                     signedInPlatform.set(platform)

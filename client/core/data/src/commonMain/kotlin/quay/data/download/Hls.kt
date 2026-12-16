@@ -1,0 +1,172 @@
+package quay.data.download
+
+/** One media segment of an HLS media playlist, with where it sits on the video's timeline. */
+internal data class HlsSegment(val uri: String, val startSeconds: Double, val durationSeconds: Double) {
+    val endSeconds: Double get() = startSeconds + durationSeconds
+}
+
+/** An HLS media playlist: its init sections (`#EXT-X-MAP`) and its segments in playback order. */
+internal data class HlsMediaPlaylist(val initUris: List<String>, val segments: List<HlsSegment>)
+
+/** A video variant of a master playlist (`#EXT-X-STREAM-INF`). */
+internal data class HlsVariant(
+    val uri: String,
+    val bandwidth: Long,
+    val audioGroup: String?,
+    val subtitlesGroup: String?,
+)
+
+/** An alternative rendition of a master playlist (`#EXT-X-MEDIA`): an audio track or subtitles. */
+internal data class HlsRendition(val type: String, val groupId: String?, val uri: String)
+
+internal data class HlsMaster(val variants: List<HlsVariant>, val renditions: List<HlsRendition>)
+
+/** Reads and rewrites the HLS playlists Quay's server packages (fMP4 segments, audio renditions, WebVTT subtitles). */
+internal object Hls {
+    private val uriAttribute = Regex("""URI="([^"]*)"""")
+
+    fun isMaster(text: String): Boolean = text.lineSequence().any { it.trim().startsWith("#EXT-X-STREAM-INF") }
+
+    fun parseMaster(text: String): HlsMaster {
+        val lines = text.lines().map(String::trim)
+        val variants = mutableListOf<HlsVariant>()
+        val renditions = mutableListOf<HlsRendition>()
+        lines.forEachIndexed { index, line ->
+            when {
+                line.startsWith("#EXT-X-STREAM-INF:") -> {
+                    val uri = lines.drop(index + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                    if (uri != null) {
+                        variants += HlsVariant(
+                            uri = uri,
+                            bandwidth = attribute(line, "BANDWIDTH")?.toLongOrNull() ?: 0L,
+                            audioGroup = attribute(line, "AUDIO"),
+                            subtitlesGroup = attribute(line, "SUBTITLES"),
+                        )
+                    }
+                }
+
+                line.startsWith("#EXT-X-MEDIA:") -> {
+                    val uri = attribute(line, "URI") ?: return@forEachIndexed
+                    renditions += HlsRendition(attribute(line, "TYPE").orEmpty(), attribute(line, "GROUP-ID"), uri)
+                }
+            }
+        }
+        return HlsMaster(variants, renditions)
+    }
+
+    fun parseMedia(text: String): HlsMediaPlaylist {
+        val inits = mutableListOf<String>()
+        val segments = mutableListOf<HlsSegment>()
+        var start = 0.0
+        var duration = 0.0
+        for (raw in text.lines()) {
+            val line = raw.trim()
+            when {
+                line.startsWith("#EXT-X-MAP:") -> attribute(line, "URI")?.let { if (it !in inits) inits += it }
+
+                line.startsWith("#EXTINF:") ->
+                    duration = line.removePrefix("#EXTINF:").substringBefore(',').trim().toDoubleOrNull() ?: 0.0
+
+                line.isNotEmpty() && !line.startsWith("#") -> {
+                    segments += HlsSegment(line, start, duration)
+                    start += duration
+                    duration = 0.0
+                }
+            }
+        }
+        return HlsMediaPlaylist(inits, segments)
+    }
+
+    /** The value of attribute [name] in a tag line such as `#EXT-X-MEDIA:TYPE=AUDIO,URI="a.m3u8"`. */
+    fun attribute(line: String, name: String): String? {
+        val match = Regex("""(?:^|[:,])$name=("[^"]*"|[^,]*)""").find(line) ?: return null
+        return match.groupValues[1].removeSurrounding("\"")
+    }
+
+    /**
+     * [text] with every URI it references, on its own line or in a `URI="…"` attribute, replaced by [rename].
+     * Lines of tags whose URI [rename] maps to null are dropped, along with a variant's URI line.
+     */
+    fun rewrite(text: String, rename: (String) -> String?): String {
+        val out = mutableListOf<String>()
+        for (raw in text.lines()) {
+            val line = raw.trim()
+            when {
+                line.isEmpty() -> out += raw
+
+                line.startsWith("#") -> {
+                    val uri = uriAttribute.find(line)?.groupValues?.get(1)
+                    if (uri == null) {
+                        out += raw
+                    } else {
+                        rename(uri)?.let { out += line.replace("""URI="$uri"""", """URI="$it"""") }
+                    }
+                }
+
+                else -> {
+                    val renamed = rename(line)
+                    if (renamed == null) {
+                        // A dropped variant: take its #EXT-X-STREAM-INF line with it.
+                        if (out.lastOrNull()?.trim()?.startsWith("#EXT-X-STREAM-INF") ==
+                            true
+                        ) {
+                            out.removeAt(out.lastIndex)
+                        }
+                    } else {
+                        out += renamed
+                    }
+                }
+            }
+        }
+        return out.joinToString("\n")
+    }
+}
+
+/** [ref] resolved against [base] the way a player resolves a playlist's URIs. */
+internal fun resolveUrl(base: String, ref: String): String {
+    if (Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(ref)) return ref
+    val clean = base.substringBefore('#').substringBefore('?')
+    val origin = Regex("^[A-Za-z][A-Za-z0-9+.-]*://[^/]*").find(clean)?.value.orEmpty()
+    if (ref.startsWith("//")) return clean.substringBefore("//") + ref
+    if (ref.startsWith("/")) return origin + ref
+    val directory = clean.substringBeforeLast('/', missingDelimiterValue = "")
+    val parts = (directory.removePrefix(origin) + "/" + ref).split('/').toMutableList()
+    val resolved = mutableListOf<String>()
+    for ((index, part) in parts.withIndex()) {
+        when (part) {
+            "." -> Unit
+            ".." -> if (resolved.size > 1) resolved.removeAt(resolved.lastIndex)
+            else -> if (part.isNotEmpty() || index == 0 || index == parts.lastIndex) resolved += part
+        }
+    }
+    return origin + resolved.joinToString("/")
+}
+
+private val safeName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+/** Whether [name] can be a file in one video's folder: no path, no hidden file, nothing a shell would mangle. */
+internal fun isSafeFileName(name: String): Boolean = safeName.matches(name) && !name.endsWith(".part")
+
+/**
+ * Gives each URI of a package a file name of its own in one flat folder: the URI's last path segment where that
+ * is safe and still free, otherwise a numbered name with the same extension.
+ */
+internal class LocalNames(private val reserved: Set<String>) {
+    private val byUri = mutableMapOf<String, String>()
+    private val taken = reserved.toMutableSet()
+
+    /** The name of [uri]; [key] tells URIs apart that look the same but sit in different playlists. */
+    fun nameFor(uri: String, key: String = uri): String = byUri.getOrPut(key) {
+        val last = uri.substringBefore('#').substringBefore('?').substringAfterLast('/')
+        val name = if (isSafeFileName(last) && last !in taken) {
+            last
+        } else {
+            val ext = last.substringAfterLast('.', "").takeIf { it.isNotEmpty() && isSafeFileName("f.$it") }
+            generateSequence(byUri.size) { it + 1 }
+                .map { if (ext != null) "file-$it.$ext" else "file-$it" }
+                .first { it !in taken }
+        }
+        taken += name
+        name
+    }
+}

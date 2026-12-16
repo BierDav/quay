@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
                         val home: HomeViewModel = viewModel { HomeViewModel(library) }
                         val session = QuaySession(auth.name, auth.server, auth.store, library, auth.error)
                         val platform = remember(auth.store) {
-                            AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value, quayApp.appScope)
+                            AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
                         }
                         val connect by quayApp.connect.host.collectAsStateWithLifecycle()
                         QuayApp(

@@ -3,6 +3,7 @@ package quay.ui.shared
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import quay.api.QuayApiClient
+import quay.data.download.DownloadState
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 
@@ -21,7 +22,7 @@ data class PlaybackRequest(
     val startPositionSeconds: Double? = null,
 )
 
-private val NO_DOWNLOAD_ERRORS: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+private val NO_BYTES: StateFlow<Long> = MutableStateFlow(0L)
 
 /** The signed-in profile that every shared screen reads from. */
 data class QuaySession(
@@ -38,12 +39,18 @@ data class QuaySession(
  * Android, AVFoundation on macOS, notifications vs. none, and so on).
  */
 interface QuayPlatformBridge {
-    val downloadProgress: StateFlow<Map<String, Float>>
-    val downloadSpeedBytesPerSec: StateFlow<Map<String, Long>>
-
-    /** Why each failed download stopped, by video ID; a failed download stays listed until retried or removed. */
-    val downloadErrors: StateFlow<Map<String, String>> get() = NO_DOWNLOAD_ERRORS
+    /**
+     * Every download by video ID: running, paused, failed or done. A failed download stays listed, with why it
+     * stopped, until it is retried or removed.
+     */
+    val downloads: StateFlow<Map<String, DownloadState>>
     val pauseOnMetered: StateFlow<Boolean>
+
+    /** How much the stream cache may keep on disk, or null where streams are not cached (the browser). */
+    val streamCacheBytes: StateFlow<Long>? get() = null
+
+    /** How much the stream cache keeps on disk now. */
+    val streamCacheUsedBytes: StateFlow<Long> get() = NO_BYTES
 
     /** Whether this platform keeps offline copies; the browser streams only, so it hides every download control. */
     val supportsDownloads: Boolean get() = true
@@ -55,11 +62,13 @@ interface QuayPlatformBridge {
     val playsTrailers: Boolean get() = false
 
     fun setPauseOnMetered(enabled: Boolean)
+    fun setStreamCacheBytes(bytes: Long) = Unit
     fun isSeriesTracked(titleId: String): Boolean
     fun setSeriesTracked(titleId: String, tracked: Boolean)
-    fun listDownloadedVideoIds(): List<String>
     fun downloadedSizeBytes(videoId: String): Long
-    fun refreshCompletedDownloads(videoIds: List<String>)
+
+    /** Reads the downloads on disk, such as finished ones, or ones that stopped when the app quit. */
+    suspend fun refreshDownloads() = Unit
     fun enqueueDownload(videoId: String, label: String)
     fun removeDownload(videoId: String)
 

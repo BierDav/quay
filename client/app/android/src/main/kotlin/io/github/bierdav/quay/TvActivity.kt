@@ -43,7 +43,6 @@ class TvActivity : ComponentActivity() {
                             context = this,
                             phoneAuth = app.phoneAuth,
                             profileId = current.store.profileId.value,
-                            downloadScope = app.appScope,
                             supportsDownloads = false,
                         )
                         TvSession(current.name, current.server, current.store, library, platform, connectAccess())
