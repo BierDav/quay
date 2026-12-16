@@ -471,6 +471,9 @@ class ConnectContrastTest {
             override fun targets(): List<CastTarget> = targets
 
             override fun pick(target: CastTarget) = Unit
+
+            @Composable
+            override fun casting() = true
         }
 
         /** A sunlit cover: pale sky, a yellow sun and orange sand. */

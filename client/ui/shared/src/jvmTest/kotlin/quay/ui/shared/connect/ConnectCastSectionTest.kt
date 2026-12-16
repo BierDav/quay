@@ -6,6 +6,9 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -55,7 +58,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
     }
 
     @Test
-    fun `picking a cast target connects it, folds the bar and makes this device the one to watch on`() =
+    fun `casting makes this device the one to watch on until it stops, a pick alone does not`() =
         runDesktopComposeUiTest(420, 860) {
             val cast = FakeCast(KITCHEN, BEDROOM)
             val f = overlay(wide = false, playback = null, remembered = "tv", cast = cast)
@@ -63,7 +66,12 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
             onNodeWithText("Kitchen TV").performClick()
             awaitClosed(f)
             assertEquals(listOf("kitchen"), cast.picked)
-            assertEquals("phone", f.host.connect.remembered.value, "what plays next starts here, then casts")
+            assertEquals("tv", f.host.connect.remembered.value, "the picker may yet be dismissed")
+
+            cast.connected = true
+            waitUntil(timeoutMillis = 3_000) { f.host.connect.remembered.value == "phone" }
+            cast.connected = false
+            waitUntil(timeoutMillis = 3_000) { f.host.connect.remembered.value == "tv" }
             assertTrue(f.server.activated.isEmpty() && f.server.sent.isEmpty(), "sent ${f.server.sent}")
             f.scope.cancel()
         }
@@ -82,13 +90,15 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
         }
 
     @Test
-    fun `picking a cast target while another device plays moves nothing`() = runDesktopComposeUiTest(420, 860) {
+    fun `casting while another device plays moves nothing`() = runDesktopComposeUiTest(420, 860) {
         val cast = FakeCast(KITCHEN)
         val f = overlay(wide = false, cast = cast)
         open(f)
         onNodeWithText("Kitchen TV").performClick()
         awaitClosed(f)
         assertEquals(listOf("kitchen"), cast.picked)
+        cast.connected = true
+        waitForIdle()
         assertEquals("tv", f.host.connect.selected()?.id)
         assertTrue(f.server.activated.isEmpty() && f.server.sent.isEmpty(), "sent ${f.server.sent}")
         f.scope.cancel()
@@ -119,6 +129,10 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
     private class FakeCast(vararg val targets: CastTarget) : ConnectCastTargets {
         var looking = 0
         val picked = mutableListOf<String>()
+        var connected by mutableStateOf(false)
+
+        @Composable
+        override fun casting() = connected
 
         @Composable
         override fun targets(): List<CastTarget> {

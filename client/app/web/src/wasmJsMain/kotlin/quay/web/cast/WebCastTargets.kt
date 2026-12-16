@@ -27,6 +27,9 @@ internal class WebCastTargets : ConnectCastTargets {
     private var cast: BrowserCast? = null
 
     @Composable
+    override fun casting(): Boolean = rememberBrowserCast(media = { null }).isConnected
+
+    @Composable
     override fun targets(): List<CastTarget> {
         val cast = rememberBrowserCast(media = { null })
         SideEffect { this.cast = cast }

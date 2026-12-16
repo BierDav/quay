@@ -33,6 +33,9 @@ internal class PhoneCastTargets(private val context: Context) : ConnectCastTarge
     private val router by lazy { MediaRouter.getInstance(context) }
 
     @Composable
+    override fun casting(): Boolean = rememberCastAvailability().connected
+
+    @Composable
     override fun targets(): List<CastTarget> {
         val selector = remember { PhoneCast.context(context)?.mergedSelector } ?: return emptyList()
         var routes by remember { mutableStateOf(castRoutes(selector)) }
