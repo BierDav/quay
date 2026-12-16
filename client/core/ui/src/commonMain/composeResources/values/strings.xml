@@ -173,6 +173,7 @@
     <string name="tv_pair_declined">That code was declined. Here is a new one.</string>
     <string name="tv_pair_unreachable">Can’t reach Quay. Trying again…</string>
     <string name="tv_pair_signing_in">Signing in…</string>
-    <string name="tv_pair_here">Sign in on this TV instead</string>
+    <string name="tv_pair_on_tv">Sign in on this TV</string>
+    <string name="tv_pair_here">Use the sign-in page here</string>
     <string name="tv_pair_qr">QR code that opens the sign-in page for this TV</string>
 </resources>

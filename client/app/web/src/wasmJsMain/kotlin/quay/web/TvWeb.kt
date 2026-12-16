@@ -72,6 +72,12 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
     }
 }
 
+/**
+ * Opens [url], such as the TV's own pairing page, outside the app: in this tab for now. On a Samsung TV this is where
+ * the launcher's bridge to the TV's system browser belongs.
+ */
+internal fun openTvExternal(url: String) = navigateTo(url)
+
 /** What this TV is called on the phone that signs it in. */
 internal fun tvDeviceName(): String = if (isTizenApp()) "Samsung TV" else "TV browser"
 

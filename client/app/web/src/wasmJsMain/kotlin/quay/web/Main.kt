@@ -50,7 +50,7 @@ fun main() {
         LaunchedEffect(auth) { auth.start() }
         LocalizedQuayTheme(languageSettings) {
             if (tvRemote != null) {
-                TvHost(tvRemote) { WebApp(auth, profileHost, hostScope, tv = true) }
+                TvHost(tvRemote) { WebApp(auth, profileHost, hostScope, tv = true, openExternal = ::openTvExternal) }
             } else {
                 WebApp(auth, profileHost, hostScope, tv = false)
             }
@@ -60,7 +60,13 @@ fun main() {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: CoroutineScope, tv: Boolean) {
+private fun WebApp(
+    auth: WebAuth,
+    profileHost: ActiveProfileHost,
+    hostScope: CoroutineScope,
+    tv: Boolean,
+    openExternal: (String) -> Unit = ::navigateTo,
+) {
     val authState by auth.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val playerWindow = remember { WebPlayerWindow() }
@@ -78,7 +84,7 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
             WebAuthState.Starting -> SharedLoadingScreen()
 
             is WebAuthState.SignedOut -> if (tv) {
-                WebTvSignIn(auth, state.error)
+                WebTvSignIn(auth, state.error, openExternal)
             } else {
                 SharedSignInScreen(
                     server = auth.server,
@@ -128,7 +134,7 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
  * identity provider's page on the TV stays a button away.
  */
 @Composable
-private fun WebTvSignIn(auth: WebAuth, error: String?) {
+private fun WebTvSignIn(auth: WebAuth, error: String?, openExternal: (String) -> Unit) {
     val pairing = remember(auth) { TvPairing(QuayTvPairingApi(auth.server, tvDeviceName())) }
     val state by pairing.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -138,5 +144,10 @@ private fun WebTvSignIn(auth: WebAuth, error: String?) {
             auth.signInPaired(pairing.awaitSession())
         } while (auth.state.value is WebAuthState.SignedOut)
     }
-    SharedTvSignInScreen(state, error, onSignInHere = { scope.launch { auth.signIn() } })
+    SharedTvSignInScreen(
+        state,
+        error,
+        onSignInHere = { scope.launch { auth.signIn() } },
+        onOpenPairPage = openExternal,
+    )
 }
