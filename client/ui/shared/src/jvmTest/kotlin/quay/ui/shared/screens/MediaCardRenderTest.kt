@@ -200,28 +200,25 @@ class MediaCardRenderTest {
      * drawn on its own underneath as a reference.
      */
     @Test
-    fun `a lifted card draws over the next card in its row, while lifting and settling back`() {
-        // Each card gets its own solid colour, and the cards sit 2 dp apart, so the middle card's grown artwork
-        // overlaps the next card: whichever colour shows there is the card drawn on top.
+    fun `hovering a card zooms only its image, never its frame over the next card`() {
+        // Each card gets its own solid colour, and the cards sit 2 dp apart: a frame that grew on hover would cover
+        // the gap and the next card's edge.
         SingletonImageLoader.setUnsafe(
             ImageLoader.Builder(PlatformContext.INSTANCE).components { add(SolidFetcher.Factory) }.build(),
         )
         renderRow(1f, 1f, gap = TIGHT_GAP) {
             val middle = onNodeWithTag("card-1").laidOutBounds()
             val next = onNodeWithTag("card-2").laidOutBounds()
-            // Inside the next card, 2 px past its left edge, halfway down the artwork.
-            val probe = Offset(next.left + 2f, middle.top + CARD_WIDTH * 9f / 16f / 2f)
-            fun onTop(): Color = onRoot().captureToImage().toPixelMap()[probe.x.toInt(), probe.y.toInt()]
-            assertCard(2, onTop(), "at rest the next card shows")
+            val y = middle.top + CARD_WIDTH * 9f / 16f / 2f
+            // Inside the next card, 2 px past its left edge, halfway down the artwork; and inside the hovered card.
+            val probe = Offset(next.left + 2f, y)
+            val inside = Offset(middle.left + 4f, y)
+            fun at(point: Offset): Color = onRoot().captureToImage().toPixelMap()[point.x.toInt(), point.y.toInt()]
+            assertCard(2, at(probe), "at rest the next card shows")
             onNodeWithTag("card-1").performMouseInput { moveTo(center) }
             waitForIdle()
-            assertCard(1, onTop(), "the hovered card should draw over the next card")
-            // While the lift settles back it stays on top, until it no longer reaches the next card.
-            mainClock.autoAdvance = false
-            onNodeWithTag("card-1").performMouseInput { moveTo(Offset(-10f, -10f)) }
-            mainClock.advanceTimeByFrame()
-            mainClock.advanceTimeByFrame()
-            assertCard(1, onTop(), "the settling card should stay on top")
+            assertCard(2, at(probe), "the hovered card's frame should stay in place, the next card still showing")
+            assertCard(1, at(inside), "the hovered card's image should still fill its own frame")
         }
     }
 
