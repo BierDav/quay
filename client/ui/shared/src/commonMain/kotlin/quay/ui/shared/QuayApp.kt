@@ -76,6 +76,7 @@ import quay.ui.resources.nav_account
 import quay.ui.resources.nav_downloads
 import quay.ui.resources.nav_home
 import quay.ui.resources.nav_search
+import quay.ui.shared.connect.ConnectCastTargets
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.ConnectOverlay
 import quay.ui.shared.connect.QuayConnect
@@ -113,7 +114,8 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
  * rail that pages draw under. Platforms implement [QuayPlatformBridge] and may add room above the rail
  * ([railTopPadding], the Mac's traffic lights) or handle it ([railModifier], dragging the Mac window).
  * [windowInsets] is the safe area the shell keeps its chrome (rail, bottom bar, Connect) and pages' content in;
- * [imeInsets], the keyboard, only pushes pages' content up, never the chrome.
+ * [imeInsets], the keyboard, only pushes pages' content up, never the chrome. [cast] is what the platform can cast
+ * to besides Quay's own devices, which the open Connect bar lists in a section of its own.
  */
 @Composable
 fun QuayApp(
@@ -131,6 +133,7 @@ fun QuayApp(
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
     connect: ConnectHost? = null,
+    cast: ConnectCastTargets? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     // With Connect, starting a title plays it on the device the Connect bar shows, while it shows one.
@@ -151,7 +154,7 @@ fun QuayApp(
             modifier = modifier,
             searchRequests = searchRequests,
             forwardHistory = forwardHistory,
-            connect = connect,
+            connect = ShellConnect(connect, cast),
         )
     }
     if (applyTheme) {
@@ -202,7 +205,7 @@ private fun QuayAppContent(
     modifier: Modifier = Modifier,
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
-    connect: ConnectHost? = null,
+    connect: ShellConnect = ShellConnect(),
 ) {
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
     if (forwardHistory != null) TrackForwardHistory(backStack, forwardHistory)
@@ -256,15 +259,15 @@ private fun QuayAppContent(
         )
     }
     CompositionLocalProvider(LocalTitleThemes provides titleThemes) {
-        BoxWithConstraints(modifier.fillMaxSize().connectTouchpad(connect)) {
+        BoxWithConstraints(modifier.fillMaxSize().connectTouchpad(connect.host)) {
             val wide = maxWidth >= RAIL_MIN_WIDTH
-            val clearance = connectBarClearance(connect, wide)
+            val clearance = connectBarClearance(connect.host, wide)
             if (wide) {
                 RailShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             } else {
                 BarShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             }
-            ShellConnectOverlay(connect, session.store, wide, chrome.windowInsets)
+            ShellConnectOverlay(connect.host, session.store, wide, chrome.windowInsets, connect.cast)
         }
     }
 }
@@ -416,7 +419,13 @@ private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
  * bottom right beside the rail and clear of a cutout or navigation bar at the end, above the bottom bar on phones.
  */
 @Composable
-internal fun ShellConnectOverlay(connect: ConnectHost?, store: ProfileSyncStore?, wide: Boolean, insets: WindowInsets) {
+internal fun ShellConnectOverlay(
+    connect: ConnectHost?,
+    store: ProfileSyncStore?,
+    wide: Boolean,
+    insets: WindowInsets,
+    cast: ConnectCastTargets? = null,
+) {
     if (connect == null) return
     if (wide) {
         ConnectOverlay(
@@ -427,6 +436,7 @@ internal fun ShellConnectOverlay(connect: ConnectHost?, store: ProfileSyncStore?
                 insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
             )
                 .padding(start = QuayRail.Width),
+            cast = cast,
         )
     } else {
         ConnectOverlay(
@@ -434,9 +444,14 @@ internal fun ShellConnectOverlay(connect: ConnectHost?, store: ProfileSyncStore?
             store,
             wide = false,
             barBottom = NavigationBarHeight + insets.asPaddingValues().calculateBottomPadding(),
+            cast = cast,
         )
     }
 }
+
+/** The app's Quay Connect, when it has one, and what else its bar lists to cast to. */
+@Immutable
+internal data class ShellConnect(val host: ConnectHost? = null, val cast: ConnectCastTargets? = null)
 
 /** Material 3's navigation bar, which the mini player sits on. */
 private val NavigationBarHeight = 80.dp
