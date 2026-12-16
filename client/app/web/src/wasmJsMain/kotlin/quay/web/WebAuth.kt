@@ -2,10 +2,8 @@ package quay.web
 
 import com.powersync.connectors.PowerSyncCredentials
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
@@ -32,14 +30,12 @@ internal class WebApiException(message: String) : IllegalStateException(message)
  * Signs in to the Quay server this page was loaded from, through the same quickme.at OpenID Connect flow as the
  * apps: `/auth/login` sends the browser to the identity provider, which returns to this page with a one-time code
  * that is exchanged (with the PKCE verifier kept in `sessionStorage`) for a Quay session token kept in
- * `localStorage`. In the Samsung TV app the identity provider shows in a window of its own instead, which hands the
- * code back to this page ([openSignInWindow]).
+ * `localStorage`.
  */
 internal class WebAuth(
     private val host: ActiveProfileHost,
     private val connections: QuayConnectionFactory,
     val server: String,
-    private val scope: CoroutineScope,
 ) {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<WebAuthState>(WebAuthState.Starting)
@@ -51,55 +47,34 @@ internal class WebAuth(
         val code = queryParameter("code")
         val error = queryParameter("error")
         if (code != null || error != null) clearQuery()
-        val verifier = takeVerifier()
-        mutableState.value = signedInWith(code, error, verifier)
-            ?: loadSession()?.let { session ->
-                recover(WebAuthState.SignedOut("Could not open your profile.")) { connect(session) }
+        val verifier = sessionGet(KEY_VERIFIER)
+        sessionRemove(KEY_VERIFIER)
+        mutableState.value = when {
+            error == "access_denied" -> WebAuthState.SignedOut("This account does not have access to Quay.")
+
+            error != null -> WebAuthState.SignedOut("Sign-in was cancelled.")
+
+            code != null && verifier != null -> recover(WebAuthState.SignedOut("Sign-in failed. Try again.")) {
+                val session = exchange(code, verifier)
+                saveSession(session)
+                connect(session)
             }
-            ?: WebAuthState.SignedOut()
-    }
 
-    /** The state the identity provider's answer leads to; null when there is no answer to act on. */
-    private suspend fun signedInWith(code: String?, error: String?, verifier: String?): WebAuthState? = when {
-        error == "access_denied" -> WebAuthState.SignedOut("This account does not have access to Quay.")
-
-        error != null -> WebAuthState.SignedOut("Sign-in was cancelled.")
-
-        code != null && verifier != null -> recover(WebAuthState.SignedOut("Sign-in failed. Try again.")) {
-            val session = exchange(code, verifier)
-            saveSession(session)
-            connect(session)
+            else -> loadSession()?.let { session ->
+                recover(WebAuthState.SignedOut("Could not open your profile.")) { connect(session) }
+            } ?: WebAuthState.SignedOut()
         }
-
-        else -> null
     }
 
-    private fun takeVerifier(): String? = sessionGet(KEY_VERIFIER).also { sessionRemove(KEY_VERIFIER) }
-
-    /** The answer the sign-in window ([openSignInWindow]) handed back, while signed out. */
-    private suspend fun finishSignIn(code: String?, error: String?) = mutex.withLock {
-        if (mutableState.value !is WebAuthState.SignedOut) return@withLock
-        val verifier = takeVerifier()
-        mutableState.value = WebAuthState.Starting
-        mutableState.value = signedInWith(code, error, verifier) ?: WebAuthState.SignedOut("Sign-in failed. Try again.")
-    }
-
-    /**
-     * Leaves the page for the identity provider; it comes back to [server] with `?code=…`. In the Samsung TV app
-     * ([hasTvBridge]) the identity provider opens in a window of the app's own, which hands the code back here and
-     * closes; until it does, or if it is closed with Back, the sign-in screen stays as it was.
-     */
+    /** Leaves the page for the identity provider; it comes back to [server] with `?code=…`. */
     suspend fun signIn() {
         val verifier = randomVerifier()
         val challenge = pkceChallenge(verifier)
         sessionSet(KEY_VERIFIER, verifier)
-        val url = "$server/auth/login?redirect_uri=${encodeUriComponent("$server/")}" +
-            "&code_challenge=${encodeUriComponent(challenge)}"
-        if (!hasTvBridge()) {
-            navigateTo(url)
-        } else if (!openSignInWindow(url) { code, error -> scope.launch { finishSignIn(code, error) } }) {
-            throw WebApiException("The sign-in window did not open.")
-        }
+        navigateTo(
+            "$server/auth/login?redirect_uri=${encodeUriComponent("$server/")}" +
+                "&code_challenge=${encodeUriComponent(challenge)}",
+        )
     }
 
     suspend fun signOut() = mutex.withLock {

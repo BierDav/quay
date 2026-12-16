@@ -1,34 +1,11 @@
 /*
- * What the page does before the Kotlin/Wasm app has loaded (which takes seconds on a TV):
- *
- *  - On a Samsung TV, the Quay TV app's launcher shows this page in a frame and says hello (see tizen/launcher). This
- *    answers it and keeps window.quayTvBridge(action, url) for TvWeb.kt: it asks the launcher, a page packaged into
- *    the TV app, to open a link in the TV's browser or to close the app, which this page itself may not.
- *  - In the sign-in window the TV app opens (WebAuth), the identity provider's answer (?code=… or ?error=…) goes back
- *    to the Quay page that opened the window, and the window closes; the app doesn't start there.
+ * On a Samsung TV, the Quay TV app's launcher shows this page in a frame and says hello (see tizen/launcher). This
+ * answers it as soon as the page has loaded, before the Kotlin/Wasm app (which takes seconds on a TV), and keeps
+ * window.quayTvBridge(action, url) for TvWeb.kt: it asks the launcher, a page packaged into the TV app, to open a link
+ * in the TV's browser or to close the app, which this page itself may not.
  */
 (function () {
     'use strict';
-
-    var params = new URLSearchParams(window.location.search);
-    var opener = null;
-    try {
-        // Only a Quay page of this origin may receive the sign-in code; reading another origin's location throws.
-        if (window.opener && window.opener.location.origin === window.location.origin) opener = window.opener;
-    } catch (e) {
-        opener = null;
-    }
-    // The window's name doesn't tell: a social sign-in on another site clears it on the way.
-    if (opener && (params.has('code') || params.has('error'))) {
-        window.quaySignInHandedOff = true;
-        window.history.replaceState(null, '', window.location.pathname);
-        opener.postMessage(
-            { type: 'quay-sign-in', code: params.get('code'), error: params.get('error') },
-            window.location.origin
-        );
-        window.close();
-        return;
-    }
 
     if (window.parent === window) return;
     var launcher = window.parent;

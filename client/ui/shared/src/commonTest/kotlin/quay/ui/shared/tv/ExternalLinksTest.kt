@@ -2,9 +2,7 @@ package quay.ui.shared.tv
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class ExternalLinksTest {
     @Test
@@ -26,24 +24,5 @@ class ExternalLinksTest {
         assertNull(webOrigin("https://user@evil.example/"))
         assertNull(webOrigin("https:\\\\evil.example"))
         assertNull(webOrigin(""))
-    }
-
-    @Test
-    fun `links to other sites leave the app`() {
-        val app = "https://quay.quickme.at"
-        assertTrue(leavesApp("https://www.youtube.com/watch?v=dQw4w9WgXcQ", app))
-        assertTrue(leavesApp("https://www.themoviedb.org/movie/603", app))
-        // The identity provider is another origin too, even on the same domain.
-        assertTrue(leavesApp("https://auth.quickme.at/sign-in", app))
-        assertTrue(leavesApp("http://quay.quickme.at/", app))
-    }
-
-    @Test
-    fun `the app's own pages and non-web addresses stay in the app`() {
-        val app = "https://quay.quickme.at"
-        assertFalse(leavesApp("https://quay.quickme.at/pair?code=1234", app))
-        assertFalse(leavesApp("https://Quay.QuickMe.at:443/", app))
-        assertFalse(leavesApp("/pair", app))
-        assertFalse(leavesApp("javascript:alert(1)", app))
     }
 }

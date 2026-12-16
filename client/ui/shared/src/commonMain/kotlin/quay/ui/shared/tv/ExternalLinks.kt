@@ -13,13 +13,3 @@ fun webOrigin(url: String): String? {
     val defaultPort = if (scheme == "https") ":443" else ":80"
     return "$scheme://${host.removeSuffix(defaultPort)}"
 }
-
-/**
- * Whether [url] leaves the app served from [appOrigin]: a web address on another origin, which a TV app hands to the
- * TV's own browser (the browser app on a Samsung TV does). The app's own pages, and anything that isn't a web
- * address, stay in the app.
- */
-fun leavesApp(url: String, appOrigin: String): Boolean {
-    val origin = webOrigin(url) ?: return false
-    return origin != webOrigin(appOrigin)
-}
