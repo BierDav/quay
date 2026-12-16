@@ -79,6 +79,13 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
  */
 internal val openTvExternal: ((String) -> Unit)? = null
 
+/**
+ * Whether the identity provider's page may open inside the app on this TV. Not on a Samsung TV: the app's own view
+ * is driven by the remote's D-pad only, and the provider's page can't be used there, so it signs in from a phone or
+ * in the TV's own browser instead. In a desktop browser trying `?tv=1` it may.
+ */
+internal fun tvInAppSignIn(): Boolean = !isTizenApp()
+
 /** What this TV is called on the phone that signs it in. */
 internal fun tvDeviceName(): String = if (isTizenApp()) "Samsung TV" else "TV browser"
 

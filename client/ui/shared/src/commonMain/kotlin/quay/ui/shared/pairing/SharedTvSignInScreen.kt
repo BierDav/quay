@@ -46,16 +46,16 @@ import quay.ui.resources.tv_pair_unreachable
 
 /**
  * Signing in on a TV from another device: the code to approve, large enough to read from the sofa, and a QR code of
- * the address that approves it. [onOpenPairPage] opens that address on the TV itself (in its browser, where the
- * platform has one), and [onSignInHere] signs in on the identity provider's page in the app; the remote lands on the
- * first.
+ * the address that approves it. Where the host offers them: [onOpenPairPage] opens that address on the TV itself,
+ * in a browser apart from the app, and [onSignInHere] signs in on the identity provider's page inside the app, which
+ * only TVs that can use a web page there offer (not a Samsung TV). The remote lands on the first one shown.
  */
 @Composable
 fun SharedTvSignInScreen(
     state: TvPairingState,
     error: String?,
-    onSignInHere: () -> Unit,
     modifier: Modifier = Modifier,
+    onSignInHere: (() -> Unit)? = null,
     onOpenPairPage: ((String) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -108,8 +108,10 @@ fun SharedTvSignInScreen(
                             Text(quayString(Res.string.tv_pair_on_tv))
                         }
                     }
-                    TextButton(onClick = onSignInHere, enabled = !state.signingIn) {
-                        Text(quayString(Res.string.tv_pair_here))
+                    if (onSignInHere != null) {
+                        TextButton(onClick = onSignInHere, enabled = !state.signingIn) {
+                            Text(quayString(Res.string.tv_pair_here))
+                        }
                     }
                 }
             }

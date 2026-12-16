@@ -28,6 +28,9 @@ import quay.data.sync.QuayConnectionFactory
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalStorageLanguageStore
 import quay.ui.i18n.LocalizedQuayTheme
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.pair_sign_in_first
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
@@ -98,11 +101,17 @@ private fun WebApp(
             is WebAuthState.SignedOut -> if (tv && tvPairing != null) {
                 WebTvSignIn(auth, state.error, tvPairing, openExternal)
             } else {
+                // Opened from a TV's QR code while signed out: the code waits in the tab through the sign-in
+                // redirect, and the approval question follows once signed in.
+                val pairCode by auth.pairCode.collectAsStateWithLifecycle()
                 SharedSignInScreen(
                     server = auth.server,
                     error = state.error,
                     onSignIn = { auth.signIn() },
                     serverEditable = false,
+                    notice = pairCode?.takeIf {
+                        it.isNotBlank()
+                    }?.let { quayString(Res.string.pair_sign_in_first, it) },
                 )
             }
 
@@ -155,10 +164,11 @@ private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunne
     }
     val state by pairing.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val inAppSignIn = remember { tvInAppSignIn() }
     SharedTvSignInScreen(
         state,
         error,
-        onSignInHere = { scope.launch { auth.signIn() } },
+        onSignInHere = if (inAppSignIn) ({ scope.launch { auth.signIn() } }) else null,
         onOpenPairPage = openExternal,
     )
 }
