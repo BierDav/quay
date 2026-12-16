@@ -55,7 +55,7 @@ CREATE OR REPLACE TRIGGER videos_track_processing
 AFTER INSERT OR UPDATE OF state, received_bytes, packaging_id ON videos
 FOR EACH ROW EXECUTE FUNCTION track_video_processing();
 
--- Videos on their way already, and failures not since replaced by a ready video.
+-- Videos on their way already, and failures no later upload has replaced with a ready video.
 INSERT INTO video_processing (id, title_id, episode_id, state, progress, created_at)
 SELECT v.id, v.title_id, v.episode_id, v.state,
     CASE WHEN v.state = 'uploading' THEN least(1, v.received_bytes::double precision / v.size_bytes) END,
@@ -64,7 +64,8 @@ FROM videos v
 WHERE v.state IN ('uploading', 'queued', 'packaging')
    OR (v.state = 'failed' AND NOT EXISTS (
        SELECT 1 FROM videos r
-       WHERE r.state = 'ready' AND r.title_id = v.title_id AND r.episode_id IS NOT DISTINCT FROM v.episode_id))
+       WHERE r.state = 'ready' AND r.title_id = v.title_id AND r.episode_id IS NOT DISTINCT FROM v.episode_id
+         AND r.created_at > v.created_at))
 ON CONFLICT (id) DO NOTHING;
 
 -- PowerSync replicates through the powersync publication. Add the table when

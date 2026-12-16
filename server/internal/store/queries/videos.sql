@@ -122,12 +122,17 @@ UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration
 WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
 
 -- name: RecordPackagingProgress :execrows
--- Stores the stage a packaging attempt is in and how far along it is (NULL while unknown).
+-- Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
+-- its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
+WITH held AS (
+    SELECT v.id AS video_id FROM videos v
+    WHERE v.id = sqlc.arg(id) AND v.packaging_id = sqlc.arg(packaging_id)::uuid AND v.state = 'packaging'
+    FOR NO KEY UPDATE
+)
 UPDATE video_processing p
 SET stage = sqlc.arg(stage)::text, progress = sqlc.narg(progress)::double precision, updated_at = now()
-FROM videos v
-WHERE p.id = v.id AND v.id = sqlc.arg(id) AND v.packaging_id = sqlc.arg(packaging_id)::uuid
-  AND v.state = 'packaging';
+FROM held
+WHERE p.id = held.video_id;
 
 -- name: GetVideoProcessing :one
 SELECT * FROM video_processing WHERE id = $1;

@@ -716,11 +716,15 @@ func (q *Queries) RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetPa
 }
 
 const recordPackagingProgress = `-- name: RecordPackagingProgress :execrows
+WITH held AS (
+    SELECT v.id AS video_id FROM videos v
+    WHERE v.id = $3 AND v.packaging_id = $4::uuid AND v.state = 'packaging'
+    FOR NO KEY UPDATE
+)
 UPDATE video_processing p
 SET stage = $1::text, progress = $2::double precision, updated_at = now()
-FROM videos v
-WHERE p.id = v.id AND v.id = $3 AND v.packaging_id = $4::uuid
-  AND v.state = 'packaging'
+FROM held
+WHERE p.id = held.video_id
 `
 
 type RecordPackagingProgressParams struct {
@@ -730,7 +734,8 @@ type RecordPackagingProgressParams struct {
 	PackagingID uuid.UUID
 }
 
-// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown).
+// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
+// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
 func (q *Queries) RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordPackagingProgress,
 		arg.Stage,

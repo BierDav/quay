@@ -101,7 +101,8 @@ type Querier interface {
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
-	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown).
+	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
+	// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
 	RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error)
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
