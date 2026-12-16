@@ -1,5 +1,6 @@
 package quay.ui.shared
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import quay.api.QuayApiClient
 import quay.data.repository.LibraryRepository
@@ -20,6 +21,8 @@ data class PlaybackRequest(
     val startPositionSeconds: Double? = null,
 )
 
+private val NO_DOWNLOAD_ERRORS: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+
 /** The signed-in profile that every shared screen reads from. */
 data class QuaySession(
     val name: String,
@@ -37,6 +40,9 @@ data class QuaySession(
 interface QuayPlatformBridge {
     val downloadProgress: StateFlow<Map<String, Float>>
     val downloadSpeedBytesPerSec: StateFlow<Map<String, Long>>
+
+    /** Why each failed download stopped, by video ID; a failed download stays listed until retried or removed. */
+    val downloadErrors: StateFlow<Map<String, String>> get() = NO_DOWNLOAD_ERRORS
     val pauseOnMetered: StateFlow<Boolean>
 
     /** Whether this platform keeps offline copies; the browser streams only, so it hides every download control. */
@@ -56,6 +62,9 @@ interface QuayPlatformBridge {
     fun refreshCompletedDownloads(videoIds: List<String>)
     fun enqueueDownload(videoId: String, label: String)
     fun removeDownload(videoId: String)
+
+    /** Starts a failed download again where it stopped. */
+    fun retryDownload(videoId: String) = Unit
     fun play(request: PlaybackRequest)
     fun openExternalUrl(url: String)
     suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T

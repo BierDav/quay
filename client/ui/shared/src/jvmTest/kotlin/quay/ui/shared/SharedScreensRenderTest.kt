@@ -123,7 +123,9 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     private val client = api
     override val downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     override val downloadSpeedBytesPerSec = MutableStateFlow<Map<String, Long>>(emptyMap())
+    override val downloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     override val pauseOnMetered = MutableStateFlow(true)
+    val retried = mutableListOf<String>()
     val tracked = mutableSetOf<String>()
     val enqueued = mutableListOf<Pair<String, String>>()
     val played = mutableListOf<PlaybackRequest>()
@@ -149,6 +151,12 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
 
     override fun removeDownload(videoId: String) {
         downloadProgress.update { it - videoId }
+        downloadErrors.update { it - videoId }
+    }
+
+    override fun retryDownload(videoId: String) {
+        retried += videoId
+        downloadErrors.update { it - videoId }
     }
 
     override fun play(request: PlaybackRequest) {
@@ -590,14 +598,38 @@ class SharedScreensRenderTest {
     }
 
     @Test
-    fun `downloads screen lists active and finished downloads`() {
-        platform.downloadProgress.value = mapOf(MOVIE_VIDEO to 1f, episodeVideo(3) to 0.5f)
+    fun `downloads screen groups a show's smart downloads and shows why one failed`() {
+        platform.tracked += SHOW
+        platform.downloadProgress.value =
+            mapOf(MOVIE_VIDEO to 1f, episodeVideo(3) to 0.5f, episodeVideo(4) to 1f, episodeVideo(5) to 0.25f)
         platform.downloadSpeedBytesPerSec.value = mapOf(episodeVideo(3) to 3_145_728L)
+        platform.downloadErrors.value = mapOf(episodeVideo(5) to "No connection to the server")
         render("downloads", 412, 915, waitFor = "Test Movie", content = {
             SharedDownloadsScreen(store, platform, onOpenTitle = {})
         }) {
-            expect("Downloading", "Downloaded", "S1 E3 · Third", "50% • 3.0 MB/s", "1.5 GB")
+            expect(
+                "Test Show",
+                "Smart downloads · keeps the next 5 episodes",
+                "1 of 3 downloaded · 1 failed",
+                "S1 E3 · Third",
+                "50% • 3.0 MB/s",
+                "25% • No connection to the server",
+                "1.5 GB",
+            )
+            // The show's episodes have no controls of their own: one retry and one stop for the show, one delete
+            // for the film.
+            assertEquals(1, onAllNodesWithContentDescription("Retry download").fetchSemanticsNodes().size)
+            assertEquals(1, onAllNodesWithContentDescription("Delete download").fetchSemanticsNodes().size)
+            assertEquals(0, onAllNodesWithContentDescription("Cancel download").fetchSemanticsNodes().size)
+            onNodeWithContentDescription("Retry download").performClick()
+            waitForIdle()
+            assertEquals(listOf(episodeVideo(5)), platform.retried)
+            onNodeWithContentDescription("Stop downloading this show").performClick()
+            waitForIdle()
+            expect("Test Movie")
         }
+        assertTrue(SHOW !in platform.tracked, "stopping the show turns its smart downloads off")
+        assertEquals(setOf(MOVIE_VIDEO), platform.downloadProgress.value.keys)
     }
 
     @Test
