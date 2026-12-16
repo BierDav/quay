@@ -48,6 +48,7 @@ import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,13 +59,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.download.DownloadGate
+import quay.data.download.DownloadHttpException
+import quay.data.download.retryTransient
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.PlaybackRequest
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.Locale
 import java.util.prefs.Preferences
 
@@ -73,6 +81,9 @@ internal object DesktopDownloads {
     private const val KEY_TRACKED_SERIES = "smart_download_series"
     private const val KEY_PAUSE_METERED = "pause_on_metered"
     private const val METERED_RETRY_MS = 5_000L
+
+    /** The media playlist a download started from; it marks the download's folder even before it finishes. */
+    private const val SOURCE_PLAYLIST = "source.m3u8"
 
     /** Runs downloads one at a time and pauses them while the player streams from the server. */
     val gate = DownloadGate()
@@ -83,6 +94,11 @@ internal object DesktopDownloads {
     val speedBytesPerSec: StateFlow<Map<String, Long>> = _speedBytesPerSec.asStateFlow()
     private val _pauseOnMetered = MutableStateFlow(prefs.getBoolean(KEY_PAUSE_METERED, true))
     val pauseOnMetered: StateFlow<Boolean> = _pauseOnMetered.asStateFlow()
+    private val _errors = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Why each failed download stopped; it stays listed, with what it got so far, until retried or removed. */
+    val errors: StateFlow<Map<String, String>> = _errors.asStateFlow()
+    private val _running = MutableStateFlow(false)
     private val jobs = mutableMapOf<String, Job>()
 
     fun setPauseOnMetered(enabled: Boolean) {
@@ -143,34 +159,70 @@ internal object DesktopDownloads {
 
     fun isDownloaded(videoId: String): Boolean = localPlaylistUri(videoId) != null
 
+    /** Whether any download is queued or running, so closing the window keeps Quay running. */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    @Suppress("TooGenericExceptionCaught") // Any failure stops the download and is shown on the Downloads page.
     fun enqueue(auth: DesktopAuth, scope: CoroutineScope, videoId: String) {
         if (isDownloaded(videoId)) {
             _progress.update { it + (videoId to 1f) }
             return
         }
-        if (jobs[videoId]?.isActive == true) return
-        _progress.update { it + (videoId to 0.02f) }
-        jobs[videoId] = scope.launch(Dispatchers.IO) {
-            try {
-                gate.exclusive { downloadHls(auth, videoId) }
-                _progress.update { it + (videoId to 1f) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                videoDir(videoId).deleteRecursively()
-                _progress.update { it - videoId }
-            } finally {
-                _speedBytesPerSec.update { it - videoId }
-                jobs.remove(videoId)
+        synchronized(jobs) {
+            if (jobs[videoId]?.isActive == true) return
+            _errors.update { it - videoId }
+            _progress.update { it + (videoId to (it[videoId] ?: 0.02f)) }
+            val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                try {
+                    gate.exclusive { downloadHls(auth, videoId) }
+                    _progress.update { it + (videoId to 1f) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // Keep what is on disk, so a retry continues where this one stopped.
+                    _errors.update { it + (videoId to downloadFailureMessage(failure)) }
+                } finally {
+                    _speedBytesPerSec.update { it - videoId }
+                    synchronized(jobs) {
+                        jobs.remove(videoId, coroutineContext[Job])
+                        _running.value = jobs.isNotEmpty()
+                    }
+                }
             }
+            jobs[videoId] = job
+            _running.value = true
+            job.start()
         }
     }
 
     fun remove(videoId: String) {
-        jobs.remove(videoId)?.cancel()
+        synchronized(jobs) {
+            jobs.remove(videoId)?.cancel()
+            _running.value = jobs.isNotEmpty()
+        }
         videoDir(videoId).deleteRecursively()
         _progress.update { it - videoId }
         _speedBytesPerSec.update { it - videoId }
+        _errors.update { it - videoId }
+    }
+
+    /**
+     * Lists downloads that stopped before they finished, such as when Quay quit, as failed, so the
+     * Downloads page shows them and they can be retried.
+     */
+    fun refreshInterrupted() {
+        val dirs = rootDir().listFiles()?.filter { it.isDirectory } ?: return
+        val stopped = dirs.filter { dir ->
+            localPlaylistUri(dir.name) == null && File(dir, SOURCE_PLAYLIST).exists() &&
+                synchronized(jobs) { jobs[dir.name]?.isActive != true }
+        }
+        if (stopped.isEmpty()) return
+        _progress.update { current ->
+            current + stopped.associate { dir -> dir.name to (current[dir.name] ?: partialProgress(dir)) }
+        }
+        _errors.update { current ->
+            current + stopped.filter { it.name !in current }.associate { it.name to "Stopped before it finished" }
+        }
     }
 
     /**
@@ -198,11 +250,15 @@ internal object DesktopDownloads {
 
     private suspend fun downloadHls(auth: DesktopAuth, videoId: String) {
         awaitAllowedNetwork(videoId)
-        val dir = videoDir(videoId).apply {
-            deleteRecursively()
-            mkdirs()
+        var (mediaUrl, mediaText) = retryTransient(::isTransient) { mediaPlaylist(auth, videoId) }
+        // Segments already on disk from an earlier try are kept while the video's playlist is the same.
+        val dir = videoDir(videoId)
+        val source = File(dir, SOURCE_PLAYLIST)
+        if (!source.exists() || source.readText() != mediaText) {
+            dir.deleteRecursively()
+            dir.mkdirs()
+            source.writeText(mediaText)
         }
-        var (mediaUrl, mediaText) = mediaPlaylist(auth, videoId)
         val lines = mediaText.lines()
         val segmentLines = lines.mapIndexedNotNull { idx, line ->
             val trimmed = line.trim()
@@ -213,25 +269,35 @@ internal object DesktopDownloads {
         var startMs = System.currentTimeMillis()
         var downloadedBytes = 0L
         segmentLines.forEachIndexed { count, (lineIdx, rawRef) ->
+            val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")
+            val localName = "seg_${count.toString().padStart(5, '0')}.$ext"
+            val destFile = File(dir, localName)
+            rewritten[lineIdx] = localName
+            if (destFile.exists()) return@forEachIndexed
             if (awaitAllowedNetwork(videoId)) {
                 // The stream token may have expired while paused; segment names stay the same under a new token.
-                mediaUrl = mediaPlaylist(auth, videoId).first
+                mediaUrl = retryTransient(::isTransient) { mediaPlaylist(auth, videoId) }.first
                 startMs = System.currentTimeMillis()
                 downloadedBytes = 0L
             }
             val segUrl = mediaUrl.resolve(rawRef).toString()
-            val ext = rawRef.substringBefore('?').substringAfterLast('.', "ts")
-            val localName = "seg_${count.toString().padStart(5, '0')}.$ext"
-            val destFile = File(dir, localName)
-            downloadFile(segUrl, destFile)
+            val partFile = File(dir, "$localName.part")
+            retryTransient(::isTransient) { downloadFile(segUrl, partFile) }
+            if (!partFile.renameTo(destFile)) throw IOException("Could not save $localName")
             downloadedBytes += destFile.length()
             val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
             _speedBytesPerSec.update { it + (videoId to (downloadedBytes * 1000L / elapsedMs)) }
-            rewritten[lineIdx] = localName
             _progress.update { it + (videoId to ((count + 1).toFloat() / total).coerceIn(0.02f, 0.99f)) }
         }
         File(dir, "local.m3u8").writeText(rewritten.joinToString("\n"))
         File(dir, "complete.flag").writeText("ok")
+    }
+
+    /** How far a stopped download got, from the segments it saved. */
+    private fun partialProgress(dir: File): Float {
+        val segments = File(dir, SOURCE_PLAYLIST).readLines().count { it.isNotBlank() && !it.startsWith("#") }
+        val saved = dir.listFiles()?.count { it.name.startsWith("seg_") && !it.name.endsWith(".part") } ?: 0
+        return (saved.toFloat() / segments.coerceAtLeast(1)).coerceIn(0.02f, 0.99f)
     }
 
     private fun resolveMediaPlaylistUrl(baseUrl: URI, playlistText: String): URI {
@@ -261,7 +327,7 @@ internal object DesktopDownloads {
             readTimeout = 30_000
         }
         try {
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+            if (conn.responseCode !in 200..299) throw DownloadHttpException(conn.responseCode)
             conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
@@ -274,12 +340,32 @@ internal object DesktopDownloads {
             readTimeout = 30_000
         }
         try {
-            if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+            if (conn.responseCode !in 200..299) throw DownloadHttpException(conn.responseCode)
             conn.inputStream.use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
         } finally {
             conn.disconnect()
         }
     }
+
+    private fun isTransient(failure: Throwable): Boolean =
+        failure is IOException || (failure as? DownloadHttpException)?.transient == true
+}
+
+/** The reason a download stopped, as the Downloads page shows it. */
+internal fun downloadFailureMessage(failure: Throwable): String = when (failure) {
+    is DownloadHttpException -> when (failure.status) {
+        401, 403 -> "Not allowed to download this video"
+        404 -> "This video is no longer on the server"
+        else -> "The server answered HTTP ${failure.status}"
+    }
+
+    is UnknownHostException, is ConnectException, is NoRouteToHostException -> "No connection to the server"
+
+    is SocketTimeoutException -> "The server stopped answering"
+
+    is IOException -> failure.message?.takeIf { it.isNotBlank() } ?: "The connection broke off"
+
+    else -> failure.message?.takeIf { it.isNotBlank() } ?: "Download failed"
 }
 
 private data class DesktopDownloadItem(

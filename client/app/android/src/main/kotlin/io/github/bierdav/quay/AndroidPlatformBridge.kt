@@ -19,6 +19,7 @@ internal class AndroidPlatformBridge(
 ) : QuayPlatformBridge {
     override val downloadProgress = PhoneDownloads.progress
     override val downloadSpeedBytesPerSec = PhoneDownloads.speedBytesPerSec
+    override val downloadErrors = PhoneDownloads.errors
     override val pauseOnMetered = PhoneDownloads.pauseOnMetered
 
     override fun setPauseOnMetered(enabled: Boolean) = PhoneDownloads.setPauseOnMetered(enabled)
@@ -26,11 +27,16 @@ internal class AndroidPlatformBridge(
     override fun setSeriesTracked(titleId: String, tracked: Boolean) = PhoneDownloads.setSeriesTracked(titleId, tracked)
     override fun listDownloadedVideoIds() = PhoneDownloads.listDownloadedVideoIds(context)
     override fun downloadedSizeBytes(videoId: String) = PhoneDownloads.downloadedSizeBytes(context, videoId)
-    override fun refreshCompletedDownloads(videoIds: List<String>) = PhoneDownloads.refreshCompleted(context, videoIds)
+    override fun refreshCompletedDownloads(videoIds: List<String>) {
+        PhoneDownloads.refreshCompleted(context, videoIds)
+        PhoneDownloads.refreshInterrupted(context)
+    }
+
     override fun enqueueDownload(videoId: String, label: String) =
         PhoneDownloads.enqueue(context, phoneAuth, downloadScope, videoId, label)
 
     override fun removeDownload(videoId: String) = PhoneDownloads.remove(context, videoId)
+    override fun retryDownload(videoId: String) = PhoneDownloads.retry(context, phoneAuth, downloadScope, videoId)
 
     override val playsTrailers = true
 

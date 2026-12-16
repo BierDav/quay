@@ -15,6 +15,7 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth, private val 
     QuayPlatformBridge {
     override val downloadProgress = DesktopDownloads.progress
     override val downloadSpeedBytesPerSec = DesktopDownloads.speedBytesPerSec
+    override val downloadErrors = DesktopDownloads.errors
     override val pauseOnMetered = DesktopDownloads.pauseOnMetered
     override val playsTrailers = true
 
@@ -29,9 +30,14 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth, private val 
         DesktopDownloads.setSeriesTracked(titleId, tracked)
     override fun listDownloadedVideoIds() = DesktopDownloads.listDownloadedVideoIds()
     override fun downloadedSizeBytes(videoId: String) = DesktopDownloads.downloadedSizeBytes(videoId)
-    override fun refreshCompletedDownloads(videoIds: List<String>) = DesktopDownloads.refreshCompleted(videoIds)
+    override fun refreshCompletedDownloads(videoIds: List<String>) {
+        DesktopDownloads.refreshCompleted(videoIds)
+        DesktopDownloads.refreshInterrupted()
+    }
+
     override fun enqueueDownload(videoId: String, label: String) = DesktopDownloads.enqueue(auth, hostScope, videoId)
     override fun removeDownload(videoId: String) = DesktopDownloads.remove(videoId)
+    override fun retryDownload(videoId: String) = DesktopDownloads.enqueue(auth, hostScope, videoId)
 
     override fun play(request: PlaybackRequest) {
         _nowPlaying.value = request

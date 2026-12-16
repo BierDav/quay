@@ -158,7 +158,7 @@ import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.tmdbArtworkUrl
 
-private const val SMART_DOWNLOAD_WINDOW = 5
+internal const val SMART_DOWNLOAD_WINDOW = 5
 
 /** Everything a title page shows from the local database: details, videos, episodes, progress, preferences. */
 data class TitleScreenData(

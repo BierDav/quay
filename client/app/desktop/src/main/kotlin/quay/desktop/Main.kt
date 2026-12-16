@@ -107,6 +107,7 @@ fun main(args: Array<String>) {
             runCatching { applyDevDockIcon() }
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
+        LaunchedEffect(Unit) { DesktopDownloads.running.collect(MacBackground::setDownloading) }
 
         val languageSettings = remember {
             LanguageSettings(PreferencesLanguageStore(Preferences.userRoot().node("io/github/bierdav/quay/desktop")))
@@ -129,6 +130,11 @@ fun main(args: Array<String>) {
                 onCloseRequest = {
                     if (closing.compareAndSet(false, true)) {
                         shutdownScope.launch {
+                            // Downloads go on with Quay hidden; showing it again (a Dock click) cancels quitting.
+                            if (!MacBackground.hideUntilDownloadsFinish()) {
+                                closing.set(false)
+                                return@launch
+                            }
                             try {
                                 profileHost.close()
                             } finally {
