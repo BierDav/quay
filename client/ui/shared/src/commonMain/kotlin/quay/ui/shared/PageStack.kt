@@ -52,6 +52,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvPageFocus
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -167,6 +169,7 @@ internal fun PageStack(
 
     val background = MaterialTheme.colorScheme.background
     val shown = stack.shown
+    val tv = LocalTvMode.current
     Layout(
         modifier = modifier.fillMaxSize().clipToBounds(),
         content = {
@@ -190,7 +193,12 @@ internal fun PageStack(
                         }
                     }
                     PageFrame(page, above, background, settled) {
-                        Box(Modifier.onFocusChanged { holdsFocus = it.hasFocus }) { page.entry.Content() }
+                        val focus = Modifier.onFocusChanged { holdsFocus = it.hasFocus }
+                        if (tv) {
+                            TvPageFocus(settled, holdsFocus, focus) { page.entry.Content() }
+                        } else {
+                            Box(focus) { page.entry.Content() }
+                        }
                     }
                 }
             }

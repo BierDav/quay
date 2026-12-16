@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.launch
+import quay.ui.shared.tv.LocalTvMode
 
 /** How much a press squeezes the artwork. */
 private const val PRESS_SQUISH = 0.035f
@@ -158,6 +159,8 @@ internal fun CardArtwork(
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val ringColor = MaterialTheme.colorScheme.onSurface
+    // On a TV the root draws one ring around whatever has focus; a second one here would double it.
+    val ownRing = !LocalTvMode.current
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -173,7 +176,7 @@ internal fun CardArtwork(
                 onDrawWithContent {
                     drawContent()
                     val focus = motion.focus.value
-                    if (focus > 0f) {
+                    if (focus > 0f && ownRing) {
                         translate(-inset, -inset) { drawOutline(ring, ringColor, alpha = focus, style = stroke) }
                     }
                 }

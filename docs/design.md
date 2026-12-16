@@ -389,6 +389,10 @@ and macOS.
 - **Phone and Mac** share adaptive screens; **Android TV** gets its own
   10-foot screens with D-pad focus, built from the same components and view
   models.
+- **Samsung TVs** run the browser app in TV mode: a small Tizen package
+  opens the hosted web app, which then takes D-pad focus, the remote's Back
+  and media keys, and 10-foot sizing, reusing the shared screens (see
+  [samsung-tv.md](samsung-tv.md)).
 - **Look:** modelled closely on the Google TV app: dark, content first,
   artwork carries the colour.
   - *Home* opens on a full-bleed hero carousel (backdrop fading into the

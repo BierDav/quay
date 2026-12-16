@@ -27,3 +27,6 @@ replay_pid*.log
 result
 result-*
 .direnv/
+
+# Samsung TV app (tizen/build.sh)
+/tizen/build/

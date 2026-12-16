@@ -23,7 +23,10 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -33,6 +36,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -42,7 +46,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -110,6 +116,8 @@ import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.tmdbLanguageTag
+import quay.ui.shared.tv.TvRemote
+import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.QuayTheme
 import java.io.File
 import java.nio.file.Files
@@ -899,6 +907,89 @@ class SharedScreensRenderTest {
         }
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
     }
+
+    @Test
+    fun `a TV remote walks Home, opens a title with OK and Back returns to the card that opened it`() {
+        val remote = TvRemote()
+        var exits = 0
+        render("home-tv", 960, 540, waitFor = "More", content = {
+            TvRemoteScope(remote, onExit = { exits++ }) {
+                val viewModel = remember { HomeViewModel(session.library) }
+                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            }
+        }) {
+            // The hero's watch button has focus from the start, not the hero page or the rail.
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
+            press(Key.DirectionRight)
+            assertEquals("More", focusedLabel())
+            // Down leaves the hero for the rows below it.
+            repeat(4) { if (!focusedLabel().startsWith("Test Movie")) press(Key.DirectionDown) }
+            val card = focusedLabel()
+            assertTrue(card.startsWith("Test Movie"), "a card in the first row has focus: $card")
+            val cardBounds = focusedBounds()
+            captureScreenshot("home-tv-card")
+
+            press(Key.Enter)
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().isNotEmpty() && focusedBounds() != cardBounds }
+            captureScreenshot("title-tv")
+
+            runOnIdle { remote.back() }
+            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isEmpty() }
+            waitUntil(timeoutMillis = 5_000) { focusedLabel() == card }
+            assertEquals(cardBounds, focusedBounds(), "Back gives focus to the card that opened the title")
+            assertEquals(0, exits)
+
+            // On Home itself there is nowhere left to go back to: Back leaves the app.
+            runOnIdle { remote.back() }
+            waitForIdle()
+            assertEquals(1, exits)
+        }
+    }
+
+    @Test
+    fun `Back on a TV returns from another tab to Home before it leaves the app`() {
+        val remote = TvRemote()
+        var exits = 0
+        render("search-tv", 960, 540, waitFor = "More", content = {
+            TvRemoteScope(remote, onExit = { exits++ }) {
+                val viewModel = remember { HomeViewModel(session.library) }
+                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            }
+        }) {
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
+            // Left from the hero reaches the rail (its nearest item), and up and down move along it.
+            press(Key.DirectionLeft)
+            repeat(3) { if (focusedLabel() != "Home") press(Key.DirectionUp) }
+            assertEquals("Home", focusedLabel())
+            press(Key.DirectionDown)
+            assertEquals("Search", focusedLabel())
+            press(Key.Enter)
+            waitForIdle()
+            assertTrue(onNodeWithText("Search").fetchSemanticsNode().config.contains(SemanticsProperties.Selected))
+            runOnIdle { remote.back() }
+            waitForIdle()
+            assertEquals(0, exits, "Back on Search goes to Home, not out of the app")
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
+    private fun ComposeUiTest.press(key: Key) {
+        onRoot().performKeyInput { pressKey(key) }
+        waitForIdle()
+    }
+
+    /** The text, or else the description, of what has focus; empty when nothing has. */
+    private fun ComposeUiTest.focusedLabel(): String {
+        val node = onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull() ?: return ""
+        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+        val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+        return text ?: description ?: ""
+    }
+
+    private fun ComposeUiTest.focusedBounds() =
+        onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
 
     // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
     // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,

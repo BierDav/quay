@@ -164,6 +164,8 @@ import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvInitialFocus
 
 /** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
 internal const val SMART_DOWNLOAD_WINDOW = 5
@@ -424,7 +426,8 @@ fun SharedTitleScreen(
                 val hazeState = rememberHazeState()
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState)),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
                 ) {
@@ -756,7 +759,9 @@ private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: Str
         label,
         subtitle,
         onClick,
-        Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).testTag(TITLE_WATCH_TAG),
+        Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).testTag(TITLE_WATCH_TAG)
+            // A TV remote lands here when the page opens.
+            .tvInitialFocus(),
     )
 }
 
@@ -1167,7 +1172,14 @@ private fun TitleStickyHeader(
     Box(
         Modifier.fillMaxWidth()
             .graphicsLayer { alpha = progress.value }
-            .hazeBlur(input = HazeInput.Sources(hazeState), style = style)
+            .then(
+                // A TV's web engine can't afford the live blur: the header is the opaque fallback there.
+                if (LocalTvMode.current) {
+                    Modifier.background(background.copy(alpha = 0.94f))
+                } else {
+                    Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = style)
+                },
+            )
             .drawBehind {
                 val y = size.height - 0.5f
                 drawLine(hairline, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)

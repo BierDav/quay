@@ -1,7 +1,12 @@
 package quay.web
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,57 +40,72 @@ fun main() {
     val profileHost = ActiveProfileHost(scope = hostScope)
     val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
     val languageSettings = LanguageSettings(LocalStorageLanguageStore())
+    val tvRemote = createTvRemote()
 
     ComposeViewport {
         LaunchedEffect(auth) { auth.start() }
         LocalizedQuayTheme(languageSettings) {
-            val authState by auth.state.collectAsStateWithLifecycle()
-            val scope = rememberCoroutineScope()
-            val playerWindow = remember { WebPlayerWindow() }
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    // The player follows the mouse anywhere on the page; touches reveal it by tapping.
-                    .onPointerEvent(PointerEventType.Move) { event ->
-                        if (event.changes.first().type == PointerType.Mouse) playerWindow.pointerMoved()
-                    }
-                    .onPointerEvent(PointerEventType.Exit) { event ->
-                        if (event.changes.first().type == PointerType.Mouse) playerWindow.pointerLeft()
-                    },
-            ) {
-                when (val state = authState) {
-                    WebAuthState.Starting -> SharedLoadingScreen()
+            if (tvRemote != null) {
+                TvHost(tvRemote) { WebApp(auth, profileHost, hostScope, tv = true) }
+            } else {
+                WebApp(auth, profileHost, hostScope, tv = false)
+            }
+        }
+    }
+}
 
-                    is WebAuthState.SignedOut -> SharedSignInScreen(
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: CoroutineScope, tv: Boolean) {
+    val authState by auth.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val playerWindow = remember { WebPlayerWindow() }
+    Box(
+        modifier = Modifier.fillMaxSize()
+            // The player follows the mouse anywhere on the page; touches reveal it by tapping.
+            .onPointerEvent(PointerEventType.Move) { event ->
+                if (event.changes.first().type == PointerType.Mouse) playerWindow.pointerMoved()
+            }
+            .onPointerEvent(PointerEventType.Exit) { event ->
+                if (event.changes.first().type == PointerType.Mouse) playerWindow.pointerLeft()
+            },
+    ) {
+        when (val state = authState) {
+            WebAuthState.Starting -> SharedLoadingScreen()
+
+            is WebAuthState.SignedOut -> SharedSignInScreen(
+                server = auth.server,
+                error = state.error,
+                onSignIn = { auth.signIn() },
+                serverEditable = false,
+            )
+
+            is WebAuthState.SignedIn -> {
+                val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
+                val platform = remember(state.store) { WebPlatformBridge(auth) }
+                val connect = rememberWebConnect(platform, hostScope)
+                val playing by platform.nowPlaying.collectAsStateWithLifecycle()
+                val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                QuayApp(
+                    homeViewModel = viewModel,
+                    session = QuaySession(
+                        name = state.name,
                         server = auth.server,
+                        store = state.store,
+                        library = profileHost.libraryRepository,
                         error = state.error,
-                        onSignIn = { auth.signIn() },
-                        serverEditable = false,
-                    )
-
-                    is WebAuthState.SignedIn -> {
-                        val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
-                        val platform = remember(state.store) { WebPlatformBridge(auth) }
-                        val connect = rememberWebConnect(platform, hostScope)
-                        QuayApp(
-                            homeViewModel = viewModel,
-                            session = QuaySession(
-                                name = state.name,
-                                server = auth.server,
-                                store = state.store,
-                                library = profileHost.libraryRepository,
-                                error = state.error,
-                            ),
-                            platform = platform,
-                            onSignOut = { scope.launch { auth.signOut() } },
-                            applyTheme = false,
-                            // No traffic lights to clear: the same gap above the first item as below the last,
-                            // as the desktop rail has in fullscreen.
-                            railTopPadding = 19.5.dp,
-                            connect = connect.host,
-                        )
-                        NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
-                    }
-                }
+                    ),
+                    platform = platform,
+                    onSignOut = { scope.launch { auth.signOut() } },
+                    modifier = Modifier.hiddenUnderPlayer(tv && playing != null),
+                    applyTheme = false,
+                    // No traffic lights to clear: the same gap above the first item as below the last,
+                    // as the desktop rail has in fullscreen.
+                    railTopPadding = 19.5.dp,
+                    windowInsets = insets,
+                    connect = connect.host,
+                )
+                NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
             }
         }
     }

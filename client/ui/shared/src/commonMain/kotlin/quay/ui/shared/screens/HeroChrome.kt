@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.tvRememberFocus
 
 /** How a full-bleed title hero darkens its artwork so text on it stays readable. */
 internal enum class HeroScrim {
@@ -206,6 +207,7 @@ internal fun HeroWatchButtons(
     onPlay: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    watchModifier: Modifier = Modifier,
 ) {
     val watchInteractions = remember { MutableInteractionSource() }
     val moreInteractions = remember { MutableInteractionSource() }
@@ -221,7 +223,7 @@ internal fun HeroWatchButtons(
                     label,
                     subtitle,
                     onPlay,
-                    Modifier.weight(1f)
+                    watchModifier.weight(1f)
                         .animateWidth(watchInteractions, WatchCompressionLimit)
                         .testTag(HERO_WATCH_TAG),
                     watchInteractions,
@@ -262,7 +264,7 @@ internal fun WatchNowPill(
     Button(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(HeroButtonHeight),
-        modifier = modifier.height(HeroButtonHeight),
+        modifier = modifier.tvRememberFocus().height(HeroButtonHeight),
         contentPadding = PaddingValues(start = 10.dp, end = 14.dp),
         interactionSource = interactionSource,
     ) {
@@ -317,7 +319,7 @@ internal fun HeroTextButton(
     Button(
         onClick = onClick,
         shapes = ButtonDefaults.shapesFor(HeroButtonHeight),
-        modifier = modifier.height(HeroButtonHeight),
+        modifier = modifier.tvRememberFocus().height(HeroButtonHeight),
         colors = if (primary) {
             ButtonDefaults.buttonColors()
         } else {
@@ -345,7 +347,7 @@ internal fun HeroTextButton(
 internal fun HeroPillButton(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.tvRememberFocus(),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
         contentColor = MaterialTheme.colorScheme.onSurface,
