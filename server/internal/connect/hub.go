@@ -1,5 +1,8 @@
 // Package connect relays Quay Connect between a profile's running apps: which devices are online, what each
-// one plays, and commands from one device to another (play, pause, resume, seek, stop, transfer).
+// one plays, and commands from one device to another (play, pause, resume, seek, stop, transfer, cast).
+//
+// Each device also lists the cast receivers it reaches (a Chromecast, an Apple TV over AirPlay), so the profile's
+// other devices can offer them too: picking one sends the device that reaches it a cast command, and it casts.
 //
 // Presence lives in memory, per profile: a device is online while its event stream is open, and nothing is
 // written to PostgreSQL. Like Spotify Connect, each profile has at most one active device, the one that
@@ -49,15 +52,37 @@ const (
 	ActionResume Action = "resume"
 	ActionSeek   Action = "seek"
 	ActionStop   Action = "stop"
+	ActionCast   Action = "cast"
 )
 
 // Valid reports whether a is one of the known actions.
 func (a Action) Valid() bool {
 	switch a {
-	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop:
+	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast:
 		return true
 	}
 	return false
+}
+
+// ReceiverKind is the protocol a cast receiver speaks.
+type ReceiverKind string
+
+// The kinds of cast receivers.
+const (
+	ReceiverChromecast ReceiverKind = "chromecast"
+	ReceiverAirPlay    ReceiverKind = "airplay"
+)
+
+// Valid reports whether k is one of the known receiver kinds.
+func (k ReceiverKind) Valid() bool {
+	return k == ReceiverChromecast || k == ReceiverAirPlay
+}
+
+// CastReceiver is a receiver outside Quay Connect that a device can cast to.
+type CastReceiver struct {
+	ID   string       `json:"id" minLength:"1" maxLength:"256" doc:"Stable for the device that reaches it, e.g. its route."`
+	Name string       `json:"name" minLength:"1" maxLength:"80" doc:"What people call it, e.g. 'Living room TV'."`
+	Kind ReceiverKind `json:"kind" enum:"chromecast,airplay"`
 }
 
 // Media names a film or an episode and the video of it to play.
@@ -88,28 +113,32 @@ type Info struct {
 
 // Device is one of a profile's online apps as every other one sees it.
 type Device struct {
-	ID          string    `json:"id" doc:"The device's own stable identifier."`
-	Name        string    `json:"name" doc:"A name people recognise, e.g. 'Living room TV' or 'Chrome on Mac'."`
-	Kind        Kind      `json:"kind" enum:"desktop,web,phone,tv"`
-	CanPlay     bool      `json:"canPlay" doc:"Whether the device can play videos itself."`
-	Playback    *Playback `json:"playback,omitempty" doc:"What it plays; absent while it plays nothing."`
-	Active      bool      `json:"active" doc:"Whether this is the profile's active device, where playback starts."`
-	ConnectedAt time.Time `json:"connectedAt"`
-	UpdatedAt   time.Time `json:"updatedAt" doc:"When the playback was last reported; positions advance from here while not paused."`
+	ID          string         `json:"id" doc:"The device's own stable identifier."`
+	Name        string         `json:"name" doc:"A name people recognise, e.g. 'Living room TV' or 'Chrome on Mac'."`
+	Kind        Kind           `json:"kind" enum:"desktop,web,phone,tv"`
+	CanPlay     bool           `json:"canPlay" doc:"Whether the device can play videos itself."`
+	Playback    *Playback      `json:"playback,omitempty" doc:"What it plays; absent while it plays nothing."`
+	Active      bool           `json:"active" doc:"Whether this is the profile's active device, where playback starts."`
+	Receivers   []CastReceiver `json:"receivers,omitempty" doc:"The cast receivers the device reaches, which other devices can cast to through it."`
+	Casting     string         `json:"casting,omitempty" doc:"The receiver (one of receivers) the device casts to now."`
+	ConnectedAt time.Time      `json:"connectedAt"`
+	UpdatedAt   time.Time      `json:"updatedAt" doc:"When the playback was last reported; positions advance from here while not paused."`
 }
 
 // Command is a request for one device, relayed from another.
 type Command struct {
 	ID              string   `json:"id" doc:"Unique per command."`
 	From            string   `json:"from,omitempty" doc:"The device that sent it, if it said."`
-	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop"`
-	Media           *Media   `json:"media,omitempty" doc:"For play: what to play."`
-	PositionSeconds *float64 `json:"positionSeconds,omitempty" minimum:"0" doc:"For play: where to start; for seek: where to go."`
+	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast"`
+	Media           *Media   `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
+	PositionSeconds *float64 `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
+	ReceiverID      string   `json:"receiverId,omitempty" doc:"For cast: the receiver, one of the device's receivers."`
 }
 
 // Errors the hub returns.
 var (
 	ErrUnknownDevice = errors.New("no such device is online")
+	ErrUnknownCast   = errors.New("the device does not reach that receiver")
 	ErrCannotPlay    = errors.New("the device cannot play videos")
 	ErrNothingPlays  = errors.New("the device plays nothing")
 	ErrInvalid       = errors.New("invalid command")
@@ -247,6 +276,7 @@ func (h *Hub) Devices(profile uuid.UUID) []Device {
 			p := *d.Playback
 			d.Playback = &p
 		}
+		d.Receivers = slices.Clone(d.Receivers)
 		d.Active = id == state.active
 		out = append(out, d)
 	}
@@ -336,22 +366,72 @@ func (h *Hub) Send(profile uuid.UUID, target string, cmd Command) (Command, erro
 	if s == nil {
 		return Command{}, ErrUnknownDevice
 	}
-	if cmd.Action == ActionPlay && !s.device.CanPlay {
+	if cmd.Action == ActionCast && !s.reaches(cmd.ReceiverID) {
+		return Command{}, ErrUnknownCast
+	}
+	// A play, or a cast with something to play, starts playback on the device.
+	plays := cmd.Action == ActionPlay || (cmd.Action == ActionCast && cmd.Media != nil)
+	if plays && !s.device.CanPlay {
 		return Command{}, ErrCannotPlay
 	}
 	cmd.ID = uuid.NewString()
 	if err := s.sendLocked(cmd); err != nil {
 		return Command{}, err
 	}
-	if cmd.Action == ActionPlay {
-		// What it reports after this play is the new playback.
-		s.stopping = false
+	if !plays {
+		return cmd, nil
 	}
-	if cmd.Action == ActionPlay && h.profiles[profile].active != target {
-		h.profiles[profile].active = target
+	// What it reports after this play is the new playback.
+	s.stopping = false
+	state := h.profiles[profile]
+	changed := state.active != target
+	if cmd.Action == ActionCast {
+		// Playback moves to the receiver: whatever plays elsewhere stops now, as it does on a transfer.
+		for id, other := range state.devices {
+			if id != target && other.device.Playback != nil {
+				other.stopLocked(target)
+				changed = true
+			}
+		}
+	}
+	if changed {
+		state.active = target
 		h.notifyLocked(profile)
 	}
 	return cmd, nil
+}
+
+// reaches reports whether the device lists the receiver id.
+func (s *Session) reaches(id string) bool {
+	return slices.ContainsFunc(s.device.Receivers, func(r CastReceiver) bool { return r.ID == id })
+}
+
+// maxReceivers is how many cast receivers one device may list.
+const maxReceivers = 32
+
+// Receivers records the cast receivers device reaches and the one it casts to now ("" for none), for the profile's
+// other devices to cast through it. Other devices hear of it only when something changed.
+func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastReceiver, casting string) error {
+	receivers = slices.Clone(receivers)
+	if err := validateReceivers(receivers, casting); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessionLocked(profile, deviceID)
+	if s == nil {
+		return ErrUnknownDevice
+	}
+	if casting == s.device.Casting && slices.Equal(receivers, s.device.Receivers) {
+		return nil
+	}
+	if len(receivers) == 0 {
+		receivers = nil
+	}
+	s.device.Receivers = receivers
+	s.device.Casting = casting
+	h.notifyLocked(profile)
+	return nil
 }
 
 // Activate makes device the profile's active one, where playback starts from now on. If another device
@@ -458,8 +538,9 @@ func (h *Hub) notifyLocked(profile uuid.UUID) {
 }
 
 const (
-	maxIDLength   = 64
-	maxNameLength = 80
+	maxIDLength         = 64
+	maxNameLength       = 80
+	maxReceiverIDLength = 256
 )
 
 func validateInfo(info Info) error {
@@ -476,6 +557,29 @@ func validateInfo(info Info) error {
 		return ErrInvalid
 	}
 	if !info.Kind.Valid() {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// validateReceivers checks a device's receivers and trims their names in place.
+func validateReceivers(receivers []CastReceiver, casting string) error {
+	if len(receivers) > maxReceivers {
+		return ErrInvalid
+	}
+	seen := make(map[string]bool, len(receivers))
+	for i, r := range receivers {
+		name := strings.TrimSpace(r.Name)
+		if r.ID == "" || len(r.ID) > maxReceiverIDLength || seen[r.ID] || !r.Kind.Valid() {
+			return ErrInvalid
+		}
+		if name == "" || len([]rune(name)) > maxNameLength {
+			return ErrInvalid
+		}
+		seen[r.ID] = true
+		receivers[i].Name = name
+	}
+	if casting != "" && !seen[casting] {
 		return ErrInvalid
 	}
 	return nil
@@ -509,11 +613,22 @@ func validateCommand(cmd Command) error {
 			strings.TrimSpace(cmd.Media.Title) == "" {
 			return ErrInvalid
 		}
+	case ActionCast:
+		if cmd.ReceiverID == "" || len(cmd.ReceiverID) > maxReceiverIDLength {
+			return ErrInvalid
+		}
+		if cmd.Media != nil && (cmd.Media.TitleID == uuid.Nil || cmd.Media.VideoID == uuid.Nil ||
+			strings.TrimSpace(cmd.Media.Title) == "") {
+			return ErrInvalid
+		}
 	case ActionSeek:
 		if cmd.PositionSeconds == nil {
 			return ErrInvalid
 		}
 	case ActionPause, ActionResume, ActionStop:
+	}
+	if cmd.Action != ActionCast && cmd.ReceiverID != "" {
+		return ErrInvalid
 	}
 	return nil
 }
