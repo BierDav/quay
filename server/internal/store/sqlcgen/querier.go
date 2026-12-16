@@ -13,19 +13,26 @@ import (
 
 type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
+	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
 	ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimVideoRow, error)
 	ClearRestoreRequest(ctx context.Context, arg ClearRestoreRequestParams) error
 	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
+	CountOpenPairings(ctx context.Context, clientIp string) (CountOpenPairingsRow, error)
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
+	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
+	DeleteExpiredPairings(ctx context.Context) error
+	DeletePairing(ctx context.Context, id uuid.UUID) error
+	DeleteStalePairingMisses(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteVideo(ctx context.Context, id uuid.UUID) error
 	// Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
 	DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) error
+	DenyPairing(ctx context.Context, userCode string) (int64, error)
 	EvictableMediaBytes(ctx context.Context, keep uuid.UUID) (int64, error)
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
@@ -40,6 +47,7 @@ type Querier interface {
 	GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams) (GetArchiveEntryRow, error)
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
 	GetProfileBySubject(ctx context.Context, oidcSubject string) (Profile, error)
 	GetProgressByID(ctx context.Context, arg GetProgressByIDParams) (Progress, error)
@@ -86,6 +94,11 @@ type Querier interface {
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
+	// The pairing of a TV, locked until the poll transaction ends, so no answer lands between reading and acting on it.
+	LockPairingByPollToken(ctx context.Context, deviceCodeHash []byte) (LockPairingByPollTokenRow, error)
+	// Holds a transaction-scoped lock on a key, such as all starts or one profile, so the pairing limits hold across
+	// concurrent requests and replicas.
+	LockPairingKey(ctx context.Context, lockKey string) error
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
@@ -97,6 +110,7 @@ type Querier interface {
 	// Playing keeps a cached package; an evicted one is restored.
 	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error)
+	PairingMisses(ctx context.Context, profileID uuid.UUID) (int32, error)
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
@@ -104,6 +118,7 @@ type Querier interface {
 	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
 	// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
 	RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error)
+	RecordPairingMiss(ctx context.Context, profileID uuid.UUID) error
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error

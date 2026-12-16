@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -36,6 +37,30 @@ type Server struct {
 	Drive            Drive
 	// WebDir holds the browser app build served at the site root; empty or missing serves none.
 	WebDir string
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header names the client (QUAY_TRUSTED_PROXIES:
+	// comma-separated addresses or CIDRs, such as the nodes a host-network ingress runs on). None by default: the
+	// connection's peer is the client, and nobody can claim another address.
+	TrustedProxies []netip.Prefix
+}
+
+func parseTrustedProxies(value string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("QUAY_TRUSTED_PROXIES: %q is not an address or CIDR", item)
+		}
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }
 
 // Drive is the Google Drive folder that archives packaged videos. All fields
@@ -114,6 +139,10 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
+	proxies, err := parseTrustedProxies(getString(lookup, "QUAY_TRUSTED_PROXIES", ""))
+	if err != nil {
+		return Server{}, err
+	}
 
 	cfg := Server{
 		Common:           common,
@@ -134,6 +163,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
 		Drive:            drive,
 		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
+		TrustedProxies:   proxies,
 	}
 
 	if err := cfg.Validate(); err != nil {

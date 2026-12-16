@@ -28,9 +28,16 @@ import quay.data.sync.QuayConnectionFactory
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalStorageLanguageStore
 import quay.ui.i18n.LocalizedQuayTheme
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.pair_sign_in_first
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.pairing.PairingApprovalDialog
+import quay.ui.shared.pairing.QuayTvPairingApi
+import quay.ui.shared.pairing.SharedTvSignInScreen
+import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
 
@@ -41,12 +48,23 @@ fun main() {
     val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
     val languageSettings = LanguageSettings(LocalStorageLanguageStore())
     val tvRemote = createTvRemote()
+    // The TV's pairing runs in the host's scope from poll to kept session, whatever the sign-in screen does.
+    val tvPairing = TvPairingRunner(hostScope)
 
     ComposeViewport {
         LaunchedEffect(auth) { auth.start() }
         LocalizedQuayTheme(languageSettings) {
             if (tvRemote != null) {
-                TvHost(tvRemote) { WebApp(auth, profileHost, hostScope, tv = true) }
+                TvHost(tvRemote) {
+                    WebApp(
+                        auth,
+                        profileHost,
+                        hostScope,
+                        tv = true,
+                        tvPairing = tvPairing,
+                        openExternal = rememberTvExternalOpener(),
+                    )
+                }
             } else {
                 WebApp(auth, profileHost, hostScope, tv = false)
             }
@@ -56,7 +74,14 @@ fun main() {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: CoroutineScope, tv: Boolean) {
+private fun WebApp(
+    auth: WebAuth,
+    profileHost: ActiveProfileHost,
+    hostScope: CoroutineScope,
+    tv: Boolean,
+    tvPairing: TvPairingRunner? = null,
+    openExternal: ((String) -> Unit)? = null,
+) {
     val authState by auth.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val playerWindow = remember { WebPlayerWindow() }
@@ -73,12 +98,22 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
-            is WebAuthState.SignedOut -> SharedSignInScreen(
-                server = auth.server,
-                error = state.error,
-                onSignIn = { auth.signIn() },
-                serverEditable = false,
-            )
+            is WebAuthState.SignedOut -> if (tv && tvPairing != null) {
+                WebTvSignIn(auth, state.error, tvPairing, openExternal)
+            } else {
+                // Opened from a TV's QR code while signed out: the code waits in the tab through the sign-in
+                // redirect, and the approval question follows once signed in.
+                val pairCode by auth.pairCode.collectAsStateWithLifecycle()
+                SharedSignInScreen(
+                    server = auth.server,
+                    error = state.error,
+                    onSignIn = { auth.signIn() },
+                    serverEditable = false,
+                    notice = pairCode?.takeIf {
+                        it.isNotBlank()
+                    }?.let { quayString(Res.string.pair_sign_in_first, it) },
+                )
+            }
 
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
@@ -106,7 +141,34 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
                     connect = connect.host,
                 )
                 NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
+                val pairCode by auth.pairCode.collectAsStateWithLifecycle()
+                pairCode?.let { code ->
+                    PairingApprovalDialog(platform, state.name, code, onDismiss = auth::dismissPairing)
+                }
             }
         }
     }
+}
+
+/**
+ * Signing in on a TV: a code and QR code to approve from a phone or computer, polled until someone does; the
+ * identity provider's page on the TV stays a button away. The pairing itself runs in [tvPairing], so this screen
+ * going away as the TV signs in can't lose an approval the server already handed out.
+ */
+@Composable
+private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunner, openExternal: ((String) -> Unit)?) {
+    val pairing = remember(auth, tvPairing) {
+        tvPairing.pair(auth.server, { QuayTvPairingApi(auth.server, tvDeviceName()) }) { _, session ->
+            auth.signInPaired(session)
+        }
+    }
+    val state by pairing.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val inAppSignIn = remember { tvInAppSignIn() }
+    SharedTvSignInScreen(
+        state,
+        error,
+        onSignInHere = if (inAppSignIn) ({ scope.launch { auth.signIn() } }) else null,
+        onOpenPairPage = openExternal,
+    )
 }

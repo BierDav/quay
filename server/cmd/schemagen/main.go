@@ -80,6 +80,7 @@ var deniedSyncColumns = map[string]bool{
 var deniedSyncTables = map[string]bool{
 	"oidc_states":           true,
 	"pairings":              true,
+	"pairing_misses":        true,
 	"skip_segments":         true,
 	"sync_applied_ops":      true,
 	"media_cleanup":         true,

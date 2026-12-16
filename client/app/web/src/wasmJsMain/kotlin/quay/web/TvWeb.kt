@@ -5,17 +5,25 @@ package quay.web
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import quay.ui.shared.tv.RemoteMediaKey
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
+import quay.ui.shared.tv.webOrigin
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 import kotlin.js.js
 
 /**
@@ -44,14 +52,14 @@ internal fun createTvRemote(): TvRemote? {
 
 /**
  * [content] as the TV shows it: [TvRemoteScope] for the remote, drawn at the 10-foot scale. Back at the app's root
- * leaves the TV app ([exitTvApp]).
+ * leaves the TV app ([exitTvApp]), and links open as [openLink] opens them.
  */
 @Composable
 internal fun TvHost(remote: TvRemote, content: @Composable () -> Unit) {
     val width = LocalWindowInfo.current.containerSize.width
     val fontScale = LocalDensity.current.fontScale
     val density = remember(width, fontScale) { Density(width.coerceAtLeast(1) / TV_WIDTH_DP, fontScale) }
-    CompositionLocalProvider(LocalDensity provides density) {
+    CompositionLocalProvider(LocalDensity provides density, LocalUriHandler provides TvUriHandler) {
         TvRemoteScope(remote, onExit = ::exitTvApp) { content() }
     }
 }
@@ -70,12 +78,72 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
 }
 
 /**
- * Whether this is a TV: a Samsung TV's browser engine says Tizen in its user agent and, inside the Quay TV app's
- * own pages, has `window.tizen`. `?tv=1` and `?tv=0` force it on or off for this tab; other values are ignored. The
- * TV app's launcher opens the app with `?tv=tizen`, which also notes where in the tab's history the launcher is (see
- * [exitTvApp]); the parameter is dropped from the address once read, keeping the rest of it and its fragment.
+ * What opens a URL, such as the TV's own pairing page, in a browser apart from the app, so the app keeps running (and
+ * keeps polling) behind it: the TV's own browser where the Quay TV app's launcher hosts this page
+ * ([canOpenInTvBrowser]); null anywhere else, `?tv=1` in a desktop browser included, which hides "Sign in on this TV".
+ * Opening the pairing page in the app's own tab would stop the TV waiting for the approval it gives.
  */
-private fun isTvBrowser(): Boolean = js(
+internal fun tvExternalOpener(): ((String) -> Unit)? =
+    if (canOpenInTvBrowser()) ({ url -> openInTvBrowser(url) }) else null
+
+/**
+ * [tvExternalOpener], again once the launcher's bridge arrives: the launcher says hello when the frame has loaded,
+ * which can be after the app's first frame, and `tv.js` then dispatches `quay-tv-bridge-ready`.
+ */
+@Composable
+internal fun rememberTvExternalOpener(): ((String) -> Unit)? {
+    var opener by remember { mutableStateOf(tvExternalOpener()) }
+    DisposableEffect(Unit) {
+        val listener = onTvBridgeReady { opener = tvExternalOpener() }
+        opener = tvExternalOpener() // in case it arrived before the listener
+        onDispose { stopTvBridgeReady(listener) }
+    }
+    return opener
+}
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun onTvBridgeReady(onReady: () -> Unit): JsAny = js(
+    """(() => {
+        const listener = () => onReady();
+        window.addEventListener('quay-tv-bridge-ready', listener);
+        return listener;
+    })()""",
+)
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun stopTvBridgeReady(listener: JsAny): Unit =
+    js("window.removeEventListener('quay-tv-bridge-ready', listener)")
+
+/**
+ * Whether the identity provider's page may open inside the app on this TV. Not on a Samsung TV: the app's own view
+ * is driven by the remote's D-pad only, and the provider's page can't be used there, so it signs in from a phone or
+ * in the TV's own browser instead. In a desktop browser trying `?tv=1` it may.
+ */
+internal fun tvInAppSignIn(): Boolean = !isTizenApp()
+
+/** What this TV is called on the phone that signs it in. */
+internal fun tvDeviceName(): String = if (isTizenApp()) "Samsung TV" else "TV browser"
+
+/**
+ * Whether this is a TV: the Quay TV app's launcher opens the web app with `?tv=tizen`, and `?tv=1` tries TV mode in
+ * any browser; the choice is kept for the tab (`?tv=0` turns it off again; other values are ignored). Packaged Tizen
+ * pages, which have `window.tizen`, are TV mode too. A Samsung TV's own browser also says Tizen in its user agent but
+ * has a pointer, and shows the normal web app (the pairing sign-in's page, say). `?tv=tizen` also notes where in the
+ * tab's history the launcher is (see [exitTvApp]); the parameter is dropped from the address once read, keeping the
+ * rest of it and its fragment.
+ */
+private fun isTvBrowser(): Boolean = tvFlag().let { it == "1" || it == "tizen" } || hasTizenApi()
+
+private fun hasTizenApi(): Boolean = js("typeof window.tizen !== 'undefined'")
+
+/**
+ * Whether the Quay TV app for Samsung TVs shows this page (it opened it with `?tv=tizen`), with or without the bridge
+ * of a current launcher. Its web view shows nothing but Quay, so the sign-in doesn't open the identity provider there.
+ */
+internal fun isTizenApp(): Boolean = tvFlag() == "tizen"
+
+/** The tab's `?tv=` choice, read from the address once and kept in session storage; null when there is none. */
+private fun tvFlag(): String? = js(
     """(() => {
         const params = new URLSearchParams(window.location.search);
         const raw = params.get('tv');
@@ -94,10 +162,7 @@ private fun isTvBrowser(): Boolean = js(
             const address = window.location.pathname + (query ? '?' + query : '') + window.location.hash;
             window.history.replaceState(null, '', address);
         }
-        const forced = flag !== null ? flag : stored;
-        if (forced === '0') return false;
-        if (forced === '1' || forced === 'tizen') return true;
-        return /Tizen/i.test(navigator.userAgent) || typeof window.tizen !== 'undefined';
+        return flag !== null ? flag : stored;
     })()""",
 )
 
@@ -176,11 +241,61 @@ private fun keepKeyboardFocus(): Unit = js(
 )
 
 /**
- * Leaves the TV app: through Tizen's application API where the page may use it, otherwise back through the tab's
- * history to the TV app's launcher page, which closes the app when it shows again. In a desktop browser trying
- * `?tv=1` there is nothing to leave.
+ * Opens [url] where the app opens links. In the Quay TV app for Samsung TVs ([isTizenApp]) that is the TV's own
+ * browser ([openInTvBrowser]), for every web address, the app's own server's included: the TV app's web view shows
+ * nothing but the Quay app, which the remote drives, and other pages need the browser's pointer. A TV app whose
+ * launcher predates the bridge opens nothing. Anywhere else, `?tv=1` in a desktop browser included, a new tab.
  */
-internal fun exitTvApp(): Unit = js(
+internal fun openLink(url: String) {
+    if (isTizenApp()) openInTvBrowser(url) else openInNewTab(url)
+}
+
+private object TvUriHandler : UriHandler {
+    override fun openUri(uri: String) = openLink(uri)
+}
+
+/**
+ * Whether the Quay TV app hosts this page: on a Samsung TV its launcher shows the web app in a frame and answered the
+ * page's hello (`tv.js`), which it does as soon as the page has loaded, before the app starts.
+ */
+internal fun hasTvBridge(): Boolean = js("typeof window.quayTvBridge === 'function'")
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun tvBridge(action: String, url: String?): Unit = js("window.quayTvBridge(action, url)")
+
+/**
+ * Whether [openInTvBrowser] can open a page in the TV's own browser: the Quay TV app's launcher hosts this page
+ * ([hasTvBridge]). It answers the page's hello once the page has loaded, before the app has started, so this holds
+ * from the app's first frame on. For the TV's sign-in by pairing, which offers "Sign in on this TV" only then.
+ */
+fun canOpenInTvBrowser(): Boolean = hasTvBridge()
+
+/**
+ * Opens [url], an http or https address, in the TV's own browser, outside the app, when the Quay TV app hosts this
+ * page ([canOpenInTvBrowser]); false, opening nothing, anywhere else. The browser comes to the front; Quay stays open
+ * behind it, where the remote's Back or the TV's app bar returns to it.
+ *
+ * The TV app's own web view shows nothing but Quay: it has no pointer, so other sites can't be used there. Pages of
+ * the app's own server that are made for a pointer, like the pairing sign-in's verification page (where someone signs
+ * in and approves the TV), open in the TV's browser with this too.
+ */
+fun openInTvBrowser(url: String): Boolean {
+    if (!hasTvBridge() || webOrigin(url) == null) return false
+    tvBridge("open", url)
+    return true
+}
+
+/**
+ * Leaves the TV app: through the TV app's launcher where it hosts this page ([hasTvBridge]), through Tizen's
+ * application API where the page may use it, otherwise back through the tab's history to the launcher page of a TV
+ * app from before the bridge, which closes the app when it shows again. In a desktop browser trying `?tv=1` there is
+ * nothing to leave.
+ */
+internal fun exitTvApp() {
+    if (hasTvBridge()) tvBridge("exit", null) else exitWithoutBridge()
+}
+
+private fun exitWithoutBridge(): Unit = js(
     """{
         let done = false;
         try {

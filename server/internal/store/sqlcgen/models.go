@@ -87,6 +87,15 @@ type Pairing struct {
 	ConfirmedAt    *time.Time
 	ExpiresAt      time.Time
 	CreatedAt      time.Time
+	DeviceName     *string
+	DeniedAt       *time.Time
+	ClientIp       *string
+}
+
+type PairingMiss struct {
+	ProfileID       uuid.UUID
+	WindowStartedAt time.Time
+	Misses          int32
 }
 
 type Person struct {

@@ -51,6 +51,9 @@ func TestHandlerServesTheBrowserBuild(t *testing.T) {
 	if root.Code != http.StatusOK || root.Body.String() != "<!doctype html>" || root.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("GET / = %d %q (%s)", root.Code, root.Body, root.Header().Get("Cache-Control"))
 	}
+	if pair := get("/pair?code=ABCD-EFGH", "gzip"); pair.Code != http.StatusOK || pair.Body.String() != "<!doctype html>" {
+		t.Fatalf("GET /pair = %d %q", pair.Code, pair.Body)
+	}
 	if script := get("/quay.js", ""); script.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("quay.js Cache-Control = %q", script.Header().Get("Cache-Control"))
 	}
