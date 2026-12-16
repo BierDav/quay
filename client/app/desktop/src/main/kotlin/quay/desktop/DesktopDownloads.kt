@@ -255,6 +255,7 @@ internal object DesktopDownloads {
     private suspend fun downloadHls(auth: DesktopAuth, videoId: String) {
         awaitAllowedNetwork(videoId)
         var (mediaUrl, mediaText) = retryTransient(::isTransient) { mediaPlaylist(auth, videoId) }
+        currentCoroutineContext().ensureActive() // removed during the fetch: write nothing
         // Segments already on disk from an earlier try are kept while the video's playlist is the same.
         val dir = videoDir(videoId)
         val source = File(dir, SOURCE_PLAYLIST)

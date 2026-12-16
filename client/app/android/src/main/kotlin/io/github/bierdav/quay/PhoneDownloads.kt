@@ -243,6 +243,7 @@ internal object PhoneDownloads {
     private suspend fun downloadHls(context: Context, phoneAuth: PhoneAuth, videoId: String, label: String) {
         awaitAllowedNetwork(context, videoId, label)
         var (mediaUrl, mediaText) = retryTransient(::isTransient) { mediaPlaylistUrl(phoneAuth, videoId) }
+        currentCoroutineContext().ensureActive() // removed during the fetch: write nothing
         // Segments already on disk from an earlier try are kept while the video's playlist is the same.
         val dir = videoDir(context, videoId)
         val source = File(dir, SOURCE_PLAYLIST)
