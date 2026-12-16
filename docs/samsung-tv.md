@@ -165,9 +165,10 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   - The launcher says hello (`{type: 'quay-tv-bridge', version: 1}`) to the web app's origin whenever a page loads
     in the frame. The web app's `tv.js` (loaded before the app) accepts it only from its parent at `file://`, the
     origin of a Tizen app's packaged pages, and answers `{type: 'quay-tv', action: 'ready'}`.
-  - `{action: 'open', url}` opens an http(s) URL in the TV's browser with
-    `tizen.application.launchAppControl` (operation `http://tizen.org/appcontrol/operation/view`; `org.tizen.browser`
-    if nothing takes it). `{action: 'exit'}` closes the app (Back on Home). The launcher acts only on messages from
+  - `{action: 'open', url}` opens an http(s) URL in the TV's browser with `tizen.application.launchAppControl`
+    (operation `http://tizen.org/appcontrol/operation/view`), naming the browser (`org.tizen.browser`) so no other
+    app that claims the URL opens instead; only if the browser can't be launched does any app that takes the view
+    operation get it. `{action: 'exit'}` closes the app (Back on Home). The launcher acts only on messages from
     its frame's window at the web app's origin, and opens only http and https URLs (`tizen/launcher/bridge.js`).
   - A web app that doesn't answer within 3 seconds of loading (one from before the bridge) is opened as the whole
     page instead, as launchers before the bridge did: Back on its Home goes back through the history to the
