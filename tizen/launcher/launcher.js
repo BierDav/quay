@@ -20,10 +20,8 @@
     var RETRY_MS = 10000;
     var REACH_TIMEOUT_MS = 8000;
     var LEFT_FLAG = 'quay.launcher.left';
-    var MEDIA_KEYS = [
-        'MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward',
-        'MediaTrackPrevious', 'MediaTrackNext'
-    ];
+    /** The media keys the app acts on (see TvWeb.kt); the remote's other keys stay with the TV. */
+    var MEDIA_KEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward'];
 
     var config = window.QUAY_TV || {};
     var left = false;
@@ -46,19 +44,18 @@
         }
     }
 
+    /**
+     * One key at a time: a TV may refuse a key its remote lacks, and a batch with such a key can fail as a whole
+     * (through its error callback, not an exception), leaving the other keys unregistered.
+     */
     function registerKeys() {
         var input = window.tizen && window.tizen.tvinputdevice;
         if (!input) return;
-        try {
-            input.registerKeyBatch(MEDIA_KEYS);
-        } catch (batchError) {
-            // An older TV without one of the keys refuses the whole batch: register them one by one.
-            for (var i = 0; i < MEDIA_KEYS.length; i++) {
-                try {
-                    input.registerKey(MEDIA_KEYS[i]);
-                } catch (keyError) {
-                    // This TV's remote has no such key.
-                }
+        for (var i = 0; i < MEDIA_KEYS.length; i++) {
+            try {
+                input.registerKey(MEDIA_KEYS[i]);
+            } catch (keyError) {
+                // This TV's remote has no such key.
             }
         }
     }

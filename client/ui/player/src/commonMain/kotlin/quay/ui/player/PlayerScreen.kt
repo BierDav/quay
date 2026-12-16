@@ -142,6 +142,7 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.LocalTvRemote
 import quay.ui.shared.tv.RemoteMediaKey
+import quay.ui.shared.tv.TvVerticalKeys
 import kotlin.time.Clock
 
 private const val SEEK_STEP_MS = 10_000L
@@ -254,17 +255,20 @@ fun PlayerScreen(
     // On a TV, whether the remote has moved focus from the video onto one of the HUD's controls.
     var onControls by remember { mutableStateOf(false) }
     TvRemoteMediaKeys(overlay, close)
+    TvPanelFocus(overlay)
+    val enterControls = rememberEnterControls(overlay)
+    // Up and Down from the video go to the play button, whatever else the HUD shows; from a control they move focus.
+    TvVerticalKeys { event -> !onControls && handleTvKey(event.key, overlay, onControls = false, enterControls) }
     PlayerOverlayEffects(overlay)
     val pointerInside = rememberPointerInside(overlay, window, fullscreen)
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hostExtras = extras(playback)
     // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
     // while the host asks, e.g. with its AirPlay menu open.
-    val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls || onControls
+    val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls || overlay.pinnedBy(onControls)
     val hudVisible = hudPinned || heldWhile(fullscreen.settling, overlay.controls && overlay.panel == null)
     val loading = rememberSteadyLoading(playback.loading)
     val back = playerBackHandler(overlay, { onControls }, { runCatching { focus.requestFocus() } }, close)
-    val enterControls = rememberEnterControls(overlay)
     val backProgress = (back.transitionState as? NavigationEventTransitionState.InProgress)?.latestEvent?.progress ?: 0f
     val lights = remember(window) {
         window.takeIf {
@@ -323,6 +327,7 @@ fun PlayerScreen(
                 dismissProgress = backProgress,
                 modifier = Modifier.matchParentSize(),
                 extras = hostExtras,
+                focus = overlay.panelFocus.takeIf { tv },
             )
             // Last, so neither the HUD's scrims nor a side card's scrim dim the spinner.
             PlayerStatus(playback, loading, Modifier.align(Alignment.Center))
@@ -511,6 +516,29 @@ private fun rememberEnterControls(overlay: PlayerOverlay): () -> Unit {
     }
 }
 
+/**
+ * On a TV, an opened panel takes the remote's focus onto its first option, and keeps it there (see
+ * [PlayerOptionsDrawer]); when the panel closes, focus goes back to the HUD button that opened it.
+ */
+@Composable
+private fun TvPanelFocus(overlay: PlayerOverlay) {
+    if (!LocalTvMode.current) return
+    var opened by remember { mutableStateOf<PlayerPanel?>(null) }
+    LaunchedEffect(overlay, overlay.panel) {
+        val panel = overlay.panel
+        val previous = opened
+        opened = panel
+        // The card, or the HUD around the opener, may only be composed in the next frames.
+        withFrameNanos {}
+        withFrameNanos {}
+        if (panel != null) {
+            runCatching { overlay.panelFocus.requestFocus(FocusDirection.Enter) }
+        } else if (previous != null) {
+            runCatching { overlay.panelOpeners.getValue(previous).requestFocus() }
+        }
+    }
+}
+
 /** A TV remote's media keys play, pause, seek and stop while the player shows. */
 @Composable
 private fun TvRemoteMediaKeys(overlay: PlayerOverlay, close: () -> Unit) {
@@ -564,6 +592,15 @@ private class PlayerOverlay(val playback: PlayerSession) {
     fun hideNow() {
         if (panel == null && !scrubbing) controls = false
     }
+
+    /** On a TV, the HUD's buttons that open each panel, so focus goes back to the opener when the panel closes. */
+    val panelOpeners = PlayerPanel.entries.associateWith { FocusRequester() }
+
+    /** The open panel's card, which a TV remote's focus moves into while the panel shows. */
+    val panelFocus = FocusRequester()
+
+    /** Whether a TV remote's focus on the player's controls keeps the HUD up: not while it is in a panel. */
+    fun pinnedBy(onControls: Boolean): Boolean = onControls && panel == null
 
     fun openPanel(next: PlayerPanel) {
         panel = next
@@ -844,11 +881,26 @@ private fun PlayerTopBar(
             )
         }
         if (extras.hasConnect) {
-            PlayerIconButton(Icons.Rounded.Devices, "Play on", { overlay.openPanel(PlayerPanel.CONNECT) })
+            PlayerIconButton(
+                Icons.Rounded.Devices,
+                "Play on",
+                { overlay.openPanel(PlayerPanel.CONNECT) },
+                Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.CONNECT)),
+            )
         }
         with(extras) { Actions() }
-        PlayerIconButton(Icons.Rounded.ClosedCaption, "Audio and subtitles", { overlay.openPanel(PlayerPanel.TRACKS) })
-        PlayerIconButton(Icons.Rounded.Settings, "Playback settings", { overlay.openPanel(PlayerPanel.SETTINGS) })
+        PlayerIconButton(
+            Icons.Rounded.ClosedCaption,
+            "Audio and subtitles",
+            { overlay.openPanel(PlayerPanel.TRACKS) },
+            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.TRACKS)),
+        )
+        PlayerIconButton(
+            Icons.Rounded.Settings,
+            "Playback settings",
+            { overlay.openPanel(PlayerPanel.SETTINGS) },
+            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.SETTINGS)),
+        )
         if (window.canFullscreen) {
             PlayerIconButton(
                 if (fullscreen.active) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,

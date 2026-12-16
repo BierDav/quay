@@ -118,6 +118,23 @@ fun TvRemoteScope(
 internal class TvFocusHost {
     var keyPresses = 0
     var restorePage: (() -> Boolean)? = null
+    var verticalFirst: ((KeyEvent) -> Boolean)? = null
+}
+
+/**
+ * Lets a screen act on the remote's Up and Down before they move focus, such as the player handing focus from the
+ * video to its play button: [onKey] returns true when it took the key. Without it the TV's focus root moves focus on
+ * Up and Down before anything under focus sees them, so they leave a text field too. Nothing off a TV.
+ */
+@Composable
+fun TvVerticalKeys(onKey: (KeyEvent) -> Boolean) {
+    val host = LocalTvFocusHost.current ?: return
+    val latest by rememberUpdatedState(onKey)
+    DisposableEffect(host) {
+        val handler: (KeyEvent) -> Boolean = { latest(it) }
+        host.verticalFirst = handler
+        onDispose { if (host.verticalFirst === handler) host.verticalFirst = null }
+    }
 }
 
 @Suppress("CompositionLocalAllowlist") // Pages on a TV and the focus root above them coordinate who takes focus.
@@ -183,7 +200,8 @@ private fun TvFocusRoot(modifier: Modifier = Modifier, content: @Composable () -
                     host.keyPresses++
                     ring.wake(glide = true)
                 }
-                event.isVertical() && focusManager.moveFocus(event.direction())
+                event.isVertical() &&
+                    (host.verticalFirst?.invoke(event) == true || focusManager.moveFocus(event.direction()))
             }
             .onKeyEvent { event -> event.isHorizontal() && focusManager.moveFocus(event.direction()) },
     ) {
