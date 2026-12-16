@@ -253,6 +253,15 @@ internal class ConnectOverlayTest : ConnectOverlayHarness() {
                 waitForIdle()
                 assertEquals(emptyList(), f.sent(SendConnectCommandInputBody.Action.SEEK), "nothing seeked")
                 assertTrue(!f.host.expanded, "a seek given up opens nothing")
+
+                // Let go only once off the bar: the last move was still on it, the release is not.
+                onNodeWithTag(BAR_TAG).performTouchInput {
+                    down(center)
+                    repeat(DRAG_STEPS) { moveBy(Offset(width * 0.25f / DRAG_STEPS, 0f), delayMillis = SLOW_MS) }
+                    up()
+                }
+                waitForIdle()
+                assertEquals(1, f.sent(SendConnectCommandInputBody.Action.SEEK).size, "a seek let go on the bar")
                 f.scope.cancel()
             }
         }
