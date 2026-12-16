@@ -2,18 +2,24 @@ package quay.desktop.player
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
+import quay.data.download.StreamSession
 import quay.desktop.DesktopDownloads
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * Serves downloaded HLS episodes over loopback HTTP. AVFoundation will not play an HLS playlist
- * from a `file://` URL, so offline playback goes through `http://127.0.0.1:<port>/<videoId>/local.m3u8`.
+ * Serves HLS to AVFoundation over loopback HTTP, which will not play an HLS playlist from a `file://` URL:
+ * downloaded episodes at `/<videoId>/<file>`, and streams through the stream cache at `/stream/<videoId>/<file>`.
  */
 internal object LocalHlsServer {
     private const val BUFFER = 64 * 1024
+    private const val STREAM = "stream"
+
+    private val sessions = ConcurrentHashMap<String, StreamSession>()
 
     private val server: HttpServer by lazy {
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
@@ -26,12 +32,22 @@ internal object LocalHlsServer {
     }
 
     fun playlistUrl(videoId: String): String? {
-        if (DesktopDownloads.localPlaylistUri(videoId) == null) return null
-        return "http://127.0.0.1:${server.address.port}/$videoId/local.m3u8"
+        val playlist = DesktopDownloads.engine.localPlaylist(videoId) ?: return null
+        return "http://127.0.0.1:${server.address.port}/$videoId/${playlist.name}"
+    }
+
+    /** Plays [session] through the stream cache until [release]. */
+    fun streamUrl(session: StreamSession): String {
+        sessions[session.videoId] = session
+        return "http://127.0.0.1:${server.address.port}/$STREAM/${session.videoId}/${session.entryName}"
+    }
+
+    fun release(session: StreamSession) {
+        sessions.remove(session.videoId, session)
     }
 
     private fun serve(exchange: HttpExchange) {
-        val file = resolve(exchange.requestURI.path)
+        val file = runCatching { resolve(exchange.requestURI.path) }.getOrNull()
         if (file == null) {
             exchange.sendResponseHeaders(404, -1)
             return
@@ -47,11 +63,20 @@ internal object LocalHlsServer {
         if (count > 0 && exchange.requestMethod != "HEAD") copy(file, start, count, exchange)
     }
 
-    /** Maps `/<videoId>/<file>` into the downloads directory, refusing anything that could escape it. */
+    /** Maps a request to a file, refusing anything that could escape the folders it serves. */
     private fun resolve(path: String): File? {
         val parts = path.trimStart('/').split('/')
-        if (parts.size != 2 || parts.any { it.isEmpty() || it.startsWith('.') }) return null
-        return File(File(DesktopDownloads.rootDir(), parts[0]), parts[1]).takeIf(File::isFile)
+        if (parts.any { it.isEmpty() || it.startsWith('.') }) return null
+        return when {
+            parts.size == 3 && parts[0] == STREAM -> {
+                val session = sessions[parts[1]] ?: return null
+                File(runBlocking { session.file(parts[2]) }.toString())
+            }
+
+            parts.size == 2 -> File(File(DesktopDownloads.rootDir(), parts[0]), parts[1]).takeIf(File::isFile)
+
+            else -> null
+        }
     }
 
     private fun copy(file: File, start: Long, count: Long, exchange: HttpExchange) {

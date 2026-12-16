@@ -1,0 +1,145 @@
+package quay.data.download
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class HlsDownloadsTest {
+    private val server = FakeHlsServer()
+    private val root = FakeHlsServer.tempDir()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun downloads(gate: DownloadGate = DownloadGate()) = HlsDownloads(
+        root = root,
+        scope = scope,
+        io = Dispatchers.IO,
+        streamUrl = { server.masterUrl() },
+        pauseOnMetered = MutableStateFlow(false),
+        isMetered = { false },
+        gate = gate,
+        http = HlsHttp(server.client),
+        retryDelaysMs = emptyList(),
+    )
+
+    private suspend fun HlsDownloads.awaitStatus(videoId: String, status: DownloadStatus): DownloadState =
+        withTimeout(10_000) { downloads.first { it[videoId]?.status == status } }.getValue(videoId)
+
+    @AfterTest
+    fun tearDown() {
+        scope.cancel()
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun downloadsEveryFileThePlayerNeedsOffline() = runBlocking<Unit> {
+        val engine = downloads()
+        engine.enqueue("v1", "Show S1E1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+
+        val entry = assertNotNull(engine.localPlaylist("v1"))
+        val dir = Path(root, "v1")
+        // Every URI of every local playlist, starting at the entry, is a file in the folder.
+        val pending = ArrayDeque(listOf(entry.name))
+        val seen = mutableSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val name = pending.removeFirst()
+            if (!seen.add(name)) continue
+            val file = Path(dir, name)
+            assertTrue(file.exists(), "$name is missing")
+            if (name.endsWith(".m3u8")) {
+                val text = file.readTextOrNull()!!
+                val uris = text.lines().map(String::trim).flatMap { line ->
+                    when {
+                        line.isEmpty() -> emptyList()
+                        line.startsWith("#") -> listOfNotNull(Hls.attribute(line, "URI"))
+                        else -> listOf(line)
+                    }
+                }
+                assertTrue(uris.none { it.contains('/') }, "$name points outside the folder: $uris")
+                pending += uris
+            }
+        }
+        val expected = setOf("init-main.mp4", "init-audio-0.mp4", "init-audio-1.mp4", "subtitles-0.vtt") +
+            FakeHlsServer.RENDITIONS.flatMap { r -> (0 until 4).map { server.segmentName(r, it) } }
+        assertTrue(seen.containsAll(expected), "missing ${expected - seen}")
+        assertEquals("Show S1E1", engine.downloads.value.getValue("v1").label)
+    }
+
+    @Test
+    fun failureKeepsWhatItGotAndRetryContinuesThere() = runBlocking<Unit> {
+        val engine = downloads()
+        val broken = server.segmentName("audio-1", 2)
+        server.failing[broken] = 404
+        engine.enqueue("v1")
+        val failed = engine.awaitStatus("v1", DownloadStatus.FAILED)
+        assertEquals("This video is no longer on the server", failed.error)
+        assertTrue(failed.progress > 0f)
+        assertNull(engine.localPlaylist("v1"))
+
+        server.failing.clear()
+        val before = server.requestsOf(server.segmentName("main", 0))
+        engine.retry("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertEquals(before, server.requestsOf(server.segmentName("main", 0)), "a saved segment was fetched again")
+        assertEquals(2, server.requestsOf(broken))
+    }
+
+    @Test
+    fun waitsWhileAPlayerStreamsAndContinuesWithAFreshUrl() = runBlocking<Unit> {
+        val gate = DownloadGate()
+        val hold = gate.holdForStream()
+        val engine = downloads(gate)
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.WAITING_FOR_STREAM)
+        server.token = "token-2"
+        hold.release()
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertNotNull(engine.localPlaylist("v1"))
+    }
+
+    @Test
+    fun removeStopsAndDeletesTheDownload() = runBlocking<Unit> {
+        val engine = downloads()
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        engine.remove("v1")
+        withTimeout(10_000) { while (Path(root, "v1").exists()) kotlinx.coroutines.delay(10) }
+        assertFalse("v1" in engine.downloads.value)
+        assertFalse(engine.running.value)
+    }
+
+    @Test
+    fun refreshListsFinishedInterruptedAndOldDownloads() = runBlocking<Unit> {
+        val engine = downloads()
+        engine.enqueue("done")
+        engine.awaitStatus("done", DownloadStatus.DONE)
+        SystemFileSystem.createDirectories(Path(root, "stopped"))
+        Path(root, "stopped", HlsDownloads.SOURCE).writeText("x")
+        Path(root, "stopped", HlsDownloads.TOTAL).writeText("4")
+        Path(root, "stopped", "init-main.mp4").writeText("x")
+        SystemFileSystem.createDirectories(Path(root, "legacy"))
+        Path(root, "legacy", "source.m3u8").writeText("#EXTM3U")
+
+        val fresh = downloads()
+        fresh.refresh()
+        val states = fresh.downloads.value
+        assertEquals(DownloadStatus.DONE, states.getValue("done").status)
+        assertEquals(DownloadStatus.FAILED, states.getValue("stopped").status)
+        assertEquals(0.25f, states.getValue("stopped").progress)
+        assertEquals("Download again to play offline", states.getValue("legacy").error)
+    }
+}

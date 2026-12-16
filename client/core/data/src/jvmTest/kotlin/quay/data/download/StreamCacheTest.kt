@@ -1,0 +1,143 @@
+package quay.data.download
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.io.files.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class StreamCacheTest {
+    // 40 six-second segments of 1 KB per rendition: four minutes of video.
+    private val server = FakeHlsServer(segments = 40, segmentBytes = 1_000)
+    private val root = FakeHlsServer.tempDir()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val maxBytes = MutableStateFlow(DEFAULT_STREAM_CACHE_BYTES)
+
+    private fun cache() =
+        StreamCache(root, scope, Dispatchers.IO, maxBytes, HlsHttp(server.client), retryDelaysMs = emptyList())
+
+    private fun cached(videoId: String, rendition: String) = (0 until 40).filter {
+        Path(root, videoId, server.segmentName(rendition, it)).exists()
+    }
+
+    private suspend fun eventually(what: String, check: () -> Boolean) {
+        withTimeout(10_000) {
+            while (!check()) delay(20)
+        }
+        assertTrue(check(), what)
+    }
+
+    /** Opens [videoId] the way a player does: the master playlist, then the video and default audio playlists. */
+    private suspend fun play(cache: StreamCache, videoId: String): StreamSession {
+        val session = cache.open(videoId, server.masterUrl()) { server.masterUrl() }
+        assertTrue(session.awaitReady())
+        session.file(session.entryName)
+        session.file("main.m3u8")
+        session.file("audio-0.m3u8")
+        return session
+    }
+
+    @AfterTest
+    fun tearDown() {
+        scope.cancel()
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun fetchesAheadToTheEndOfTheRenditionsThePlayerUses() = runBlocking<Unit> {
+        val cache = cache()
+        val session = play(cache, "v1")
+        session.position(0.0)
+        eventually("the whole video and audio track are cached") {
+            cached("v1", "main").size == 40 && cached("v1", "audio-0").size == 40
+        }
+        assertEquals(emptyList(), cached("v1", "audio-1"), "an audio track the player did not pick was fetched")
+        val before = server.requestsOf(server.segmentName("main", 10))
+        assertEquals(Path(root, "v1", server.segmentName("main", 10)), session.file(server.segmentName("main", 10)))
+        assertEquals(before, server.requestsOf(server.segmentName("main", 10)), "a cached segment was fetched again")
+    }
+
+    @Test
+    fun keepsAMinuteBehindThePlayheadWithinItsSize() = runBlocking<Unit> {
+        // Room for about 33 segment pairs besides the playlists.
+        maxBytes.value = 72_000
+        val cache = cache()
+        val session = play(cache, "v1")
+        session.position(0.0)
+        eventually("it filled the cache ahead") { cached("v1", "main").size >= 30 }
+        delay(300)
+        assertTrue(cache.usedBytes.value <= maxBytes.value, "used ${cache.usedBytes.value} of ${maxBytes.value}")
+        assertEquals(0, cached("v1", "main").first())
+
+        session.position(120.0)
+        eventually("it moved on to the end") { 39 in cached("v1", "main") && 39 in cached("v1", "audio-0") }
+        val kept = cached("v1", "main")
+        // It dropped the start to fit the rest, but kept the minute behind 120 s: segment 10 starts at 60 s.
+        assertTrue(kept.first() > 0, "nothing behind the playhead was dropped: $kept")
+        assertTrue((10..39).all { it in kept }, "kept $kept")
+        assertTrue(cache.usedBytes.value <= maxBytes.value)
+    }
+
+    @Test
+    fun dropsVideosNoLongerPlayingFirst() = runBlocking<Unit> {
+        val cache = cache()
+        val first = play(cache, "old")
+        first.position(0.0)
+        eventually("the first video is cached") { cached("old", "main").size == 40 }
+        first.close()
+
+        maxBytes.value = 72_000
+        val second = play(cache, "new")
+        second.position(0.0)
+        eventually("the new video filled the cache") { cached("new", "main").size >= 30 }
+        assertFalse(Path(root, "old").exists(), "the old video is still cached")
+        assertTrue(cache.usedBytes.value <= maxBytes.value)
+    }
+
+    @Test
+    fun refreshesAnExpiredStreamUrl() = runBlocking<Unit> {
+        val cache = cache()
+        val session = cache.open("v1", server.masterUrl()) { server.masterUrl() }
+        assertTrue(session.awaitReady())
+        server.token = "token-2"
+        session.file(server.segmentName("main", 5))
+        assertTrue(Path(root, "v1", server.segmentName("main", 5)).exists())
+    }
+
+    @Test
+    fun aChangedPackageStartsOver() = runBlocking<Unit> {
+        val cache = cache()
+        val session = play(cache, "v1")
+        session.file(server.segmentName("main", 3))
+        session.close()
+        Path(root, "v1", "main.m3u8").writeText("#EXTM3U\n# an older package\n")
+
+        val again = cache().open("v1", server.masterUrl()) { server.masterUrl() }
+        assertTrue(again.awaitReady())
+        assertFalse(Path(root, "v1", server.segmentName("main", 3)).exists(), "a segment of the old package stayed")
+    }
+
+    @Test
+    fun matchesOnlyTheStreamItWasOpenedFor() {
+        val cache = cache()
+        val session = cache.open("v1", server.masterUrl()) { server.masterUrl() }
+        assertEquals(
+            "segment-main-000001.m4s",
+            session.nameOf("https://quay.test/stream/token-1/segment-main-000001.m4s"),
+        )
+        assertEquals(null, session.nameOf("https://quay.test/stream/token-9/segment-main-000001.m4s"))
+        assertEquals(null, session.nameOf("https://quay.test/stream/token-1/../secret"))
+        assertEquals(session, cache.sessionFor("https://quay.test/stream/token-1/main.m3u8"))
+        session.close()
+        assertEquals(null, cache.sessionFor("https://quay.test/stream/token-1/main.m3u8"))
+    }
+}

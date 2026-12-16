@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,7 +23,8 @@ import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Streams for the macOS player: a finished download through the local HLS server, otherwise the
- * server's stream, with downloads paused while it plays. Trailers stream straight from YouTube.
+ * server's stream through the stream cache, with downloads paused while it plays. Trailers stream straight from
+ * YouTube.
  */
 internal class DesktopPlayerBackend(
     private val auth: DesktopAuth,
@@ -33,7 +35,31 @@ internal class DesktopPlayerBackend(
         if (local != null) return PlayerStream(local)
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId) }.onFailure { hold.release() }.getOrThrow()
-        return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release)
+        val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl) {
+            auth.startPlayback(videoId).streamUrl
+        }
+        val cached = try {
+            session.awaitReady()
+        } catch (cancelled: CancellationException) {
+            session.close()
+            hold.release()
+            throw cancelled
+        }
+        if (!cached) {
+            session.close()
+            return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release)
+        }
+        return PlayerStream(
+            url = LocalHlsServer.streamUrl(session),
+            positionSeconds = remote.positionSeconds,
+            release = {
+                LocalHlsServer.release(session)
+                session.close()
+                hold.release()
+            },
+            shareUrl = remote.streamUrl,
+            onPosition = session::position,
+        )
     }
 
     override suspend fun openTrailer(youtubeId: String): PlayerStream {
