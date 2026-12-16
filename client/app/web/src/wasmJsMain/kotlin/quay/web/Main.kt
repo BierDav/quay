@@ -31,6 +31,10 @@ import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.pairing.PairingApprovalDialog
+import quay.ui.shared.pairing.QuayTvPairingApi
+import quay.ui.shared.pairing.SharedTvSignInScreen
+import quay.ui.shared.pairing.TvPairing
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
 
@@ -73,9 +77,8 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
-            is WebAuthState.SignedOut -> if (isTizenApp()) {
-                // The TV app's web view shows only Quay: no identity provider's pages, which need a pointer.
-                TvSignInUnavailable()
+            is WebAuthState.SignedOut -> if (tv) {
+                WebTvSignIn(auth, state.error)
             } else {
                 SharedSignInScreen(
                     server = auth.server,
@@ -111,7 +114,29 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
                     connect = connect.host,
                 )
                 NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
+                val pairCode by auth.pairCode.collectAsStateWithLifecycle()
+                pairCode?.let { code ->
+                    PairingApprovalDialog(platform, state.name, code, onDismiss = auth::dismissPairing)
+                }
             }
         }
     }
+}
+
+/**
+ * Signing in on a TV: a code and QR code to approve from a phone or computer, polled until someone does; the
+ * identity provider's page on the TV stays a button away.
+ */
+@Composable
+private fun WebTvSignIn(auth: WebAuth, error: String?) {
+    val pairing = remember(auth) { TvPairing(QuayTvPairingApi(auth.server, tvDeviceName())) }
+    val state by pairing.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pairing) {
+        // A session that fails to open leaves the TV signed out with an error; it shows a new code meanwhile.
+        do {
+            auth.signInPaired(pairing.awaitSession())
+        } while (auth.state.value is WebAuthState.SignedOut)
+    }
+    SharedTvSignInScreen(state, error, onSignInHere = { scope.launch { auth.signIn() } })
 }

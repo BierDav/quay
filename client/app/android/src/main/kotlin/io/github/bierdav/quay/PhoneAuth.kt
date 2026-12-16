@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
 import quay.api.generated.models.IntroInterval
 import quay.api.generated.models.PlaybackOutputBody
+import quay.api.generated.models.SessionDTO
 import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
@@ -108,6 +109,35 @@ internal class PhoneAuth(
                 )
                 connect(session)
             }
+        }
+    }
+
+    /** [input] as a server address the TV can pair with, or null. */
+    fun serverOrigin(input: String): String? = httpsOrigin(input)
+
+    /**
+     * Keeps [session], which another device approved for this TV, as if the TV had signed in itself; true once
+     * signed in.
+     */
+    suspend fun signInPaired(serverInput: String, session: SessionDTO): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val server = httpsOrigin(serverInput) ?: return@withLock false
+            if (mutableState.value !is PhoneAuthState.SignedOut) return@withLock false
+            val paired = PhoneSession(
+                server,
+                session.profile.id,
+                session.profile.displayName ?: session.profile.username,
+                session.token,
+            )
+            mutableState.value = PhoneAuthState.Starting
+            mutableState.value = recover(PhoneAuthState.SignedOut(server, "Sign-in failed. Try signing in again.")) {
+                checkSaved(
+                    prefs.edit().putString(SERVER, paired.server).putString(PROFILE, paired.profile)
+                        .putString(NAME, paired.name).putString(TOKEN, paired.token).commit(),
+                )
+                connect(paired)
+            }
+            mutableState.value is PhoneAuthState.SignedIn
         }
     }
 

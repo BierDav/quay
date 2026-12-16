@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,25 +33,60 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import quay.api.generated.models.SessionDTO
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.tv_pair_declined
+import quay.ui.resources.tv_pair_here
+import quay.ui.resources.tv_pair_qr
+import quay.ui.resources.tv_pair_signing_in
+import quay.ui.resources.tv_pair_starting
+import quay.ui.resources.tv_pair_step_app
+import quay.ui.resources.tv_pair_step_open
+import quay.ui.resources.tv_pair_unreachable
+import quay.ui.shared.pairing.QrCodeImage
+import quay.ui.shared.pairing.TvPairing
+import quay.ui.shared.pairing.TvPairingApi
+import quay.ui.shared.pairing.shortAddress
 
 internal const val SIGN_IN_FOCUS = "sign-in"
 private const val SERVER_FOCUS = "server"
 
-/** Starts sign-in on the host: it opens the server's sign-in page and finishes sign-in when that page returns. */
-fun interface TvSignIn {
+/**
+ * Signs the TV in. [start] opens the server's sign-in page on the TV and finishes sign-in when that page returns;
+ * [pairing] lets another device sign it in instead (null where [server] can't be paired with), and [finishPaired]
+ * keeps the session that device approved, true once the TV is signed in with it.
+ */
+interface TvSignIn {
     fun start(server: String)
+
+    fun pairing(server: String): TvPairingApi? = null
+
+    suspend fun finishPaired(server: String, session: SessionDTO): Boolean = false
 }
 
 @Composable
 internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, modifier: Modifier = Modifier) {
     var address by rememberSaveable(server) { mutableStateOf(server.ifBlank { "https://" }) }
     val focus = remember(server) { TvFocusMemory(if (server.isBlank()) SERVER_FOCUS else SIGN_IN_FOCUS) }
+    val api = remember(server, signIn) { signIn.pairing(server) }
+    val pairing = remember(api) { api?.let { TvPairing(it) } }
+    if (pairing != null) {
+        LaunchedEffect(pairing) {
+            // A session that fails to open leaves the TV signed out with an error; it shows a new code meanwhile.
+            do {
+                val signedIn = signIn.finishPaired(server, pairing.awaitSession())
+            } while (!signedIn)
+        }
+    }
     Row(
         modifier = modifier.fillMaxSize().padding(horizontal = TvSafeHorizontal * 2, vertical = TvSafeVertical * 2),
         horizontalArrangement = Arrangement.spacedBy(64.dp),
@@ -57,12 +94,16 @@ internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, mo
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Quay", style = MaterialTheme.typography.displayMedium)
-            Text(
-                "Sign in with your Quay account. The server's sign-in page opens here; " +
-                    "use the remote to fill it in.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (pairing != null) {
+                TvPairingPanel(pairing)
+            } else {
+                Text(
+                    "Sign in with your Quay account. The server's sign-in page opens here; " +
+                        "use the remote to fill it in.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Server", style = MaterialTheme.typography.labelLarge)
@@ -78,7 +119,47 @@ internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, mo
             Button(
                 onClick = { signIn.start(address) },
                 modifier = Modifier.restorableFocus(focus, SIGN_IN_FOCUS),
-            ) { Text("Sign in") }
+            ) { Text(if (pairing != null) quayString(Res.string.tv_pair_here) else "Sign in") }
+        }
+    }
+}
+
+/** The code to approve from a phone and a QR code of the page that approves it. */
+@Composable
+private fun TvPairingPanel(pairing: TvPairing) {
+    val state by pairing.state.collectAsStateWithLifecycle()
+    val colors = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                quayString(Res.string.tv_pair_step_open, state.verificationUrl?.let(::shortAddress) ?: "…"),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                state.code ?: quayString(Res.string.tv_pair_starting),
+                style = if (state.code !=
+                    null
+                ) {
+                    MaterialTheme.typography.displaySmall
+                } else {
+                    MaterialTheme.typography.titleLarge
+                },
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                when {
+                    state.signingIn -> quayString(Res.string.tv_pair_signing_in)
+                    state.unreachable -> quayString(Res.string.tv_pair_unreachable)
+                    state.declined -> quayString(Res.string.tv_pair_declined)
+                    else -> quayString(Res.string.tv_pair_step_app)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (state.unreachable) colors.error else colors.onSurfaceVariant,
+            )
+        }
+        val url = state.verificationUrl
+        if (url != null && !state.signingIn) {
+            QrCodeImage(url, quayString(Res.string.tv_pair_qr), Modifier.size(160.dp))
         }
     }
 }
