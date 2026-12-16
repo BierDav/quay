@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   The Quay app for Samsung TVs (Tizen). It holds only a launcher page: the launcher checks the TV's web engine and
-  opens the Quay web app from @QUAY_URL@, so every web deploy reaches the TV without reinstalling this package.
+  shows the Quay web app from @QUAY_URL@ in a frame, so every web deploy reaches the TV without reinstalling this
+  package; it opens the web app's links in the TV's browser and closes the app when the web app asks.
   tizen/build.sh fills in the @…@ settings; see docs/samsung-tv.md.
 -->
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
@@ -17,9 +18,14 @@
     <tizen:privilege name="http://tizen.org/privilege/internet"/>
     <!-- The remote's media keys (play, pause, stop, rewind, fast-forward) reach the app only once registered. -->
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <!-- Links that leave Quay (trailers, the pairing page) open in the TV's browser, through an application control. -->
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
 
     <access origin="*" subdomains="true"/>
-    <!-- The web app and the sign-in pages it sends the TV to; anything else stays out of the app. -->
+    <!--
+      The web app (in the launcher's frame) and the sign-in pages it opens in a window of the app's own; anything else
+      stays out of the app (links leave through the TV's browser instead).
+    -->
     <tizen:allow-navigation>@ALLOW_NAVIGATION@</tizen:allow-navigation>
     <!--
       allow-navigation puts the app in Tizen's CSP mode, whose default policy (script-src 'self') would stop the web
