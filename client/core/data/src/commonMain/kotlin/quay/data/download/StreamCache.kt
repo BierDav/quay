@@ -106,8 +106,9 @@ class StreamCache(
     }
 
     internal fun closed(session: StreamSession) {
-        sessions.update { current -> if (current[session.videoId] === session) current - session.videoId else current }
+        // Stopping first: an open() that no longer sees this session among the open ones finds it here.
         stopping.update { it + (session.videoId to session) }
+        sessions.update { current -> if (current[session.videoId] === session) current - session.videoId else current }
         session.stopped.invokeOnCompletion {
             stopping.update { current ->
                 if (current[session.videoId] === session) current - session.videoId else current
@@ -166,23 +167,22 @@ class StreamCache(
         size
     }
 
-    /** Sets aside [bytes] for a file about to be written, making room for it as far as the cache can. */
-    internal suspend fun reserve(bytes: Long) = lock.withLock {
-        loadIndex()
-        reserved.update { it + bytes }
-        enforce(target = null)
-    }
-
     /**
-     * Counts [bytes] more for a file being written that outgrew what was set aside for it, and makes room for them.
-     * A file fetched ahead of [aheadOf] seconds only takes room from what lies further ahead, and false means it
-     * must stop; a file the player waits for ([aheadOf] null) always gets it, as far as the cache can make room.
+     * Sets aside [bytes] for a file being written, checking and taking the room in one step. A file fetched ahead
+     * of [aheadOf] seconds only takes room from what lies further ahead, and false means it must not take more; a
+     * file the player waits for ([aheadOf] null) always gets it, as far as the cache can make room.
      */
-    internal suspend fun grow(bytes: Long, aheadOf: Double?): Boolean = lock.withLock {
+    internal suspend fun reserve(bytes: Long, aheadOf: Double?): Boolean = lock.withLock {
         loadIndex()
         if (aheadOf != null && !fits(bytes, aheadOf)) return@withLock false
         reserved.update { it + bytes }
-        enforce(target = null)
+        var made = false
+        try {
+            enforce(target = null)
+            made = true
+        } finally {
+            if (!made) reserved.update { it - bytes }
+        }
         true
     }
 
@@ -191,12 +191,6 @@ class StreamCache(
 
     /** Shrinks the cache back to its size, such as once what a player read ahead is no longer protected. */
     internal suspend fun trim() = lock.withLock { enforce(target = null) }
-
-    /** Makes room for [need] more bytes to fetch something that starts at [target] seconds; false if it cannot. */
-    internal suspend fun makeRoom(need: Long, target: Double): Boolean = lock.withLock {
-        loadIndex()
-        fits(need, target)
-    }
 
     private fun fits(need: Long, target: Double): Boolean {
         while (used.value + reserved.value + need > maxBytes.value) {
@@ -451,7 +445,7 @@ class StreamSession internal constructor(
             cache.trim()
             val cached = cache.sizes(videoId)
             val next = nextMissing(cached)
-            if (next == null || !cache.makeRoom(segmentBytesEstimate(), next.second)) {
+            if (next == null) {
                 // Also look again once what the player just read is no longer protected.
                 withTimeoutOrNull(PROTECT_MS) { changes.first { it != seen } }
                 continue
@@ -558,11 +552,16 @@ class StreamSession internal constructor(
         val dir = cache.dir(videoId)
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
-        var held = segmentBytesEstimate()
         val start = segments.firstOrNull { it.name == name }?.start ?: INIT_START
-        cache.reserve(held)
+
+        // Fetched ahead, it may only take room it has; what the player waits for always gets it.
+        suspend fun reserve(bytes: Long) = cache.reserve(bytes, start.takeIf { name !in pinned.value })
+        var held = 0L
         var saved = false
         try {
+            val estimate = segmentBytesEstimate()
+            if (!reserve(estimate)) throw NoRoomException()
+            held = estimate
             retryTransient(::isTransientDownloadFailure, cache.retries) {
                 var written = 0L
                 withFreshUrl { url ->
@@ -570,8 +569,7 @@ class StreamSession internal constructor(
                     cache.fetchFile(resolveUrl(url, name), part) { bytes ->
                         written += bytes
                         if (written > held) {
-                            // Fetched ahead, it may only grow into room; what the player waits for always may.
-                            if (!cache.grow(written - held, start.takeIf { name !in pinned.value })) {
+                            if (!reserve(written - held)) {
                                 if (written > largestSegment) largestSegment = written
                                 throw NoRoomException()
                             }
