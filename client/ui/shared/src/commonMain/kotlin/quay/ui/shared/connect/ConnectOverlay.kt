@@ -426,10 +426,11 @@ private fun GrowingColumn(
 }
 
 /**
- * The open bar's devices on the bar's own fill, the selected one on the show's lighter tint with its check in the
- * accent, and under them, the same way, the receivers this device can cast to ([ConnectCastMenu]). They fade in as
- * it grows; picking a device selects it (moving playback there, if any) and folds the bar, and so does picking a
- * receiver; while this device casts to it, this device is the one to watch on ([QuayConnect.castingHere]).
+ * The open bar's list ([ConnectPickList], which the player's Connect card shows too) on the bar's own fill, the
+ * selected device on the show's lighter tint with its check in the accent, and under them, the same way, the
+ * receivers this device can cast to, itself or through another device. They fade in as it grows; picking a device
+ * selects it (moving playback there, if any) and folds the bar, and so does picking a receiver; while this device
+ * casts to it, this device is the one to watch on ([QuayConnect.castingHere]).
  * A drag on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -458,24 +459,16 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, flin
             .padding(top = 4.dp, bottom = 8.dp)
             .testTag(DEVICES_TAG),
     ) {
-        ConnectDeviceMenu(
+        ConnectPickList(
             host.connect,
             bar.devices,
             bar.online,
             bar.selected,
-            onPick = { host.collapse() },
+            bar.cast,
+            onPick = host::collapse,
             Modifier.fillMaxWidth(),
             colors = colors,
         )
-        bar.cast?.let { cast ->
-            ConnectCastMenu(
-                cast,
-                onPick = { host.collapse() },
-                Modifier.fillMaxWidth(),
-                colors = colors,
-                staggerFrom = bar.devices.count { it.canPlay },
-            )
-        }
     }
 }
 

@@ -237,6 +237,7 @@ fun main(args: Array<String>) {
                                             forwardHistory = forward,
                                             contentModifier = overscroll,
                                             connect = connect.host,
+                                            cast = connect.cast,
                                         )
                                         // Inside the back dispatcher, so the trackpad back swipe reaches the player.
                                         NowPlaying(platform, auth.store, desktopAuth, hostScope, playerWindow, connect)

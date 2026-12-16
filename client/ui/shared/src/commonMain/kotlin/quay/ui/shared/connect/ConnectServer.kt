@@ -7,6 +7,7 @@ import quay.api.connect.connectEvents
 import quay.api.generated.models.ActivateDeviceInputBody
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.ReportPlaybackInputBody
+import quay.api.generated.models.ReportReceiversInputBody
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.api.generated.models.TransferPlaybackInputBody
 import quay.ui.shared.QuayPlatformBridge
@@ -26,6 +27,9 @@ interface ConnectServer {
     suspend fun activate(deviceId: String)
 
     suspend fun transfer(from: String, to: String)
+
+    /** Tells the others which receivers this device reaches ([QuayConnect.shareReceivers]). */
+    suspend fun receivers(deviceId: String, body: ReportReceiversInputBody)
 }
 
 /** [ConnectServer] over the signed-in profile's API client, which [withApi] lends for each call. */
@@ -52,6 +56,10 @@ class ApiConnectServer(private val withApi: suspend (suspend (QuayApiClient) -> 
     override suspend fun transfer(from: String, to: String) = withApi { client ->
         val response = client.connect.transferConnectPlayback(TransferPlaybackInputBody(from = from, to = to))
         if (!response.success) throw ConnectException("Could not move playback (${response.status}).")
+    }
+
+    override suspend fun receivers(deviceId: String, body: ReportReceiversInputBody) = withApi { client ->
+        check(client.connect.reportConnectReceivers(deviceId, body).success)
     }
 
     private fun check(success: Boolean) {

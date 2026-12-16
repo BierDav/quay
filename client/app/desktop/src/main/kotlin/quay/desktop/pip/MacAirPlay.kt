@@ -33,6 +33,13 @@ internal class MacAirPlay(private val player: VideoPlayerState, private val nsWi
     var pickerOpen by mutableStateOf(false)
         private set
 
+    /**
+     * Whether the player has its AVPlayer yet, so the menu routes the video rather than this Mac's audio. Updated
+     * while [rememberMacAirPlay] is composed.
+     */
+    var hasSession by mutableStateOf(false)
+        private set
+
     /** Opens the AirPlay menu anchored to [anchor] (the button's bounds from the window's top left). */
     fun showPicker(anchor: DpRect): Boolean {
         if (!isSupported) return false
@@ -51,14 +58,24 @@ internal class MacAirPlay(private val player: VideoPlayerState, private val nsWi
         ).also { opened -> if (!opened) pickerOpen = false }
     }
 
+    /** Opens the AirPlay menu at the cursor, for a pick with no button of its own under it (the Connect list's). */
+    fun showPickerAtMouse(): Boolean {
+        if (!isSupported) return false
+        val window = nsWindow() ?: return false
+        pickerOpen = true
+        return MacPip.showAirPlayPickerAtMouse(window, player.nativeSessionId() ?: NO_SESSION)
+            .also { opened -> if (!opened) pickerOpen = false }
+    }
+
     internal fun refresh() {
         routesAvailable = MacPip.airPlayRoutesAvailable()
-        isActive = player.nativeSessionId()?.let(MacPip::airPlayActive) == true
+        val session = player.nativeSessionId()
+        hasSession = session != null
+        isActive = session?.let(MacPip::airPlayActive) == true
         if (pickerOpen) pickerOpen = MacPip.airPlayPickerOpen()
     }
 
     internal fun release() {
-        MacPip.airPlayStopDetecting()
         nsWindow()?.let(MacPip::releaseAirPlay)
     }
 
@@ -72,6 +89,7 @@ internal class MacAirPlay(private val player: VideoPlayerState, private val nsWi
 internal fun rememberMacAirPlay(player: VideoPlayerState, nsWindow: () -> Long?): MacAirPlay {
     val airPlay = remember(player) { MacAirPlay(player, nsWindow) }
     if (!airPlay.isSupported) return airPlay
+    MacRouteDetection.Watch()
     LaunchedEffect(airPlay) {
         while (true) {
             airPlay.refresh()
@@ -83,6 +101,22 @@ internal fun rememberMacAirPlay(player: VideoPlayerState, nsWindow: () -> Long?)
         onDispose { airPlay.release() }
     }
     return airPlay
+}
+
+/**
+ * AVRouteDetector, which the native side keeps one of: it looks for receivers while anyone composes [Watch] (an open
+ * player, the Connect bar's AirPlay row), and stops, which saves power, once nobody does.
+ */
+internal object MacRouteDetection {
+    private var watching = 0
+
+    @Composable
+    fun Watch() {
+        DisposableEffect(Unit) {
+            watching++
+            onDispose { if (--watching == 0) MacPip.airPlayStopDetecting() }
+        }
+    }
 }
 
 private const val REFRESH_INTERVAL_MS = 1_000L

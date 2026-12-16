@@ -25,6 +25,7 @@ import quay.ui.player.PointerActivity
 import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.QuayConnect
+import quay.web.cast.WebCastTargets
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.js
@@ -104,7 +105,7 @@ internal fun NowPlaying(
                 window = window,
                 close = platform::closePlayer,
                 extras = { session ->
-                    val extras = rememberWebPlayerExtras(session, connect.connect)
+                    val extras = rememberWebPlayerExtras(session, connect)
                     // While casting, the paused page player is not what plays: Connect leaves it alone.
                     ConnectPlayerEffect(
                         connect.connect,
@@ -124,6 +125,9 @@ internal fun NowPlaying(
 /** The tab's Quay Connect: online while signed in, its commands carried out by the shared player. */
 internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver) {
     val host = ConnectHost(connect)
+
+    /** Google Cast, for the Connect bar and the player's Connect card alike. */
+    val cast = WebCastTargets()
 }
 
 @Composable

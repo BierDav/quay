@@ -18,6 +18,7 @@ import quay.api.generated.models.ConnectCommand
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectMedia
 import quay.api.generated.models.ConnectPlayback
+import quay.api.generated.models.ReportReceiversInputBody
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.PlaybackRequest
 import kotlin.concurrent.Volatile
@@ -103,6 +104,15 @@ class QuayConnect(
     /** Carries out commands for this device; the app sets it while it can play. */
     var receiver: ConnectReceiver? = null
 
+    /** Casts for another device's pick ([ConnectCastTargets.castTo]); set while the bar is composed ([CastWatch]). */
+    @Volatile
+    var cast: ConnectCastTargets? = null
+
+    /** The receivers this device last offered the others ([shareReceivers]), told again on every new stream. */
+    @Volatile
+    private var sharedReceivers: ReportReceiversInputBody? = null
+    private val receiverReports = Channel<ReportReceiversInputBody>(Channel.CONFLATED)
+
     /** When each device's current report arrived here, so positions advance from there. */
     private val arrivals = mutableMapOf<String, Pair<kotlin.time.Instant, TimeMark>>()
 
@@ -131,6 +141,7 @@ class QuayConnect(
         if (job != null) return
         job = scope.launch {
             launch { sendReports() }
+            launch { sendReceivers() }
             var backoff = INITIAL_BACKOFF
             while (isActive) {
                 try {
@@ -182,6 +193,7 @@ class QuayConnect(
                 // before (even a report that is still on its way over the old one).
                 stream++
                 latestLocal?.let { reports.send(it) }
+                sharedReceivers?.let { receiverReports.send(it) }
             }
 
             is ConnectEvent.Devices -> updateDevices(event.devices)
@@ -210,10 +222,20 @@ class QuayConnect(
         val target = receiver ?: return
         when (command.action) {
             ConnectCommand.Action.PLAY -> command.media?.let { target.play(it.toRequest(command.positionSeconds)) }
+
             ConnectCommand.Action.PAUSE -> target.pause()
+
             ConnectCommand.Action.RESUME -> target.resume()
+
             ConnectCommand.Action.SEEK -> command.positionSeconds?.let(target::seek)
+
             ConnectCommand.Action.STOP -> target.stop()
+
+            ConnectCommand.Action.CAST -> command.receiverId?.let { id ->
+                val next = command.media?.toRequest(command.positionSeconds)
+                // Connects first, so the player that opens for [next] goes on to the receiver.
+                if (cast?.castTo(id, playsNext = next != null) == true) next?.let(target::play)
+            }
         }
     }
 
@@ -295,6 +317,47 @@ class QuayConnect(
     fun pick(device: ConnectDevice) {
         val moving = nowPlaying() != null || latestLocal != null
         if (moving && !device.active) activate(device) else remember(device)
+    }
+
+    /**
+     * Casts to [receiverId], which only [device] reaches, through it: what plays, here or elsewhere, moves to the
+     * receiver at the same position, and [device] is the one to watch on from now on. With nothing playing, [device]
+     * only connects to the receiver, and what plays next on it starts there.
+     */
+    fun castVia(device: ConnectDevice, receiverId: String) {
+        val moving = nowPlaying() ?: playingHere()
+        remember(device)
+        handOff(moving, device)
+        scope.launch {
+            val sent = attempt {
+                server.send(
+                    device.id,
+                    SendConnectCommandInputBody(
+                        action = SendConnectCommandInputBody.Action.CAST,
+                        from = identity.id,
+                        receiverId = receiverId,
+                        media = moving?.playback?.toMedia(),
+                        positionSeconds = moving?.positionSeconds,
+                    ),
+                )
+            }
+            if (!sent) handoff = null
+        }
+    }
+
+    /** Offers the others what this device can cast to ([ConnectCastTargets.shared]); only changes are sent. */
+    fun shareReceivers(shared: SharedReceivers) {
+        val body = ReportReceiversInputBody(receivers = shared.receivers, casting = shared.casting)
+        if (body == sharedReceivers) return
+        sharedReceivers = body
+        receiverReports.trySend(body)
+    }
+
+    private suspend fun sendReceivers() {
+        for (body in receiverReports) {
+            // Offline it waits for the next stream, which sends it again.
+            if (onlineState.value) attempt(quiet = true) { server.receivers(identity.id, body) }
+        }
     }
 
     /**
@@ -486,6 +549,14 @@ class QuayConnect(
 /** Whether [other] is a different title, video or pause state, or nothing at all. */
 private fun ConnectPlayback.differs(other: ConnectPlayback?): Boolean =
     other == null || other.videoId != videoId || other.paused != paused || other.titleId != titleId
+
+private fun ConnectPlayback.toMedia() = ConnectMedia(
+    titleId = titleId,
+    videoId = videoId,
+    title = title,
+    episodeId = episodeId,
+    subtitle = subtitle,
+)
 
 private fun PlaybackRequest.toMedia() = ConnectMedia(
     titleId = titleId,

@@ -1,5 +1,6 @@
 package quay.ui.shared.connect
 
+import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.TestScope
@@ -8,10 +9,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
+import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectCommand
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectMedia
 import quay.api.generated.models.ConnectPlayback
+import quay.api.generated.models.ReportReceiversInputBody
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.PlaybackRequest
 import kotlin.test.Test
@@ -56,6 +59,12 @@ internal class FakeConnectServer : ConnectServer {
     override suspend fun transfer(from: String, to: String) {
         transfers += from to to
     }
+
+    val receivers = mutableListOf<Pair<String, ReportReceiversInputBody>>()
+
+    override suspend fun receivers(deviceId: String, body: ReportReceiversInputBody) {
+        receivers += deviceId to body
+    }
 }
 
 private class RecordingReceiver : ConnectReceiver {
@@ -74,6 +83,24 @@ private class RecordingReceiver : ConnectReceiver {
     }
     override fun stop() {
         calls += "stop"
+    }
+}
+
+/** Connects to any receiver while [able], noting each in [calls]. */
+private class Caster(private val calls: MutableList<String>) : ConnectCastTargets {
+    var able = true
+
+    @Composable
+    override fun targets(): List<CastTarget> = emptyList()
+
+    override fun pick(target: CastTarget) = Unit
+
+    @Composable
+    override fun casting() = false
+
+    override fun castTo(receiverId: String, playsNext: Boolean): Boolean {
+        calls += "cast to $receiverId" + if (playsNext) ", then play" else ""
+        return able
     }
 }
 
@@ -578,6 +605,85 @@ class QuayConnectTest {
         )
         runCurrent()
         assertNull(connect.nowPlaying(), "this device's own player takes over")
+    }
+
+    @Test
+    fun `a cast command connects to the receiver first, then plays what it brings`() = runTest {
+        val connect = connect()
+        val receiver = RecordingReceiver()
+        connect.receiver = receiver
+        val cast = Caster(receiver.calls)
+        connect.cast = cast
+        val media = ConnectMedia(titleId = TITLE, videoId = VIDEO, title = "Arrival")
+        listOf(
+            ConnectCommand(ConnectCommand.Action.CAST, "1", receiverId = "airplay"),
+            ConnectCommand(ConnectCommand.Action.CAST, "2", receiverId = "tv", media = media, positionSeconds = 30.0),
+        ).forEach { server.events.trySend(ConnectEvent.Command(it)) }
+        runCurrent()
+        assertEquals(listOf("cast to airplay", "cast to tv, then play", "play $VIDEO at 30.0"), receiver.calls)
+
+        // Where it cannot connect, nothing plays here instead.
+        receiver.calls.clear()
+        cast.able = false
+        server.events.trySend(
+            ConnectEvent.Command(ConnectCommand(ConnectCommand.Action.CAST, "3", receiverId = "tv", media = media)),
+        )
+        runCurrent()
+        connect.cast = null
+        server.events.trySend(
+            ConnectEvent.Command(ConnectCommand(ConnectCommand.Action.CAST, "4", receiverId = "tv", media = media)),
+        )
+        runCurrent()
+        assertEquals(listOf("cast to tv, then play"), receiver.calls)
+    }
+
+    @Test
+    fun `casting through another device moves what plays there and makes it the one to watch on`() = runTest {
+        val connect = connect()
+        val tv = device("tv", ConnectDevice.Kind.TV, active = true, playback = playback(600.0, paused = true))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("mac"), device("phone"))))
+        runCurrent()
+        connect.castVia(device("mac"), "airplay")
+        runCurrent()
+        val (target, cast) = server.sent.single()
+        assertEquals("mac", target)
+        assertEquals(SendConnectCommandInputBody.Action.CAST, cast.action)
+        assertEquals("airplay", cast.receiverId)
+        assertEquals(VIDEO, cast.media?.videoId)
+        assertEquals(600.0, cast.positionSeconds)
+        assertEquals("phone", cast.from)
+        assertEquals("mac", connect.remembered.value)
+    }
+
+    @Test
+    fun `casting through another device while nothing plays only connects it`() = runTest {
+        val connect = connect()
+        server.events.trySend(ConnectEvent.Devices(listOf(device("mac"), device("phone"))))
+        runCurrent()
+        connect.castVia(device("mac"), "airplay")
+        runCurrent()
+        val cast = server.sent.single().second
+        assertEquals("airplay", cast.receiverId)
+        assertNull(cast.media)
+        assertNull(cast.positionSeconds)
+        assertEquals("mac", connect.selected()?.id)
+    }
+
+    @Test
+    fun `the receivers this device reaches go out when they change, and again on a new stream`() = runTest {
+        val connect = connect()
+        val tv = ConnectCastReceiver(id = "tv", kind = ConnectCastReceiver.Kind.CHROMECAST, name = "TV")
+        connect.shareReceivers(SharedReceivers(listOf(tv)))
+        connect.shareReceivers(SharedReceivers(listOf(tv)))
+        runCurrent()
+        assertEquals(listOf("phone" to ReportReceiversInputBody(listOf(tv))), server.receivers)
+        connect.shareReceivers(SharedReceivers(listOf(tv), casting = "tv"))
+        runCurrent()
+        assertEquals("tv", server.receivers.last().second.casting)
+        server.events.trySend(ConnectEvent.Online)
+        runCurrent()
+        assertEquals(3, server.receivers.size, "told again over the new stream")
+        assertEquals(server.receivers[1], server.receivers[2])
     }
 
     @Test
