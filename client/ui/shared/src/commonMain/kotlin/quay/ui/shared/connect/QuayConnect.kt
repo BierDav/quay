@@ -295,12 +295,26 @@ class QuayConnect(
 
     /**
      * Casting from here: unless something plays on another device, this device becomes the one to watch on, so what
-     * plays next starts here and goes on to the receiver this device casts to. Nothing moves.
+     * plays next starts here and goes on to the receiver this device casts to. Nothing moves. Returns the device it
+     * replaced, for [rememberAgain] once casting stops; null when it changed nothing.
      */
-    fun watchHere() {
-        if (nowPlaying() != null) return
-        devicesState.value.firstOrNull { it.id == identity.id }?.let(::remember)
+    fun watchHere(): Remembered? {
+        val before = rememberedState.value
+        if (nowPlaying() != null || before == null || before == identity.id) return null
+        val here = devicesState.value.firstOrNull { it.id == identity.id } ?: return null
+        remember(here)
+        return Remembered(before)
     }
+
+    /** Back to the device to watch on that [watchHere] replaced, unless another was picked since. */
+    fun rememberAgain(previous: Remembered) {
+        if (rememberedState.value != identity.id) return
+        rememberedState.value = previous.deviceId
+        store.save(previous.deviceId)
+    }
+
+    /** A device that was the one to watch on. */
+    class Remembered(val deviceId: String)
 
     /**
      * Makes [device] the active one and the one to watch on; what plays elsewhere, or here, moves there at the same

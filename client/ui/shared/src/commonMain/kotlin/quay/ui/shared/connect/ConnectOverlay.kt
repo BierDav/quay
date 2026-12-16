@@ -174,6 +174,7 @@ fun ConnectOverlay(
     val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
     val fillState = rememberBarFill(nowPlaying, seek)
     val bar = BarState(devices, online, seek, selected?.id, touchpad, cast)
+    cast?.let { CastWatch(connect, it) }
 
     // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -427,7 +428,7 @@ private fun GrowingColumn(
  * The open bar's devices on the bar's own fill, the selected one on the show's lighter tint with its check in the
  * accent, and under them, the same way, the receivers this device can cast to ([ConnectCastMenu]). They fade in as
  * it grows; picking a device selects it (moving playback there, if any) and folds the bar, and so does picking a
- * receiver, which also makes this device the one to watch on ([QuayConnect.watchHere]) unless it already casts there.
+ * receiver; once this device casts to it, this device is the one to watch on ([CastWatch]).
  * A drag on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -468,10 +469,7 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, flin
         bar.cast?.let { cast ->
             ConnectCastMenu(
                 cast,
-                onPick = { target ->
-                    if (!target.selected) host.connect.watchHere()
-                    host.collapse()
-                },
+                onPick = { host.collapse() },
                 Modifier.fillMaxWidth(),
                 colors = colors,
                 staggerFrom = bar.devices.count { it.canPlay },
