@@ -71,14 +71,15 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
 
 /**
  * Whether this is a TV: a Samsung TV's browser engine says Tizen in its user agent and, inside the Quay TV app's
- * own pages, has `window.tizen`. `?tv=1` and `?tv=0` force it on or off for this tab. The TV app's launcher opens
- * the app with `?tv=tizen`, which also notes where in the tab's history the launcher is (see [exitTvApp]); the
- * parameter is dropped from the address once read.
+ * own pages, has `window.tizen`. `?tv=1` and `?tv=0` force it on or off for this tab; other values are ignored. The
+ * TV app's launcher opens the app with `?tv=tizen`, which also notes where in the tab's history the launcher is (see
+ * [exitTvApp]); the parameter is dropped from the address once read, keeping the rest of it and its fragment.
  */
 private fun isTvBrowser(): Boolean = js(
     """(() => {
         const params = new URLSearchParams(window.location.search);
-        const flag = params.get('tv');
+        const raw = params.get('tv');
+        const flag = raw === '0' || raw === '1' || raw === 'tizen' ? raw : null;
         let stored = null;
         try {
             if (flag !== null) window.sessionStorage.setItem('quay.tv', flag);
@@ -90,10 +91,13 @@ private fun isTvBrowser(): Boolean = js(
         if (flag !== null) {
             params.delete('tv');
             const query = params.toString();
-            window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : ''));
+            const address = window.location.pathname + (query ? '?' + query : '') + window.location.hash;
+            window.history.replaceState(null, '', address);
         }
-        if (stored === '0') return false;
-        return stored !== null || /Tizen/i.test(navigator.userAgent) || typeof window.tizen !== 'undefined';
+        const forced = flag !== null ? flag : stored;
+        if (forced === '0') return false;
+        if (forced === '1' || forced === 'tizen') return true;
+        return /Tizen/i.test(navigator.userAgent) || typeof window.tizen !== 'undefined';
     })()""",
 )
 
