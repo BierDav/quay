@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -44,6 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -80,6 +85,7 @@ internal fun PlayerOptionsDrawer(
     dismissProgress: Float,
     modifier: Modifier = Modifier,
     extras: PlayerExtras = PlayerExtras.None,
+    focus: FocusRequester? = null,
 ) {
     var previousPanel by remember { mutableStateOf(PlayerPanel.TRACKS) }
     SideEffect { if (panel != null) previousPanel = panel }
@@ -108,9 +114,9 @@ internal fun PlayerOptionsDrawer(
             enter = slideInHorizontally(motion.defaultSpatialSpec()) { it },
             exit = slideOutHorizontally(motion.fastSpatialSpec()) { it },
         ) {
-            PlayerPanelSurface(shown) {
+            PlayerPanelSurface(shown, focus) {
                 when (shown) {
-                    PlayerPanel.TRACKS -> MediaOptions(playback)
+                    PlayerPanel.TRACKS -> MediaOptions(playback, onDismiss)
 
                     PlayerPanel.SETTINGS -> {
                         VideoSizeOptions(zoom, onZoom = onZoom)
@@ -126,10 +132,15 @@ internal fun PlayerOptionsDrawer(
 }
 
 @Composable
-private fun PlayerPanelSurface(panel: PlayerPanel, content: @Composable ColumnScope.() -> Unit) {
+private fun PlayerPanelSurface(
+    panel: PlayerPanel,
+    focus: FocusRequester?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val shape = RoundedCornerShape(28.dp)
     Surface(
         modifier = Modifier
+            .then(if (focus != null) Modifier.focusTrap(focus) else Modifier)
             .fillMaxHeight()
             .padding(12.dp)
             .width(380.dp)
@@ -173,17 +184,14 @@ private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
 }
 
 @Composable
-private fun MediaOptions(playback: PlayerSession) {
+private fun MediaOptions(playback: PlayerSession, onClose: () -> Unit) {
     val player = playback.player
     val tracks = player.tracks
     val subtitles = tracks.filter { it.type == TrackType.TEXT }
     val audio = tracks.filter { it.type == TrackType.AUDIO }
-    if (subtitles.isEmpty() && audio.isEmpty()) {
-        Text(
-            "This video has no alternative audio or subtitle tracks.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = playerInk.copy(alpha = .72f),
-        )
+    if (subtitles.isEmpty() && audio.size <= 1) {
+        NoTrackChoices(onClose)
+        return
     }
     if (subtitles.isNotEmpty()) {
         OptionGroup("Subtitles") {
@@ -195,6 +203,21 @@ private fun MediaOptions(playback: PlayerSession) {
     }
     if (audio.size > 1) {
         OptionGroup("Audio") { TrackChips(audio) { player.selectTrack(it) } }
+    }
+}
+
+/** Says there is nothing to choose, with something to focus, so a remote that opened the panel can close it. */
+@Composable
+private fun NoTrackChoices(onClose: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "This video has no alternative audio or subtitle tracks.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = playerInk.copy(alpha = .72f),
+        )
+        TextButton(onClick = onClose, colors = ButtonDefaults.textButtonColors(contentColor = playerInk)) {
+            Text("Close")
+        }
     }
 }
 
@@ -320,3 +343,11 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, mo
         Text(label, color = content, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/**
+ * The card as a TV remote sees it: [focus] moves focus into it, and the D-pad can't move focus out of it, so the HUD
+ * behind it is out of reach. Focus asked for elsewhere (the panel's opener, once it closes) still leaves.
+ */
+private fun Modifier.focusTrap(focus: FocusRequester): Modifier = focusRequester(focus)
+    .focusProperties { onExit = { if (requestedFocusDirection != FocusDirection.Enter) cancelFocusChange() } }
+    .focusGroup()

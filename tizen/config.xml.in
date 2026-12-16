@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Quay app for Samsung TVs (Tizen). It holds only a launcher page: the launcher checks the TV's web engine and
+  opens the Quay web app from @QUAY_URL@, so every web deploy reaches the TV without reinstalling this package.
+  tizen/build.sh fills in the @…@ settings; see docs/samsung-tv.md.
+-->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="@WIDGET_ID@" version="@VERSION@" viewmodes="maximized">
+    <tizen:application id="@PACKAGE@.Quay" package="@PACKAGE@" required_version="6.0"/>
+    <tizen:profile name="tv-samsung"/>
+    <name>Quay</name>
+    <description>Films and shows from your Quay server.</description>
+    <icon src="icon.png"/>
+    <content src="index.html"/>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <!-- The remote's media keys (play, pause, stop, rewind, fast-forward) reach the app only once registered. -->
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+
+    <access origin="*" subdomains="true"/>
+    <!-- The web app and the sign-in pages it sends the TV to; anything else stays out of the app. -->
+    <tizen:allow-navigation>@ALLOW_NAVIGATION@</tizen:allow-navigation>
+    <!--
+      allow-navigation puts the app in Tizen's CSP mode, whose default policy (script-src 'self') would stop the web
+      app's WebAssembly, workers and the sign-in pages' scripts. Quay's pages come from its own server over HTTPS.
+    -->
+    <tizen:content-security-policy>default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; script-src * data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src * data: blob:; connect-src * data: blob:; img-src * data: blob:; media-src * data: blob:; style-src * 'unsafe-inline'; font-src * data:</tizen:content-security-policy>
+
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+                   encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

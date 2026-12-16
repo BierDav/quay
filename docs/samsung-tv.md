@@ -1,0 +1,177 @@
+# Quay on Samsung TVs (Tizen)
+
+Samsung TVs run Tizen, whose apps are web pages packaged as a `.wgt`. Quay's TV app is a small package,
+installed once through the TV's Developer Mode, whose only page is a launcher: it checks the TV's web engine and
+opens the Quay web app from the server (`https://quay.quickme.at/` by default). Every deploy of the web app reaches
+the TV the next time Quay opens on it; the package only needs reinstalling when the launcher itself changes.
+
+On the TV the web app runs in **TV mode**: the same shared screens as in a browser, at 10-foot scale and driven by
+the remote (see [TV mode](#tv-mode)).
+
+## What the TV needs
+
+- **Tizen 9.0 or later** (Chromium 120). Quay's web app is Kotlin/Wasm, which needs WebAssembly garbage
+  collection (Chromium 119+). Samsung updated its 2024 TVs (Tizen 8.0, Chromium 108) to Tizen 9.0 in 2025. On an
+  older engine the launcher says *"This TV's web engine is too old; update the TV's software"* instead of a blank
+  screen; update the TV in **Settings → Support → Software Update**.
+- The TV and the computer that installs Quay on the same network.
+
+The GQ50Q64DAUXZG this was built for reports `platform_version:9.0` (32-bit ARM) over `sdb capability`.
+
+## Build the package
+
+```bash
+make tizen            # or: tizen/build.sh
+```
+
+This writes `tizen/build/Quay.wgt`, unsigned: a TV only installs packages signed with a Samsung certificate made
+for it, which an install tool such as Apps2Samsung adds (below). Settings, as environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `QUAY_TV_URL` | `https://quay.quickme.at/` | the web app the TV opens |
+| `QUAY_TV_ALLOW_NAVIGATION` | the URL's host and `*.` its parent domain | hosts the app may show; the identity provider's sign-in pages must be among them (add social sign-in hosts if it offers any) |
+| `QUAY_TV_PACKAGE` | `QuayMedia1` | Tizen package ID (10 letters or digits); the app ID is `<package>.Quay` |
+| `QUAY_TV_VERSION` | `1.0.0` | package version; raise it to install a new launcher over an old one |
+| `TIZEN_SECURITY_PROFILE` | none | sign with this Tizen CLI certificate profile ([Tizen Studio](#alternative-tizen-studio-cli)) |
+
+The package holds `config.xml` (the `tv-samsung` profile, the `internet` and `tv.inputdevice` privileges, the
+allowed hosts, and a content security policy that lets the web app's WebAssembly and workers run), the launcher
+(`index.html`, `launcher.js`, `launcher.css`, `config.js` with the URL) and the icon. Sources are in `tizen/`.
+
+## Turn on Developer Mode on the TV
+
+1. Find the computer's IP address on the home network (macOS: **System Settings → Wi-Fi → Details**, or
+   `ipconfig getifaddr en0`).
+2. On the TV open **Apps** (the Apps panel from the Home screen).
+3. Type **1 2 3 4 5** with the remote's number keys (on remotes without numbers, the on-screen number pad that
+   the **123** button opens).
+4. In the dialog switch **Developer mode** to **On**, enter the computer's IP as **Host PC IP**, and confirm.
+5. Restart the TV: hold the power button until the Samsung logo shows (a plain off and on only sends it to
+   standby). **Apps** now shows *Developer Mode* at the top.
+
+## Install with Apps2Samsung (recommended)
+
+[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) (MIT) finds the TV, creates the Samsung certificate
+from your Samsung account (including the TV's DUID), signs the package and installs it.
+
+1. Build `tizen/build/Quay.wgt` (above).
+2. Start Apps2Samsung: `nix run nixpkgs#apps2samsung` (the nixpkgs build is the desktop app), or the app from
+   its releases page.
+3. Pick the TV (found on the network; it is at its fixed IP, e.g. `192.168.6.191`). If Apps2Samsung reports
+   Developer Mode off or the Host PC IP pointing elsewhere, fix that on the TV first (above).
+4. Choose **your own `.wgt`**, select `tizen/build/Quay.wgt`, and press **Install**. The first install asks you
+   to sign in to your Samsung account once; Apps2Samsung keeps the certificate for later installs.
+
+The exact labels differ between Apps2Samsung versions; its README describes the current flow, and any command-line
+use it offers.
+
+Quay then shows in **Apps** (and can be added to the Home screen's row from there).
+
+## Alternative: Tizen Studio CLI
+
+Samsung's own tools work too; they need a Samsung certificate made with the Certificate Manager.
+
+1. Install the Tizen Studio CLI: download the *Tizen Studio with CLI* installer for macOS from
+   <https://developer.tizen.org/development/tizen-studio/download> and run it (it installs to
+   `~/tizen-studio`). In `~/tizen-studio/package-manager/` start the Package Manager and install, under
+   **Extension SDK**, **Samsung Certificate Extension** and **TV Extensions** (the latest).
+   A standalone `sdb` for macOS alone is at
+   <https://download.tizen.org/sdk/tizenstudio/official/binary/sdb_4.2.36_macos-64.zip>. Neither is in nixpkgs.
+2. Connect to the TV and read its DUID (the certificate is only valid for the TVs it names):
+
+   ```bash
+   ~/tizen-studio/tools/sdb connect <tv-ip>        # e.g. 192.168.6.191; the TV must name this computer as Host PC IP
+   ~/tizen-studio/tools/sdb devices                # the TV, with its device name for -t below
+   ~/tizen-studio/tools/sdb shell 0 getduid        # the TV's DUID, on TVs that answer this
+   ```
+
+   If that prints nothing, the Device Manager (`~/tizen-studio/tools/device-manager/bin/device-manager`) or the
+   Certificate Manager (with the TV connected) shows the DUID.
+3. Create the certificate: start the Certificate Manager (`~/tizen-studio/tools/certificate-manager/`), **+**,
+   choose **Samsung**, device type **TV**, a profile name (say `quay`), a new author certificate (a name and a
+   password), sign in with your Samsung account, then a new distributor certificate with privilege level
+   **Public** and the TV's DUID (added automatically when the TV is connected, or typed in). Finish.
+4. Build, sign, install and start:
+
+   ```bash
+   export PATH="$HOME/tizen-studio/tools/ide/bin:$HOME/tizen-studio/tools:$PATH"
+   TIZEN_SECURITY_PROFILE=quay make tizen          # tizen package -t wgt -s quay … → tizen/build/Quay.wgt, signed
+   tizen install -n tizen/build/Quay.wgt -t <device-name>
+   tizen run -p QuayMedia1.Quay -t <device-name>
+   ```
+
+## Updates
+
+- **The web app** updates itself: the launcher loads it from the server each time Quay starts, and the server
+  serves `index.html` and `quay.js` with `Cache-Control: no-cache`. Restart Quay on the TV (or the TV) to pick up
+  a deploy.
+- **The launcher** (anything in `tizen/`) needs a new package: raise `QUAY_TV_VERSION`, build, install again the
+  same way. Keep the same certificate, or uninstall Quay first.
+- Packages signed for Developer Mode keep working; if the TV ever refuses to start Quay over its certificate,
+  sign and install it again.
+
+## TV mode
+
+The web app switches to TV mode when its user agent says Tizen (or `window.tizen` exists), and with `?tv=1` in
+any browser, to try it with a keyboard (`?tv=0` turns it off again for that tab).
+
+- **D-pad:** the arrows move focus between everything on screen that can be pressed (rail, hero buttons, cards,
+  row headers, buttons on title pages), and **OK** presses it. A white ring with a dark halo marks the focused
+  item and glides to the next one; rows scroll to keep it in view. Up and down also leave a text field.
+- **Back** (key code 10009; Escape in a browser): closes the player's side card, takes focus from the player's
+  controls back to the video, closes the player, a title page or a list, returns from Search or Account to Home,
+  and on Home leaves the app.
+- **Coming back** to a page gives focus to the item that opened the page above it; a title page opens on its
+  watch button.
+- **Player:** OK plays and pauses, left and right seek 10 seconds, up or down bring up the controls with focus on
+  the play button (from where the D-pad reaches every control). The media keys play, pause, stop, rewind and
+  fast-forward.
+- **10-foot scale:** everything is laid out on a 960 dp wide screen (twice as large on a 1080p TV), with a safe
+  margin at the edges. The blur behind the rail, the title header and the player's controls becomes a plain tint,
+  which a TV's engine draws far more cheaply.
+- **Sign-in:** the same as in a browser: **Continue to sign in** opens the identity provider's page in the app;
+  fill it in with the remote and the TV's on-screen keyboard, and it returns to Quay signed in. The session stays
+  in the app's storage. (The Android TV app signs in on the same page.)
+
+### How the pieces fit
+
+- `tizen/launcher/launcher.js` registers the media keys with `tizen.tvinputdevice`, checks the engine
+  (`WebAssembly.validate` on a WasmGC struct type and on legacy `try`/`catch_all`, which Kotlin/Wasm compiles
+  exceptions to), checks that the server answers (`/readyz`), and opens `<url>?tv=tizen`.
+- The web app runs from the server's origin, where Tizen's device APIs are not available
+  ([Tizen Web Runtime](https://docs.tizen.org/application/web/guides/concepts/web-runtime/): "Tizen Device API can
+  only be used with a locally packaged page"). So it cannot call `tizen.application.exit()`; Back on Home instead
+  goes back through the history to the launcher page, which closes the app when it shows again. The web app notes
+  the launcher's place in the history when it starts with `?tv=tizen`.
+- `client/app/web/.../TvWeb.kt` detects TV mode, catches the remote's Back and media keys before Compose (on the
+  window, while capturing), keeps the keyboard on Compose's canvas, and scales the density.
+- `client/ui/shared/.../tv/` holds TV mode itself, for every platform: `TvRemoteScope` (D-pad focus, the focus
+  ring, Back as a `NavigationEventInput`, leaving the app at the root), `TvPageFocus` (each page's first and
+  remembered focus, after Android TV's `TvFocusMemory`). The shared screens read `LocalTvMode` where TV mode
+  changes them; the player reads `LocalTvRemote` for the media keys.
+
+## Troubleshooting
+
+- **"Quay can't be reached"**: the TV can't load `<url>readyz`. Check the TV's network; the launcher retries on its
+  own and on OK.
+- **"This TV's web engine is too old"**: update the TV's software. The message names the engine it found.
+- **The sign-in page doesn't open, or opens in the TV's browser**: its host isn't in `QUAY_TV_ALLOW_NAVIGATION`.
+  Rebuild with it added and reinstall.
+- **Debugging**: with Tizen Studio, a web app started in debug mode (Tizen Studio's *Debug As*, or
+  `sdb shell 0 debug QuayMedia1.Quay` on TVs that support it) reports a port for Chrome DevTools; forward it with
+  `sdb forward tcp:<port> tcp:<port>` and open `chrome://inspect`. Most of the app can also be debugged in a desktop
+  browser with `?tv=1`.
+
+## Known limits
+
+- **Speed**: the whole UI is drawn by Compose (Skia) into one WebGL canvas. On a TV's 32-bit ARM chip that is
+  slower than on a computer; TV mode leaves out the blur for that reason, but long rows of artwork still cost
+  memory and frames. Not yet measured on the TV.
+- **Video**: the player streams Quay's HLS (fMP4) through hls.js and Media Source Extensions, which Tizen's
+  Chromium supports for H.264 and HEVC video with AAC audio. Surround tracks (AC-3, E-AC-3) depend on what the
+  TV's MSE accepts; a track it refuses won't play. Not yet tried on the TV.
+- **Sign-in page**: the identity provider's page is a normal web page, outside Quay's code, so Quay's D-pad
+  handling doesn't run there; how far the TV's own arrow-key handling moves between its fields is untested. The
+  on-screen keyboard and OK work. A phone-based sign-in (the TV pairing in [design.md](design.md#sign-in), not
+  built yet on the server) would avoid typing on the TV.

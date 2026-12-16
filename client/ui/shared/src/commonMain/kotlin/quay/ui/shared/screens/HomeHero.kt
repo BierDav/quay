@@ -47,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,6 +81,8 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvInitialFocus
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -205,6 +209,10 @@ private fun HeroPager(
     // A page's open menu holds the hero still, so an advance never moves or disposes the menu's anchor.
     val menus = remember { HeroMenus() }
     val turning = visible && menus.page == null
+    // On a TV the hero holds still while the remote's focus is on one of its buttons, which a turn would take away.
+    val tv = LocalTvMode.current
+    var focusInside by remember { mutableStateOf(false) }
+    val autoTurning = heroTurns(turning, tv, focusInside)
     val scrim = if (wideLayout) HeroScrim.WIDE else HeroScrim.NARROW_OVERLAY
     // Only a visible hero turns: an arrow still showing while another page slides over Home does nothing.
     val goTo: (Int) -> Unit = { page ->
@@ -221,8 +229,8 @@ private fun HeroPager(
     FinishSlideWhenHidden(pagerState, visible, menus.page)
 
     // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
-    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, turning, items) {
-        if (!turning || count <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, autoTurning, items) {
+        if (!autoTurning || count <= 1 || pagerState.isScrollInProgress) return@LaunchedEffect
         val current = items[pagerState.settledPage % count]
         delay(if (current.previewVideoId != null) PREVIEW_ADVANCE_MS else STATIC_ADVANCE_MS)
         // Launched outside this effect: the animation flips isScrollInProgress, which restarts the effect.
@@ -230,7 +238,8 @@ private fun HeroPager(
     }
 
     Box(
-        modifier = modifier.fillMaxWidth().height(height).clipToBounds().testTag(HOME_HERO_TAG),
+        modifier = modifier.fillMaxWidth().height(height).clipToBounds().testTag(HOME_HERO_TAG)
+            .onFocusChanged { focusInside = it.hasFocus },
     ) {
         HorizontalPager(
             state = pagerState,
@@ -244,6 +253,7 @@ private fun HeroPager(
                 watch = rememberHeroWatch(store, item),
                 offset = offset,
                 active = visible && pagerState.settledPage == page && !pagerState.isScrollInProgress,
+                leading = pagerState.settledPage == page,
                 wideLayout = wideLayout,
                 scrim = scrim,
                 horizontalPadding = horizontalPadding,
@@ -295,6 +305,7 @@ private fun HeroPage(
     watch: HeroWatch?,
     offset: () -> Float,
     active: Boolean,
+    leading: Boolean,
     wideLayout: Boolean,
     scrim: HeroScrim,
     horizontalPadding: Dp,
@@ -343,8 +354,11 @@ private fun HeroPage(
         onDispose { if (menuOpen) reportMenuOpen(false) }
     }
     val menu = heroCardMenu(item)
+    // On a TV the remote focuses the page's buttons (watch, More) rather than the whole page, which has no ring room.
+    val tv = LocalTvMode.current
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().pinnedPage(offset)
+            .focusProperties { canFocus = !tv }
             .clickableWithMenu(menuState, menu, interactionSource, onOpenDetails),
     ) {
         // Backdrop: the incoming page cross-fades over the outgoing one with a slight parallax drift.
@@ -381,6 +395,7 @@ private fun HeroPage(
             watch = watch,
             offset = offset,
             wide = wideLayout,
+            leading = leading,
             onOpenDetails = onOpenDetails,
             onPlay = onPlay,
             modifier = if (wideLayout) {
@@ -420,6 +435,7 @@ private fun HeroCopy(
     watch: HeroWatch?,
     offset: () -> Float,
     wide: Boolean,
+    leading: Boolean,
     onOpenDetails: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
@@ -459,6 +475,8 @@ private fun HeroCopy(
             )
         }
         val actions = Modifier.padding(top = 8.dp).heroSwap(offset, order = 3)
+        // On a TV, Home opens on the main button of the page on show, not on whatever row loaded first.
+        val first = Modifier.tvInitialFocus(enabled = leading)
         if (hasPreview) {
             val (label, detail) = heroWatchLines(watch)
             HeroWatchButtons(
@@ -468,9 +486,10 @@ private fun HeroCopy(
                 onPlay = onPlay,
                 onMore = onOpenDetails,
                 modifier = actions.widthIn(max = 400.dp).fillMaxWidth(),
+                watchModifier = first,
             )
         } else {
-            HeroTextButton(quayString(Res.string.hero_explore), onOpenDetails, actions, primary = true)
+            HeroTextButton(quayString(Res.string.hero_explore), onOpenDetails, actions.then(first), primary = true)
         }
     }
 }
@@ -584,3 +603,6 @@ private fun HeroArrowButton(onClick: () -> Unit, icon: @Composable () -> Unit) {
         Box(contentAlignment = Alignment.Center) { icon() }
     }
 }
+
+/** Whether the hero turns its pages by itself: not while a TV remote's focus is on it, so its buttons stay put. */
+private fun heroTurns(turning: Boolean, tv: Boolean, focusInside: Boolean): Boolean = turning && !(tv && focusInside)

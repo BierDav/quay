@@ -1,0 +1,135 @@
+package quay.ui.shared.tv
+
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+
+/**
+ * How many frames (three seconds at 60 Hz) a new page keeps trying to take focus while its content loads, unless
+ * the remote moves focus first.
+ */
+private const val ARRIVAL_FRAMES = 180
+
+/** The item a page on a TV focuses when it first arrives, once a screen has marked one with [tvInitialFocus]. */
+internal class TvInitialFocus {
+    val requester = FocusRequester()
+    var marked = 0
+}
+
+@Suppress("CompositionLocalAllowlist") // Each page's screen marks its main action for the page around it.
+internal val LocalTvInitialFocus = staticCompositionLocalOf<TvInitialFocus?> { null }
+
+/**
+ * Marks the item a TV remote lands on when its page opens, such as a title's watch button, while [enabled]; nothing
+ * off a TV.
+ */
+@Composable
+internal fun Modifier.tvInitialFocus(enabled: Boolean = true): Modifier {
+    val initial = LocalTvInitialFocus.current?.takeIf { enabled } ?: return this
+    DisposableEffect(initial) {
+        initial.marked++
+        onDispose { initial.marked-- }
+    }
+    return focusRequester(initial.requester)
+}
+
+/** Which registered item of one page last had focus; see [tvRememberFocus]. */
+internal class TvFocusMemory {
+    var last: FocusRequester? = null
+}
+
+/** The focus memory of the page around the content, on a TV; null everywhere else. */
+@Suppress("CompositionLocalAllowlist") // Items deep in a page's rows report focus to the page around them.
+internal val LocalTvFocusMemory = staticCompositionLocalOf<TvFocusMemory?> { null }
+
+/**
+ * Lets the page around this item give it focus again when the page comes back to the top on a TV, like Android
+ * TV's restorable focus. Goes before the item's clickable; nothing outside TV mode.
+ */
+@Composable
+internal fun Modifier.tvRememberFocus(): Modifier {
+    val memory = LocalTvFocusMemory.current ?: return this
+    val requester = remember { FocusRequester() }
+    DisposableEffect(memory, requester) {
+        onDispose { if (memory.last === requester) memory.last = null }
+    }
+    return focusRequester(requester).onFocusChanged { if (it.isFocused) memory.last = requester }
+}
+
+/**
+ * One page of the page stack on a TV. When it arrives on top it takes focus: the item its screen marked with
+ * [tvInitialFocus], or else its first item, trying again while its content loads until the remote moves focus.
+ * When it comes back to the top (the page above it closed) it gives focus back to the item that last had it, the
+ * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). [settled] says whether
+ * the page is on top and at rest, [holdsFocus] whether something in it has focus.
+ */
+@Composable
+internal fun TvPageFocus(
+    settled: Boolean,
+    holdsFocus: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val group = remember { FocusRequester() }
+    val initial = remember { TvInitialFocus() }
+    val memory = remember { TvFocusMemory() }
+    val host = LocalTvFocusHost.current
+    var arrivedBefore by remember { mutableStateOf(false) }
+    val holds by rememberUpdatedState(holdsFocus)
+    val restore: () -> Boolean = remember { { memory.last?.enter() == true || group.enter() } }
+    LaunchedEffect(settled) {
+        when {
+            !settled -> Unit
+
+            arrivedBefore -> if (!holds) {
+                withFrameNanos {}
+                restore()
+            }
+
+            else -> {
+                arrivedBefore = true
+                arrive(initial, group, host) { holds }
+            }
+        }
+    }
+    // While on top, this page is where focus goes back to when it falls out of the app.
+    DisposableEffect(host, settled) {
+        if (settled) host?.restorePage = restore
+        onDispose { if (host?.restorePage === restore) host.restorePage = null }
+    }
+    CompositionLocalProvider(LocalTvInitialFocus provides initial, LocalTvFocusMemory provides memory) {
+        Box(modifier.focusRequester(group).focusGroup()) { content() }
+    }
+}
+
+/**
+ * A page's first arrival: focus goes to its marked item once that is there, and until then to its first item, so
+ * the remote works at once. A page still loading may have nothing to focus yet; it keeps trying until it has, or
+ * until the remote has moved focus somewhere ([TvFocusHost.keyPresses]).
+ */
+private suspend fun arrive(initial: TvInitialFocus, group: FocusRequester, host: TvFocusHost?, holds: () -> Boolean) {
+    val pressed = host?.keyPresses ?: 0
+    repeat(ARRIVAL_FRAMES) {
+        withFrameNanos {}
+        if ((host?.keyPresses ?: 0) != pressed) return
+        if (initial.marked > 0 && initial.requester.enter()) return
+        if (!holds()) group.enter()
+    }
+}
+
+private fun FocusRequester.enter(): Boolean = runCatching { requestFocus(FocusDirection.Enter) }.getOrDefault(false)

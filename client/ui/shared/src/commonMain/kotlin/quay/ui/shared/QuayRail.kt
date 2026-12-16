@@ -1,6 +1,7 @@
 package quay.ui.shared
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -42,6 +43,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import quay.ui.shared.tv.LocalTvMode
 import kotlin.math.max
 
 /**
@@ -240,11 +242,14 @@ internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowI
     val hold = (end - with(density) { QuayRail.ScrimHold.toPx() }).coerceAtLeast(0f)
     // Right to left, the rail and so the scrim sit at the right edge: the ramp runs the other way.
     val rtl = direction == LayoutDirection.Rtl
+    // A TV's web engine (32-bit ARM on a Samsung TV) can't afford the live blur: there the tint alone does it.
+    val tv = LocalTvMode.current
     val style = scrimStyle(background(), hold = hold, fadeEnd = fadeEnd, edgeAtEnd = rtl, horizontal = true)
+    val tint = if (tv) scrimTint(background(), hold, fadeEnd, edgeAtEnd = rtl, horizontal = true) else null
     Box(
         Modifier.fillMaxHeight()
             .width(with(density) { fadeEnd.toDp() })
-            .hazeBlur(input = HazeInput.Sources(haze), style = style),
+            .then(if (tint != null) Modifier.background(tint) else Modifier.hazeBlur(HazeInput.Sources(haze), style)),
     )
 }
 
@@ -285,13 +290,7 @@ private fun scrimStyle(
     val edge = if (edgeAtEnd) fadeEnd else 0f
     val far = fadeEnd - edge
     val holdAt = if (edgeAtEnd) fadeEnd - hold else hold
-    val stops = railScrimStops(hold / fadeEnd).map { (t, alpha) -> t to background.copy(alpha = alpha) }
-        .toTypedArray()
-    val tint = if (horizontal) {
-        Brush.horizontalGradient(colorStops = stops, startX = edge, endX = far)
-    } else {
-        Brush.verticalGradient(colorStops = stops, startY = edge, endY = far)
-    }
+    val tint = scrimTint(background, hold, fadeEnd, edgeAtEnd, horizontal)
     val progressive = if (horizontal) {
         HazeProgressive.horizontalGradient(FastOutSlowInEasing, holdAt, 1f, far, 0f)
     } else {
@@ -304,6 +303,19 @@ private fun scrimStyle(
         progressive(progressive)
         colorEffects(listOf(HazeColorEffect.tint(tint)))
         fallbackColorEffect(HazeColorEffect.tint(tint))
+    }
+}
+
+/** The scrim's tint toward [background] alone, without its blur; see [scrimStyle]. */
+private fun scrimTint(background: Color, hold: Float, fadeEnd: Float, edgeAtEnd: Boolean, horizontal: Boolean): Brush {
+    val edge = if (edgeAtEnd) fadeEnd else 0f
+    val far = fadeEnd - edge
+    val stops = railScrimStops(hold / fadeEnd).map { (t, alpha) -> t to background.copy(alpha = alpha) }
+        .toTypedArray()
+    return if (horizontal) {
+        Brush.horizontalGradient(colorStops = stops, startX = edge, endX = far)
+    } else {
+        Brush.verticalGradient(colorStops = stops, startY = edge, endY = far)
     }
 }
 
