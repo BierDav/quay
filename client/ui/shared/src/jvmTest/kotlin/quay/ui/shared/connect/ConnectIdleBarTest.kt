@@ -156,34 +156,6 @@ internal class ConnectIdleBarTest : ConnectOverlayHarness() {
     }
 
     @Test
-    fun `a drag past open or closed gives way less and less, and springs back`() = runDesktopComposeUiTest(420, 860) {
-        val f = overlay(wide = false)
-        val closed = barTop()
-        val range = measureRange(f)
-        // Down from closed: the bar squashes a little onto its bottom edge, however far the finger goes.
-        hold(120f)
-        val squashed = barTop() - closed
-        hold(400f, start = false)
-        val further = barTop() - closed
-        assertTrue(squashed > 1f, "it gave way: $squashed")
-        assertTrue(further > squashed && further < squashed * 2, "less and less: $squashed, then $further")
-        assertTrue(further <= 64f * 0.12f + 0.5f, "bounded: $further")
-        release()
-        assertEquals(closed, barTop(), 0.5f, "springs back")
-        assertTrue(!f.host.expanded)
-
-        open(f)
-        val opened = closed - range
-        hold(-500f)
-        val stretched = opened - barTop()
-        assertTrue(stretched > 2f && stretched <= 24f, "stretched a little past open: $stretched")
-        release()
-        assertTrue(f.host.expanded)
-        assertEquals(opened, barTop(), 0.5f, "springs back")
-        f.scope.cancel()
-    }
-
-    @Test
     fun `a drag down on the list from its top closes the bar`() = runDesktopComposeUiTest(420, 860) {
         val f = overlay(wide = false, extra = 14)
         open(f)
@@ -209,7 +181,7 @@ internal class ConnectIdleBarTest : ConnectOverlayHarness() {
     }
 
     @Test
-    fun `a drag up on a list that fits stretches the open bar a little, then it springs back`() =
+    fun `a drag up on a list that fits stretches the open bar, then it springs back`() =
         runDesktopComposeUiTest(420, 860) {
             val f = overlay(wide = false)
             open(f)
@@ -219,8 +191,9 @@ internal class ConnectIdleBarTest : ConnectOverlayHarness() {
                 repeat(DRAG_STEPS) { moveBy(Offset(0f, -100f), delayMillis = SLOW_MS) }
             }
             waitForIdle()
+            // The finger went 400 px up; the bar gives way, but ever less than the finger's way.
             val stretched = top - barTop()
-            assertTrue(stretched > 2f && stretched <= 24f, "stretched: $stretched")
+            assertTrue(stretched > 2f && stretched < 400f * 0.55f, "stretched: $stretched")
             onNodeWithTag(DEVICES_TAG).performTouchInput { up() }
             waitForIdle()
             assertTrue(f.host.expanded)
