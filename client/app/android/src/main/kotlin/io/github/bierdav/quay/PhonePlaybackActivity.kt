@@ -23,6 +23,7 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -34,10 +35,10 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import quay.player.PlaybackPhase
 import quay.ui.theme.QuayTheme
 
 internal data class PlaybackSlot(
@@ -117,16 +118,22 @@ class PhonePlaybackActivity : ComponentActivity() {
                 ),
             )
             .setMediaButtonPreferences(seekButtons())
+            .setCallback(PlaybackSessionCallback)
             .build()
         mediaSession = ms
         session.player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePip()
-                updateNotification()
                 app.connect.report(session)
             }
         })
-        updateNotification()
+        // Follows the shared status rather than player events: a stream that fails to open never reaches the player.
+        lifecycleScope.launch {
+            snapshotFlow { session.status.controllable }.distinctUntilChanged().collect { controllable ->
+                if (isFinishing) return@collect
+                if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
+            }
+        }
         setContent {
             QuayTheme {
                 PhonePlayerScreen(
@@ -204,16 +211,6 @@ class PhonePlaybackActivity : ComponentActivity() {
         pipTransition = false
         if (!pip && windowStarted) hideSystemBars()
         updatePip()
-    }
-
-    /** Shows the media notification while there is playback to control; the end or an error takes it away. */
-    private fun updateNotification() {
-        val session = mediaSession ?: return
-        if (isFinishing) return
-        when (playback?.status?.phase) {
-            PlaybackPhase.ENDED, PlaybackPhase.FAILED, null -> PlaybackService.hide(session)
-            else -> PlaybackService.show(this, session)
-        }
     }
 
     /** Ten seconds back and forward beside play and pause, as in the player. */

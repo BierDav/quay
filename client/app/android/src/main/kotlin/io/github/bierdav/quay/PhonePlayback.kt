@@ -39,6 +39,7 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.player.PlayAction
 import quay.player.PlaybackStatus
 import quay.player.playbackStatus
 import quay.ui.shared.tmdbArtworkUrl
@@ -104,6 +105,12 @@ internal class PhonePlayback(
     /** Fetching the stream, before the player has it; from then on the player's own state says. */
     private var opening by mutableStateOf(true)
 
+    /**
+     * Whether play is wanted: it starts playing on its own, and a pause (from the screen, Connect or a media
+     * control) while the stream opens holds; [load] applies it when it prepares the item.
+     */
+    private var wantsPlay by mutableStateOf(true)
+
     /** The player's state as of its last event, mirrored so Compose sees [status] change. */
     private var flags by mutableStateOf(PlayerFlags(player))
 
@@ -120,7 +127,7 @@ internal class PhonePlayback(
                 ended = flags.state == Player.STATE_ENDED,
                 // Idle after the stream opened means the item is not prepared yet: still loading.
                 buffering = flags.state == Player.STATE_BUFFERING || flags.state == Player.STATE_IDLE,
-                playWhenReady = flags.playWhenReady,
+                playWhenReady = if (opening) wantsPlay else flags.playWhenReady,
                 positionMs = player.currentPosition,
                 durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
                 suppressed = flags.state == Player.STATE_READY && !flags.isPlaying,
@@ -232,8 +239,8 @@ internal class PhonePlayback(
                     .build()
                 player.setMediaItem(item, startingPosition)
                 loaded = true
+                player.playWhenReady = wantsPlay
                 player.prepare()
-                player.play()
                 opening = false
             } catch (cancelled: CancellationException) {
                 // A newer load took over; it says when it opened.
@@ -315,13 +322,19 @@ internal class PhonePlayback(
         if (status.showsPause) pause() else play()
     }
 
-    /** Plays, from the start when it stands at the end. */
+    /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
     fun play() {
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        val action = status.onPlay
+        if (action == PlayAction.NONE) return
+        wantsPlay = true
+        if (action == PlayAction.RESTART) player.seekTo(0)
         player.play()
     }
 
-    fun pause() = player.pause()
+    fun pause() {
+        wantsPlay = false
+        player.pause()
+    }
 
     fun seekToFraction(fraction: Float) {
         pendingSeekFraction = fraction.coerceIn(0f, 1f)
@@ -330,6 +343,8 @@ internal class PhonePlayback(
 
     override fun onEvents(player: Player, events: Player.Events) {
         flags = PlayerFlags(player)
+        // A media control can pause or play the player directly, while the stream opens too.
+        if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) wantsPlay = player.playWhenReady
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             applyPendingSeek()
         }

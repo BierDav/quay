@@ -27,6 +27,7 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.player.PlayAction
 import quay.player.PlaybackStatus
 import quay.player.playbackStatus
 import quay.ui.shared.IoDispatcher
@@ -289,10 +290,12 @@ class PlayerSession(
         if (status.showsPause) pause() else play()
     }
 
-    /** Plays, from the start when it stands at the end. */
+    /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
     fun play() {
+        val action = status.onPlay
+        if (action == PlayAction.NONE) return
         wantsPlay = true
-        if (ended || (durationMs > 0 && positionMs >= durationMs - 250)) seekTo(0)
+        if (action == PlayAction.RESTART) seekTo(0)
         ended = false
         player.play()
     }
