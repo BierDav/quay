@@ -132,18 +132,22 @@
         return Promise.race([request, timeout]);
     }
 
-    /** Opens [url] in the TV's browser: whichever app takes the view operation for it, else the browser itself. */
+    /**
+     * Opens [url] (an http or https URL, checked by bridge.js) in the TV's browser, `org.tizen.browser`, by name: an
+     * implicit launch could hand it to another installed app that claims the URL. Only when the browser can't be
+     * launched (the call throws or reports an error) does whichever app takes the view operation for the URL get it.
+     */
     function openInBrowser(url) {
         var control = new window.tizen.ApplicationControl(VIEW_OPERATION, url);
         var fallback = function () {
             try {
-                window.tizen.application.launchAppControl(control, BROWSER_APP_ID, null, null);
+                window.tizen.application.launchAppControl(control, null, null, null);
             } catch (e) {
                 // Nothing on this TV can show the link.
             }
         };
         try {
-            window.tizen.application.launchAppControl(control, null, null, fallback);
+            window.tizen.application.launchAppControl(control, BROWSER_APP_ID, null, fallback);
         } catch (e) {
             fallback();
         }
