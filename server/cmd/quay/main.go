@@ -112,7 +112,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		homeFeed = &home.Service{
 			Queries: s.Queries(),
 			TMDB:    tmdbClient,
-			Ratings: ratings.New(ratings.DefaultEndpoint, "Quay/"+version+" (self-hosted media server)"),
+			Ratings: ratings.New(ratings.DefaultEndpoint, ratings.DefaultSite, "Quay/"+version+" (self-hosted media server)"),
 		}
 	}
 	var videos *media.Service
