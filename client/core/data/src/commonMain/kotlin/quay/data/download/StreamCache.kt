@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -21,6 +22,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -35,7 +37,10 @@ const val DEFAULT_STREAM_CACHE_BYTES: Long = 1L shl 30
  * Keeps what the player streams on disk, up to [maxBytes]: every file a player asks for goes through it, and while
  * a video plays it fetches ahead of the playhead to the end of the video, as far as the size allows. It makes room
  * by dropping, in this order, videos that are no longer playing (least recently played first), then whatever lies
- * more than [keepBehindSeconds] behind the playhead, and finally what lies furthest ahead of it.
+ * more than [keepBehindSeconds] behind the playhead, then what lies furthest ahead of it, and finally the rest of
+ * what is behind: the size wins over the minute behind. Files still being written count toward the size. What the
+ * player is waiting for, or asked for moments ago, stays until it could read it, so a file too big to fit is served
+ * and dropped soon after.
  */
 class StreamCache(
     private val root: Path,
@@ -51,6 +56,9 @@ class StreamCache(
     private val lastUsed = mutableMapOf<String, Long>()
     private val sessions = MutableStateFlow<Map<String, StreamSession>>(emptyMap())
     private val used = MutableStateFlow(0L)
+
+    /** Room set aside for files being written now, until they are saved. */
+    private var reserved = 0L
 
     /** How much the cache holds now. */
     val usedBytes: StateFlow<Long> = used.asStateFlow()
@@ -77,7 +85,7 @@ class StreamCache(
             current + (videoId to session)
         }
         previous?.close()
-        session.start()
+        session.start(after = previous)
         return session
     }
 
@@ -136,7 +144,8 @@ class StreamCache(
      * Accounts for [name] that was just saved, then shrinks the cache back to its size if it grew past it: a player
      * may read further ahead than the cache holds, and what it read already sits in its own buffer.
      */
-    internal suspend fun added(videoId: String, name: String) = lock.withLock {
+    internal suspend fun added(videoId: String, name: String, reservation: Long) = lock.withLock {
+        reserved -= reservation
         val files = loadIndex().getOrPut(videoId) { mutableMapOf() }
         val size = Path(dir(videoId), name).sizeOrZero()
         used.update { it - (files[name] ?: 0L) + size }
@@ -144,13 +153,23 @@ class StreamCache(
         enforce(target = null)
     }
 
+    /** Sets aside [bytes] for a file about to be written, making room for it as far as the cache can. */
+    internal suspend fun reserve(bytes: Long) = lock.withLock {
+        loadIndex()
+        reserved += bytes
+        enforce(target = null)
+    }
+
+    /** Gives back what [reserve] set aside for a file that was not saved. */
+    internal suspend fun release(bytes: Long) = lock.withLock { reserved -= bytes }
+
     /** Shrinks the cache back to its size, such as once what a player read ahead is no longer protected. */
     internal suspend fun trim() = lock.withLock { enforce(target = null) }
 
     /** Makes room for [need] more bytes to fetch something that starts at [target] seconds; false if it cannot. */
     internal suspend fun makeRoom(need: Long, target: Double): Boolean = lock.withLock {
         loadIndex()
-        while (used.value + need > maxBytes.value) {
+        while (used.value + reserved + need > maxBytes.value) {
             val victim = victim(target) ?: return@withLock false
             victim()
         }
@@ -159,7 +178,7 @@ class StreamCache(
 
     /** Drops what [victim] picks until the cache fits; [target] null means from each session's playhead. */
     private fun enforce(target: Double?) {
-        while (used.value > maxBytes.value) {
+        while (used.value + reserved > maxBytes.value) {
             val victim = victim(target) ?: return
             victim()
         }
@@ -169,20 +188,25 @@ class StreamCache(
     private fun victim(target: Double?): (() -> Unit)? {
         val index = index ?: return null
         val open = sessions.value
-        index.keys.filter { it !in open && index[it].orEmpty().isNotEmpty() }
+        fun List<CachedSegment>.cached() = filter { index[it.videoId]?.containsKey(it.name) == true }
+        val idle = index.keys.filter { it !in open && index[it].orEmpty().isNotEmpty() }
             .minByOrNull { lastUsed[it] ?: 0L }
-            ?.let { videoId -> return { deleteVideo(videoId) } }
-        val behind = open.values.flatMap { session ->
-            session.evictableBehind(keepBehindSeconds).filter { index[session.videoId]?.containsKey(it.name) == true }
-        }.minByOrNull { it.start }
-        if (behind != null) return { deleteFile(behind.videoId, behind.name) }
-        val ahead = open.values.flatMap { session ->
-            session.segmentsAfter(target ?: session.playheadSeconds).filter {
-                index[session.videoId]?.containsKey(it.name) ==
-                    true
+        val segment = open.values.flatMap { it.evictableBehind(keepBehindSeconds).cached() }.minByOrNull { it.start }
+            ?: open.values.flatMap { it.segmentsAfter(target ?: it.playheadSeconds).cached() }.maxByOrNull { it.start }
+            // The size wins over the minute behind; only fetching ahead must not eat into it.
+            ?: open.values.takeIf { target == null }?.flatMap { it.unprotectedSegments().cached() }
+                ?.minByOrNull { it.start }
+        return when {
+            idle != null -> {
+                { deleteVideo(idle) }
             }
-        }.maxByOrNull { it.start }
-        return ahead?.let { { deleteFile(it.videoId, it.name) } }
+
+            segment != null -> {
+                { deleteFile(segment.videoId, segment.name) }
+            }
+
+            else -> null
+        }
     }
 
     private fun deleteFile(videoId: String, name: String) {
@@ -275,6 +299,9 @@ class StreamSession internal constructor(
     /** When the player last asked for each file, in epoch milliseconds. */
     private val recent = MutableStateFlow<Map<String, Long>>(emptyMap())
 
+    /** Files a player waits for now, with how many requests wait for each. */
+    private val pinned = MutableStateFlow<Map<String, Int>>(emptyMap())
+
     @Volatile private var segments: List<CachedSegment> = emptyList()
 
     @Volatile private var inits: Map<String, List<String>> = emptyMap()
@@ -283,8 +310,10 @@ class StreamSession internal constructor(
     val entryName: String = masterUrl.substringBefore('#').substringBefore('?').substringAfterLast('/')
         .takeIf(::isSafeFileName) ?: "master.m3u8"
 
-    internal fun start() {
+    /** Starts once [after], an earlier session of the same video, stopped writing to its folder. */
+    internal fun start(after: StreamSession?) {
         cache.launchIn(this) {
+            after?.scope?.coroutineContext?.get(Job)?.join()
             ready.complete(runCatching { prepare() }.getOrElse { if (it is CancellationException) throw it else false })
         }
         cache.launchIn(this) { prefetch() }
@@ -323,12 +352,20 @@ class StreamSession internal constructor(
             requested.update { it + name }
             wake()
         }
-        // What the player just asked for stays a while, until it read it, even ahead of where the playhead is.
-        val now = Clock.System.now().toEpochMilliseconds()
-        recent.update { current -> current.filterValues { now - it < PROTECT_MS } + (name to now) }
-        val path = Path(cache.dir(videoId), name)
-        if (cache.has(videoId, name)) return path
-        return fetch(name)
+        // What the player asks for stays while it is fetched and a while after, until the player read it, even
+        // ahead of where the playhead is.
+        pinned.update { it + (name to (it[name] ?: 0) + 1) }
+        try {
+            val path = Path(cache.dir(videoId), name)
+            return if (cache.has(videoId, name)) path else fetch(name)
+        } finally {
+            val now = Clock.System.now().toEpochMilliseconds()
+            recent.update { current -> current.filterValues { now - it < PROTECT_MS } + (name to now) }
+            pinned.update { current ->
+                val count = (current[name] ?: 1) - 1
+                if (count > 0) current + (name to count) else current - name
+            }
+        }
     }
 
     /** Reads the package's playlists from the server; a package that changed since it was cached starts over. */
@@ -369,7 +406,7 @@ class StreamSession internal constructor(
             cache.trim()
             val cached = cache.sizes(videoId)
             val next = nextMissing(cached)
-            if (next == null || !cache.makeRoom(segmentBytesEstimate(cached), next.second)) {
+            if (next == null || !cache.makeRoom(segmentBytesEstimate(), next.second)) {
                 // Also look again once what the player just read is no longer protected.
                 withTimeoutOrNull(PROTECT_MS) { changes.first { it != seen } }
                 continue
@@ -402,9 +439,16 @@ class StreamSession internal constructor(
             ?.let { it.name to it.start }
     }
 
-    /** The largest segment cached so far, so fetching the next one ahead does not take the cache past its size. */
-    private fun segmentBytesEstimate(cached: Map<String, Long>): Long =
-        segments.maxOfOrNull { cached[it.name] ?: 0L } ?: 0L
+    /** The largest segment saved so far, so fetching the next one does not take the cache past its size. */
+    @Volatile private var largestSegment = 0L
+
+    private suspend fun segmentBytesEstimate(): Long {
+        if (largestSegment == 0L) {
+            val cached = cache.sizes(videoId)
+            largestSegment = segments.maxOfOrNull { cached[it.name] ?: 0L } ?: 0L
+        }
+        return largestSegment
+    }
 
     /** Segments the cache may drop: more than [keepBehind] seconds behind the playhead, or of unused renditions. */
     internal fun evictableBehind(keepBehind: Double): List<CachedSegment> {
@@ -419,7 +463,13 @@ class StreamSession internal constructor(
     /** What the player asked for moments ago and may not have read yet. */
     private fun protectedNames(): Set<String> {
         val now = Clock.System.now().toEpochMilliseconds()
-        return recent.value.filterValues { now - it < PROTECT_MS }.keys
+        return recent.value.filterValues { now - it < PROTECT_MS }.keys + pinned.value.keys
+    }
+
+    /** Every segment the player is not waiting for and did not ask for moments ago. */
+    internal fun unprotectedSegments(): List<CachedSegment> {
+        val keep = protectedNames()
+        return segments.filter { it.name !in keep }
     }
 
     internal fun segmentsAfter(target: Double): List<CachedSegment> {
@@ -458,11 +508,21 @@ class StreamSession internal constructor(
         val dir = cache.dir(videoId)
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
-        retryTransient(::isTransientDownloadFailure, cache.retries) {
-            withFreshUrl { cache.fetchFile(resolveUrl(it, name), part) }
+        val reservation = segmentBytesEstimate()
+        cache.reserve(reservation)
+        var saved = false
+        try {
+            retryTransient(::isTransientDownloadFailure, cache.retries) {
+                withFreshUrl { cache.fetchFile(resolveUrl(it, name), part) }
+            }
+            SystemFileSystem.atomicMove(part, dest)
+            val size = dest.sizeOrZero()
+            if (segments.any { it.name == name } && size > largestSegment) largestSegment = size
+            cache.added(videoId, name, reservation)
+            saved = true
+        } finally {
+            if (!saved) withContext(NonCancellable) { cache.release(reservation) }
         }
-        SystemFileSystem.atomicMove(part, dest)
-        cache.added(videoId, name)
         return dest
     }
 

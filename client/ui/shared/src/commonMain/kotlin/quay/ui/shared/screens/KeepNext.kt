@@ -30,6 +30,8 @@ internal suspend fun keepNextFrom(
     val episodes = withContext(IoDispatcher) {
         store.session.database.titlesQueries.selectShowEpisodes(titleId).awaitAsList()
     }.map { it.ref() }
+    // Keep next may have been turned off while the episodes loaded.
+    if (!platform.isSeriesTracked(titleId)) return
     val plan = smartDownloadPlan(episodes, episodeId, platform.downloads.value.keys, SMART_DOWNLOAD_WINDOW)
     plan.toDeleteVideoIds.forEach(platform::removeDownload)
     plan.toDownload.forEach { episode ->

@@ -123,6 +123,16 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun enqueueingRightAfterRemovingDownloadsAgain() = runBlocking<Unit> {
+        val engine = downloads()
+        engine.enqueue("v1")
+        engine.remove("v1")
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertNotNull(engine.localPlaylist("v1"), "the removal deleted the new download")
+    }
+
+    @Test
     fun refreshListsFinishedInterruptedAndOldDownloads() = runBlocking<Unit> {
         val engine = downloads()
         engine.enqueue("done")
