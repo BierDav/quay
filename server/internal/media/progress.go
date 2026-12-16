@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,10 +115,16 @@ func (p *packagingProgress) write(ctx context.Context, fraction *float64) {
 }
 
 // readFFmpegProgress reads ffmpeg's `-progress` reports from r and passes
-// each position, in seconds, to report until r ends.
+// each position, in seconds, to report until r ends; once ffmpeg reports its
+// end, +Inf, as the position may lag behind: newer ffmpeg reports the position
+// of the stream furthest behind, such as subtitles whose last cue came early.
 func readFFmpegProgress(r io.Reader, report func(float64)) {
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
+		if scanner.Text() == "progress=end" {
+			report(math.Inf(1))
+			continue
+		}
 		// out_time_us is the position in microseconds; "N/A" before the first frame.
 		value, ok := strings.CutPrefix(scanner.Text(), "out_time_us=")
 		if !ok {
