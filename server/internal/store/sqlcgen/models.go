@@ -290,3 +290,15 @@ type VideoArchiveEntry struct {
 	ByteOffset int64
 	SizeBytes  int64
 }
+
+type VideoProcessing struct {
+	ID        uuid.UUID
+	TitleID   uuid.UUID
+	EpisodeID *uuid.UUID
+	// quay:type=VideoState
+	State     model.VideoState
+	Stage     *string
+	Progress  *float64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}

@@ -120,3 +120,14 @@ WHERE id = $1 AND state = 'ready' AND s3_prefix = $2;
 UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration_seconds = $3,
     video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
+
+-- name: RecordPackagingProgress :execrows
+-- Stores the stage a packaging attempt is in and how far along it is (NULL while unknown).
+UPDATE video_processing p
+SET stage = sqlc.arg(stage)::text, progress = sqlc.narg(progress)::double precision, updated_at = now()
+FROM videos v
+WHERE p.id = v.id AND v.id = sqlc.arg(id) AND v.packaging_id = sqlc.arg(packaging_id)::uuid
+  AND v.state = 'packaging';
+
+-- name: GetVideoProcessing :one
+SELECT * FROM video_processing WHERE id = $1;
