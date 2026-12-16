@@ -466,6 +466,9 @@ components:
     HeroItemDTO:
       additionalProperties: false
       properties:
+        ageRating:
+          description: Age rating as certified for the viewer's region, such as 12, FSK 16 or PG.
+          type: string
         backdrop:
           description: TMDB backdrop path.
           type: string
@@ -483,6 +486,11 @@ components:
         logo:
           description: TMDB title logo path.
           type: string
+        minimumAge:
+          description: Youngest age the age rating admits, when it names one.
+          format: int32
+          minimum: 0
+          type: integer
         name:
           description: Localized display title.
           type: string
@@ -1276,6 +1284,14 @@ components:
           format: uri
           readOnly: true
           type: string
+        ageRating:
+          description: Age rating as certified for the viewer's region, such as 12, FSK 16 or PG.
+          type: string
+        minimumAge:
+          description: Youngest age the age rating admits, when it names one.
+          format: int32
+          minimum: 0
+          type: integer
         rottenTomatoes:
           description: Tomatometer percentage.
           format: int32
@@ -2090,6 +2106,14 @@ paths:
             description: Title UUID.
             format: uuid
             type: string
+        - description: TMDB language tag; a region in it picks whose age rating comes first.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag; a region in it picks whose age rating comes first.
+            type: string
       responses:
         "200":
           content:
@@ -2129,7 +2153,7 @@ paths:
           description: Service Unavailable
       security:
         - bearer: []
-      summary: Get critic scores for a title
+      summary: Get critic scores and the age rating of a title
       tags:
         - catalog
   /v1/catalog/titles/{titleId}/recommendations:

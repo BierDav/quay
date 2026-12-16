@@ -5,7 +5,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -28,9 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,16 +66,14 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.HeroItemDTO
+import quay.data.sync.ProfileSyncStore
 import quay.player.PreviewPlayerSurface
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
-import quay.ui.resources.hero_details
 import quay.ui.resources.hero_explore
-import quay.ui.resources.hero_mute
+import quay.ui.resources.hero_more
 import quay.ui.resources.hero_next
 import quay.ui.resources.hero_previous
-import quay.ui.resources.hero_unmute
-import quay.ui.resources.title_watch_now
 import quay.ui.shared.LocalPageSettled
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
@@ -104,21 +98,32 @@ private const val LOOP_FACTOR = 2_000
 private val SwapTravel = 48.dp
 
 internal const val HOME_HERO_TAG = "home-hero"
-
-internal fun homeHeroHeight(wide: Boolean): Dp = if (wide) 520.dp else 540.dp
+internal const val HERO_WATCH_TAG = "hero-watch"
+internal const val HERO_MORE_TAG = "hero-more"
 
 /**
- * Home hero with the title detail screen's layout: scrimmed artwork, title logo, metadata, copy and a Watch now
- * pill. Swiping does not slide whole slides; each page stays pinned and its parts (backdrop, logo, metadata,
- * copy, actions) swap individually, moving left or right in step with the gesture.
+ * The home hero's height: tall enough to give the artwork most of a phone's screen, but never taller than the
+ * [viewport] (a phone on its side), so the copy and buttons at its bottom stay on screen.
+ */
+internal fun homeHeroHeight(wide: Boolean, viewport: Dp): Dp =
+    minOf(if (wide) 640.dp else 600.dp, viewport).coerceAtLeast(MIN_HERO_HEIGHT)
+
+private val MIN_HERO_HEIGHT = 360.dp
+
+/**
+ * Home hero with the title detail screen's layout: scrimmed artwork, title logo, ratings, copy, and a Continue or
+ * Start watching pill with More beside it. Swiping does not slide whole slides; each page stays pinned and its
+ * parts (backdrop, logo, ratings, copy, actions) swap individually, moving left or right in step with the gesture.
  */
 @Composable
 internal fun HomeHeroCarousel(
     items: List<HeroItemDTO>,
     heroVisible: Boolean,
     wideLayout: Boolean,
+    height: Dp,
     horizontalPadding: Dp,
     platform: QuayPlatformBridge,
+    store: ProfileSyncStore?,
     onOpenDetails: (HeroItemDTO) -> Unit,
     onPlayPreviewTitle: (HeroItemDTO) -> Unit,
     modifier: Modifier = Modifier,
@@ -135,8 +140,10 @@ internal fun HomeHeroCarousel(
             pagerState = pagerState,
             heroVisible = heroVisible,
             wideLayout = wideLayout,
+            height = height,
             horizontalPadding = horizontalPadding,
             platform = platform,
+            store = store,
             onOpenDetails = onOpenDetails,
             onPlayPreviewTitle = onPlayPreviewTitle,
             modifier = modifier,
@@ -178,15 +185,16 @@ private fun HeroPager(
     pagerState: PagerState,
     heroVisible: Boolean,
     wideLayout: Boolean,
+    height: Dp,
     horizontalPadding: Dp,
     platform: QuayPlatformBridge,
+    store: ProfileSyncStore?,
     onOpenDetails: (HeroItemDTO) -> Unit,
     onPlayPreviewTitle: (HeroItemDTO) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val count = items.size
     val scope = rememberCoroutineScope()
-    var muted by remember { mutableStateOf(true) }
     var resumed by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         resumed = true
@@ -222,7 +230,7 @@ private fun HeroPager(
     }
 
     Box(
-        modifier = modifier.fillMaxWidth().height(homeHeroHeight(wideLayout)).clipToBounds().testTag(HOME_HERO_TAG),
+        modifier = modifier.fillMaxWidth().height(height).clipToBounds().testTag(HOME_HERO_TAG),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -233,10 +241,9 @@ private fun HeroPager(
             val offset = { pagerState.getOffsetDistanceInPages(page) }
             HeroPage(
                 item = item,
+                watch = rememberHeroWatch(store, item),
                 offset = offset,
                 active = visible && pagerState.settledPage == page && !pagerState.isScrollInProgress,
-                muted = muted,
-                onToggleMute = { muted = !muted },
                 wideLayout = wideLayout,
                 scrim = scrim,
                 horizontalPadding = horizontalPadding,
@@ -285,10 +292,9 @@ private fun Modifier.heroSwap(offset: () -> Float, order: Int): Modifier = graph
 @Composable
 private fun HeroPage(
     item: HeroItemDTO,
+    watch: HeroWatch?,
     offset: () -> Float,
     active: Boolean,
-    muted: Boolean,
-    onToggleMute: () -> Unit,
     wideLayout: Boolean,
     scrim: HeroScrim,
     horizontalPadding: Dp,
@@ -362,7 +368,7 @@ private fun HeroPage(
                 PreviewPlayerSurface(
                     streamUrl = url,
                     startPositionSeconds = item.previewStartSeconds,
-                    muted = muted,
+                    muted = true,
                     active = active,
                     onFirstFrame = { videoReady = true },
                     modifier = Modifier.fillMaxSize().alpha(videoAlpha),
@@ -372,6 +378,7 @@ private fun HeroPage(
 
         HeroCopy(
             item = item,
+            watch = watch,
             offset = offset,
             wide = wideLayout,
             onOpenDetails = onOpenDetails,
@@ -380,23 +387,13 @@ private fun HeroPage(
                 Modifier.align(Alignment.BottomStart)
                     .padding(start = pageStart)
                     .widthIn(max = minOf(600.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
-                    .padding(start = horizontalPadding, end = 20.dp, top = 84.dp, bottom = 52.dp)
+                    .padding(start = horizontalPadding, end = 20.dp, top = 84.dp, bottom = 44.dp)
             } else {
                 Modifier.align(Alignment.BottomCenter)
                     .padding(start = pageStart + 20.dp, end = pageEnd + 20.dp)
-                    .padding(top = page.calculateTopPadding() + 84.dp, bottom = 48.dp)
+                    .padding(top = page.calculateTopPadding() + 84.dp, bottom = 40.dp)
             },
         )
-
-        if (showVideo) {
-            HeroMuteButton(
-                muted = muted,
-                onToggle = onToggleMute,
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = pageEnd + horizontalPadding, bottom = 52.dp)
-                    .heroSwap(offset, order = 3),
-            )
-        }
         CardMenu(menuState, menu)
     }
 }
@@ -420,6 +417,7 @@ private fun heroCardMenu(item: HeroItemDTO): CardMenuContent = CardMenuContent(
 @Composable
 private fun HeroCopy(
     item: HeroItemDTO,
+    watch: HeroWatch?,
     offset: () -> Float,
     wide: Boolean,
     onOpenDetails: () -> Unit,
@@ -428,10 +426,6 @@ private fun HeroCopy(
 ) {
     val hasPreview = item.previewVideoId != null
     val copy = item.tagline?.takeIf { it.isNotBlank() } ?: item.overview
-    val metadata = buildList {
-        item.year?.let { add(it.toString()) }
-        addAll(item.genres.take(3))
-    }
     val textAlign = if (wide) TextAlign.Start else TextAlign.Center
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -445,26 +439,14 @@ private fun HeroCopy(
             centered = !wide,
             modifier = Modifier.heroSwap(offset, order = 0),
         )
-        if (metadata.isNotEmpty() || item.rottenTomatoes != null) {
-            Row(
-                modifier = Modifier.heroSwap(offset, order = 1),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (metadata.isNotEmpty()) {
-                    Text(
-                        text = metadata.joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.82f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = textAlign,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                item.rottenTomatoes?.let { score -> RottenTomatoesBadge(score = score, textColor = Color.White) }
-            }
-        }
+        TitleRatingsRow(
+            rottenTomatoes = item.rottenTomatoes,
+            ageRating = ageRatingText(item.minimumAge, item.ageRating),
+            details = "",
+            textColor = Color.White,
+            secondaryColor = Color.White.copy(alpha = 0.82f),
+            modifier = Modifier.heroSwap(offset, order = 1),
+        )
         if (copy.isNotBlank()) {
             Text(
                 text = copy,
@@ -476,43 +458,19 @@ private fun HeroCopy(
                 modifier = Modifier.padding(top = 2.dp).heroSwap(offset, order = 2),
             )
         }
-        Row(
-            modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).heroSwap(offset, order = 3),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WatchNowPill(
-                label = quayString(if (hasPreview) Res.string.title_watch_now else Res.string.hero_explore),
-                subtitle = "",
-                onClick = if (hasPreview) onPlay else onOpenDetails,
-                modifier = Modifier.weight(1f),
+        val actions = Modifier.padding(top = 8.dp).heroSwap(offset, order = 3)
+        if (hasPreview) {
+            val (label, detail) = heroWatchLines(watch)
+            HeroWatchButtons(
+                label = label,
+                subtitle = detail,
+                moreLabel = quayString(Res.string.hero_more),
+                onPlay = onPlay,
+                onMore = onOpenDetails,
+                modifier = actions.widthIn(max = 400.dp).fillMaxWidth(),
             )
-            if (hasPreview) HeroPillButton(quayString(Res.string.hero_details), Icons.Rounded.Info, onOpenDetails)
-        }
-    }
-}
-
-@Composable
-private fun HeroMuteButton(muted: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onToggle,
-        modifier = modifier
-            .size(40.dp)
-            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.55f),
-        contentColor = Color.White,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (muted) {
-                    Icons.AutoMirrored.Rounded.VolumeOff
-                } else {
-                    Icons.AutoMirrored.Rounded.VolumeUp
-                },
-                contentDescription = quayString(if (muted) Res.string.hero_unmute else Res.string.hero_mute),
-                modifier = Modifier.size(20.dp),
-            )
+        } else {
+            HeroTextButton(quayString(Res.string.hero_explore), onOpenDetails, actions, primary = true)
         }
     }
 }

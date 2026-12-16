@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -102,7 +103,8 @@ internal val LocalPageSettled = compositionLocalOf { true }
  * Shows the top of [backStack], sliding pages in from the right over the one before, which shifts aside under a
  * scrim. Every page moves on its own spring, so a back swipe picks a page up wherever it is, even while it is
  * still sliding in, and lets it go with the fingers' speed. With [forward], a forward swipe brings the page that
- * was last gone back from in under the fingers, like Safari. [timeSource] times the fingers, for tests.
+ * was last gone back from in under the fingers, like Safari. [onSwipe] hears where a swipe has the pages, every
+ * time the fingers move, and null once they let go. [timeSource] times the fingers, for tests.
  */
 @Composable
 internal fun PageStack(
@@ -112,6 +114,7 @@ internal fun PageStack(
     entryProvider: (NavKey) -> NavEntry<NavKey>,
     modifier: Modifier = Modifier,
     forward: ForwardHistory? = null,
+    onSwipe: ((PageSwipe?) -> Unit)? = null,
     timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
     val scope = rememberCoroutineScope()
@@ -127,6 +130,8 @@ internal fun PageStack(
     val navigation = rememberNavigationEventState(NavigationEventInfo.None)
     val back by rememberUpdatedState(onBack)
     val latestForward by rememberUpdatedState(forward)
+    val latestBackStack by rememberUpdatedState(backStack)
+    val latestOnSwipe by rememberUpdatedState(onSwipe)
     NavigationEventHandler(
         state = navigation,
         isBackEnabled = backStack.size > 1,
@@ -142,13 +147,21 @@ internal fun PageStack(
     )
     LaunchedEffect(navigation, stack) {
         snapshotFlow { navigation.transitionState }.collect { state ->
-            if (state !is NavigationEventTransitionState.InProgress) return@collect
+            if (state !is NavigationEventTransitionState.InProgress) {
+                latestOnSwipe?.invoke(null)
+                return@collect
+            }
             val progress = state.latestEvent.progress
-            if (state.direction == NavigationEventTransitionState.TRANSITIONING_FORWARD) {
-                stack.followForward(progress, latestForward?.next)
+            val here = latestBackStack.lastOrNull()
+            val swipe = if (state.direction == NavigationEventTransitionState.TRANSITIONING_FORWARD) {
+                val next = latestForward?.next
+                stack.followForward(progress, next)
+                PageSwipe(here, next, stack.forwardFraction)
             } else {
                 stack.follow(progress)
+                PageSwipe(here, latestBackStack.getOrNull(latestBackStack.lastIndex - 1), stack.backFraction)
             }
+            latestOnSwipe?.invoke(swipe)
         }
     }
 
@@ -245,6 +258,10 @@ private fun shadowStrength(page: Page): Float = ((1f - page.position) / SHADOW_F
 
 /** How much of the page below [above] it covers, from 0 (gone) to 1 (fully over it). */
 private fun coverage(above: Page?): Float = above?.let { 1f - it.position.coerceIn(0f, 1f) } ?: 0f
+
+/** A swipe under way: it has taken the pages [fraction] of the way from [from], the page on top, to [to]. */
+@Immutable
+internal class PageSwipe(val from: NavKey?, val to: NavKey?, val fraction: Float)
 
 /** One page: where it is, as a share of the width from its place (1 is gone off the right edge). */
 @Stable
@@ -429,6 +446,12 @@ private class PageStackState(private val scope: CoroutineScope, timeSource: Time
         velocity.add(position)
         top.held = position
     }
+
+    /** How far a back swipe has taken the top page off: 0 at its place, 1 gone. */
+    val backFraction: Float get() = pages.lastOrNull()?.held ?: 0f
+
+    /** How far a forward swipe has brought its page in: 0 not at all, 1 at its place. */
+    val forwardFraction: Float get() = 1f - (forwardPage?.held ?: 1f)
 
     /** A forward swipe moved to [progress]: [next] comes in from the right under the fingers. */
     fun followForward(progress: Float, next: NavKey?) {

@@ -295,7 +295,10 @@ suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemDTO): Pla
     }
 }
 
-/** The episode of a show that playing it starts: the next one to watch, resuming one in progress. */
+/**
+ * The episode of a show that playing it starts: the one the title page's Watch now plays ([resolveNextEpisode]),
+ * the next one to watch, resuming one in progress, or the latest once the profile has caught up.
+ */
 internal suspend fun resolveShowPlayback(
     store: ProfileSyncStore,
     titleId: String,
@@ -305,19 +308,11 @@ internal suspend fun resolveShowPlayback(
     val progressRows = runCatching {
         store.session.database.progressQueries.selectForTitle(store.profileId.value, titleId).awaitAsList()
     }.getOrDefault(emptyList())
-    val refs = episodes.map {
-        EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
-    }
-    val progress = progressRows.mapNotNull { row ->
-        row.episode_id?.let {
-            EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
-        }
-    }.associateBy { it.episodeId }
-    val pivot = resolvePlayablePivot(refs, progress) ?: return null
-    val videoId = pivot.videoId ?: return null
-    val subtitle = "S" + pivot.seasonNumber.toString().padStart(2, '0') +
-        "E" + pivot.episodeNumber.toString().padStart(2, '0')
-    return PlaybackRequest(titleId, pivot.episodeId, videoId, name, subtitle)
+    val progress = progressRows.mapNotNull { row -> row.episode_id?.let { it to row } }.toMap()
+    val next = resolveNextEpisode(episodes, progress) ?: return null
+    val videoId = next.video_id ?: return null
+    val subtitle = episodeCode(next.season_number, next.episode_number)
+    return PlaybackRequest(titleId, next.id, videoId, name, subtitle)
 }
 
 /** Observes the profile's progress and resolves the Continue watching row from it. */
@@ -413,6 +408,7 @@ fun SharedHomeScreen(
             listState = listState,
             language = language,
             platform = platform,
+            store = store,
             callbacks = callbacks,
             modifier = modifier,
         )
@@ -429,6 +425,7 @@ private fun HomeScreenBody(
     listState: LazyListState,
     language: String,
     platform: QuayPlatformBridge,
+    store: ProfileSyncStore,
     callbacks: HomeScreenCallbacks,
     modifier: Modifier = Modifier,
 ) {
@@ -444,6 +441,8 @@ private fun HomeScreenBody(
         val libraryCardWidth = if (wide) 248.dp else 188.dp
         val watchlistTitle = quayString(Res.string.home_your_watchlist)
         val libraryTitle = quayString(Res.string.home_your_library)
+        // Short of what the bottom bar and the system bars cover, so the hero's buttons stay clear of them.
+        val heroHeight = homeHeroHeight(wide, maxHeight - page.calculateBottomPadding())
 
         LazyColumn(
             state = listState,
@@ -457,14 +456,16 @@ private fun HomeScreenBody(
                         items = feed.heroes,
                         heroVisible = heroVisible,
                         wideLayout = wide,
+                        height = heroHeight,
                         horizontalPadding = pad,
                         platform = platform,
+                        store = store,
                         onOpenDetails = callbacks.onOpenHeroDetails,
                         onPlayPreviewTitle = callbacks.onPlayHeroTitle,
                     )
                 }
             } else if (feed.heroesLoading) {
-                item(key = "hero-loading") { HeroSkeleton(homeHeroHeight(wide), wide, pad) }
+                item(key = "hero-loading") { HeroSkeleton(heroHeight, wide, pad) }
             } else {
                 item(key = "top-spacer") {
                     Spacer(Modifier.height(page.calculateTopPadding() + 8.dp))

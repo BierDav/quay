@@ -249,6 +249,8 @@ type HeroItem struct {
 	Genres         []string
 	VoteAverage    float64
 	RottenTomatoes *int
+	// AgeRating is the title's age rating in the first of CertificationRegions that has one.
+	AgeRating *tmdb.Certification
 	// TitleID is set when the title is in the library.
 	TitleID *uuid.UUID
 	// PreviewVideoID and PreviewStartSeconds pick a muted, in-place preview from the title's own video.
@@ -339,12 +341,19 @@ func (s *Service) Hero(ctx context.Context, profileID uuid.UUID, language string
 	return out, nil
 }
 
-// decorateHero adds missing logos and Rotten Tomatoes scores, within a short budget so the hero never waits long.
+// decorateHero adds missing logos, age ratings and Rotten Tomatoes scores, within a short budget so the hero never
+// waits long.
 func (s *Service) decorateHero(ctx context.Context, items []HeroItem, language string) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
+	regions := CertificationRegions(language)
 	for i := range items {
+		wg.Go(func() {
+			if cert, ok, err := s.TMDB.Certification(ctx, items[i].Media, items[i].TmdbID, regions); err == nil && ok {
+				items[i].AgeRating = &cert
+			}
+		})
 		if items[i].Logo != "" {
 			continue
 		}
@@ -382,6 +391,31 @@ func (s *Service) Tomatometer(ctx context.Context, kind model.TitleKind, tmdbID 
 		return &v, nil
 	}
 	return nil, err
+}
+
+// AgeRating returns a title's age rating in the first of CertificationRegions that has one, or nil when none has.
+func (s *Service) AgeRating(ctx context.Context, kind model.TitleKind, tmdbID int32, language string) (*tmdb.Certification, error) {
+	cert, ok, err := s.TMDB.Certification(ctx, MediaOf(kind), tmdbID, CertificationRegions(language))
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &cert, nil
+}
+
+// homeRegions are the countries whose age ratings Quay shows, in order: the server's own audience is in Austria,
+// and TMDB often lists only Germany's or the US's rating.
+var homeRegions = []string{"AT", "DE", "US"}
+
+// CertificationRegions orders the countries to take an age rating from for a TMDB language tag. Clients send their
+// content language (de-DE, en-US), not where the viewer lives, so Austria, Germany and the US lead; a tag naming another country
+// (en-GB, de-CH) puts that country first.
+func CertificationRegions(language string) []string {
+	_, region, _ := strings.Cut(language, "-")
+	region = strings.ToUpper(region)
+	if len(region) != 2 || slices.Contains(homeRegions, region) {
+		return slices.Clone(homeRegions)
+	}
+	return append([]string{region}, homeRegions...)
 }
 
 func heroFromCatalog(it tmdb.CatalogItem) HeroItem {

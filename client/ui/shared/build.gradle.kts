@@ -38,6 +38,7 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.haze.core)
             implementation(libs.haze.blur)
+            implementation(libs.materialkolor.utilities)
             implementation(libs.coil.network.ktor3)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
@@ -58,5 +59,5 @@ kotlin {
 // Compose's runDesktopComposeUiTest wraps each test in a kotlinx runTest that ignores testTimeout and keeps the
 // default minute. Linux CI renders on the CPU, where one tall Home frame with blur can take most of that minute.
 tasks.withType<Test>().configureEach {
-    systemProperty("kotlinx.coroutines.test.default_timeout", "3m")
+    systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
 }

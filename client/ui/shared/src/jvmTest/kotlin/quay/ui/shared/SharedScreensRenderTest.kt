@@ -20,16 +20,21 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -53,6 +58,7 @@ import coil3.decode.DataSource
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.request.Options
+import com.materialkolor.hct.Hct
 import com.powersync.DatabaseDriverFactory
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -89,17 +95,23 @@ import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.screens.AGE_RATING_TAG
+import quay.ui.shared.screens.HERO_MORE_TAG
+import quay.ui.shared.screens.HERO_WATCH_TAG
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.tmdbLanguageTag
 import quay.ui.theme.QuayTheme
 import java.io.File
 import java.nio.file.Files
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -173,6 +185,7 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
 private fun mockApi(
     retryHomePage: Boolean = false,
     heroBackdrops: Boolean = false,
+    heroOutsideLibrary: Boolean = false,
     onHomeFeed: () -> Unit = {},
 ): QuayApiClient {
     val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
@@ -184,12 +197,14 @@ private fun mockApi(
     """.trimIndent()
     val hero = """
         {"items":[
-          {"tmdbId":10,"kind":"show","name":"Test Show","originalTitle":"Test Show","overview":"A show used by the shared screen tests.","tagline":"Every signal leaves a trace.","genres":["Drama","Thriller"],"year":2024,"voteAverage":8.4,"rottenTomatoes":94,"titleId":"$SHOW","previewVideoId":"${episodeVideo(
+          {"tmdbId":10,"kind":"show","name":"Test Show","originalTitle":"Test Show","overview":"A show used by the shared screen tests.","tagline":"Every signal leaves a trace.","genres":["Drama","Thriller"],"year":2024,"voteAverage":8.4,"rottenTomatoes":94,"ageRating":"12","minimumAge":12,"titleId":"$SHOW","previewVideoId":"${episodeVideo(
         1,
     )}","previewStartSeconds":60.0},
           {"tmdbId":20,"kind":"movie","name":"Test Movie","originalTitle":"Test Movie","overview":"A movie used by the shared screen tests.","genres":["Comedy"],"year":2023,"voteAverage":7.2,"rottenTomatoes":52,"titleId":"$MOVIE","previewStartSeconds":0.0}
         ]}
-    """.trimIndent().withArtworkIf(heroBackdrops, ::withHeroBackdrops)
+    """.trimIndent().withArtworkIf(heroBackdrops, ::withHeroBackdrops).let {
+        if (heroOutsideLibrary) trendingHero else it
+    }
     val feed =
         """
         {"rows":[
@@ -251,7 +266,11 @@ private fun mockApi(
                     json,
                 )
 
-                path.endsWith("/ratings") -> respond("""{"rottenTomatoes":87}""", HttpStatusCode.OK, json)
+                path.endsWith("/ratings") -> respond(
+                    """{"rottenTomatoes":87,"ageRating":"16","minimumAge":16}""",
+                    HttpStatusCode.OK,
+                    json,
+                )
 
                 path.contains("/v1/catalog/") -> respond(catalog, HttpStatusCode.OK, json)
 
@@ -263,6 +282,13 @@ private fun mockApi(
     }
     return QuayApiClient("https://quay.test", { "token" }, engine)
 }
+
+/** A featured title that is not in the library: it has nothing to play, so it offers Explore. */
+private val trendingHero = """
+    {"items":[
+      {"tmdbId":30,"kind":"movie","name":"Trending Film","originalTitle":"Trending Film","overview":"Out this week.","genres":["Drama"],"year":2026,"voteAverage":7.0,"previewStartSeconds":0.0}
+    ]}
+""".trimIndent()
 
 private fun String.withArtworkIf(enabled: Boolean, add: (String) -> String) = if (enabled) add(this) else this
 
@@ -366,7 +392,7 @@ class SharedScreensRenderTest {
         platform = FakePlatform(mockApi(heroBackdrops = true))
         // A Pixel turned with its camera on the left: cutout, status bar on top, gesture bar below.
         val insets = WindowInsets(left = 44.dp, top = 24.dp, bottom = 16.dp)
-        render("home-landscape-cutout", 915, 412, waitFor = "Details", content = {
+        render("home-landscape-cutout", 915, 412, waitFor = "More", content = {
             val viewModel = remember { HomeViewModel(session.library) }
             QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, windowInsets = insets)
         }) {
@@ -424,7 +450,7 @@ class SharedScreensRenderTest {
             QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
         }) {
             expect("94%")
-            onNodeWithText("Details").performClick()
+            onNodeWithText("More").performClick()
             waitUntil(timeoutMillis = 10_000) {
                 onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
             }
@@ -449,11 +475,11 @@ class SharedScreensRenderTest {
     @Test
     fun `featured show waits for episode metadata before starting normal playback`() {
         runBlocking { store.powerSync.execute("DELETE FROM episodes WHERE title_id = '$SHOW'") }
-        render("home-hero-before-episode-sync", 412, 1600, waitFor = "Watch now", content = {
+        render("home-hero-before-episode-sync", 412, 1600, waitFor = "More", content = {
             val viewModel = remember { HomeViewModel(session.library) }
             QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
         }) {
-            onNodeWithText("Watch now").performClick()
+            onNodeWithTag(HERO_WATCH_TAG).performClick()
             waitUntil(timeoutMillis = 10_000) {
                 onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
             }
@@ -462,11 +488,103 @@ class SharedScreensRenderTest {
     }
 
     @Test
+    fun `the hero continues a started show at its next episode, then starts a fresh one at the first`() {
+        render("home-hero-continue", 412, 915, waitFor = "S1 · E2", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+        }) {
+            val watch = onNodeWithTag(HERO_WATCH_TAG)
+            watch.assertTextContains("Continue watching").assertTextContains("S1 · E2")
+            // Ratings, not the year or genres: the Tomatometer and the age badge.
+            expect("94%", "12+")
+            onNodeWithTag(AGE_RATING_TAG, useUnmergedTree = true).assertContentDescriptionEquals("Rated 12+")
+            assertTrue(onAllNodesWithText("Drama", substring = true).fetchSemanticsNodes().isEmpty(), "no genres")
+            // Previews play muted, with no button to unmute them.
+            assertTrue(
+                onAllNodesWithContentDescription("mute preview", substring = true, ignoreCase = true)
+                    .fetchSemanticsNodes().isEmpty(),
+            )
+            val more = onNodeWithTag(HERO_MORE_TAG)
+            more.assertTextEquals("More")
+            val watchBounds = watch.getUnclippedBoundsInRoot()
+            val moreBounds = more.getUnclippedBoundsInRoot()
+            assertEquals(watchBounds.bottom - watchBounds.top, moreBounds.bottom - moreBounds.top, "as tall as Watch")
+            assertEquals(
+                watch.getUnclippedBoundsInRoot().top,
+                more.getUnclippedBoundsInRoot().top,
+                "More sits level with the watch button",
+            )
+            watch.performClick()
+            waitForIdle()
+            assertEquals(episodeId(2), platform.played.single().episodeId)
+
+            runBlocking { store.powerSync.execute("DELETE FROM progress WHERE title_id = '$SHOW'") }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Start watching", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithTag(HERO_WATCH_TAG).assertTextContains("Start watching").assertTextContains("S1 · E1")
+            onNodeWithTag(HERO_WATCH_TAG).performClick()
+            waitForIdle()
+            assertEquals(episodeId(1), platform.played.last().episodeId)
+        }
+    }
+
+    @Test
+    fun `a featured title outside the library offers a compact Explore`() {
+        platform = FakePlatform(mockApi(heroOutsideLibrary = true))
+        render("home-hero-explore", 412, 915, waitFor = "Explore", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+        }) {
+            val explore = onNodeWithText("Explore").getUnclippedBoundsInRoot()
+            assertTrue(explore.right - explore.left < 200.dp, "Explore wraps its label: $explore")
+            assertTrue(abs((explore.left + explore.right).value / 2 - 206f) < 1f, "Explore is centred: $explore")
+            assertTrue(onAllNodesWithTag(HERO_MORE_TAG).fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test
+    fun `hero and title page render at phone portrait, phone landscape and desktop widths`() {
+        useFakeArtwork()
+        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'") }
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        val sizes = listOf(
+            Triple("portrait", 412 to 915, WindowInsets(top = 24.dp, bottom = 24.dp)),
+            Triple("landscape", 915 to 412, WindowInsets(left = 44.dp, top = 24.dp, bottom = 16.dp)),
+            Triple("desktop", 1280 to 820, WindowInsets(0.dp)),
+        )
+        for ((name, size, insets) in sizes) {
+            render("polish-home-$name", size.first, size.second, waitFor = "More", content = {
+                val viewModel = remember { HomeViewModel(session.library) }
+                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, windowInsets = insets)
+            }) {
+                expect("12+", "94%")
+            }
+            render("polish-title-$name", size.first, size.second, waitFor = "16+", content = {
+                SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+            }) {
+                val trailer = onNodeWithText("Trailer").getUnclippedBoundsInRoot()
+                // Without a TMDB logo the name stands in for it.
+                val logo = onAllNodesWithText("Test Show", useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
+                assertTrue(trailer.bottom <= logo.top, "$name: the trailer sits above the logo: $trailer, $logo")
+            }
+        }
+    }
+
+    @Test
     fun `title screen resumes at the next episode and starts the smart download window`() {
         render("title-show", 412, 1700, waitFor = "Season 1", content = {
             SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
-            expect("Continue watching", "S01E02", "7 episodes", "Important information")
+            expect(
+                "Continue watching",
+                "S1 · E2",
+                "7 episodes",
+                "Important information",
+                "87%",
+                "16+",
+                "2024 · 1 season",
+            )
             onNodeWithContentDescription("Download").performClick()
             waitForIdle()
         }
@@ -525,7 +643,7 @@ class SharedScreensRenderTest {
         render("title-movie", 412, 1300, waitFor = "87%", content = {
             SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
-            expect("Continue watching", "Watchlisted", "Trailer", "87%", "Like")
+            expect("Continue watching", "Watchlisted", "Trailer", "87%", "16+", "2023 · 1 h 41 min", "Like")
             onNodeWithContentDescription("Like").performClick()
             waitForIdle()
             expect("Liked")
@@ -649,7 +767,7 @@ class SharedScreensRenderTest {
     @Test
     fun `desktop search shortcut opens search focused and keeps the query on repeat`() {
         val searchRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        render("search-desktop", 1280, 820, waitFor = "Watch now", content = {
+        render("search-desktop", 1280, 820, waitFor = "More", content = {
             val viewModel = remember { HomeViewModel(session.library) }
             QuayApp(
                 viewModel,
@@ -690,7 +808,7 @@ class SharedScreensRenderTest {
             },
         )
         try {
-            runDesktopComposeUiTest(1280, 820, testTimeout = 3.minutes) {
+            runDesktopComposeUiTest(1280, 820, testTimeout = 6.minutes) {
                 setContent {
                     WithBackInput(swipe) {
                         QuayTheme {
@@ -702,9 +820,9 @@ class SharedScreensRenderTest {
                     }
                 }
                 waitUntil(timeoutMillis = 15_000) {
-                    onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
+                    onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty()
                 }
-                onNodeWithText("Details").performClick()
+                onNodeWithText("More").performClick()
                 waitUntil(timeoutMillis = 10_000) {
                     onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()
                 }
@@ -750,108 +868,6 @@ class SharedScreensRenderTest {
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
     }
 
-    @Test
-    fun `hero scrims cover their artwork to the last pixel wherever an edge falls between pixels`() {
-        useFakeArtwork()
-        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'") }
-        platform = FakePlatform(mockApi(heroBackdrops = true))
-        val heroes = listOf(
-            Triple(
-                quay.ui.shared.screens.TITLE_HERO_TAG,
-                "87%",
-                @Composable {
-                    SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
-                },
-            ),
-            Triple(
-                quay.ui.shared.screens.HOME_HERO_TAG,
-                "Details",
-                @Composable {
-                    val viewModel = remember { HomeViewModel(session.library) }
-                    val state by viewModel.uiState.collectAsState()
-                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
-                },
-            ),
-        )
-        // A page halfway through a swipe sits between pixels, and a stretched list ends between them.
-        val transforms = listOf<Pair<String, GraphicsLayerScope.() -> Unit>>(
-            "at rest" to {},
-            "moved 0.3 px" to { translationX = 0.3f },
-            "moved 0.5 px" to { translationX = 0.5f },
-            "stretched" to {
-                scaleY = STRETCH
-                transformOrigin = TransformOrigin(0f, 0f)
-            },
-        )
-        for ((tag, waitFor, screen) in heroes) {
-            for (density in listOf(1f, 1.5f, 2f, 2.25f)) {
-                for ((name, transform) in transforms) {
-                    val edges = heroEdges(density, tag, waitFor, transform, screen)
-                    assertTrue(
-                        edges.left <= RAW_ARTWORK_LIMIT && edges.bottom <= RAW_ARTWORK_LIMIT,
-                        "$tag $name at ${density}x: artwork shows past the scrim at the left edge " +
-                            "(${edges.left}) or the bottom (${edges.bottom})",
-                    )
-                }
-            }
-        }
-    }
-
-    private class HeroEdges(val left: Float, val bottom: Float)
-
-    /** How much brighter than the page the hero's left pixel column and its last pixel rows get, at most. */
-    private fun heroEdges(
-        density: Float,
-        tag: String,
-        waitFor: String,
-        transform: GraphicsLayerScope.() -> Unit,
-        screen: @Composable () -> Unit,
-    ): HeroEdges {
-        var edges: HeroEdges? = null
-        runDesktopComposeUiTest((1100 * density).toInt(), (820 * density).toInt(), testTimeout = 3.minutes) {
-            var background = Color.Unspecified
-            setContent {
-                CompositionLocalProvider(LocalDensity provides Density(density)) {
-                    QuayTheme {
-                        background = MaterialTheme.colorScheme.background
-                        Surface { Box(Modifier.graphicsLayer(transform)) { screen() } }
-                    }
-                }
-            }
-            waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            // Home's hero keeps animating, so the artwork gets a few frames to arrive instead of waiting for idle.
-            mainClock.autoAdvance = false
-            repeat(5) { mainClock.advanceTimeByFrame() }
-            val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
-            val pixels = onRoot().captureToImage().toPixelMap()
-            fun brightness(color: Color) = (color.red + color.green + color.blue) / 3f * 255f
-            val page = brightness(background)
-            fun excess(x: Int, y: Int) = brightness(pixels[x, y]) - page
-            val left = (bounds.left.value * density).toInt()
-            val right = (bounds.right.value * density).toInt() - 4
-            val bottom = (bounds.bottom.value * density).toInt()
-            val inside = (bounds.top.value * density).toInt() + 40 until bottom - 40
-            edges = HeroEdges(
-                left = inside.step(3).maxOf { excess(left, it) },
-                bottom = (bottom - 1..(bottom * STRETCH).toInt() + 1).maxOf { y ->
-                    (left + 4 until right step 3).maxOf { excess(it, y) }
-                },
-            )
-        }
-        return requireNotNull(edges)
-    }
-
-    private fun useFakeArtwork() {
-        val artwork = fakeArtwork()
-        SingletonImageLoader.setUnsafe(
-            ImageLoader.Builder(PlatformContext.INSTANCE).components {
-                add(FakeArtworkFetcher.Factory(artwork))
-            }.build(),
-        )
-    }
-
     // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
     private fun render(
         name: String,
@@ -860,7 +876,7 @@ class SharedScreensRenderTest {
         waitFor: String,
         content: @Composable () -> Unit,
         checks: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, height, testTimeout = 3.minutes) {
+    ) = runDesktopComposeUiTest(width, height, testTimeout = 6.minutes) {
         setContent { QuayTheme { Surface(content = content) } }
         try {
             waitUntil(timeoutMillis = 15_000) {
@@ -953,6 +969,15 @@ private suspend fun seed(store: ProfileSyncStore) {
 }
 
 /** Hands every artwork request the same decoded picture, the way Coil's memory cache would on a warm app. */
+private fun useFakeArtwork() {
+    val artwork = fakeArtwork()
+    SingletonImageLoader.setUnsafe(
+        ImageLoader.Builder(PlatformContext.INSTANCE).components {
+            add(FakeArtworkFetcher.Factory(artwork))
+        }.build(),
+    )
+}
+
 private class FakeArtworkFetcher(private val image: CoilImage) : Fetcher {
     override suspend fun fetch() = ImageFetchResult(image, false, DataSource.MEMORY)
 
@@ -979,6 +1004,235 @@ private fun fakeArtwork(width: Int = 1280, height: Int = 720): CoilImage {
     return bitmap.asImage()
 }
 
+/** The title page's colours, read from its artwork, across the app and on two very different titles. */
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
+class TitleThemeRenderTest {
+    private lateinit var dbDir: File
+    private lateinit var scope: CoroutineScope
+    private lateinit var store: ProfileSyncStore
+    private lateinit var platform: FakePlatform
+    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+
+    @BeforeTest
+    fun setUp() = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        dbDir = Files.createTempDirectory("quay-theme-test").toFile()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        store = ProfileSyncStore.openLocal(
+            ProfileId(PROFILE),
+            DatabaseDriverFactory(),
+            scope,
+            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
+        )
+        seed(store)
+        platform = FakePlatform(mockApi())
+    }
+
+    @AfterTest
+    fun tearDown() = runBlocking {
+        SingletonImageLoader.reset()
+        store.close()
+        scope.cancel()
+        dbDir.deleteRecursively()
+        Dispatchers.resetMain()
+    }
+
+    private val session get() = QuaySession(
+        "Ada",
+        "https://quay.test",
+        store,
+        OfflineFirstLibraryRepository(store.session.database),
+    )
+
+    @Test
+    fun `a title page wears its own colours over Home's and only the bar follows the page on top`() {
+        useArtworkByName()
+        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/teal.jpg' WHERE id = '$SHOW'") }
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        val swipe = BackSwipe()
+        runDesktopComposeUiTest(412, 915, testTimeout = 6.minutes) {
+            setContent {
+                WithBackInput(swipe) {
+                    QuayTheme {
+                        Surface {
+                            val viewModel = remember { HomeViewModel(session.library) }
+                            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+                        }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 15_000) { onAllNodesWithTag(HERO_MORE_TAG).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(pillColor(HERO_WATCH_TAG).chroma() < GREY_CHROMA, "Home wears Quay's neutral scheme")
+            val neutralBar = barColor()
+            assertTrue(neutralBar.chroma() < GREY_CHROMA, "so does the bar: $neutralBar")
+
+            // The first visit reads the title's colours from its artwork; the page and the bar take them on.
+            onNodeWithTag(HERO_MORE_TAG).performClick()
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() &&
+                    pillColor(TITLE_WATCH_TAG).let { it.chroma() > TINTED_CHROMA && it.hueNear(TEAL) } &&
+                    barColor().let { it.chroma() > TINTED_CHROMA && it.hueNear(TEAL) }
+            }
+            waitForIdle()
+            val tealBar = barColor()
+            captureScreenshot("title-theme-app-teal")
+
+            // Halfway through a back swipe each page keeps its own colours; the bar sits between them.
+            mainClock.autoAdvance = false
+            swipe.start()
+            swipe.move(0.5f)
+            // The pages move the frame the fingers do; the bar recomposes in its new colours on the next.
+            mainClock.advanceTimeByFrame()
+            mainClock.advanceTimeByFrame()
+            captureScreenshot("title-theme-back-swipe")
+            assertTrue(pillColor(TITLE_WATCH_TAG).hueNear(TEAL), "the title keeps its colours under the fingers")
+            assertTrue(pillColor(HERO_WATCH_TAG).chroma() < GREY_CHROMA, "Home keeps its own beneath it")
+            assertBetween(neutralBar, tealBar, barColor(), "the bar follows the fingers")
+
+            swipe.complete()
+            mainClock.advanceTimeBy(SETTLE_MS)
+            assertClose(neutralBar, barColor(), "back on Home, the bar settles on Quay's scheme")
+
+            // Opened again, the title slides in already in its colours over Home's, and only the bar eases.
+            onNodeWithTag(HERO_MORE_TAG).performClick()
+            mainClock.advanceTimeByFrame()
+            mainClock.advanceTimeBy(FRAME_MS * 5)
+            assertTrue(pillColor(TITLE_WATCH_TAG).hueNear(TEAL), "the title arrives in its own colours")
+            assertTrue(pillColor(HERO_WATCH_TAG).chroma() < GREY_CHROMA, "Home keeps its own as it is covered")
+            assertBetween(neutralBar, tealBar, barColor(), "the bar eases to the title's colours")
+            mainClock.advanceTimeBy(SETTLE_MS)
+            assertClose(tealBar, barColor(), "and settles on them")
+
+            onNodeWithContentDescription("Back").performClick()
+            mainClock.advanceTimeByFrame()
+            mainClock.advanceTimeBy(FRAME_MS * 3)
+            assertBetween(neutralBar, tealBar, barColor(), "going back, the bar eases back")
+            mainClock.advanceTimeBy(SETTLE_MS)
+            assertClose(neutralBar, barColor(), "to Quay's scheme")
+            assertTrue(pillColor(HERO_WATCH_TAG).chroma() < GREY_CHROMA, "and Home never changed")
+        }
+    }
+
+    @Test
+    fun `two very different titles each wear their own scheme at phone and desktop widths`() {
+        useArtworkByName()
+        runBlocking {
+            store.powerSync.execute("UPDATE titles SET backdrop = '/teal.jpg' WHERE id = '$SHOW'")
+            store.powerSync.execute("UPDATE titles SET backdrop = '/ember.jpg' WHERE id = '$MOVIE'")
+        }
+        val titles = listOf(Triple("teal-show", SHOW, TEAL), Triple("ember-movie", MOVIE, EMBER))
+        for ((name, id, seed) in titles) {
+            for ((size, width, height) in listOf(Triple("phone", 412, 1100), Triple("desktop", 1280, 820))) {
+                runDesktopComposeUiTest(width, height, testTimeout = 6.minutes) {
+                    val themes = TitleThemes()
+                    setContent {
+                        QuayTheme {
+                            CompositionLocalProvider(LocalTitleThemes provides themes) {
+                                TitleTheme(themes.scheme(id)) {
+                                    Surface {
+                                        SharedTitleScreen(id, null, store, session.library, platform, {}, {})
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    waitUntil(timeoutMillis = 15_000) { themes.has(id) }
+                    waitUntil(timeoutMillis = 15_000) { pillColor(TITLE_WATCH_TAG).hueNear(seed) }
+                    waitForIdle()
+                    captureScreenshot("title-theme-$name-$size")
+                }
+            }
+        }
+    }
+
+    /** The colour of the button tagged [tag], just inside its start edge or the window's, as drawn. */
+    private fun ComposeUiTest.pillColor(tag: String): Color {
+        val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+        val pixels = onRoot().captureToImage().toPixelMap()
+        return with(density) {
+            pixels[maxOf(bounds.left + 6.dp, 6.dp).roundToPx(), ((bounds.top + bounds.bottom) / 2).roundToPx()]
+        }
+    }
+
+    /** The bar's primary: the selected Home item's indicator, beside its icon above the label. */
+    private fun ComposeUiTest.barColor(): Color {
+        val label = onAllNodesWithText("Home", useUnmergedTree = true).fetchSemanticsNodes()
+            .maxBy { it.boundsInRoot.top }.boundsInRoot
+        val pixels = onRoot().captureToImage().toPixelMap()
+        val beside = 20 * density.density
+        return pixels[(label.center.x + beside).roundToInt(), (label.top - beside).roundToInt()]
+    }
+
+    private fun assertClose(expected: Color, actual: Color, message: String) =
+        assertTrue(distance(expected, actual) <= 0.02f, "$message: expected $expected, got $actual")
+
+    /** [actual] lies clearly between [from] and [to], neither one nor the other. */
+    private fun assertBetween(from: Color, to: Color, actual: Color, message: String) = assertTrue(
+        distance(from, actual) > 0.03f && distance(to, actual) > 0.03f &&
+            distance(from, actual) < distance(from, to) && distance(to, actual) < distance(from, to),
+        "$message: $actual is not between $from and $to",
+    )
+
+    private fun distance(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
+
+    private fun Color.chroma() = Hct.fromInt(toArgb()).chroma
+
+    private fun Color.hueNear(seed: Color): Boolean {
+        val d = abs(Hct.fromInt(toArgb()).hue - Hct.fromInt(seed.toArgb()).hue)
+        return minOf(d, 360.0 - d) < 30.0
+    }
+
+    /** Serves artwork whose name says its colour ("/teal.jpg"), and the busy test pattern for anything else. */
+    private fun useArtworkByName() {
+        val pattern = fakeArtwork()
+        val named = mapOf("teal" to fakeArtwork(TEAL), "ember" to fakeArtwork(EMBER))
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(PlatformContext.INSTANCE).components {
+                add(
+                    Fetcher.Factory<Uri> { data, _, _ ->
+                        val image = named.entries.firstOrNull { it.key in data.toString() }?.value ?: pattern
+                        Fetcher { ImageFetchResult(image, false, DataSource.MEMORY) }
+                    },
+                )
+            }.build(),
+        )
+    }
+
+    private fun ComposeUiTest.captureScreenshot(name: String) {
+        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+            .encodeToData(EncodedImageFormat.PNG)
+        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
+    }
+}
+
+/** Artwork in one [color]: darker towards the bottom, a lighter glow at the top, as a real backdrop might be. */
+private fun fakeArtwork(color: Color, width: Int = 1280, height: Int = 720): CoilImage {
+    val surface = Surface.makeRasterN32Premul(width, height)
+    val paint = Paint()
+    for (y in 0 until height step 8) {
+        val shade = 1f - 0.6f * y / height
+        paint.color = Color(color.red * shade, color.green * shade, color.blue * shade).toArgb()
+        surface.canvas.drawRect(Rect.makeXYWH(0f, y.toFloat(), width.toFloat(), 8f), paint)
+    }
+    paint.color = Color.White.copy(alpha = 0.25f).toArgb()
+    surface.canvas.drawCircle(width * 0.7f, height * 0.25f, height * 0.2f, paint)
+    val bitmap = Bitmap()
+    bitmap.allocN32Pixels(width, height)
+    surface.makeImageSnapshot().readPixels(bitmap, 0, 0)
+    bitmap.setImmutable()
+    return bitmap.asImage()
+}
+
+private val TEAL = Color(0xFF0F7C7A)
+
+private const val FRAME_MS = 16L
+private const val SETTLE_MS = 2_000L
+private val EMBER = Color(0xFFC4471A)
+
+/** Below this HCT chroma a button reads as grey; above [TINTED_CHROMA] it wears a title's colour. */
+private const val GREY_CHROMA = 6.0
+private const val TINTED_CHROMA = 15.0
+
 /** How far the trackpad stretches a list in the seam test: its end lands between two pixels. */
 private const val STRETCH = 1.0031f
 
@@ -1003,4 +1257,149 @@ private fun WithBackInput(input: NavigationEventInput, content: @Composable () -
         onDispose { owner.navigationEventDispatcher.removeInput(input) }
     }
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, content = content)
+}
+
+/** The heroes' scrims at every density and sub-pixel offset: many full renders, so a class of its own. */
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
+class HeroScrimRenderTest {
+    private lateinit var dbDir: File
+    private lateinit var scope: CoroutineScope
+    private lateinit var store: ProfileSyncStore
+    private lateinit var platform: FakePlatform
+
+    @BeforeTest
+    fun setUp() = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        dbDir = Files.createTempDirectory("quay-scrim-test").toFile()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        store = ProfileSyncStore.openLocal(
+            ProfileId(PROFILE),
+            DatabaseDriverFactory(),
+            scope,
+            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
+        )
+        seed(store)
+        platform = FakePlatform(mockApi())
+    }
+
+    @AfterTest
+    fun tearDown() = runBlocking {
+        SingletonImageLoader.reset()
+        store.close()
+        scope.cancel()
+        dbDir.deleteRecursively()
+        Dispatchers.resetMain()
+    }
+
+    private val session get() = QuaySession(
+        "Ada",
+        "https://quay.test",
+        store,
+        OfflineFirstLibraryRepository(store.session.database),
+    )
+
+    @Test
+    fun `hero scrims cover their artwork to the last pixel wherever an edge falls between pixels`() {
+        useFakeArtwork()
+        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'") }
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        val heroes = listOf(
+            Triple(
+                quay.ui.shared.screens.TITLE_HERO_TAG,
+                "87%",
+                @Composable {
+                    SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+                },
+            ),
+            Triple(
+                quay.ui.shared.screens.HOME_HERO_TAG,
+                "More",
+                @Composable {
+                    val viewModel = remember { HomeViewModel(session.library) }
+                    val state by viewModel.uiState.collectAsState()
+                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
+                },
+            ),
+        )
+        // A page halfway through a swipe sits between pixels, and a stretched list ends between them.
+        val transforms = listOf<Pair<String, GraphicsLayerScope.() -> Unit>>(
+            "at rest" to {},
+            "moved 0.3 px" to { translationX = 0.3f },
+            "moved 0.5 px" to { translationX = 0.5f },
+            "stretched" to {
+                scaleY = STRETCH
+                transformOrigin = TransformOrigin(0f, 0f)
+            },
+        )
+        for ((tag, waitFor, screen) in heroes) {
+            for (density in listOf(1f, 1.5f, 2f, 2.25f)) {
+                for ((name, transform) in transforms) {
+                    val edges = heroEdges(density, tag, waitFor, transform, screen)
+                    assertTrue(
+                        edges.left <= RAW_ARTWORK_LIMIT && edges.bottom <= RAW_ARTWORK_LIMIT,
+                        "$tag $name at ${density}x: artwork shows past the scrim at the left edge " +
+                            "(${edges.left}) or the bottom (${edges.bottom})",
+                    )
+                }
+            }
+        }
+    }
+
+    private class HeroEdges(val left: Float, val bottom: Float)
+
+    /** How much brighter than the page the hero's left pixel column and its last pixel rows get, at most. */
+    private fun heroEdges(
+        density: Float,
+        tag: String,
+        waitFor: String,
+        transform: GraphicsLayerScope.() -> Unit,
+        screen: @Composable () -> Unit,
+    ): HeroEdges {
+        var edges: HeroEdges? = null
+        runDesktopComposeUiTest((1100 * density).toInt(), (820 * density).toInt(), testTimeout = 6.minutes) {
+            var background = Color.Unspecified
+            // Frame by frame from the start: a free-running clock would play Home's ten-second backdrop drift and
+            // its carousel frame after frame before the page counts as idle, which CI's CPU renderer can't afford.
+            mainClock.autoAdvance = false
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(density)) {
+                    QuayTheme {
+                        background = MaterialTheme.colorScheme.background
+                        Surface { Box(Modifier.graphicsLayer(transform)) { screen() } }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 15_000) {
+                mainClock.advanceTimeByFrame()
+                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            // The artwork arrives on its own time; measure only once it covers the middle of the hero.
+            waitUntil(timeoutMillis = 15_000) {
+                mainClock.advanceTimeByFrame()
+                val hero = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+                val middle = onRoot().captureToImage().toPixelMap()[
+                    ((hero.left + hero.right).value / 2 * density).toInt(),
+                    ((hero.top.value + 120) * density).toInt(),
+                ]
+                abs(middle.red - background.red) + abs(middle.green - background.green) > 0.1f
+            }
+            repeat(5) { mainClock.advanceTimeByFrame() }
+            val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            val pixels = onRoot().captureToImage().toPixelMap()
+            fun brightness(color: Color) = (color.red + color.green + color.blue) / 3f * 255f
+            val page = brightness(background)
+            fun excess(x: Int, y: Int) = brightness(pixels[x, y]) - page
+            val left = (bounds.left.value * density).toInt()
+            val right = (bounds.right.value * density).toInt() - 4
+            val bottom = (bounds.bottom.value * density).toInt()
+            val inside = (bounds.top.value * density).toInt() + 40 until bottom - 40
+            edges = HeroEdges(
+                left = inside.step(3).maxOf { excess(left, it) },
+                bottom = (bottom - 1..(bottom * STRETCH).toInt() + 1).maxOf { y ->
+                    (left + 4 until right step 3).maxOf { excess(it, y) }
+                },
+            )
+        }
+        return requireNotNull(edges)
+    }
 }
