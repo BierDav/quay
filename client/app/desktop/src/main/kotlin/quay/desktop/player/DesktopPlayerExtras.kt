@@ -6,17 +6,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Airplay
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.DpRect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.filterNotNull
+import quay.desktop.DesktopConnect
 import quay.desktop.pip.MacAirPlay
+import quay.desktop.pip.MacAirPlayTargets
 import quay.desktop.pip.MacPictureInPicture
 import quay.desktop.pip.PictureInPictureButton
 import quay.desktop.pip.rememberMacAirPlay
@@ -24,15 +21,13 @@ import quay.desktop.pip.rememberMacPictureInPicture
 import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
-import quay.ui.player.PlayerReceiverRow
 import quay.ui.player.PlayerSession
-import quay.ui.shared.connect.QuayConnect
 
 /** The macOS player's picture in picture, and Quay Connect with AirPlay among its receivers. */
 private class DesktopPlayerExtras(
     private val pip: MacPictureInPicture,
     private val airPlay: MacAirPlay,
-    private val connect: QuayConnect,
+    private val connect: DesktopConnect,
 ) : PlayerExtras {
     override val elsewhere: PlayerElsewhere?
         get() = when {
@@ -45,11 +40,10 @@ private class DesktopPlayerExtras(
 
     override val hasConnect: Boolean get() = true
 
+    /** The Connect bar's list, AirPlay included: its row opens the system's AirPlay menu for this player. */
     @Composable
     override fun ColumnScope.ConnectPanel(close: () -> Unit) {
-        ConnectPlayerPanel(connect, close) {
-            if (airPlay.isSupported) AirPlayRow(airPlay)
-        }
+        ConnectPlayerPanel(connect.connect, connect.cast, close)
     }
 
     @Composable
@@ -58,37 +52,12 @@ private class DesktopPlayerExtras(
     }
 }
 
-/** AirPlay in the Connect card: opens the system's AirPlay menu next to the row. */
-@Composable
-private fun AirPlayRow(airPlay: MacAirPlay) {
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    val density = LocalDensity.current
-    PlayerReceiverRow(
-        icon = Icons.Rounded.Airplay,
-        label = "AirPlay",
-        detail = when {
-            airPlay.isActive -> "Playing over AirPlay"
-            airPlay.routesAvailable -> "Apple TV and AirPlay speakers nearby"
-            else -> "No AirPlay devices found"
-        },
-        onClick = {
-            with(density) {
-                airPlay.showPicker(
-                    DpRect(bounds.left.toDp(), bounds.top.toDp(), bounds.right.toDp(), bounds.bottom.toDp()),
-                )
-            }
-        },
-        active = airPlay.isActive,
-        modifier = Modifier.onGloballyPositioned { bounds = it.boundsInWindow() },
-    )
-}
-
 /** Publishes [session] to Now Playing and gives it picture in picture and AirPlay in [window]. */
 @Composable
 internal fun rememberDesktopPlayerExtras(
     session: PlayerSession,
     window: TaoPlayerWindow,
-    connect: QuayConnect,
+    connect: DesktopConnect,
 ): PlayerExtras {
     NowPlayingEffect(session)
     val player = session.player
@@ -102,7 +71,29 @@ internal fun rememberDesktopPlayerExtras(
         onSkip = { seconds -> session.seekBy((seconds * MILLIS_PER_SECOND).toLong()) },
     )
     val airPlay = rememberMacAirPlay(player, window::nsWindow)
+    AirPlayWhenReady(connect.cast, airPlay)
     return remember(pip, airPlay, connect) { DesktopPlayerExtras(pip, airPlay, connect) }
+}
+
+/**
+ * Makes [airPlay] the one the Connect list's AirPlay row acts on while this player is open, and opens the AirPlay
+ * menu as soon as the video is up when AirPlay was picked for it before ([MacAirPlayTargets.armed]): from the list
+ * with no video open, or from another device.
+ */
+@Composable
+private fun AirPlayWhenReady(targets: MacAirPlayTargets, airPlay: MacAirPlay) {
+    DisposableEffect(targets, airPlay) {
+        targets.player = airPlay
+        onDispose { if (targets.player === airPlay) targets.player = null }
+    }
+    LaunchedEffect(targets, airPlay) {
+        snapshotFlow { targets.armed?.takeIf { it.skip !== airPlay && airPlay.hasSession } }
+            .filterNotNull()
+            .collect {
+                targets.armed = null
+                airPlay.showPickerAtMouse()
+            }
+    }
 }
 
 private const val MILLIS_PER_SECOND = 1_000

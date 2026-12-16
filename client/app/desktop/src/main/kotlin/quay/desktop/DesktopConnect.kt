@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.CoroutineScope
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
+import quay.desktop.pip.MacAirPlayTargets
 import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectDeviceStore
@@ -19,6 +20,9 @@ import java.util.prefs.Preferences
 /** The Mac's Quay Connect: online while signed in, its commands carried out by the shared player. */
 internal class DesktopConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver) {
     val host = ConnectHost(connect)
+
+    /** AirPlay, for the Connect bar and the player's Connect card alike. */
+    val cast = MacAirPlayTargets()
 }
 
 @Composable
