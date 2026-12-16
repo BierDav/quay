@@ -7,7 +7,10 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
@@ -72,7 +75,10 @@ internal class WebPlayerExtras(
     }
 }
 
-/** Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. */
+/**
+ * Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. With
+ * a Cast session already running, the video goes there as soon as it plays.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 @Composable
 internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnect): WebPlayerExtras {
@@ -91,6 +97,11 @@ internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnec
         },
         onEnd = { seconds -> session.seekTo((seconds * MILLIS_PER_SECOND).toLong()) },
     )
+    // A session that ran before this player opened (started from the Connect bar, say) takes the video once it plays.
+    LaunchedEffect(cast, session) {
+        snapshotFlow { cast.isConnected && session.showsVideo }.first { it }
+        cast.join()
+    }
     return remember(pip, cast, connect) { WebPlayerExtras(pip, cast, connect) }
 }
 

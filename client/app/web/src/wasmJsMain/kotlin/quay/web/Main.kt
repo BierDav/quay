@@ -40,6 +40,7 @@ import quay.ui.shared.pairing.SharedTvSignInScreen
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
+import quay.web.cast.WebCastTargets
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
@@ -139,6 +140,7 @@ private fun WebApp(
                     railTopPadding = 19.5.dp,
                     windowInsets = insets,
                     connect = connect.host,
+                    cast = remember { WebCastTargets() },
                 )
                 NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
                 val pairCode by auth.pairCode.collectAsStateWithLifecycle()

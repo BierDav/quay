@@ -64,6 +64,9 @@ class BrowserCast internal constructor() {
     internal var onStarted: () -> Unit = {}
     internal var onEnded: (positionSeconds: Double) -> Unit = {}
 
+    /** Whether this session's receiver has been given [media]; once per session. */
+    private var loaded = false
+
     /**
      * Not connected: asks for a device (Chrome's picker), then plays [media] there. Connected: shows the
      * picker again, where the viewer can stop casting. Call it from a click.
@@ -91,14 +94,30 @@ class BrowserCast internal constructor() {
 
     internal fun onSessionStarted(device: String) {
         deviceName = device.ifEmpty { null }
+        load()
+    }
+
+    /**
+     * Plays [media] on the receiver of a session that was already running, started before this player opened (from
+     * the Connect bar, say), unless the receiver already has it. Call it once [media] is there.
+     */
+    fun join() {
+        if (isConnected) load()
+    }
+
+    private fun load() {
+        if (loaded) return
         val next = media() ?: return
+        loaded = true
         onStarted()
         castLoad(next.streamUrl, next.title, next.subtitle, next.imageUrl, next.startSeconds)
     }
 
     internal fun onSessionEnded() {
         deviceName = null
-        onEnded(remotePosition)
+        val had = loaded
+        loaded = false
+        if (had) onEnded(remotePosition)
     }
 
     internal fun onProgress(position: Double, duration: Double, paused: Boolean) {
