@@ -131,18 +131,18 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import coil3.Image as CoilImage
 
-private const val PROFILE = "01950000-0000-7000-8000-0000000000aa"
-private const val SHOW = "01950000-0000-7000-8000-000000000101"
-private const val MOVIE = "01950000-0000-7000-8000-000000000201"
-private const val MOVIE_VIDEO = "01950000-0000-7000-8000-000000000202"
+internal const val PROFILE = "01950000-0000-7000-8000-0000000000aa"
+internal const val SHOW = "01950000-0000-7000-8000-000000000101"
+internal const val MOVIE = "01950000-0000-7000-8000-000000000201"
+internal const val MOVIE_VIDEO = "01950000-0000-7000-8000-000000000202"
 private const val SEASON = "01950000-0000-7000-8000-000000000111"
-private const val TS = "2026-12-13 04:00:00+00"
+internal const val TS = "2026-12-13 04:00:00+00"
 
-private fun episodeId(n: Int) = "01950000-0000-7000-8000-00000000012$n"
-private fun episodeVideo(n: Int) = "01950000-0000-7000-8000-00000000013$n"
+internal fun episodeId(n: Int) = "01950000-0000-7000-8000-00000000012$n"
+internal fun episodeVideo(n: Int) = "01950000-0000-7000-8000-00000000013$n"
 
 /** Records every platform call the shared screens make, so tests can assert behavior without a device. */
-private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
+internal class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     private val client = api
     override val downloads = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     override val pauseOnMetered = MutableStateFlow(true)
@@ -198,7 +198,7 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = block(client)
 }
 
-private fun mockApi(
+internal fun mockApi(
     retryHomePage: Boolean = false,
     heroBackdrops: Boolean = false,
     heroOutsideLibrary: Boolean = false,
@@ -948,7 +948,7 @@ class SharedScreensRenderTest {
     }
 }
 
-private suspend fun seed(store: ProfileSyncStore) {
+internal suspend fun seed(store: ProfileSyncStore) {
     val db = store.powerSync
     db.execute(
         """
@@ -1020,7 +1020,7 @@ private class TestMotion(var scale: Float = 0f) : MotionDurationScale {
 }
 
 /** Hands every artwork request the same decoded picture, the way Coil's memory cache would on a warm app. */
-private fun useFakeArtwork() {
+internal fun useFakeArtwork() {
     val artwork = fakeArtwork()
     SingletonImageLoader.setUnsafe(
         ImageLoader.Builder(PlatformContext.INSTANCE).components {

@@ -110,6 +110,16 @@
     <string name="title_watched">Watched</string>
     <string name="title_unavailable">Unavailable</string>
     <string name="title_download_episode">Download episode</string>
+    <string name="processing_uploading">Uploading</string>
+    <string name="processing_queued">Waiting to process</string>
+    <string name="processing">Processing</string>
+    <string name="processing_failed">Processing failed</string>
+    <string name="processing_failed_body">Send the file to Quay again to try once more.</string>
+    <string name="processing_stage_probing">Inspecting</string>
+    <string name="processing_stage_packaging">Packaging</string>
+    <string name="processing_stage_encoding">Encoding</string>
+    <string name="processing_stage_analyzing">Checking the picture</string>
+    <string name="processing_stage_publishing">Storing</string>
     <string name="sign_in_open_failed">Could not open sign-in.</string>
     <string name="sign_in_title">Sign in to Quay</string>
     <string name="sign_in_body">Connect to your Quay server to sync your library, watch progress, and recommendations.</string>
