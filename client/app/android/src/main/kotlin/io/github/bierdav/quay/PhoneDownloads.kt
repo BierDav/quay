@@ -18,7 +18,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -143,12 +145,14 @@ internal object PhoneDownloads {
             val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
                 try {
                     gate.exclusive { downloadHls(appContext, phoneAuth, videoId, label) }
+                    ensureActive() // removed meanwhile: blocking I/O does not see cancellation
                     _progress.update { it + (videoId to 1f) }
                     postDoneNotification(appContext, videoId, label, failure = null)
                 } catch (cancelled: CancellationException) {
                     cancelNotification(appContext, videoId)
                     throw cancelled
                 } catch (failure: Exception) {
+                    ensureActive() // a removed download failing on its deleted folder is not an error
                     // Keep what is on disk, so a retry continues where this one stopped.
                     val message = downloadFailureMessage(failure)
                     _errors.update { it + (videoId to message) }
@@ -273,6 +277,7 @@ internal object PhoneDownloads {
             val partFile = File(dir, "$localName.part")
             retryTransient(::isTransient) { downloadFile(segUrl, partFile) }
             if (!partFile.renameTo(destFile)) throw IOException("Could not save $localName")
+            currentCoroutineContext().ensureActive()
             downloadedBytes += destFile.length()
             val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
             _speedBytesPerSec.update { it + (videoId to (downloadedBytes * 1000L / elapsedMs)) }
