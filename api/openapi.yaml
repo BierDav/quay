@@ -825,6 +825,104 @@ components:
           description: English localization, if available.
           type: string
       type: object
+    PairingCodeInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PairingCodeInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        code:
+          description: The code shown on the TV; case, spaces and dashes are ignored.
+          maxLength: 16
+          minLength: 8
+          type: string
+      required:
+        - code
+      type: object
+    PairingDTO:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PairingDTO.json
+          format: uri
+          readOnly: true
+          type: string
+        code:
+          description: The code to show on the TV, as XXXX-XXXX.
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        interval:
+          description: Seconds to wait between polls.
+          format: int64
+          type: integer
+        pollToken:
+          description: Secret the TV polls with; never shown or put in a URL.
+          type: string
+        verificationUrl:
+          description: Page that approves this code, for a QR code.
+          type: string
+      required:
+        - code
+        - pollToken
+        - verificationUrl
+        - expiresAt
+        - interval
+      type: object
+    PairingPollDTO:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PairingPollDTO.json
+          format: uri
+          readOnly: true
+          type: string
+        session:
+          $ref: "#/components/schemas/SessionDTO"
+          description: The TV's new session, only with approved.
+        status:
+          enum:
+            - pending
+            - approved
+            - denied
+            - expired
+          type: string
+      required:
+        - status
+      type: object
+    PairingRequestDTO:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PairingRequestDTO.json
+          format: uri
+          readOnly: true
+          type: string
+        code:
+          description: The code, as XXXX-XXXX.
+          type: string
+        deviceName:
+          description: What the TV calls itself.
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+      required:
+        - code
+        - deviceName
+        - expiresAt
+      type: object
     PlaybackOutputBody:
       additionalProperties: false
       properties:
@@ -844,6 +942,23 @@ components:
       required:
         - streamUrl
         - positionSeconds
+      type: object
+    PollPairingInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PollPairingInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        pollToken:
+          maxLength: 43
+          minLength: 43
+          type: string
+      required:
+        - pollToken
       type: object
     ProfileDTO:
       additionalProperties: false
@@ -1103,6 +1218,21 @@ components:
       required:
         - code
         - codeVerifier
+      type: object
+    StartPairingInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/StartPairingInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        deviceName:
+          description: What the TV calls itself, shown when approving.
+          maxLength: 60
+          type: string
       type: object
     SyncOperationDTO:
       additionalProperties: false
@@ -1772,6 +1902,311 @@ paths:
       summary: Read a private HLS playlist or segment
       tags:
         - videos
+  /v1/auth/pairings:
+    post:
+      description: Public. Returns a short code and a verification URL to show, and a secret poll token.
+      operationId: startPairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartPairingInputBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingDTO"
+          description: Created
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      summary: Start signing in a TV from another device
+      tags:
+        - auth
+  /v1/auth/pairings/approve:
+    post:
+      operationId: approvePairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairingCodeInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Sign a TV in to the signed-in profile
+      tags:
+        - auth
+  /v1/auth/pairings/deny:
+    post:
+      operationId: denyPairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairingCodeInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Refuse to sign a TV in
+      tags:
+        - auth
+  /v1/auth/pairings/lookup:
+    post:
+      operationId: lookupPairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairingCodeInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingRequestDTO"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Find the TV waiting for a code
+      tags:
+        - auth
+  /v1/auth/pairings/poll:
+    post:
+      description: Public. An approved pairing returns its session once; after that it is expired.
+      operationId: pollPairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PollPairingInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingPollDTO"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      summary: Check whether a TV's code was approved
+      tags:
+        - auth
   /v1/auth/session:
     delete:
       operationId: revokeSession

@@ -70,9 +70,11 @@ func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 // Dependencies holds the collaborators needed to serve Quay's HTTP API.
 // In schema-only mode (`quay openapi`), Store and Auth may be nil.
 type Dependencies struct {
-	Store     *store.Store
-	Auth      Authenticator
-	SignIn    SignInService
+	Store  *store.Store
+	Auth   Authenticator
+	SignIn SignInService
+	// Pairing signs TVs in from another device; nil answers its routes with 503.
+	Pairing   PairingService
 	WatchSync *watchsync.Service
 	Media     *media.Service
 	Episodes  *catalog.Episodes
@@ -113,6 +115,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 
 	registerSystemRoutes(api, deps)
 	registerSignInRoutes(api, deps.SignIn)
+	registerPairingRoutes(api, deps.Pairing)
 	registerProfileRoutes(api, deps)
 	registerAPITokenRoutes(api, deps.Store)
 	registerWatchSyncRoutes(api, deps.WatchSync)

@@ -148,6 +148,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Store:     s,
 		Auth:      auth.NewTokenAuthenticator(s),
 		SignIn:    signIn,
+		Pairing:   auth.NewPairing(s, cfg.PublicURL),
 		WatchSync: stoSync,
 		Media:     videos,
 		Episodes:  episodes,
