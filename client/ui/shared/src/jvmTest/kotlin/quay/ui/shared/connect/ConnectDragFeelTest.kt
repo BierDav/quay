@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -93,6 +94,49 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
         f.scope.cancel()
     }
 
+    @Test
+    fun `a touchpad swipe keeps the bar though the bar moves out from under the cursor`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false)
+            val range = measureRange(f)
+            val closed = barTop()
+            open(f)
+            // The cursor rests on the open bar's header while two fingers swipe down frame by frame: the header
+            // sinks below the cursor long before the swipe ends, leaving it over the page.
+            val cursor = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot.center
+            val units = range * 1.5f / (wheelStep.value * density.density) / SWIPE_FRAMES
+            mainClock.autoAdvance = false
+            repeat(SWIPE_FRAMES) {
+                onRoot().performMouseInput {
+                    moveTo(cursor)
+                    scroll(-units, ScrollWheel.Vertical)
+                }
+                mainClock.advanceTimeByFrame()
+            }
+            assertTrue(barTop() > closed, "the whole swipe moved the bar, past closed: ${barTop() - closed}")
+            mainClock.autoAdvance = true
+            mainClock.advanceTimeBy(IDLE_MS)
+            awaitClosed(f)
+            assertEquals(closed, barTop(), 0.5f, "it settled closed")
+            f.scope.cancel()
+        }
+
+    @Test
+    fun `a touchpad swipe down on the open list from its top closes the bar, even when the list fits`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false)
+            val range = measureRange(f)
+            open(f)
+            val units = range * 0.7f / (wheelStep.value * density.density)
+            onNodeWithTag(DEVICES_TAG).performMouseInput {
+                moveTo(center)
+                repeat(DRAG_STEPS) { scroll(-units / DRAG_STEPS, ScrollWheel.Vertical) }
+            }
+            mainClock.advanceTimeBy(IDLE_MS)
+            awaitClosed(f)
+            f.scope.cancel()
+        }
+
     /** Pulls the bar [STEPS] times by [dy] each, the finger staying down: how far it moved on each pull. */
     private fun ComposeUiTest.gives(from: Float, dy: Float): List<Float> {
         var last = from
@@ -121,6 +165,7 @@ private const val FLICK_STEPS = 3
 private const val FRAME_MS = 8L
 private const val SETTLE_FRAMES = 60
 private const val IDLE_MS = 300L
+private const val SWIPE_FRAMES = 12
 
 /** Where the old rubber band stopped (24 dp at density 1). */
 private const val OLD_CAP = 24f

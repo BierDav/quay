@@ -45,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -62,10 +61,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerEvent
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -97,6 +92,7 @@ import quay.ui.resources.connect_collapse
 import quay.ui.resources.connect_open
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.time.TimeSource
 
 /** The app's Quay Connect, with whether its bar is open into the device list. */
@@ -166,12 +162,13 @@ fun ConnectOverlay(
     // The bar takes the open list with it when it leaves.
     LaunchedEffect(visible) { if (!visible) host.collapse() }
     val seek = remember { SeekDrag() }
+    val touchpad = rememberTouchpadDrag()
     ConnectBack(host, seek)
 
     val state = OverlayState(nowPlaying, selected ?: last.value, visible)
     val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
     val fillState = rememberBarFill(nowPlaying, seek)
-    val bar = BarState(devices, online, seek, selected?.id)
+    val bar = BarState(devices, online, seek, selected?.id, touchpad)
 
     // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -194,6 +191,7 @@ fun ConnectOverlay(
             ) {
                 ConnectLayers(host, state, bar, look, { fillState.value }, layout)
             }
+            if (touchpad.active) TouchpadCapture(touchpad)
         }
     }
 }
@@ -218,12 +216,13 @@ private fun ConnectBack(host: ConnectHost, seek: SeekDrag) {
  */
 internal class OverlayState(val nowPlaying: RemotePlayback?, val device: ConnectDevice?, val visible: Boolean)
 
-/** The devices the open bar lists with the [selected] one, and the drag that seeks. */
+/** The devices the open bar lists with the [selected] one, the drag that seeks, and the touchpad's drag. */
 internal class BarState(
     val devices: List<ConnectDevice>,
     val online: Boolean,
     val seek: SeekDrag,
-    val selected: String? = null,
+    val selected: String?,
+    val touchpad: TouchpadDrag,
 )
 
 /** How the bar is laid out: its [sizes], its [width] and the tallest it grows to, its list included. */
@@ -341,7 +340,7 @@ private fun ConnectPanel(
                         onClickLabel = label,
                     ) { if (host.expanded) host.collapse() else host.expand() }
                     .barGestures { gestures.value }
-                    .barScrolls { gestures.value }
+                    .barScrolls(bar.touchpad) { gestures.value }
                     .testTag(BAR_TAG),
             ) {
                 ConnectBar(
@@ -413,13 +412,13 @@ private fun GrowingColumn(
 /**
  * The open bar's devices on the bar's own fill, the selected one on the show's lighter tint with its check in the
  * accent. They fade in as it grows; picking one selects it (moving playback there, if any) and folds the bar. A drag
- * on the list past its top or end moves the bar instead ([ListOverscroll]).
+ * on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, fling: Float, expansion: () -> Float) {
-    val scope = rememberCoroutineScope()
-    val overscroll = remember(host, fling) { ListOverscroll(host.drag, fling, scope) }
+    val overscroll = remember(host, fling) { ListOverscroll(host.drag, fling) }
+    val scroll = rememberScrollState()
     val ink = MaterialTheme.colorScheme.onSurface
     val colors = MenuDefaults.selectableItemColors(
         containerColor = Color.Transparent,
@@ -434,22 +433,9 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, flin
     Column(
         Modifier.fillMaxWidth()
             .graphicsLayer { alpha = ((expansion() - LIST_FADE_FROM) / LIST_FADE).coerceIn(0f, 1f) }
-            .pointerInput(overscroll) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val type = awaitPointerEvent(PointerEventPass.Initial).type
-                        if (type.isScroll()) {
-                            overscroll.wheel = true
-                        } else if (type ==
-                            PointerEventType.Press
-                        ) {
-                            overscroll.wheel = false
-                        }
-                    }
-                }
-            }
+            .listScrolls(bar.touchpad, scroll) { listGestures(host.drag, fling) }
             .nestedScroll(overscroll)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(horizontal = 4.dp)
             .padding(top = 4.dp, bottom = 8.dp)
             .testTag(DEVICES_TAG),
@@ -533,23 +519,27 @@ internal class OpenDrag(private val host: ConnectHost) {
             velocity > fling -> false
             else -> at > HALF
         }
-        release = released(at, if (range > 0f) -velocity / range else 0f)
+        release = released(at, from - pulled / range, if (range > 0f) -velocity / range else 0f)
         held = null
         // This device may have gone offline under the finger, taking the bar with it; there is nothing to open then.
         if (open && host.connect.online.value) host.expand() else host.collapse()
     }
 
     /**
-     * Let go at [at] moving at [speed] openness per second. Past open or closed the bar moves only as much as the
-     * band gives, so it keeps that share of the speed, and none at all of a flick farther out: it goes straight back.
+     * Let go at [at] (the finger at [pull]) moving at [speed] openness per second. Past open or closed the bar moves
+     * only as much as the band gives the finger there, so it keeps that share of the speed, and none at all of a
+     * flick farther out: it goes straight back, never so fast that it overshoots the end.
      */
-    private fun released(at: Float, speed: Float): Release {
+    private fun released(at: Float, pull: Float, speed: Float): Release {
         val edge = at.coerceIn(0f, 1f)
         if (at == edge) return Release(speed, back = false)
         val outward = (at > edge) == (speed > 0f)
-        val over = abs(at - edge) * range
+        if (outward || dimension <= 0f) return Release(0f, back = true)
+        val over = abs(pull - edge) * range
         val give = RUBBER_BAND * dimension * dimension / ((over * RUBBER_BAND + dimension).let { it * it })
-        return Release(if (outward || dimension <= 0f) 0f else speed * give, back = true)
+        // A critically damped spring overshoots only when it starts faster than its angular frequency times the gap.
+        val most = sqrt(BOUNCE_STIFFNESS) * abs(at - edge)
+        return Release((speed * give).coerceIn(-most, most), back = true)
     }
 
     /** Gives the drag up: the bar springs back to how it was before, and the finger moves nothing more. */
@@ -571,22 +561,14 @@ internal class OpenDrag(private val host: ConnectHost) {
 /**
  * Hands the open list's drags past its ends to [drag]: on from its top down, the bar follows the finger towards
  * closed, and up past its end, it stretches. Once a drag goes to the bar it stays there until the finger lifts,
- * when it settles by position and speed just as a drag on the header does. A touchpad or wheel lifts no finger, so
- * its drag ends once it has been still for [SCROLL_IDLE_MS].
+ * when it settles by position and speed just as a drag on the header does. A touchpad's go by [listScrolls].
  */
-private class ListOverscroll(private val drag: OpenDrag, private val fling: Float, private val scope: CoroutineScope) :
-    NestedScrollConnection {
+private class ListOverscroll(private val drag: OpenDrag, private val fling: Float) : NestedScrollConnection {
     private var driving = false
-
-    /** Whether the list's latest input came from a touchpad or wheel rather than a finger. */
-    var wheel = false
-
-    private var idle: Job? = null
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (!driving || source != NestedScrollSource.UserInput) return Offset.Zero
         drag.move(available.y)
-        endWhenStill()
         return Offset(0f, available.y)
     }
 
@@ -595,30 +577,14 @@ private class ListOverscroll(private val drag: OpenDrag, private val fling: Floa
         driving = true
         drag.start()
         drag.move(available.y)
-        endWhenStill()
         return Offset(0f, available.y)
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         if (!driving) return Velocity.Zero
-        finish(available.y)
-        return available
-    }
-
-    private fun endWhenStill() {
-        if (!wheel) return
-        idle?.cancel()
-        idle = scope.launch {
-            delay(SCROLL_IDLE_MS)
-            finish(0f)
-        }
-    }
-
-    private fun finish(velocity: Float) {
-        idle?.cancel()
-        idle = null
         driving = false
-        drag.end(velocity, fling)
+        drag.end(available.y, fling)
+        return available
     }
 }
 
@@ -683,52 +649,8 @@ internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = point
     }
 }
 
-/**
- * The bar's drags from a touchpad (two fingers) or a mouse wheel, which press no pointer: they seek and open or close
- * the bar as a finger's drag does, locked to the axis they start on, and end once they have been still for
- * [SCROLL_IDLE_MS] (a touchpad's momentum carries on until it runs out) or the touchpad says the fingers lifted.
- */
-internal fun Modifier.barScrolls(gestures: () -> BarGestures): Modifier = pointerInput(Unit) {
-    val step = wheelStep.toPx()
-    awaitPointerEventScope {
-        while (true) {
-            var delta = awaitPointerEvent().scrolled(step) ?: continue
-            val drag = AxisDrag(gestures(), 0f, size.width.toFloat(), size.height.toFloat())
-            var going = true
-            while (going) {
-                going = drag.scroll(delta, currentEvent.changes.firstOrNull()?.uptimeMillis ?: 0L)
-                delta = withTimeoutOrNull(SCROLL_IDLE_MS) { nextScroll(step) } ?: Offset.Zero
-                if (delta == Offset.Zero) going = false
-            }
-            drag.end(cancelled = false)
-        }
-    }
-}
-
-/** The next touchpad or wheel movement, or zero once the touchpad's fingers lift. */
-private suspend fun AwaitPointerEventScope.nextScroll(step: Float): Offset {
-    while (true) {
-        val event = awaitPointerEvent()
-        if (event.type == PointerEventType.PanEnd) return Offset.Zero
-        event.scrolled(step)?.let { return it }
-    }
-}
-
-private fun PointerEventType.isScroll() =
-    this == PointerEventType.Scroll || this == PointerEventType.PanStart || this == PointerEventType.PanMove
-
-/** How far this touchpad or wheel event moves the content, as a finger dragging it would, consumed; else null. */
-private fun PointerEvent.scrolled(step: Float): Offset? {
-    if (!type.isScroll()) return null
-    val delta = changes.fold(Offset.Zero) { sum, change ->
-        sum + if (type == PointerEventType.Scroll) -change.scrollDelta * step else change.panOffset
-    }
-    changes.forEach { it.consume() }
-    return delta
-}
-
 /** One drag on the bar: it gathers movement until [lock], then picks its axis and keeps to it. */
-private class AxisDrag(
+internal class AxisDrag(
     private val gestures: BarGestures,
     private val lock: Float,
     private val width: Float,
@@ -789,7 +711,7 @@ private class AxisDrag(
     /** Past the lock: the axis most of the movement so far took, and all of that movement along it. */
     private fun pick(delta: Offset): Float? {
         moved += delta
-        if (moved.getDistance() < lock) return null
+        if (moved == Offset.Zero || moved.getDistance() < lock) return null
         val horizontal = abs(moved.x) >= abs(moved.y)
         if (!horizontal && gestures.onVertical == null) {
             abandoned = true
@@ -1035,8 +957,5 @@ private val BOTTOM_CENTER = TransformOrigin(0.5f, 1f)
 private const val RUBBER_BAND = 0.55f
 
 /** Let go past open or closed, the bar goes back critically damped, as iOS's scroll views do. */
-private val BOUNCE_BACK =
-    spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-
-/** A touchpad or wheel drag ends once its events stop for this long. */
-private const val SCROLL_IDLE_MS = 90L
+private const val BOUNCE_STIFFNESS = Spring.StiffnessMediumLow
+private val BOUNCE_BACK = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = BOUNCE_STIFFNESS)
