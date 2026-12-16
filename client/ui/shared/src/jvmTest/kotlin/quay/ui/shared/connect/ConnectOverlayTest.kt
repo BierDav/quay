@@ -367,81 +367,71 @@ class ConnectOverlayTest {
         }
 
     @Test
-    fun `a drag that leaves the container gives up and springs back to how the bar was`() {
-        runDesktopComposeUiTest(420, 860) {
-            val f = overlay(wide = false)
-            val closed = barTop()
-            val range = measureRange(f)
-            // Up past the top of the opened container still opens it: the finger kept going the way it pulled.
-            hold(-(range + 80f))
-            assertTrue(f.host.drag.dragging, "running on past the open top is still the drag")
-            release()
-            assertTrue(f.host.expanded)
-            hold(range + 80f)
-            release()
-            awaitClosed(f)
-            assertEquals(closed, barTop(), 0.5f)
-            // Up a little, then off the side.
-            hold(-range * 0.6f)
-            onNodeWithTag(BAR_TAG).performTouchInput { moveBy(Offset(-(width / 2 + 6f), 0f), delayMillis = SLOW_MS) }
-            waitForIdle()
-            assertTrue(!f.host.drag.dragging, "given up")
-            assertEquals(closed, barTop(), 0.5f, "back to closed with the finger still down")
-            hold(-40f, start = false)
-            assertEquals(closed, barTop(), 0.5f, "the finger moves nothing more")
-            release()
-            assertTrue(!f.host.expanded)
-            assertEquals(closed, barTop(), 0.5f)
-            f.scope.cancel()
-        }
-        runDesktopComposeUiTest(1100, 800) {
-            val f = overlay(wide = true)
-            open(f)
-            val opened = barTop()
-            // Down a little, then off the side.
-            hold(30f)
-            assertTrue(barTop() > opened + 20f)
-            onNodeWithTag(BAR_TAG).performTouchInput { moveBy(Offset(-300f, 0f), delayMillis = SLOW_MS) }
-            waitForIdle()
-            assertTrue(f.host.expanded)
-            assertEquals(opened, barTop(), 0.5f, "back open with the finger still down")
-            release()
-            assertTrue(f.host.expanded)
-            assertEquals(opened, barTop(), 0.5f)
-            f.scope.cancel()
+    fun `a seek whose finger leaves the bar is given up, and seeks nothing`() {
+        for (wide in listOf(false, true)) {
+            runDesktopComposeUiTest(if (wide) 1100 else 420, if (wide) 800 else 860) {
+                val f = overlay(wide)
+                // A quarter of the bar sideways, then up off it, then let go.
+                onNodeWithTag(BAR_TAG).performTouchInput {
+                    down(center)
+                    repeat(DRAG_STEPS) { moveBy(Offset(width * 0.25f / DRAG_STEPS, 0f), delayMillis = SLOW_MS) }
+                    repeat(DRAG_STEPS) { moveBy(Offset(0f, -height.toFloat() / DRAG_STEPS), delayMillis = SLOW_MS) }
+                    up()
+                }
+                waitForIdle()
+                assertEquals(emptyList(), f.sent(SendConnectCommandInputBody.Action.SEEK), "nothing seeked")
+                assertTrue(!f.host.expanded, "a seek given up opens nothing")
+                f.scope.cancel()
+            }
         }
     }
 
     @Test
-    fun `Escape during a drag gives it up, and otherwise closes the open bar`() = runDesktopComposeUiTest(420, 860) {
-        // The desktop window turns Escape into a completed back, which is what this sends.
-        val keys = Back()
-        val f = overlay(wide = false, back = keys)
-        val closed = barTop()
-        hold(-60f)
-        assertTrue(barTop() < closed - 50f)
-        escape(keys)
-        assertTrue(!f.host.expanded)
-        assertEquals(closed, barTop(), 0.5f, "back to closed with the finger still down")
-        hold(-60f, start = false)
-        assertEquals(closed, barTop(), 0.5f, "the finger moves nothing more")
-        release()
-        assertTrue(!f.host.expanded)
+    fun `Escape during a drag or a seek gives it up, and otherwise closes the open bar`() =
+        runDesktopComposeUiTest(420, 860) {
+            // The desktop window turns Escape into a completed back, which is what this sends.
+            val keys = Back()
+            val f = overlay(wide = false, back = keys)
+            val closed = barTop()
+            hold(-60f)
+            assertTrue(barTop() < closed - 50f)
+            escape(keys)
+            assertTrue(!f.host.expanded)
+            assertEquals(closed, barTop(), 0.5f, "back to closed with the finger still down")
+            hold(-60f, start = false)
+            assertEquals(closed, barTop(), 0.5f, "the finger moves nothing more")
+            release()
+            assertTrue(!f.host.expanded)
 
-        open(f)
-        val opened = barTop()
-        hold(40f)
-        escape(keys)
-        assertTrue(f.host.expanded)
-        assertEquals(opened, barTop(), 0.5f)
-        release()
-        assertTrue(f.host.expanded)
-        assertEquals(opened, barTop(), 0.5f)
+            open(f)
+            val opened = barTop()
+            hold(40f)
+            escape(keys)
+            assertTrue(f.host.expanded)
+            assertEquals(opened, barTop(), 0.5f)
+            release()
+            assertTrue(f.host.expanded)
+            assertEquals(opened, barTop(), 0.5f)
 
-        escape(keys)
-        awaitClosed(f)
-        f.scope.cancel()
-    }
+            escape(keys)
+            awaitClosed(f)
+
+            // Mid-seek, Escape gives the seek up: letting go afterwards seeks nothing, and the bar stays closed.
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                down(center)
+                repeat(DRAG_STEPS) { moveBy(Offset(width * 0.25f / DRAG_STEPS, 0f), delayMillis = SLOW_MS) }
+            }
+            waitForIdle()
+            escape(keys)
+            onNodeWithTag(BAR_TAG).performTouchInput {
+                moveBy(Offset(20f, 0f), delayMillis = SLOW_MS)
+                up()
+            }
+            waitForIdle()
+            assertEquals(emptyList(), f.sent(SendConnectCommandInputBody.Action.SEEK), "nothing seeked")
+            assertTrue(!f.host.expanded)
+            f.scope.cancel()
+        }
 
     @Test
     fun `the container keeps the bar's corners as it opens`() = runDesktopComposeUiTest(420, 860) {

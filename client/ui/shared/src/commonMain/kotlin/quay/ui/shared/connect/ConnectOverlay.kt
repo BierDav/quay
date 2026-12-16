@@ -152,8 +152,8 @@ fun ConnectOverlay(
     val playingElsewhere = nowPlaying != null
     // The bar takes the open list with it when it leaves; the wide window's lone menu gives way when it arrives.
     LaunchedEffect(playingElsewhere) { if (playingElsewhere) host.menuOpen = false else host.collapse() }
-    val back = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(back, isBackEnabled = host.expanded || host.drag.dragging, onBackCompleted = host::back)
+    val seek = remember { SeekDrag() }
+    ConnectBack(host, seek)
 
     val others = devices.count { it.canPlay && it.id != connect.identity.id }
     val state = OverlayState(
@@ -165,7 +165,6 @@ fun ConnectOverlay(
         others > 0 || host.menuOpen,
     )
     val look = rememberConnectLook(state.shown?.let { cover(it.playback.videoId) })
-    val seek = remember { SeekDrag() }
     val fillState = rememberBarFill(state.shown, seek)
     val bar = BarState(devices, online, seek)
 
@@ -192,6 +191,20 @@ fun ConnectOverlay(
             }
         }
     }
+}
+
+/**
+ * Back (Escape) on the bar: mid-seek it gives the seek up, the fill springing back to playback and the finger seeking
+ * nothing more; otherwise [ConnectHost.back].
+ */
+@Composable
+private fun ConnectBack(host: ConnectHost, seek: SeekDrag) {
+    val back = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        back,
+        isBackEnabled = host.expanded || host.drag.dragging || seek.fraction != null,
+        onBackCompleted = { if (seek.fraction != null) seek.fraction = null else host.back() },
+    )
 }
 
 /** What the overlay shows this frame: [nowPlaying] plays elsewhere now; [shown] also covers one sliding away. */
@@ -360,7 +373,7 @@ private fun GrowingColumn(
             Constraints(minWidth = width, maxWidth = width, maxHeight = listMax.roundToPx().coerceAtLeast(0)),
         )
         val grown = ((list?.height ?: 0) * expansion().coerceAtLeast(0f)).roundToInt()
-        drag.measured(header.height, list?.height ?: 0, header.height + grown)
+        drag.measured(list?.height ?: 0)
         layout(width, header.height + grown) {
             list?.place(0, header.height)
             header.place(0, 0)
@@ -408,8 +421,8 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, expa
 /**
  * Opening and closing the bar with a drag up or down on it. While the finger holds it, [held] is how open it is (0
  * closed, 1 open), following the finger one to one over the height the list grows by; let go, it settles open or
- * closed by where it stands, or by the way it was flung. A finger that leaves the container, or back (Escape) while
- * it drags, gives the drag up: the bar springs back to how it was.
+ * closed by where it stands, or by the way it was flung. Back (Escape) while it drags gives the drag up: the bar
+ * springs back to how it was.
  */
 @Stable
 internal class OpenDrag(private val host: ConnectHost) {
@@ -419,20 +432,16 @@ internal class OpenDrag(private val host: ConnectHost) {
 
     val dragging: Boolean get() = held != null
 
-    /** As the container last measured, in pixels: its header, the height its list grows by, and its own height. */
-    private var header = 0f
+    /** The height the list grows the container by, as it last measured, in pixels. */
     private var range = 0f
-    private var laidOut = 0f
     private var from = 0f
     private var pulled = 0f
 
     /** The speed a release left the bar with, in openness per second, for its spring to carry on from. */
     private var velocity = 0f
 
-    fun measured(header: Int, range: Int, height: Int) {
-        this.header = header.toFloat()
+    fun measured(range: Int) {
         this.range = range.toFloat()
-        laidOut = height.toFloat()
     }
 
     fun start() {
@@ -470,20 +479,6 @@ internal class OpenDrag(private val host: ConnectHost) {
     }
 
     fun takeVelocity(): Float = velocity.also { velocity = 0f }
-
-    /**
-     * Whether [position], local to the header (which sits at the top of the container), is on the container now.
-     * The container's bottom stays put while its top follows the finger, so the finger is measured from the bottom.
-     * A finger that runs on past the top of the fully open container, or below the closed bar, still pulls the way
-     * it went; only one that turns off it gives the drag up.
-     */
-    fun covers(position: Offset, width: Float): Boolean {
-        val open = held ?: return true
-        val above = laidOut - position.y
-        val height = if (range > 0f) header + open * range else Float.POSITIVE_INFINITY
-        val onward = (above > height && open >= 1f) || (above < 0f && open <= 0f)
-        return position.x in 0f..width && (above in 0f..height || onward)
-    }
 }
 
 /**
@@ -517,22 +512,19 @@ internal class BarGestures(
     val onVertical: ((delta: Float) -> Unit)? = null,
     val onVerticalEnd: ((velocity: Float) -> Unit)? = null,
     val onVerticalStart: () -> Unit = {},
-    /** Gives a vertical drag up, once the finger left the container. */
-    val onVerticalCancel: () -> Unit = {},
-    /** Whether a point, local to the bar, is still on what a vertical drag moves; leaving it cancels the drag. */
-    val covers: (position: Offset, width: Float) -> Boolean = { _, _ -> true },
 )
 
 /**
  * The bar's drags, locked to the axis of their first [AXIS_LOCK] of movement so they never fight: sideways seeks,
- * up and down opens and closes the bar, until the finger leaves what it moves. Once a drag picks its axis it takes
+ * up and down opens and closes the bar. A seek whose finger leaves the bar is given up, the fill springing back to
+ * playback, so sliding off is the way to change one's mind. Once a drag picks its axis it takes
  * the pointer, so the bar's buttons under the finger don't also fire; a tap without a drag still reaches them.
  */
 internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = pointerInput(Unit) {
     val lock = AXIS_LOCK.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val drag = AxisDrag(gestures(), lock, size.width.toFloat())
+        val drag = AxisDrag(gestures(), lock, size.width.toFloat(), size.height.toFloat())
         drag.start(down)
         var finished = false
         try {
@@ -550,7 +542,12 @@ internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = point
 }
 
 /** One drag on the bar: it gathers movement until [lock], then picks its axis and keeps to it. */
-private class AxisDrag(private val gestures: BarGestures, private val lock: Float, private val width: Float) {
+private class AxisDrag(
+    private val gestures: BarGestures,
+    private val lock: Float,
+    private val width: Float,
+    private val height: Float,
+) {
     private val tracker = VelocityTracker()
     private var moved = Offset.Zero
     private var axis: Orientation? = null
@@ -558,7 +555,7 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
     /** Set once the drag turned out not to be the bar's: vertical where only seeking is wanted. */
     private var abandoned = false
 
-    /** Set once a vertical drag left the container and was given up. */
+    /** Set once a seek left the bar and was given up. */
     private var left = false
 
     // The down itself, so the tracker starts from where the finger is: it adds up the moves after it from there,
@@ -575,9 +572,10 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
             if (axis == Orientation.Horizontal) gestures.onSeek(step / width) else gestures.onVertical?.invoke(step)
             change.consume()
         }
-        if (axis == Orientation.Vertical && !gestures.covers(change.position, width)) {
+        val position = change.position
+        if (axis == Orientation.Horizontal && (position.x !in 0f..width || position.y !in 0f..height)) {
             left = true
-            gestures.onVerticalCancel()
+            gestures.onSeekCancel()
         }
         return !abandoned && !left
     }
@@ -600,11 +598,15 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
 
     fun end(cancelled: Boolean) {
         when (axis) {
-            Orientation.Horizontal -> if (cancelled) gestures.onSeekCancel() else gestures.onSeekEnd()
-
-            Orientation.Vertical -> if (!left) {
-                gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
+            Orientation.Horizontal -> if (left) {
+                Unit
+            } else if (cancelled) {
+                gestures.onSeekCancel()
+            } else {
+                gestures.onSeekEnd()
             }
+
+            Orientation.Vertical -> gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
 
             null -> Unit
         }
@@ -651,8 +653,6 @@ private fun rememberSeekGestures(
             onVertical = open::move,
             onVerticalEnd = { open.end(it, fling) },
             onVerticalStart = open::start,
-            onVerticalCancel = open::abort,
-            covers = open::covers,
         ),
     )
 }
