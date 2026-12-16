@@ -158,7 +158,8 @@ fun ConnectOverlay(
     }
     // Read so positions advance and optimistic commands show.
     val nowPlaying = remember(devices, optimistic, tick) { connect.nowPlaying() }
-    val selected = remember(devices, optimistic, tick, remembered) { connect.selected() }
+    val castingHere by connect.castingHere.collectAsStateWithLifecycle()
+    val selected = remember(devices, optimistic, tick, remembered, castingHere) { connect.selected() }
     // The device it last showed keeps showing while the bar slides away.
     val last = remember { mutableStateOf<ConnectDevice?>(null) }
     SideEffect { if (selected != null) last.value = selected }
@@ -428,7 +429,7 @@ private fun GrowingColumn(
  * The open bar's devices on the bar's own fill, the selected one on the show's lighter tint with its check in the
  * accent, and under them, the same way, the receivers this device can cast to ([ConnectCastMenu]). They fade in as
  * it grows; picking a device selects it (moving playback there, if any) and folds the bar, and so does picking a
- * receiver; once this device casts to it, this device is the one to watch on ([CastWatch]).
+ * receiver; while this device casts to it, this device is the one to watch on ([QuayConnect.castingHere]).
  * A drag on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

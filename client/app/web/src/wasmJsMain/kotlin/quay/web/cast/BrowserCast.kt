@@ -108,7 +108,15 @@ class BrowserCast internal constructor() {
      * one another Quay tab started, whose video this must not replace. Call it once [media] is there.
      */
     fun join() {
-        if (isConnected && castChosenHere()) load()
+        if (isConnected && pickedHere) load()
+    }
+
+    /** Whether the running session was picked in this tab, not one the SDK joined from another Quay tab. */
+    var pickedHere by mutableStateOf(false)
+        private set
+
+    internal fun onPicked(here: Boolean) {
+        pickedHere = here
     }
 
     private fun load() {
@@ -156,6 +164,7 @@ fun rememberBrowserCast(
             onState = cast::onState,
             onSessionStarted = cast::onSessionStarted,
             onDevice = cast::onDevice,
+            onPicked = cast::onPicked,
             onSessionEnded = cast::onSessionEnded,
             onProgress = cast::onProgress,
         )
@@ -173,13 +182,14 @@ private fun castAttach(
     onState: (String) -> Unit,
     onSessionStarted: (String) -> Unit,
     onDevice: (String) -> Unit,
+    onPicked: (Boolean) -> Unit,
     onSessionEnded: () -> Unit,
     onProgress: (Double, Double, Boolean) -> Unit,
 ): JsAny = js(
     """(function () {
         var quay = window.quayCast || (window.quayCast = { listeners: [], ready: false });
         var listener = { onState: onState, onSessionStarted: onSessionStarted, onDevice: onDevice,
-            onSessionEnded: onSessionEnded, onProgress: onProgress };
+            onPicked: onPicked, onSessionEnded: onSessionEnded, onProgress: onProgress };
         var deviceOf = function (session) {
             var device = session && session.getCastDevice();
             return device ? device.friendlyName || '' : '';
@@ -216,6 +226,8 @@ private fun castAttach(
                 } else if (state === framework.SessionState.SESSION_RESUMED) {
                     each(function (l) { l.onDevice(deviceOf(event.session)); });
                 } else if (state === framework.SessionState.SESSION_ENDED) {
+                    quay.chosen = null;
+                    each(function (l) { l.onPicked(false); });
                     each(function (l) { l.onSessionEnded(); });
                 }
             });
@@ -227,6 +239,7 @@ private fun castAttach(
             onState(quay.state || quay.context.getCastState());
             var current = quay.context.getCurrentSession();
             if (current) onDevice(deviceOf(current));
+            onPicked(!!(current && quay.chosen && current.getSessionId() === quay.chosen));
         } else if (!quay.loading) {
             // Only Chromium browsers can cast; the SDK script needs window.chrome.
             var chromium = !!window.chrome && /Chrome|CriOS|Edg\//.test(navigator.userAgent) &&
@@ -253,24 +266,16 @@ private fun castDetach(handle: JsAny): Unit = js(
     })()""",
 )
 
-/** Whether the running session is the one picked in this tab, rather than one the SDK joined from another. */
-private fun castChosenHere(): Boolean = js(
-    """(function () {
-        var quay = window.quayCast;
-        var session = quay && quay.context && quay.context.getCurrentSession();
-        return !!(session && quay.chosen && session.getSessionId() === quay.chosen);
-    })()""",
-)
-
 private fun castRequestSession(): Unit = js(
     """(function () {
         var quay = window.quayCast;
         if (!quay || !quay.context) return;
-        // Remembers the session picked here, which this tab's players may take over (castChosenHere). Rejects when
+        // Remembers the session picked here, which this tab's players may take over (pickedHere). Rejects when
         // the viewer closes the picker; that is not an error worth reporting.
         quay.context.requestSession().then(function () {
             var session = quay.context.getCurrentSession();
             quay.chosen = session ? session.getSessionId() : null;
+            quay.listeners.forEach(function (l) { l.onPicked(!!quay.chosen); });
         }).catch(function () {});
     })()""",
 )
