@@ -31,7 +31,7 @@ class HlsHttp(private val client: HttpClient = hlsHttpClient()) {
     }
 
     /** Saves [url] to [dest], replacing it, and reports each chunk's size to [onBytes] as it arrives. */
-    suspend fun file(url: String, dest: Path, onBytes: (Int) -> Unit = {}) {
+    suspend fun file(url: String, dest: Path, onBytes: suspend (Int) -> Unit = {}) {
         client.prepareGet(url).execute { response ->
             if (response.status.value !in 200..299) throw DownloadHttpException(response.status.value)
             val channel = response.bodyAsChannel()
