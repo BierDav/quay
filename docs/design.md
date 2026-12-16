@@ -98,9 +98,15 @@ kind of token, and signing out a device is deleting a row.
   token). The TV polls `POST /v1/auth/pairings/poll` with a secret poll token
   that never leaves it (only its SHA-256 is stored) and collects a session
   for the approving profile once; the pairing row is deleted as it does.
-  Pairings expire after ten minutes, at most 500 are open at once, and a
-  profile that looks up ten unknown codes in ten minutes is refused for the
-  rest of that window, so codes can't be tried one after another.
+  Pairings expire after ten minutes, approved or not. At most 500 are open
+  at once and 5 per client address (checked under one advisory lock), and
+  each replica rate-limits starting and polling per address before touching
+  the database; the address is the connection's peer, or what
+  `X-Forwarded-For` names behind `QUAY_TRUSTED_PROXIES` (by default loopback
+  and private networks, where the ingress runs). A poll reads and acts on
+  its pairing under a row lock. A profile that looks up ten unknown codes in
+  ten minutes is refused for the rest of that window, counted under a
+  per-profile lock, so codes can't be tried one after another.
 - **Who may sign in:** an account needs the Logto role `media` (the `roles`
   claim, checked at every sign-in). Without it the sign-in is refused and no
   profile is created.

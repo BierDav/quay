@@ -89,6 +89,7 @@ type Pairing struct {
 	CreatedAt      time.Time
 	DeviceName     *string
 	DeniedAt       *time.Time
+	ClientIp       *string
 }
 
 type PairingMiss struct {

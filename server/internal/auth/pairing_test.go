@@ -1,11 +1,15 @@
 package auth_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,4 +211,164 @@ func TestTVPairingBoundsOpenPairings(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(t, f.router, http.MethodPost, "/v1/auth/pairings", "", `{}`, http.StatusTooManyRequests)
+}
+
+// post makes a request from the client at remote and returns its status and body.
+func (f pairingFixture) post(path, remote, token, body string) (int, []byte) {
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(body))
+	req.RemoteAddr = remote
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req)
+	return w.Code, w.Body.Bytes()
+}
+
+func TestTVPairingLimitsOpenPairingsPerClient(t *testing.T) {
+	f := newPairingFixture(t)
+	if _, err := f.store.Pool().Exec(t.Context(), `
+		INSERT INTO pairings (device_code_hash, user_code, client_ip, expires_at)
+		SELECT sha256(i::text::bytea), 'FILL' || lpad(i::text, 4, '0'), '203.0.113.9', now() + interval '5 minutes'
+		FROM generate_series(1, 5) AS i`); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := f.post("/v1/auth/pairings", "203.0.113.9:4000", "", `{}`); status != http.StatusTooManyRequests {
+		t.Fatalf("sixth open pairing from one address: status %d, want 429", status)
+	}
+	if status, _ := f.post("/v1/auth/pairings", "203.0.113.10:4000", "", `{}`); status != http.StatusCreated {
+		t.Fatalf("pairing from another address: status %d, want 201", status)
+	}
+}
+
+func TestTVPairingCapHoldsUnderConcurrentStarts(t *testing.T) {
+	f := newPairingFixture(t)
+	if _, err := f.store.Pool().Exec(t.Context(), `
+		INSERT INTO pairings (device_code_hash, user_code, expires_at)
+		SELECT sha256(i::text::bytea), 'FILL' || lpad(i::text, 4, '0'), now() + interval '5 minutes'
+		FROM generate_series(1, 495) AS i`); err != nil {
+		t.Fatal(err)
+	}
+	statuses := make([]int, 20)
+	var wg sync.WaitGroup
+	for i := range statuses {
+		wg.Go(func() {
+			statuses[i], _ = f.post("/v1/auth/pairings", fmt.Sprintf("198.51.100.%d:4000", i+1), "", `{}`)
+		})
+	}
+	wg.Wait()
+	created := 0
+	for _, status := range statuses {
+		switch status {
+		case http.StatusCreated:
+			created++
+		case http.StatusTooManyRequests:
+		default:
+			t.Fatalf("concurrent start: status %d", status)
+		}
+	}
+	var open int
+	if err := f.store.Pool().QueryRow(t.Context(), "SELECT count(*) FROM pairings").Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if created != 5 || open != 500 {
+		t.Fatalf("%d starts succeeded and %d pairings are open; want 5 and 500", created, open)
+	}
+}
+
+func TestTVPairingRateLimitsPollsPerClient(t *testing.T) {
+	f := newPairingFixture(t)
+	pairing := f.start("Living room")
+	body, _ := json.Marshal(map[string]string{"pollToken": pairing.PollToken})
+	limited := 0
+	for range 15 {
+		if status, _ := f.post("/v1/auth/pairings/poll", "198.51.100.1:4000", "", string(body)); status == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Fatal("fifteen polls in a burst were all answered")
+	}
+	if status, _ := f.post("/v1/auth/pairings/poll", "198.51.100.2:4000", "", string(body)); status != http.StatusOK {
+		t.Fatalf("poll from another address: status %d, want 200", status)
+	}
+}
+
+func TestTVPairingMissBudgetHoldsUnderConcurrentGuesses(t *testing.T) {
+	f := newPairingFixture(t)
+	_, guesser := f.profileToken("guesser", model.TokenKindSession)
+	statuses := make([]int, 30)
+	var wg sync.WaitGroup
+	for i := range statuses {
+		wg.Go(func() {
+			code := fmt.Sprintf("ZZZZ-%04d", 2222+i)
+			code = strings.NewReplacer("0", "A", "1", "B").Replace(code)
+			statuses[i], _ = f.post("/v1/auth/pairings/lookup", "198.51.100.1:4000", guesser, codeBody(code))
+		})
+	}
+	wg.Wait()
+	counts := map[int]int{}
+	for _, status := range statuses {
+		counts[status]++
+	}
+	if counts[http.StatusNotFound] != 10 || counts[http.StatusTooManyRequests] != 20 {
+		t.Fatalf("concurrent guesses got %v; want 10 not found and 20 too many", counts)
+	}
+}
+
+// An answer racing a poll lands wholly before or after it: the TV never sees a just-answered pairing as expired.
+func TestTVPairingAnswersRacingPollsAreNeverLost(t *testing.T) {
+	f := newPairingFixture(t)
+	_, session := f.profileToken("viewer", model.TokenKindSession)
+	for round := range 20 {
+		approve := round%2 == 0
+		status, raw := f.post("/v1/auth/pairings", fmt.Sprintf("203.0.113.%d:4000", round+1), "", `{}`)
+		var pairing api.PairingDTO
+		if err := json.Unmarshal(raw, &pairing); status != http.StatusCreated || err != nil {
+			t.Fatalf("round %d: start status %d (%v)", round, status, err)
+		}
+		body, _ := json.Marshal(map[string]string{"pollToken": pairing.PollToken})
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			path := "/v1/auth/pairings/deny"
+			if approve {
+				path = "/v1/auth/pairings/approve"
+			}
+			if status, _ := f.post(path, "198.51.100.9:4000", session, codeBody(pairing.Code)); status != http.StatusNoContent {
+				t.Errorf("round %d: answer status %d", round, status)
+			}
+		}()
+		var last api.PairingPollDTO
+		for done := false; !done; {
+			select {
+			case <-answered:
+				done = true
+			default:
+			}
+			// A fresh address per poll keeps this test clear of the per-client poll limit.
+			status, raw := f.post("/v1/auth/pairings/poll", fmt.Sprintf("192.0.2.%d:4000", round+1), "", string(body))
+			if status != http.StatusOK {
+				t.Fatalf("round %d: poll status %d", round, status)
+			}
+			if err := json.Unmarshal(raw, &last); err != nil {
+				t.Fatal(err)
+			}
+			if last.Status != api.PairingPending {
+				<-answered
+				break
+			}
+			if done {
+				t.Fatalf("round %d: still pending after the answer", round)
+			}
+		}
+		want := api.PairingDenied
+		if approve {
+			want = api.PairingApproved
+		}
+		if last.Status != want {
+			t.Fatalf("round %d: poll after answer = %s, want %s", round, last.Status, want)
+		}
+	}
 }
