@@ -163,6 +163,9 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         windowStarted = true
+        // The service may have been refused while the player was in the background; in front, it can start.
+        val ms = mediaSession
+        if (ms != null && playback?.status?.controllable == true) PlaybackService.show(this, ms)
     }
 
     override fun onResume() {
@@ -176,7 +179,8 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onStop() {
         windowStarted = false
         // A Cast device keeps playing while the phone's screen is off or another app is in front.
-        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.player?.pause()
+        // Through the playback, so a pause while the stream still opens sticks once it arrives.
+        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.pause()
         playback?.savePosition()
         super.onStop()
     }
