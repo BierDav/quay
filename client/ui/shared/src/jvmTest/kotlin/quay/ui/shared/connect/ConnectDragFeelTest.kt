@@ -1,5 +1,6 @@
 package quay.ui.shared.connect
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
@@ -176,6 +177,44 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
             waitForIdle()
             assertEquals(1, cancelled, "given up once")
             assertEquals(emptyList(), ended, "not let go")
+        }
+
+    @Test
+    fun `a click while a touchpad drags the bar still reaches what it clicks, and ends the drag`() =
+        runDesktopComposeUiTest(400, 400) {
+            var clicks = 0
+            val ended = mutableListOf<Float>()
+            val gestures = BarGestures(
+                onSeekStart = {},
+                onSeek = {},
+                onSeekEnd = {},
+                onVertical = {},
+                onVerticalEnd = { ended += it },
+            )
+            setContent {
+                val touchpad = rememberTouchpadDrag()
+                Box(Modifier.size(400.dp).touchpadCapture(touchpad)) {
+                    Box(Modifier.size(400.dp).testTag("page").clickable { clicks++ })
+                    Box(Modifier.size(100.dp).testTag("pad").barScrolls(touchpad) { gestures })
+                }
+            }
+            mainClock.autoAdvance = false
+            onNodeWithTag("pad").performMouseInput {
+                moveTo(center)
+                repeat(DRAG_STEPS) { scroll(2f, ScrollWheel.Vertical) }
+            }
+            mainClock.advanceTimeByFrame()
+            // Pressed while the drag still runs, let go after it would have ended anyway.
+            onNodeWithTag("page").performMouseInput {
+                moveTo(Offset(300f, 300f))
+                press()
+            }
+            mainClock.advanceTimeBy(IDLE_MS)
+            onNodeWithTag("page").performMouseInput { release() }
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(1, clicks, "the click reached the page")
+            assertEquals(1, ended.size, "the drag ended, once")
         }
 
     /** Pulls the bar [STEPS] times by [dy] each, the finger staying down: how far it moved on each pull. */

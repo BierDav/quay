@@ -77,6 +77,7 @@ import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.ConnectOverlay
 import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.connect.connectBarClearance
+import quay.ui.shared.connect.connectTouchpad
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
@@ -246,7 +247,7 @@ private fun QuayAppContent(
         )
     }
     CompositionLocalProvider(LocalTitleThemes provides titleThemes) {
-        BoxWithConstraints(modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier.fillMaxSize().connectTouchpad(connect)) {
             val wide = maxWidth >= RAIL_MIN_WIDTH
             val clearance = connectBarClearance(connect, wide)
             if (wide) {

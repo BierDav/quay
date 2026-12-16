@@ -1,8 +1,6 @@
 package quay.ui.shared.connect
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -28,12 +26,15 @@ import kotlin.math.abs
  * so a drag starts with the first event on the bar ([barScrolls]) or past the open list's ends ([listScrolls]) and
  * ends once the events stop for [SCROLL_IDLE_MS] (a touchpad's momentum carries it on until it runs out) or the
  * touchpad says the fingers lifted. The events land wherever the cursor rests while the bar moves away from it, so
- * while a drag runs ([active]) a layer over the whole overlay ([TouchpadCapture]) takes them all for it.
+ * while a drag runs ([active]) the app around both the pages and the bar ([touchpadCapture]) takes them all for it.
+ * It times the idle end in the overlay's [scope] ([AttachTouchpad]).
  */
 @Stable
-internal class TouchpadDrag(private val scope: CoroutineScope) {
+internal class TouchpadDrag {
     var active by mutableStateOf(false)
         private set
+
+    var scope: CoroutineScope? = null
 
     private var drag: AxisDrag? = null
     private var idle: Job? = null
@@ -43,28 +44,33 @@ internal class TouchpadDrag(private val scope: CoroutineScope) {
      * makes from its first movement. One unit of a wheel's delta moves [step] pixels.
      */
     fun take(event: PointerEvent, step: Float, start: (Offset) -> AxisDrag? = { null }) {
-        if (event.type == PointerEventType.PanEnd) {
-            if (drag != null) {
-                event.changes.forEach { it.consume() }
-                end()
-            }
-            return
-        }
+        // Already taken further out (by [touchpadCapture]) for the running drag.
+        if (event.changes.any { it.isConsumed } || lifted(event)) return
         val delta = event.scrolled(step) ?: return
         val current = drag ?: start(delta)?.also {
             drag = it
             active = true
         } ?: return
         event.changes.forEach { it.consume() }
-        if (!current.scroll(delta, event.changes.firstOrNull()?.uptimeMillis ?: 0L)) {
+        if (current.scroll(delta, event.changes.firstOrNull()?.uptimeMillis ?: 0L)) {
+            idle?.cancel()
+            idle = scope?.launch {
+                delay(SCROLL_IDLE_MS)
+                end()
+            }
+        } else {
             end()
-            return
         }
-        idle?.cancel()
-        idle = scope.launch {
-            delay(SCROLL_IDLE_MS)
+    }
+
+    /** Whether [event] says the touchpad's fingers lifted; it ends the running drag then. */
+    private fun lifted(event: PointerEvent): Boolean {
+        if (event.type != PointerEventType.PanEnd) return false
+        if (drag != null) {
+            event.changes.forEach { it.consume() }
             end()
         }
+        return true
     }
 
     /** Ends the running drag, settling the bar as a finger's release would; [cancelled] when its handler goes away. */
@@ -78,32 +84,39 @@ internal class TouchpadDrag(private val scope: CoroutineScope) {
     }
 }
 
-/** A [TouchpadDrag] for the overlay; one still running when the overlay goes away is ended then. */
+/** Lets [touchpad] time its drags in this composition's scope; a drag still running when it goes away is given up. */
 @Composable
-internal fun rememberTouchpadDrag(): TouchpadDrag {
+internal fun AttachTouchpad(touchpad: TouchpadDrag) {
     val scope = rememberCoroutineScope()
-    val drag = remember(scope) { TouchpadDrag(scope) }
-    DisposableEffect(drag) { onDispose { drag.end(cancelled = true) } }
-    return drag
+    DisposableEffect(touchpad, scope) {
+        touchpad.scope = scope
+        onDispose {
+            touchpad.end(cancelled = true)
+            touchpad.scope = null
+        }
+    }
 }
 
-/**
- * Over the whole overlay while [touchpad] drags: takes every touchpad and wheel event for it, wherever it lands. A
- * press there ends the drag at once, so the layer is gone for the next one.
- */
+/** A [TouchpadDrag] of its own, attached here. */
 @Composable
-internal fun TouchpadCapture(touchpad: TouchpadDrag) {
-    Box(
-        Modifier.fillMaxSize().pointerInput(touchpad) {
-            val step = wheelStep.toPx()
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.type == PointerEventType.Press) touchpad.end() else touchpad.take(event, step)
-                }
+internal fun rememberTouchpadDrag(): TouchpadDrag = remember { TouchpadDrag() }.also { AttachTouchpad(it) }
+
+/**
+ * Around both the pages and the Connect bar, while [touchpad] drags: takes every touchpad and wheel event for it,
+ * wherever the cursor rests, before anything under it scrolls. A press ends the drag and goes on to what it pressed.
+ */
+internal fun Modifier.touchpadCapture(touchpad: TouchpadDrag): Modifier = pointerInput(touchpad) {
+    val step = wheelStep.toPx()
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            when {
+                !touchpad.active -> Unit
+                event.type == PointerEventType.Press -> touchpad.end()
+                else -> touchpad.take(event, step)
             }
-        },
-    )
+        }
+    }
 }
 
 /** The bar's touchpad and wheel drags: they seek sideways and open or close it up and down, as a finger's do. */
