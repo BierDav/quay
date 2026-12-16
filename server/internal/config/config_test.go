@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"net/netip"
 	"testing"
 
 	"github.com/BierDav/quay/server/internal/config"
@@ -102,5 +103,30 @@ func TestDriveArchiveNeedsEverySetting(t *testing.T) {
 	cfg, err = config.LoadWorker(envMap(map[string]string{"QUAY_DATABASE_URL": "postgres://localhost/quay"}))
 	if err != nil || cfg.Drive.Enabled() {
 		t.Fatalf("LoadWorker without Drive = %+v, %v", cfg.Drive, err)
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	t.Parallel()
+
+	load := func(value string, set bool) ([]netip.Prefix, error) {
+		env := map[string]string{"QUAY_DATABASE_URL": "postgres://localhost/quay"}
+		if set {
+			env["QUAY_TRUSTED_PROXIES"] = value
+		}
+		cfg, err := config.LoadServer(envMap(env))
+		return cfg.TrustedProxies, err
+	}
+	defaults, err := load("", false)
+	if err != nil || len(defaults) != 0 {
+		t.Fatalf("trusted proxies by default = %v (%v), want none", defaults, err)
+	}
+	listed, err := load("10.240.0.0/16, 10.250.0.0/16, 192.0.2.5", true)
+	if err != nil || len(listed) != 3 || !listed[0].Contains(netip.MustParseAddr("10.240.3.4")) ||
+		listed[2] != netip.MustParsePrefix("192.0.2.5/32") {
+		t.Fatalf("listed = %v (%v)", listed, err)
+	}
+	if _, err := load("ingress", true); err == nil {
+		t.Fatal("a name was accepted as a proxy address")
 	}
 }

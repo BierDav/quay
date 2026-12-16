@@ -6,11 +6,13 @@
  *  2. checks that the engine can run Quay's Kotlin/Wasm web app (WasmGC, Chromium 119+, and Wasm exception
  *     handling), and otherwise says so instead of leaving the screen blank;
  *  3. checks that the Quay server answers, and says so when it doesn't, retrying on its own and on OK;
- *  4. opens the web app from the server, with ?tv=tizen so it starts in TV mode.
+ *  4. shows the web app from the server, with ?tv=tizen so it starts in TV mode, in a frame filling the screen.
  *
- * The web app runs as a page from the server's own origin, where Tizen's device APIs are not available, so it
- * cannot close the app. Back on its Home goes back through the history to this page instead, and this page closes
- * the app when it shows again.
+ * The launcher stays the app's page and the web app runs in its frame, because only a page packaged into the app
+ * may use Tizen's device APIs. The web app asks the launcher over postMessage (the bridge, bridge.js) to open links
+ * in the TV's browser and to close the app. A web app from before the bridge doesn't answer the launcher's hello;
+ * the launcher then opens it as the whole page, as it used to: Back on its Home goes back through the history to
+ * this page, which closes the app when it shows again.
  */
 (function () {
     'use strict';
@@ -23,9 +25,21 @@
     /** The media keys the app acts on (see TvWeb.kt); the remote's other keys stay with the TV. */
     var MEDIA_KEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward'];
 
+    /**
+     * How long the web app's first page has to answer the launcher's hello before it is opened as the whole page. The
+     * web app answers as soon as its page has loaded; one that answers too late still works as the whole page.
+     */
+    var FRAME_READY_MS = 3000;
+    var VIEW_OPERATION = 'http://tizen.org/appcontrol/operation/view';
+    var BROWSER_APP_ID = 'org.tizen.browser';
+
     var config = window.QUAY_TV || {};
+    var bridge = window.QuayTvBridge;
     var left = false;
     var retryTimer = null;
+    var frame = null;
+    var frameTimer = null;
+    var bridged = false;
 
     function byId(id) {
         return document.getElementById(id);
@@ -118,20 +132,93 @@
         return Promise.race([request, timeout]);
     }
 
+    /**
+     * Opens [url] (an http or https URL, checked by bridge.js) in the TV's browser, `org.tizen.browser`, by name: an
+     * implicit launch could hand it to another installed app that claims the URL. Only when the browser can't be
+     * launched (the call throws or reports an error) does whichever app takes the view operation for the URL get it.
+     */
+    function openInBrowser(url) {
+        var control = new window.tizen.ApplicationControl(VIEW_OPERATION, url);
+        var fallback = function () {
+            try {
+                window.tizen.application.launchAppControl(control, null, null, null);
+            } catch (e) {
+                // Nothing on this TV can show the link.
+            }
+        };
+        try {
+            window.tizen.application.launchAppControl(control, BROWSER_APP_ID, null, fallback);
+        } catch (e) {
+            fallback();
+        }
+    }
+
+    function onBridgeMessage(event) {
+        var request = bridge.parse(event, appUrl(), frame && frame.contentWindow);
+        if (!request) return;
+        if (request.action === 'ready') {
+            bridged = true;
+            window.clearTimeout(frameTimer);
+        } else if (request.action === 'open') {
+            openInBrowser(request.url);
+        } else if (request.action === 'exit') {
+            exitApp();
+        }
+    }
+
+    function focusFrame() {
+        if (frame) frame.focus();
+    }
+
+    /** The web app as the whole page, for a web app from before the bridge (see the top of this file). */
+    function leaveForApp(url) {
+        left = true;
+        try {
+            window.sessionStorage.setItem(LEFT_FLAG, '1');
+        } catch (e) {
+            // Without storage, `left` still catches a return from the back-forward cache.
+        }
+        // Not replace(): this page stays in the history, so Back on the app's Home can come back here to exit.
+        window.location.href = url + '?tv=tizen';
+    }
+
+    /**
+     * Shows the web app in a frame over the whole screen, says hello to it whenever a page loads there, and falls back
+     * to [leaveForApp] when the first page doesn't answer.
+     */
+    function showApp(url) {
+        var origin = bridge.originOf(url);
+        frame = document.createElement('iframe');
+        frame.className = 'app';
+        frame.src = url + '?tv=tizen';
+        // The player goes fullscreen, and plays with sound before anyone touches the page.
+        frame.setAttribute('allow', 'fullscreen; autoplay; encrypted-media; picture-in-picture');
+        frame.setAttribute('allowfullscreen', '');
+        frame.onload = function () {
+            frame.contentWindow.postMessage(bridge.HELLO, origin);
+            focusFrame();
+            if (!bridged && frameTimer === null) {
+                frameTimer = window.setTimeout(function () {
+                    if (!bridged) leaveForApp(url);
+                }, FRAME_READY_MS);
+            }
+        };
+        window.addEventListener('message', onBridgeMessage);
+        // Back from the browser, or from the web app's own windows (sign-in): the remote's keys go to the app again.
+        window.addEventListener('focus', focusFrame);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') focusFrame();
+        });
+        document.body.appendChild(frame);
+    }
+
     function open() {
         var url = appUrl();
         window.clearTimeout(retryTimer);
         retryTimer = null;
         show('Opening Quay…', hostOf(url));
         reachServer(url).then(function () {
-            left = true;
-            try {
-                window.sessionStorage.setItem(LEFT_FLAG, '1');
-            } catch (e) {
-                // Without storage, `left` still catches a return from the back-forward cache.
-            }
-            // Not replace(): this page stays in the history, so Back on the app's Home can come back here to exit.
-            window.location.href = url + '?tv=tizen';
+            showApp(url);
         }, function () {
             show(
                 'Quay can\'t be reached at ' + hostOf(url) + '.',

@@ -38,7 +38,7 @@ internal class WebPlatformBridge(private val auth: WebAuth) : QuayPlatformBridge
         nowPlayingState.value = null
     }
 
-    override fun openExternalUrl(url: String) = openInNewTab(url)
+    override fun openExternalUrl(url: String) = openLink(url)
 
     override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = auth.withSignedInApi(block)
 }

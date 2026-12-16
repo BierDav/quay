@@ -88,6 +88,8 @@ import quay.ui.resources.watch_sync_unreachable
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.QuaySession
 import quay.ui.shared.pagePadding
+import quay.ui.shared.pairing.SignInTvSection
+import quay.ui.shared.tv.LocalTvMode
 
 @Composable
 fun SharedAccountScreen(
@@ -95,6 +97,8 @@ fun SharedAccountScreen(
     platform: QuayPlatformBridge,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    // A TV signs in other TVs no more than it types codes; phones, computers and browsers do.
+    signInTvs: Boolean = !LocalTvMode.current,
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val powerSync = session.store.powerSync
@@ -151,6 +155,7 @@ fun SharedAccountScreen(
             }
             platform.streamCacheBytes?.let { StreamCacheSection(platform, it) }
             extra()
+            if (signInTvs) SignInTvSection(platform, session.name)
             LanguageSection()
             WatchSyncSection(platform)
             session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

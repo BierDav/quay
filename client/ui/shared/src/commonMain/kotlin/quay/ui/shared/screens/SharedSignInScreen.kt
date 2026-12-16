@@ -52,7 +52,8 @@ import quay.ui.resources.sign_in_waiting
 /**
  * Server address entry plus browser-based OpenID Connect sign-in. [onSignIn] opens the browser; the screen
  * shows progress while it runs and while [waitingForBrowser] is true. The browser app signs in to the server it
- * was loaded from, so it hides the address field ([serverEditable] false).
+ * was loaded from, so it hides the address field ([serverEditable] false). [notice] says what signing in is for,
+ * such as a TV waiting to be approved.
  */
 @Composable
 fun SharedSignInScreen(
@@ -62,6 +63,7 @@ fun SharedSignInScreen(
     modifier: Modifier = Modifier,
     waitingForBrowser: Boolean = false,
     serverEditable: Boolean = true,
+    notice: String? = null,
 ) {
     var input by rememberSaveable(server) { mutableStateOf(server) }
     var busy by remember { mutableStateOf(false) }
@@ -116,6 +118,9 @@ fun SharedSignInScreen(
                     ServerAddressField(input, enabled = !working, onValueChange = { input = it }, onGo = {
                         if (input.isNotBlank() && !working) begin()
                     })
+                }
+                notice?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 (launchError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(

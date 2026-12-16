@@ -3,9 +3,8 @@
 #
 # Settings (environment):
 #   QUAY_TV_URL               the Quay web app the TV opens (default https://quay.quickme.at/)
-#   QUAY_TV_ALLOW_NAVIGATION  hosts the app may navigate to, space-separated (default: the URL's host and every
-#                             host of its parent domain, where the sign-in pages live, e.g. "quay.quickme.at
-#                             *.quickme.at"); add your identity provider's social sign-in hosts if it uses any
+#   QUAY_TV_ALLOW_NAVIGATION  hosts the app's own web view may show, space-separated (default: the URL's host only);
+#                             it shows nothing but Quay, links and sign-in go to the TV's browser
 #   QUAY_TV_PACKAGE           Tizen package ID, 10 letters or digits (default QuayMedia1); the app ID is <ID>.Quay
 #   QUAY_TV_VERSION           package version, x.y.z (default 1.0.0); raise it to install over an older build
 #   TIZEN_SECURITY_PROFILE    a Tizen CLI security profile (Samsung certificate) to sign with; without it the
@@ -24,10 +23,7 @@ if [[ ! "$url" =~ ^https?://([A-Za-z0-9.-]+)(:[0-9]+)?/$ ]]; then
     exit 2
 fi
 host="${BASH_REMATCH[1]}"
-parent="${host#*.}"
-default_allow="$host"
-[[ "$parent" == *.* ]] && default_allow="$host *.$parent"
-allow="${QUAY_TV_ALLOW_NAVIGATION:-$default_allow}"
+allow="${QUAY_TV_ALLOW_NAVIGATION:-$host}"
 package="${QUAY_TV_PACKAGE:-QuayMedia1}"
 version="${QUAY_TV_VERSION:-1.0.0}"
 if [[ ! "$package" =~ ^[A-Za-z0-9]{10}$ ]]; then

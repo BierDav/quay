@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
 import quay.api.generated.models.PlaybackOutputBody
+import quay.api.generated.models.SessionDTO
 import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
@@ -42,8 +43,22 @@ internal class WebAuth(
     val state = mutableState.asStateFlow()
     private var currentSession: WebSession? = null
 
+    private val mutablePairCode = MutableStateFlow<String?>(null)
+
+    /**
+     * The code of a TV waiting to be signed in, from the address its QR code opens (`/pair?code=…`); kept in
+     * `sessionStorage` through a normal sign-in first. Null when there is none, or once it was answered.
+     */
+    val pairCode = mutablePairCode.asStateFlow()
+
     suspend fun start() = mutex.withLock {
         if (mutableState.value != WebAuthState.Starting) return@withLock
+        // /pair's `code` is a TV's pairing code, not a sign-in code; the app itself lives at the root.
+        if (pagePath() == PAIR_PATH) {
+            sessionSet(KEY_PAIR_CODE, queryParameter("code").orEmpty())
+            replaceAddress("/")
+        }
+        mutablePairCode.value = sessionGet(KEY_PAIR_CODE)
         val code = queryParameter("code")
         val error = queryParameter("error")
         if (code != null || error != null) clearQuery()
@@ -64,6 +79,26 @@ internal class WebAuth(
                 recover(WebAuthState.SignedOut("Could not open your profile.")) { connect(session) }
             } ?: WebAuthState.SignedOut()
         }
+    }
+
+    /** Forgets the waiting TV's code once it was answered or dismissed. */
+    fun dismissPairing() {
+        sessionRemove(KEY_PAIR_CODE)
+        mutablePairCode.value = null
+    }
+
+    /**
+     * Signs in with [session], which another device approved for this TV (see [quay.ui.shared.pairing.TvPairing]);
+     * it is kept like a session from the normal sign-in. True once signed in with it.
+     */
+    suspend fun signInPaired(session: SessionDTO): Boolean = mutex.withLock {
+        if (mutableState.value !is WebAuthState.SignedOut) return@withLock false
+        val paired = session.toWebSession()
+        // The session is kept only once its profile opened, so a failure leaves nothing behind to retry it with.
+        mutableState.value = recover(WebAuthState.SignedOut("Sign-in failed. Try again.")) {
+            connect(paired).also { saveSession(paired) }
+        }
+        mutableState.value is WebAuthState.SignedIn
     }
 
     /** Leaves the page for the identity provider; it comes back to [server] with `?code=…`. */
@@ -129,13 +164,14 @@ internal class WebAuth(
     private suspend fun exchange(code: String, verifier: String): WebSession = withApi(token = null) { client ->
         val response = client.auth.exchangeLoginCode(SessionInputBody(code = code, codeVerifier = verifier))
         if (!response.success) throw WebApiException("Sign-in exchange failed (${response.status})")
-        val body = response.body()
-        WebSession(
-            profile = body.profile.id,
-            name = body.profile.displayName ?: body.profile.username,
-            token = body.token,
-        )
+        response.body().toWebSession()
     }
+
+    private fun SessionDTO.toWebSession() = WebSession(
+        profile = profile.id,
+        name = profile.displayName ?: profile.username,
+        token = token,
+    )
 
     private suspend fun <T> withApi(token: String?, block: suspend (QuayApiClient) -> T): T {
         val client = QuayApiClient(server, { token })
@@ -172,6 +208,8 @@ internal class WebAuth(
     private companion object {
         const val HTTP_UNAUTHORIZED = 401
         const val KEY_VERIFIER = "quay.pkce_verifier"
+        const val KEY_PAIR_CODE = "quay.pair_code"
+        const val PAIR_PATH = "/pair"
         const val KEY_PROFILE = "quay.profile"
         const val KEY_NAME = "quay.name"
         const val KEY_TOKEN = "quay.token"

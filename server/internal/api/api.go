@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
@@ -70,9 +71,11 @@ func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 // Dependencies holds the collaborators needed to serve Quay's HTTP API.
 // In schema-only mode (`quay openapi`), Store and Auth may be nil.
 type Dependencies struct {
-	Store     *store.Store
-	Auth      Authenticator
-	SignIn    SignInService
+	Store  *store.Store
+	Auth   Authenticator
+	SignIn SignInService
+	// Pairing signs TVs in from another device; nil answers its routes with 503.
+	Pairing   PairingService
 	WatchSync *watchsync.Service
 	Media     *media.Service
 	Episodes  *catalog.Episodes
@@ -83,6 +86,9 @@ type Dependencies struct {
 	// the token is revoked or expired; 0 means 5 minutes.
 	ConnectRecheck time.Duration
 	Version        string
+	// TrustedProxies are the reverse proxies (the cluster's ingress) whose X-Forwarded-For names the client; with
+	// none, the connection's peer is the client.
+	TrustedProxies []netip.Prefix
 	// Web serves the browser app for every path no API route claims; nil serves nothing there.
 	Web http.Handler
 }
@@ -109,10 +115,12 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	}
 
 	api := humago.New(mux, cfg)
+	api.UseMiddleware(clientIPMiddleware(deps.TrustedProxies))
 	api.UseMiddleware(bearerAuthMiddleware(api, deps.Auth))
 
 	registerSystemRoutes(api, deps)
 	registerSignInRoutes(api, deps.SignIn)
+	registerPairingRoutes(api, deps.Pairing)
 	registerProfileRoutes(api, deps)
 	registerAPITokenRoutes(api, deps.Store)
 	registerWatchSyncRoutes(api, deps.WatchSync)
