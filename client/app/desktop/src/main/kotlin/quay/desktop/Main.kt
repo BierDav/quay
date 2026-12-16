@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -53,8 +54,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import quay.data.di.ActiveProfileHost
 import quay.desktop.player.NowPlaying
 import quay.desktop.player.TaoPlayerWindow
@@ -72,6 +75,7 @@ import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import java.awt.Taskbar
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.prefs.Preferences
 import javax.imageio.ImageIO
 
@@ -100,6 +104,8 @@ fun main(args: Array<String>) {
         val hostScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
         val shutdownScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
         val closing = remember { AtomicBoolean(false) }
+        // The signed-in bridge, so closing the window can end playback (and its hold on downloads) first.
+        val signedInPlatform = remember { AtomicReference<DesktopPlatformBridge?>(null) }
         val profileHost = remember(hostScope) { ActiveProfileHost(scope = hostScope) }
         val desktopAuth = remember(profileHost, driverFactory) { DesktopAuth(profileHost, driverFactory) }
 
@@ -107,6 +113,7 @@ fun main(args: Array<String>) {
             runCatching { applyDevDockIcon() }
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
+        LaunchedEffect(Unit) { DesktopDownloads.running.collect(MacBackground::setDownloading) }
 
         val languageSettings = remember {
             LanguageSettings(PreferencesLanguageStore(Preferences.userRoot().node("io/github/bierdav/quay/desktop")))
@@ -129,6 +136,18 @@ fun main(args: Array<String>) {
                 onCloseRequest = {
                     if (closing.compareAndSet(false, true)) {
                         shutdownScope.launch {
+                            if (DesktopDownloads.running.value) {
+                                // A stream holds downloads back; the player ends while the window still draws.
+                                withContext(Dispatchers.Main) { signedInPlatform.get()?.closePlayer() }
+                                withTimeoutOrNull(PLAYER_CLOSE_TIMEOUT_MS) {
+                                    DesktopDownloads.gate.activeStreams.first { it == 0 }
+                                }
+                            }
+                            // Downloads go on with Quay hidden; showing it again (a Dock click) cancels quitting.
+                            if (!MacBackground.hideUntilDownloadsFinish()) {
+                                closing.set(false)
+                                return@launch
+                            }
                             try {
                                 profileHost.close()
                             } finally {
@@ -191,6 +210,10 @@ fun main(args: Array<String>) {
                                 )
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
                                     DesktopPlatformBridge(desktopAuth, hostScope)
+                                }
+                                DisposableEffect(platform) {
+                                    signedInPlatform.set(platform)
+                                    onDispose { signedInPlatform.compareAndSet(platform, null) }
                                 }
                                 val connect = rememberDesktopConnect(platform, hostScope)
                                 val forward = remember { ForwardHistory() }
@@ -264,6 +287,9 @@ private fun railTopPadding(window: TaoPlayerWindow): State<Dp> {
         label = "rail-top-padding",
     )
 }
+
+/** How long closing the window waits for the player to let go of downloads. */
+private const val PLAYER_CLOSE_TIMEOUT_MS = 2_000L
 
 /**
  * Room the navigation rail leaves above its items for the traffic lights, outside fullscreen: the lights rest
