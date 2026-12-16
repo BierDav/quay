@@ -245,6 +245,22 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	if _, err := db.Pool().Exec(ctx, "UPDATE video_archives SET restore_started_at = now() WHERE video_id = $1", video.ID); err != nil {
 		t.Fatal(err)
 	}
+
+	// During a restore, a file already copied back plays from S3; one that is
+	// not complete there still plays from Drive.
+	if err := bucket.Put(ctx, prefix+"/"+segments[1], bytes.NewReader(original[segments[1]]), int64(len(original[segments[1]])), ""); err != nil {
+		t.Fatal(err)
+	}
+	readsBefore = fake.Reads.Load()
+	if got := request(http.MethodGet, base+segments[1], nil, nil, http.StatusOK).Body.Bytes(); !bytes.Equal(got, original[segments[1]]) {
+		t.Fatal("a restored segment differs from the package")
+	}
+	if reads := fake.Reads.Load() - readsBefore; reads != 0 {
+		t.Fatalf("a segment already restored to S3 read Drive %d times", reads)
+	}
+	if got := request(http.MethodGet, base+segments[0], nil, nil, http.StatusOK).Body.Bytes(); !bytes.Equal(got, original[segments[0]]) {
+		t.Fatal("a segment only partly in S3 was not read from Drive")
+	}
 	stop = startWorker(&tight)
 	waitFor("the restore without room is dropped", func() bool { s, _ := state(video.ID); return !s.requested })
 	stop()
