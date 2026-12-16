@@ -73,11 +73,13 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
 }
 
 /**
- * Opens a URL, such as the TV's own pairing page, in a browser apart from the app, so the app keeps running (and
- * keeps polling) behind it; null where the TV has none. On a Samsung TV the launcher's bridge to the system browser
- * goes here. Opening the pairing page in the app's own tab would stop the TV waiting for the approval it gives.
+ * What opens a URL, such as the TV's own pairing page, in a browser apart from the app, so the app keeps running (and
+ * keeps polling) behind it: the TV's own browser where the Quay TV app's launcher hosts this page
+ * ([canOpenInTvBrowser]); null anywhere else, `?tv=1` in a desktop browser included, which hides "Sign in on this TV".
+ * Opening the pairing page in the app's own tab would stop the TV waiting for the approval it gives.
  */
-internal val openTvExternal: ((String) -> Unit)? = null
+internal fun tvExternalOpener(): ((String) -> Unit)? =
+    if (canOpenInTvBrowser()) ({ url -> openInTvBrowser(url) }) else null
 
 /**
  * Whether the identity provider's page may open inside the app on this TV. Not on a Samsung TV: the app's own view
