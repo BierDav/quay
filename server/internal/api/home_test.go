@@ -79,7 +79,7 @@ func TestHomeAndCatalogSourceRoutes(t *testing.T) {
 		Home: &home.Service{
 			Queries: stubHomeQueries{},
 			TMDB:    tmdb.NewWithBaseURL("tok", tmdbSrv.URL),
-			Ratings: ratings.New(rtSrv.URL, "Quay/test"),
+			Ratings: ratings.New(rtSrv.URL, rtSrv.URL, "Quay/test"),
 			Now:     func() time.Time { return time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC) },
 		},
 		Version: "test",

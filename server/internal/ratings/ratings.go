@@ -1,8 +1,9 @@
 // Package ratings looks up critic scores (the Rotten Tomatoes Tomatometer) for TMDB titles.
 //
-// Scores come from Wikidata, which records the Tomatometer for most films (and some series) together with the
-// film's TMDB identifier, so no API key is needed. Lookups are batched into one SPARQL query and cached, including
-// misses, because scores change slowly.
+// Wikidata maps TMDB identifiers to Rotten Tomatoes pages, and the score is read from the page's structured data, so
+// new releases and series have scores as soon as Rotten Tomatoes shows one. Wikidata's own recorded Tomatometer, which
+// often lags by years or is missing, is the fallback when a page can't be read. No API key is needed. Lookups are
+// batched into one SPARQL query and cached, including misses, because scores change slowly.
 package ratings
 
 import (
@@ -13,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,12 +24,18 @@ import (
 // DefaultEndpoint is the Wikidata Query Service SPARQL endpoint.
 const DefaultEndpoint = "https://query.wikidata.org/sparql"
 
+// DefaultSite is the Rotten Tomatoes site that Wikidata's page identifiers are relative to.
+const DefaultSite = "https://www.rottentomatoes.com"
+
 const (
 	cacheTTL      = 24 * time.Hour
 	missTTL       = 6 * time.Hour
 	cacheLimit    = 8192
 	maxBatch      = 60
 	queryTimeout  = 20 * time.Second
+	pageTimeout   = 10 * time.Second
+	pageLimit     = 4 << 20
+	pageWorkers   = 8
 	tomatometerID = "Q108403393" // Wikidata item "Tomatometer score"
 	rottenTomato  = "Q105584"    // Wikidata item "Rotten Tomatoes"
 )
@@ -51,6 +59,7 @@ type Key struct {
 // Client resolves Tomatometer scores.
 type Client struct {
 	endpoint  string
+	site      string
 	userAgent string
 	http      *http.Client
 
@@ -64,10 +73,12 @@ type entry struct {
 	expires time.Time
 }
 
-// New creates a client for the given SPARQL endpoint (DefaultEndpoint in production).
-func New(endpoint, userAgent string) *Client {
+// New creates a client for the given SPARQL endpoint and Rotten Tomatoes site (DefaultEndpoint and DefaultSite in
+// production).
+func New(endpoint, site, userAgent string) *Client {
 	return &Client{
 		endpoint:  endpoint,
+		site:      strings.TrimSuffix(site, "/"),
 		userAgent: userAgent,
 		http:      &http.Client{Timeout: queryTimeout},
 		cache:     map[Key]entry{},
@@ -120,9 +131,9 @@ func (c *Client) Tomatometer(ctx context.Context, keys []Key) (map[Key]int, erro
 		go func() {
 			qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
 			defer cancel()
-			found, err := c.query(qctx, batch)
+			found, unread, err := c.lookup(qctx, batch)
 			if err == nil {
-				c.store(batch, found, now)
+				c.store(batch, found, unread, now)
 			}
 			results <- result{found: found, batch: batch, err: err}
 		}()
@@ -144,13 +155,17 @@ func (c *Client) Tomatometer(ctx context.Context, keys []Key) (map[Key]int, erro
 	return out, errors.Join(errs...)
 }
 
-func (c *Client) store(batch []Key, found map[Key]int, now time.Time) {
+// store caches a batch's scores and misses, except titles whose page couldn't be read, so the next request retries them.
+func (c *Client) store(batch []Key, found map[Key]int, unread map[Key]bool, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.cache) > cacheLimit {
 		clear(c.cache)
 	}
 	for _, k := range batch {
+		if unread[k] {
+			continue
+		}
 		score, ok := found[k]
 		ttl := missTTL
 		if ok {
@@ -160,7 +175,102 @@ func (c *Client) store(batch []Key, found map[Key]int, now time.Time) {
 	}
 }
 
-func (c *Client) query(ctx context.Context, keys []Key) (map[Key]int, error) {
+// lookup reads each title's score from its Rotten Tomatoes page, falling back to the score Wikidata records. It also
+// returns the titles whose page couldn't be read, such as when it timed out.
+func (c *Client) lookup(ctx context.Context, keys []Key) (map[Key]int, map[Key]bool, error) {
+	recorded, pages, err := c.query(ctx, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	unread := map[Key]bool{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	work := make(chan Key)
+	for range min(pageWorkers, len(pages)) {
+		wg.Go(func() {
+			for k := range work {
+				score, ok, err := c.page(ctx, pages[k])
+				mu.Lock()
+				if ok {
+					recorded[k] = score
+				}
+				if err != nil {
+					unread[k] = true
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	for k := range pages {
+		work <- k
+	}
+	close(work)
+	wg.Wait()
+	return recorded, unread, nil
+}
+
+// pagePath is a Rotten Tomatoes page identifier as Wikidata records it, such as "m/dune_part_three" or "tv/severance".
+var pagePath = regexp.MustCompile(`^(m|tv)/[A-Za-z0-9_-]+$`)
+
+var jsonLD = regexp.MustCompile(`(?s)<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>`)
+
+// page reads the Tomatometer from a Rotten Tomatoes page's structured data. A page that doesn't exist has no score;
+// any other failure is an error.
+func (c *Client) page(ctx context.Context, path string) (int, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, pageTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.site+"/"+path, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept", "text/html")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		return 0, false, nil
+	default:
+		return 0, false, fmt.Errorf("rotten tomatoes returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, pageLimit))
+	if err != nil {
+		return 0, false, err
+	}
+	score, ok := PageScore(body)
+	return score, ok, nil
+}
+
+// PageScore finds the Tomatometer in a Rotten Tomatoes page's JSON-LD, which names its aggregate rating
+// "Tomatometer". A title without enough reviews has no rating value.
+func PageScore(html []byte) (int, bool) {
+	for _, m := range jsonLD.FindAllSubmatch(html, -1) {
+		var doc struct {
+			AggregateRating struct {
+				Name        string          `json:"name"`
+				RatingValue json.RawMessage `json:"ratingValue"`
+			} `json:"aggregateRating"`
+		}
+		if json.Unmarshal(m[1], &doc) != nil || doc.AggregateRating.Name != "Tomatometer" {
+			continue
+		}
+		var value string
+		if json.Unmarshal(doc.AggregateRating.RatingValue, &value) != nil {
+			value = string(doc.AggregateRating.RatingValue)
+		}
+		if score, ok := ParsePercent(value); ok {
+			return score, true
+		}
+	}
+	return 0, false
+}
+
+// query returns the Tomatometer Wikidata records for each key and each key's Rotten Tomatoes page.
+func (c *Client) query(ctx context.Context, keys []Key) (map[Key]int, map[Key]string, error) {
 	ids := make([]string, 0, len(keys))
 	for _, k := range keys {
 		ids = append(ids, strconv.Quote(strconv.Itoa(int(k.ID))))
@@ -173,30 +283,34 @@ func (c *Client) query(ctx context.Context, keys []Key) (map[Key]int, error) {
 	// Older statements carry no determination method; a bare percentage from Rotten Tomatoes is the Tomatometer.
 	// Statements with another method (audience score, average rating) are skipped below. One query per kind:
 	// a UNION over both TMDB properties is an order of magnitude slower on the query service.
-	sparql := fmt.Sprintf(`SELECT ?id ?score ?method ?date WHERE {
+	sparql := fmt.Sprintf(`SELECT ?id ?page ?score ?method ?date WHERE {
   VALUES ?id { %s }
   ?item wdt:%s ?id .
-  ?item p:P444 ?st .
-  ?st ps:P444 ?score ; pq:P447 wd:%s .
-  OPTIONAL { ?st pq:P459 ?method }
-  OPTIONAL { ?st pq:P585 ?date }
+  { ?item wdt:P1258 ?page }
+  UNION
+  {
+    ?item p:P444 ?st .
+    ?st ps:P444 ?score ; pq:P447 wd:%s .
+    OPTIONAL { ?st pq:P459 ?method }
+    OPTIONAL { ?st pq:P585 ?date }
+  }
 }`, strings.Join(ids, " "), property, rottenTomato)
 
 	form := url.Values{"query": {sparql}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/sparql-results+json")
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, errors.New("wikidata request failed")
+		return nil, nil, errors.New("wikidata request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("wikidata returned HTTP %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("wikidata returned HTTP %d", resp.StatusCode)
 	}
 	var result struct {
 		Results struct {
@@ -206,16 +320,24 @@ func (c *Client) query(ctx context.Context, keys []Key) (map[Key]int, error) {
 		} `json:"results"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&result); err != nil {
-		return nil, errors.New("wikidata returned invalid JSON")
+		return nil, nil, errors.New("wikidata returned invalid JSON")
 	}
 	type dated struct {
 		score int
 		date  string
 	}
 	best := map[Key]dated{}
+	pages := map[Key]string{}
 	for _, b := range result.Results.Bindings {
 		id, err := strconv.Atoi(b["id"].Value)
 		if err != nil {
+			continue
+		}
+		k := Key{Kind: kind, ID: int32(id)} //nolint:gosec // TMDB ids fit in int32.
+		if page := b["page"].Value; page != "" {
+			if pagePath.MatchString(page) {
+				pages[k] = page
+			}
 			continue
 		}
 		if method := b["method"].Value; method != "" && !strings.HasSuffix(method, "/"+tomatometerID) {
@@ -225,7 +347,6 @@ func (c *Client) query(ctx context.Context, keys []Key) (map[Key]int, error) {
 		if !ok {
 			continue
 		}
-		k := Key{Kind: kind, ID: int32(id)} //nolint:gosec // TMDB ids fit in int32.
 		d := b["date"].Value
 		if prev, ok := best[k]; !ok || d > prev.date {
 			best[k] = dated{score: score, date: d}
@@ -235,7 +356,7 @@ func (c *Client) query(ctx context.Context, keys []Key) (map[Key]int, error) {
 	for k, v := range best {
 		out[k] = v.score
 	}
-	return out, nil
+	return out, pages, nil
 }
 
 // ParsePercent reads a Tomatometer value such as "87%" or "87 %".
