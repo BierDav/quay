@@ -2,7 +2,6 @@ package config_test
 
 import (
 	"net/netip"
-	"slices"
 	"testing"
 
 	"github.com/BierDav/quay/server/internal/config"
@@ -119,15 +118,12 @@ func TestTrustedProxies(t *testing.T) {
 		return cfg.TrustedProxies, err
 	}
 	defaults, err := load("", false)
-	if err != nil || !slices.ContainsFunc(defaults, func(p netip.Prefix) bool { return p.Contains(netip.MustParseAddr("10.42.0.7")) }) {
-		t.Fatalf("default trusted proxies %v (%v) do not cover a cluster address", defaults, err)
+	if err != nil || len(defaults) != 0 {
+		t.Fatalf("trusted proxies by default = %v (%v), want none", defaults, err)
 	}
-	none, err := load("none", true)
-	if err != nil || len(none) != 0 {
-		t.Fatalf("none = %v (%v)", none, err)
-	}
-	listed, err := load("10.0.0.0/24, 192.0.2.5", true)
-	if err != nil || len(listed) != 2 || listed[1] != netip.MustParsePrefix("192.0.2.5/32") {
+	listed, err := load("10.240.0.0/16, 10.250.0.0/16, 192.0.2.5", true)
+	if err != nil || len(listed) != 3 || !listed[0].Contains(netip.MustParseAddr("10.240.3.4")) ||
+		listed[2] != netip.MustParsePrefix("192.0.2.5/32") {
 		t.Fatalf("listed = %v (%v)", listed, err)
 	}
 	if _, err := load("ingress", true); err == nil {

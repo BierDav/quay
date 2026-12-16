@@ -101,9 +101,12 @@ kind of token, and signing out a device is deleting a row.
   Pairings expire after ten minutes, approved or not. At most 500 are open
   at once and 5 per client address (checked under one advisory lock), and
   each replica rate-limits starting and polling per address before touching
-  the database; the address is the connection's peer, or what
-  `X-Forwarded-For` names behind `QUAY_TRUSTED_PROXIES` (by default loopback
-  and private networks, where the ingress runs). A poll reads and acts on
+  the database. The address is the connection's peer; only when that peer
+  is listed in `QUAY_TRUSTED_PROXIES` (none by default) is it the nearest
+  address in `X-Forwarded-For`, all its fields, read from the right, that
+  is not a trusted proxy. Behind Traefik on the host network that list is
+  the nodes, such as `QUAY_TRUSTED_PROXIES=10.240.0.0/16,10.250.0.0/16`
+  (not the pod network, or any pod could claim an address). A poll reads and acts on
   its pairing under a row lock. A profile that looks up ten unknown codes in
   ten minutes is refused for the rest of that window, counted under a
   per-profile lock, so codes can't be tried one after another.
@@ -594,6 +597,7 @@ scale and fail over by replica count alone.
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
+| `QUAY_TRUSTED_PROXIES` | reverse proxies whose `X-Forwarded-For` names the client, as addresses or CIDRs; none by default. Behind Traefik on the host network: the node ranges, e.g. `10.240.0.0/16,10.250.0.0/16` |
 
 ## Leaving Jellyfin
 
