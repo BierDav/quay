@@ -166,3 +166,36 @@ func TestProjectIndexColumnsPreservesSyncedPrefixBeforeID(t *testing.T) {
 		t.Fatalf("expected unsynced index to be skipped, got %+v", gotUnsynced)
 	}
 }
+
+// TestSyncConfigKeepsProcessingApartFromPlayableVideos checks what clients get
+// of videos that are not ready: their own table in the shared library stream,
+// without upload internals, while videos still only syncs playable ones.
+func TestSyncConfigKeepsProcessingApartFromPlayableVideos(t *testing.T) {
+	t.Parallel()
+	specs, err := loadSyncSpecs("../../../sync/sync-config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTable := make(map[string]tableSpec, len(specs))
+	for _, spec := range specs {
+		byTable[spec.Name] = spec
+	}
+
+	videos, processing, titles := byTable["videos"], byTable["video_processing"], byTable["titles"]
+	if videos.WhereClause != "state = 'ready'" {
+		t.Fatalf("videos sync %q, want only ready videos", videos.WhereClause)
+	}
+	if processing.Stream != titles.Stream || processing.WhereClause != titles.WhereClause {
+		t.Fatalf("video_processing syncs in %s where %q, want what titles sync in (%s where %q)",
+			processing.Stream, processing.WhereClause, titles.Stream, titles.WhereClause)
+	}
+	want := []string{"id", "title_id", "episode_id", "state", "stage", "progress", "created_at", "updated_at"}
+	if strings.Join(processing.Columns, ",") != strings.Join(want, ",") {
+		t.Fatalf("video_processing syncs %v, want %v", processing.Columns, want)
+	}
+	for _, column := range videos.Columns {
+		if column == "uploaded_by" || column == "file_name" || column == "error" || strings.HasPrefix(column, "s3_") {
+			t.Fatalf("videos sync the upload detail %s", column)
+		}
+	}
+}

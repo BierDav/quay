@@ -102,7 +102,7 @@ internal/store/      pgxpool.Pool, InTx transaction boundary, advisory locks, LI
 
 | Stream | Scope | Tables |
 | --- | --- | --- |
-| `library` | Shared global bucket | `titles`, `seasons`, `episodes`, `videos` (`WHERE state = 'ready'`, excluding `uploaded_by`), `markers`, `people`, `credits` |
+| `library` | Shared global bucket | `titles`, `seasons`, `episodes`, `videos` (`WHERE state = 'ready'`, excluding `uploaded_by`), `video_processing` (videos not ready yet: state, packaging stage and progress), `markers`, `people`, `credits` |
 | `profile` | Per-user bucket (`auth.user_id()`) | `profiles` (`id = auth.user_id()`, excluding `oidc_subject`), `progress` (`profile_id = auth.user_id()`), `tokens` (safe metadata columns only, excluding `hash`) |
 
 ### Write Routing Contract

@@ -47,18 +47,29 @@ import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
 import quay.data.model.TitleKind
+import quay.data.model.VideoProcessing
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.importCatalogItem
+import quay.ui.shared.screens.processingText
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.resolveNextEpisode
 import quay.ui.shared.tmdbArtworkUrl
 
 internal const val TITLE_INITIAL_FOCUS = "title-play"
 
-/** The main button of a title page: what it says, how far along it is, and what it plays. */
-private data class TitleAction(val label: String, val progress: Float?, val play: (() -> Unit)?)
+/**
+ * The main button of a title page: what it says, how far along it is, and what it plays; [note] says what else is
+ * going on, such as a replacement video still processing.
+ */
+private data class TitleAction(
+    val label: String,
+    val progress: Float?,
+    val play: (() -> Unit)?,
+    val note: String? = null,
+)
 
 private fun SelectForTitle.fraction(): Float? = duration_seconds?.takeIf { it > 0.0 }
     ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
@@ -103,6 +114,7 @@ internal fun TvTitleScreen(
         platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle))
     }
     val action = titleAction(data.videos, show, data.episodes, nextEpisode, episodeProgress, data.progress, play)
+        .orProcessing(data.processing[null].takeUnless { show })
 
     val listState = rememberLazyListState()
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
@@ -141,7 +153,7 @@ internal fun TvTitleScreen(
             }
             if (show && data.episodes.isNotEmpty()) {
                 item(key = "episodes") {
-                    TvSeasonEpisodes(titleId, data.episodes, nextEpisode, episodeProgress, language, focus, play)
+                    TvSeasonEpisodes(titleId, data, nextEpisode, episodeProgress, language, focus, play)
                 }
             }
             if (recommendations.isNotEmpty()) {
@@ -199,6 +211,15 @@ private fun titleAction(
     return TitleAction(if (loading) "Loading…" else "Not available yet", null, null)
 }
 
+/** A film on its way says how far it is until it plays, on the button or, while another video plays, below it. */
+@Composable
+private fun TitleAction.orProcessing(processing: VideoProcessing?): TitleAction {
+    if (processing == null) return this
+    val line = processingText(processing).line
+    if (play != null) return copy(note = line)
+    return copy(label = line, progress = processing.progress)
+}
+
 @Composable
 private fun TvTitleHeader(
     name: String,
@@ -236,6 +257,9 @@ private fun TvTitleHeader(
             Text(action.label, Modifier.padding(start = 8.dp))
         }
         action.progress?.let { TvProgressBar(it, Modifier.width(220.dp)) }
+        action.note?.let {
+            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -243,7 +267,7 @@ private fun TvTitleHeader(
 @Composable
 private fun TvSeasonEpisodes(
     titleId: String,
-    episodes: List<SelectShowEpisodes>,
+    data: TitleScreenData,
     nextEpisode: SelectShowEpisodes?,
     episodeProgress: Map<String, SelectForTitle>,
     language: String,
@@ -251,6 +275,7 @@ private fun TvSeasonEpisodes(
     play: (String, String?, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val episodes = data.episodes
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
     var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
     val season = selected?.takeIf { it in seasons }
@@ -290,7 +315,8 @@ private fun TvSeasonEpisodes(
             }
             TvShelf(title = null, state = rowState) {
                 items(seasonEpisodes, key = { it.id }) { episode ->
-                    TvEpisodeCard(episode, episodeProgress[episode.id], language, focus, play)
+                    val processing = data.processing[episode.id]
+                    TvEpisodeCard(episode, episodeProgress[episode.id], processing, language, focus, play)
                 }
             }
         }
@@ -301,6 +327,7 @@ private fun TvSeasonEpisodes(
 private fun TvEpisodeCard(
     episode: SelectShowEpisodes,
     progress: SelectForTitle?,
+    processing: VideoProcessing?,
     language: String,
     focus: TvFocusMemory,
     play: (String, String?, String?) -> Unit,
@@ -308,7 +335,9 @@ private fun TvEpisodeCard(
 ) {
     val videoId = episode.video_id
     val episodeName = episode.name.resolve(language).ifBlank { "Episode ${episode.episode_number}" }
+    val processingLine = processing?.let { processingText(it).line }
     val subtitle = when {
+        processingLine != null -> processingLine
         videoId == null -> "Not available"
         progress?.watched == true -> "Watched"
         else -> episode.runtime_minutes?.let { "$it min" }
@@ -317,7 +346,7 @@ private fun TvEpisodeCard(
         imageUrl = tmdbArtworkUrl(episode.still, "w300"),
         title = "${episode.episode_number}. $episodeName",
         subtitle = subtitle,
-        progress = progress?.takeIf { it.inProgress() }?.fraction(),
+        progress = processing?.progress?.takeIf { videoId == null } ?: progress?.takeIf { it.inProgress() }?.fraction(),
         dimmed = videoId == null,
         width = 236.dp,
         aspectRatio = 16f / 9f,
