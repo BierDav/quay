@@ -106,8 +106,13 @@ internal fun pageSides(): PaddingValues = gutters(0.dp)
  * so an inset that changes (rotation, the keyboard) relayouts the pages that use it without recomposing the shell.
  */
 @Stable
-internal class RailPagePadding(private val insets: WindowInsets, private val density: Density, private val rail: Dp) :
-    PaddingValues {
+internal class RailPagePadding(
+    private val insets: WindowInsets,
+    private val density: Density,
+    private val rail: Dp,
+    /** What the page keeps clear of below its insets: the Connect bar, while it shows. */
+    private val bottom: Dp = 0.dp,
+) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
         side(insets.getLeft(density, layoutDirection), layoutDirection == LayoutDirection.Ltr)
 
@@ -116,14 +121,16 @@ internal class RailPagePadding(private val insets: WindowInsets, private val den
 
     override fun calculateTopPadding(): Dp = with(density) { insets.getTop(this).toDp() }
 
-    override fun calculateBottomPadding(): Dp = with(density) { insets.getBottom(this).toDp() }
+    override fun calculateBottomPadding(): Dp = with(density) { insets.getBottom(this).toDp() } + bottom
 
     private fun side(inset: Int, start: Boolean): Dp = with(density) { inset.toDp() } + if (start) rail else 0.dp
 
     override fun equals(other: Any?): Boolean =
-        other is RailPagePadding && other.insets == insets && other.density == density && other.rail == rail
+        other is RailPagePadding && other.insets == insets && other.density == density && other.rail == rail &&
+            other.bottom == bottom
 
-    override fun hashCode(): Int = (insets.hashCode() * 31 + density.hashCode()) * 31 + rail.hashCode()
+    override fun hashCode(): Int =
+        ((insets.hashCode() * 31 + density.hashCode()) * 31 + rail.hashCode()) * 31 + bottom.hashCode()
 }
 
 /**

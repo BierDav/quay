@@ -130,7 +130,8 @@ internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerR
 internal fun rememberWebConnect(platform: WebPlatformBridge, scope: CoroutineScope): WebConnect {
     val connect = remember(platform) {
         val receiver = ConnectPlayerReceiver(open = platform::play)
-        WebConnect(QuayConnect(webConnectIdentity(), ApiConnectServer(platform), scope), receiver).also {
+        val quayConnect = QuayConnect(webConnectIdentity(), ApiConnectServer(platform), scope, store = WebWatchOn)
+        WebConnect(quayConnect, receiver).also {
             it.connect.receiver = receiver
         }
     }

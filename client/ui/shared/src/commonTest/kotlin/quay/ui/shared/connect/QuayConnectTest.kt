@@ -113,13 +113,17 @@ class QuayConnectTest {
     private val time = TestTimeSource()
     private val server = FakeConnectServer()
 
-    private fun TestScope.connect(alwaysPlayHere: Boolean = false): QuayConnect {
+    private fun TestScope.connect(
+        alwaysPlayHere: Boolean = false,
+        store: ConnectDeviceStore = InMemoryConnectDeviceStore(),
+    ): QuayConnect {
         val connect = QuayConnect(
             ConnectIdentity("phone", "Phone", ConnectDevice.Kind.PHONE),
             server,
             backgroundScope,
             time,
             alwaysPlayHere,
+            store,
         )
         connect.start()
         server.events.trySend(ConnectEvent.Online)
@@ -148,7 +152,7 @@ class QuayConnectTest {
     }
 
     @Test
-    fun `play stays here when this device is active, none is, the active one plays nothing, or sending fails`() =
+    fun `with nothing remembered, play stays here unless another device plays, and here when sending fails`() =
         runTest {
             val connect = connect()
             val playedHere = mutableListOf<PlaybackRequest>()
@@ -158,7 +162,7 @@ class QuayConnectTest {
             runCurrent()
             connect.play(REQUEST) { playedHere += it }
 
-            // Active but idle: no bar shows it, so nothing goes there.
+            // Active but idle, and never picked: the bar offers this device, so nothing goes there.
             server.events.trySend(ConnectEvent.Devices(listOf(device("laptop", active = true), device("phone"))))
             runCurrent()
             connect.play(REQUEST) { playedHere += it }
@@ -203,6 +207,76 @@ class QuayConnectTest {
 
         assertEquals(2, playedHere.size)
         assertEquals(1, server.sent.size, "nothing more went to the TV")
+    }
+
+    @Test
+    fun `a device picked while nothing plays is only selected, and survives a restart as where plays go`() = runTest {
+        val store = InMemoryConnectDeviceStore()
+        val devices = listOf(device("tv", ConnectDevice.Kind.TV), device("laptop", active = true), device("phone"))
+        val first = connect(store = store)
+        server.events.trySend(ConnectEvent.Devices(devices))
+        runCurrent()
+        assertEquals("phone", first.selected()?.id, "nothing picked yet: this device")
+
+        first.pick(devices[0])
+        runCurrent()
+        assertEquals("tv", first.selected()?.id)
+        assertTrue(server.sent.isEmpty() && server.activated.isEmpty(), "nothing plays, so nothing is sent")
+        first.stop()
+
+        // The app starts again: a new Connect over the same store.
+        val second = connect(store = store)
+        server.events.trySend(ConnectEvent.Devices(devices))
+        runCurrent()
+        assertEquals("tv", second.remembered.value)
+        assertEquals("tv", second.selected()?.id)
+        val playedHere = mutableListOf<PlaybackRequest>()
+        second.play(REQUEST) { playedHere += it }
+        runCurrent()
+        assertTrue(playedHere.isEmpty())
+        assertEquals("tv", server.sent.single().first)
+        assertEquals(SendConnectCommandInputBody.Action.PLAY, server.sent.single().second.action)
+    }
+
+    @Test
+    fun `while the remembered device is away this one stands in, and it is selected again once back`() = runTest {
+        val connect = connect(store = InMemoryConnectDeviceStore("tv"))
+        val playedHere = mutableListOf<PlaybackRequest>()
+        // The TV is offline, then listed but unable to play: this device shows and plays.
+        for (listed in listOf(emptyList(), listOf(device("tv", ConnectDevice.Kind.TV).copy(canPlay = false)))) {
+            server.events.trySend(ConnectEvent.Devices(listed + device("phone")))
+            runCurrent()
+            assertEquals("phone", connect.selected()?.id)
+            connect.play(REQUEST) { playedHere += it }
+            runCurrent()
+        }
+        assertEquals(2, playedHere.size)
+        assertTrue(server.sent.isEmpty())
+        assertEquals("tv", connect.remembered.value, "playing here as a stand-in forgets nothing")
+
+        server.events.trySend(ConnectEvent.Devices(listOf(device("tv", ConnectDevice.Kind.TV), device("phone"))))
+        runCurrent()
+        assertEquals("tv", connect.selected()?.id)
+        connect.play(REQUEST) { playedHere += it }
+        runCurrent()
+        assertEquals("tv", server.sent.single().first)
+    }
+
+    @Test
+    fun `playing on another device or picking one while something plays remembers it`() = runTest {
+        val store = InMemoryConnectDeviceStore()
+        val connect = connect(store = store)
+        val tv = device("tv", ConnectDevice.Kind.TV, active = true, playback = playback(600.0))
+        server.events.trySend(ConnectEvent.Devices(listOf(tv, device("laptop"), device("phone"))))
+        runCurrent()
+        connect.play(REQUEST) {}
+        runCurrent()
+        assertEquals("tv", store.load())
+
+        connect.pick(device("laptop"))
+        runCurrent()
+        assertEquals(listOf("laptop"), server.activated, "what plays moves there")
+        assertEquals("laptop", store.load())
     }
 
     @Test
@@ -450,7 +524,7 @@ class QuayConnectTest {
         runCurrent()
         assertEquals("laptop", connect.nowPlaying()?.device?.id, "the bar stays, on the laptop")
         assertEquals(610.0, connect.nowPlaying()?.positionSeconds)
-        assertEquals("laptop", connect.playTarget?.id)
+        assertEquals("laptop", connect.selected()?.id)
         time += 5.seconds
         assertEquals(615.0, connect.nowPlaying()?.positionSeconds)
 
