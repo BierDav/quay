@@ -47,10 +47,13 @@ import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
 import quay.data.model.TitleKind
+import quay.data.model.VideoProcessing
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.importCatalogItem
+import quay.ui.shared.screens.processingText
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.resolveNextEpisode
 import quay.ui.shared.tmdbArtworkUrl
@@ -103,6 +106,7 @@ internal fun TvTitleScreen(
         platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle))
     }
     val action = titleAction(data.videos, show, data.episodes, nextEpisode, episodeProgress, data.progress, play)
+        .orProcessing(data.processing[null].takeUnless { show })
 
     val listState = rememberLazyListState()
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
@@ -141,7 +145,7 @@ internal fun TvTitleScreen(
             }
             if (show && data.episodes.isNotEmpty()) {
                 item(key = "episodes") {
-                    TvSeasonEpisodes(titleId, data.episodes, nextEpisode, episodeProgress, language, focus, play)
+                    TvSeasonEpisodes(titleId, data, nextEpisode, episodeProgress, language, focus, play)
                 }
             }
             if (recommendations.isNotEmpty()) {
@@ -199,6 +203,13 @@ private fun titleAction(
     return TitleAction(if (loading) "Loading…" else "Not available yet", null, null)
 }
 
+/** A film on its way says how far it is until it plays. */
+@Composable
+private fun TitleAction.orProcessing(processing: VideoProcessing?): TitleAction {
+    if (play != null || processing == null) return this
+    return copy(label = processingText(processing).line, progress = processing.progress)
+}
+
 @Composable
 private fun TvTitleHeader(
     name: String,
@@ -243,7 +254,7 @@ private fun TvTitleHeader(
 @Composable
 private fun TvSeasonEpisodes(
     titleId: String,
-    episodes: List<SelectShowEpisodes>,
+    data: TitleScreenData,
     nextEpisode: SelectShowEpisodes?,
     episodeProgress: Map<String, SelectForTitle>,
     language: String,
@@ -251,6 +262,7 @@ private fun TvSeasonEpisodes(
     play: (String, String?, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val episodes = data.episodes
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
     var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
     val season = selected?.takeIf { it in seasons }
@@ -290,7 +302,8 @@ private fun TvSeasonEpisodes(
             }
             TvShelf(title = null, state = rowState) {
                 items(seasonEpisodes, key = { it.id }) { episode ->
-                    TvEpisodeCard(episode, episodeProgress[episode.id], language, focus, play)
+                    val processing = data.processing[episode.id]
+                    TvEpisodeCard(episode, episodeProgress[episode.id], processing, language, focus, play)
                 }
             }
         }
@@ -301,6 +314,7 @@ private fun TvSeasonEpisodes(
 private fun TvEpisodeCard(
     episode: SelectShowEpisodes,
     progress: SelectForTitle?,
+    processing: VideoProcessing?,
     language: String,
     focus: TvFocusMemory,
     play: (String, String?, String?) -> Unit,
@@ -308,7 +322,9 @@ private fun TvEpisodeCard(
 ) {
     val videoId = episode.video_id
     val episodeName = episode.name.resolve(language).ifBlank { "Episode ${episode.episode_number}" }
+    val processingLine = processing?.let { processingText(it).line }
     val subtitle = when {
+        processingLine != null -> processingLine
         videoId == null -> "Not available"
         progress?.watched == true -> "Watched"
         else -> episode.runtime_minutes?.let { "$it min" }
@@ -317,7 +333,7 @@ private fun TvEpisodeCard(
         imageUrl = tmdbArtworkUrl(episode.still, "w300"),
         title = "${episode.episode_number}. $episodeName",
         subtitle = subtitle,
-        progress = progress?.takeIf { it.inProgress() }?.fraction(),
+        progress = processing?.progress?.takeIf { videoId == null } ?: progress?.takeIf { it.inProgress() }?.fraction(),
         dimmed = videoId == null,
         width = 236.dp,
         aspectRatio = 16f / 9f,
