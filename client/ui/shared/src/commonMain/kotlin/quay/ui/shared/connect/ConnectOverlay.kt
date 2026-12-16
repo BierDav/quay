@@ -619,6 +619,8 @@ internal class BarGestures(
     val onVertical: ((delta: Float) -> Unit)? = null,
     val onVerticalEnd: ((velocity: Float) -> Unit)? = null,
     val onVerticalStart: () -> Unit = {},
+    /** A vertical drag whose handler went away; without it, the drag ends as if let go still. */
+    val onVerticalCancel: (() -> Unit)? = null,
 )
 
 /**
@@ -734,7 +736,16 @@ internal class AxisDrag(
                 gestures.onSeekEnd()
             }
 
-            Orientation.Vertical -> gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
+            Orientation.Vertical -> {
+                val cancel = gestures.onVerticalCancel
+                if (cancelled &&
+                    cancel != null
+                ) {
+                    cancel()
+                } else {
+                    gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
+                }
+            }
 
             null -> Unit
         }
@@ -781,6 +792,7 @@ private fun rememberSeekGestures(
             onVertical = open::move,
             onVerticalEnd = { open.end(it, fling) },
             onVerticalStart = open::start,
+            onVerticalCancel = open::abort,
         ),
     )
 }

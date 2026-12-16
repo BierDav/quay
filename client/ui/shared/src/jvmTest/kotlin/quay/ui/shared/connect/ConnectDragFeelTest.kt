@@ -1,6 +1,13 @@
 package quay.ui.shared.connect
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ScrollWheel
@@ -9,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.cancel
 import quay.api.generated.models.SendConnectCommandInputBody
 import kotlin.test.Test
@@ -135,6 +143,39 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
             mainClock.advanceTimeBy(IDLE_MS)
             awaitClosed(f)
             f.scope.cancel()
+        }
+
+    @Test
+    fun `a touchpad drag still running when the overlay goes away is given up, not let go`() =
+        runDesktopComposeUiTest(400, 400) {
+            var shown by mutableStateOf(true)
+            var cancelled = 0
+            val ended = mutableListOf<Float>()
+            val gestures = BarGestures(
+                onSeekStart = {},
+                onSeek = {},
+                onSeekEnd = {},
+                onVertical = {},
+                onVerticalEnd = { ended += it },
+                onVerticalCancel = { cancelled++ },
+            )
+            setContent {
+                if (shown) {
+                    val touchpad = rememberTouchpadDrag()
+                    Box(Modifier.size(400.dp).testTag("pad").barScrolls(touchpad) { gestures })
+                }
+            }
+            mainClock.autoAdvance = false
+            onNodeWithTag("pad").performMouseInput {
+                moveTo(center)
+                repeat(DRAG_STEPS) { scroll(2f, ScrollWheel.Vertical) }
+            }
+            shown = false
+            mainClock.advanceTimeByFrame()
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(1, cancelled, "given up once")
+            assertEquals(emptyList(), ended, "not let go")
         }
 
     /** Pulls the bar [STEPS] times by [dy] each, the finger staying down: how far it moved on each pull. */
