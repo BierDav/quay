@@ -40,7 +40,15 @@ data class IntroInterval(val startMs: Long, val endMs: Long, val manual: Boolean
 }
 
 /** A stream to play: its URL, where the server last saw the profile in it, and what to free on close. */
-class PlayerStream(val url: String, val positionSeconds: Double? = null, val release: () -> Unit = {})
+class PlayerStream(
+    val url: String,
+    val positionSeconds: Double? = null,
+    val release: () -> Unit = {},
+    /** The server's URL of the stream, for handing playback on to another device; [url] may be local. */
+    val shareUrl: String = url,
+    /** Told where the playhead is, about every second, so a stream cache knows what to keep and fetch. */
+    val onPosition: (Double) -> Unit = {},
+)
 
 /** Where the shared player gets its streams and saves intro markers; each app has its own. */
 interface PlayerBackend {
@@ -116,7 +124,7 @@ class PlayerSession(
     private var stream: PlayerStream? = null
 
     /** The URL of the stream that plays, once it opened; for handing it on to a Cast receiver. */
-    val streamUrl: String? get() = stream?.url
+    val streamUrl: String? get() = stream?.shareUrl
 
     init {
         hostScope.launch {
@@ -144,6 +152,9 @@ class PlayerSession(
                 delay(10_000)
                 if (player.isPlaying) savePosition()
             }
+        }
+        scope.launch {
+            snapshotFlow { positionMs / 1_000 }.collect { seconds -> stream?.onPosition?.invoke(seconds.toDouble()) }
         }
         scope.launch {
             snapshotFlow { player.isPlaying }.drop(1).collect { playing -> if (!playing) savePosition() }

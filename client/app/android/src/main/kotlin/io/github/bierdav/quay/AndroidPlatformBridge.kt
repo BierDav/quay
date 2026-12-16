@@ -3,7 +3,6 @@ package io.github.bierdav.quay
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import kotlinx.coroutines.CoroutineScope
 import quay.api.QuayApiClient
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -13,30 +12,23 @@ internal class AndroidPlatformBridge(
     private val context: Context,
     private val phoneAuth: PhoneAuth,
     private val profileId: String,
-    private val downloadScope: CoroutineScope,
     /** False on a TV, which streams only, so the shared screens hide every download control. */
     override val supportsDownloads: Boolean = true,
 ) : QuayPlatformBridge {
-    override val downloadProgress = PhoneDownloads.progress
-    override val downloadSpeedBytesPerSec = PhoneDownloads.speedBytesPerSec
-    override val downloadErrors = PhoneDownloads.errors
+    override val downloads = PhoneDownloads.engine.downloads
     override val pauseOnMetered = PhoneDownloads.pauseOnMetered
+    override val streamCacheBytes = PhoneDownloads.streamCacheBytes
+    override val streamCacheUsedBytes = PhoneDownloads.streamCache.usedBytes
 
     override fun setPauseOnMetered(enabled: Boolean) = PhoneDownloads.setPauseOnMetered(enabled)
+    override fun setStreamCacheBytes(bytes: Long) = PhoneDownloads.setStreamCacheBytes(bytes)
     override fun isSeriesTracked(titleId: String) = PhoneDownloads.isSeriesTracked(titleId)
     override fun setSeriesTracked(titleId: String, tracked: Boolean) = PhoneDownloads.setSeriesTracked(titleId, tracked)
-    override fun listDownloadedVideoIds() = PhoneDownloads.listDownloadedVideoIds(context)
-    override fun downloadedSizeBytes(videoId: String) = PhoneDownloads.downloadedSizeBytes(context, videoId)
-    override fun refreshCompletedDownloads(videoIds: List<String>) {
-        PhoneDownloads.refreshCompleted(context, videoIds)
-        PhoneDownloads.refreshInterrupted(context)
-    }
-
-    override fun enqueueDownload(videoId: String, label: String) =
-        PhoneDownloads.enqueue(context, phoneAuth, downloadScope, videoId, label)
-
-    override fun removeDownload(videoId: String) = PhoneDownloads.remove(context, videoId)
-    override fun retryDownload(videoId: String) = PhoneDownloads.retry(context, phoneAuth, downloadScope, videoId)
+    override fun downloadedSizeBytes(videoId: String) = PhoneDownloads.engine.sizeBytes(videoId)
+    override suspend fun refreshDownloads() = PhoneDownloads.engine.refresh()
+    override fun enqueueDownload(videoId: String, label: String) = PhoneDownloads.engine.enqueue(videoId, label)
+    override fun removeDownload(videoId: String) = PhoneDownloads.engine.remove(videoId)
+    override fun retryDownload(videoId: String) = PhoneDownloads.engine.retry(videoId)
 
     override val playsTrailers = true
 

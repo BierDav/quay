@@ -85,6 +85,8 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import quay.api.QuayApiClient
+import quay.data.download.DownloadState
+import quay.data.download.DownloadStatus
 import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
@@ -133,9 +135,7 @@ private fun episodeVideo(n: Int) = "01950000-0000-7000-8000-00000000013$n"
 /** Records every platform call the shared screens make, so tests can assert behavior without a device. */
 private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     private val client = api
-    override val downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
-    override val downloadSpeedBytesPerSec = MutableStateFlow<Map<String, Long>>(emptyMap())
-    override val downloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    override val downloads = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     override val pauseOnMetered = MutableStateFlow(true)
     val retried = mutableListOf<String>()
     val tracked = mutableSetOf<String>()
@@ -153,22 +153,29 @@ private class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
         if (tracked) this.tracked += titleId else this.tracked -= titleId
     }
 
-    override fun listDownloadedVideoIds() = downloadProgress.value.filterValues { it >= 1f }.keys.toList()
+    /** Finished downloads at 1, running ones below. */
+    fun setProgress(progress: Map<String, Float>) {
+        downloads.value = progress.mapValues { (_, value) ->
+            DownloadState(if (value >= 1f) DownloadStatus.DONE else DownloadStatus.DOWNLOADING, value)
+        }
+    }
+
     override fun downloadedSizeBytes(videoId: String) = 1_610_612_736L
-    override fun refreshCompletedDownloads(videoIds: List<String>) = Unit
     override fun enqueueDownload(videoId: String, label: String) {
         enqueued += videoId to label
-        downloadProgress.update { it + (videoId to 0.4f) }
+        downloads.update { it + (videoId to DownloadState(DownloadStatus.QUEUED, 0f, label)) }
     }
 
     override fun removeDownload(videoId: String) {
-        downloadProgress.update { it - videoId }
-        downloadErrors.update { it - videoId }
+        downloads.update { it - videoId }
     }
 
     override fun retryDownload(videoId: String) {
         retried += videoId
-        downloadErrors.update { it - videoId }
+        downloads.update { current ->
+            current[videoId]?.let { current + (videoId to it.copy(status = DownloadStatus.QUEUED, error = null)) }
+                ?: current
+        }
     }
 
     override fun play(request: PlaybackRequest) {
@@ -585,10 +592,10 @@ class SharedScreensRenderTest {
                 "16+",
                 "2024 · 1 season",
             )
-            onNodeWithContentDescription("Download").performClick()
+            onNodeWithContentDescription("Keep next 5").performClick()
             waitForIdle()
         }
-        assertTrue(SHOW in platform.tracked, "downloading a show turns on smart downloads")
+        assertTrue(SHOW in platform.tracked, "keep next is on")
         // Episode 1 is watched, so the five-episode window starts at the resume point.
         assertEquals((2..6).map(::episodeVideo), platform.enqueued.map { it.first })
         assertEquals("Test Show S1E2", platform.enqueued.first().second)
@@ -597,22 +604,22 @@ class SharedScreensRenderTest {
     @Test
     fun `playing an episode of a tracked show rotates the download window`() {
         platform.tracked += SHOW
-        platform.downloadProgress.value = mapOf(episodeVideo(1) to 1f, episodeVideo(2) to 1f)
+        platform.setProgress(mapOf(episodeVideo(1) to 1f, episodeVideo(2) to 1f))
         render("title-show-play", 412, 1700, waitFor = "Season 1", content = {
             SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
             onAllNodesWithText("Continue watching")[0].performClick()
-            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { platform.enqueued.size == 4 }
         }
         assertEquals(episodeVideo(2), platform.played.single().videoId)
-        assertTrue(episodeVideo(1) !in platform.downloadProgress.value, "episodes before the resume point are removed")
+        assertTrue(episodeVideo(1) !in platform.downloads.value, "episodes before the resume point are removed")
         assertEquals((3..6).map(::episodeVideo), platform.enqueued.map { it.first })
     }
 
     @Test
     fun `playing with a full download window queues nothing extra`() {
         platform.tracked += SHOW
-        platform.downloadProgress.value = (2..6).associate { episodeVideo(it) to 1f }
+        platform.setProgress((2..6).associate { episodeVideo(it) to 1f })
         render("title-show-full-window", 412, 1700, waitFor = "Season 1", content = {
             SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
@@ -624,16 +631,18 @@ class SharedScreensRenderTest {
     }
 
     @Test
-    fun `a tracked show with nothing on disk can turn smart downloads off`() {
+    fun `keep next is a plain switch on the show`() {
         platform.tracked += SHOW
+        platform.setProgress(mapOf(episodeVideo(2) to 0.5f, episodeVideo(3) to 1f))
         render("title-show-tracked", 412, 1700, waitFor = "Season 1", content = {
             SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
         }) {
-            expect("Downloads on")
-            onNodeWithContentDescription("Downloads on").performClick()
+            expect("Keep next 5")
+            onNodeWithContentDescription("Keep next 5").performClick()
             waitForIdle()
-            expect("Download")
+            expect("Keep next 5")
         }
+        assertEquals(emptyMap(), platform.downloads.value, "turning keep next off deletes the show's downloads")
         assertTrue(SHOW !in platform.tracked)
         assertEquals(emptyList(), platform.enqueued)
     }
@@ -716,22 +725,26 @@ class SharedScreensRenderTest {
     }
 
     @Test
-    fun `downloads screen groups a show's smart downloads and shows why one failed`() {
+    fun `downloads screen groups a show's kept episodes and shows what each one is doing`() {
         platform.tracked += SHOW
-        platform.downloadProgress.value =
-            mapOf(MOVIE_VIDEO to 1f, episodeVideo(3) to 0.5f, episodeVideo(4) to 1f, episodeVideo(5) to 0.25f)
-        platform.downloadSpeedBytesPerSec.value = mapOf(episodeVideo(3) to 3_145_728L)
-        platform.downloadErrors.value = mapOf(episodeVideo(5) to "No connection to the server")
-        render("downloads", 412, 915, waitFor = "Test Movie", content = {
+        platform.downloads.value = mapOf(
+            MOVIE_VIDEO to DownloadState(DownloadStatus.DONE, 1f),
+            episodeVideo(3) to DownloadState(DownloadStatus.DOWNLOADING, 0.5f, bytesPerSecond = 3_145_728L),
+            episodeVideo(4) to DownloadState(DownloadStatus.DONE, 1f),
+            episodeVideo(5) to DownloadState(DownloadStatus.FAILED, 0.25f, error = "No connection to the server"),
+            episodeVideo(6) to DownloadState(DownloadStatus.WAITING_FOR_STREAM, 0.1f),
+        )
+        render("downloads", 412, 1100, waitFor = "Test Movie", content = {
             SharedDownloadsScreen(store, platform, onOpenTitle = {})
         }) {
             expect(
                 "Test Show",
-                "Smart downloads · keeps the next 5 episodes",
-                "1 of 3 downloaded · 1 failed",
+                "Keeps the next 5 episodes",
+                "1 of 4 downloaded · Downloading · 3.0 MB/s · 1 failed",
                 "S1 E3 · Third",
                 "50% • 3.0 MB/s",
                 "25% • No connection to the server",
+                "10% • Paused while you stream",
                 "1.5 GB",
             )
             // The show's episodes have no controls of their own: one retry and one stop for the show, one delete
@@ -746,8 +759,23 @@ class SharedScreensRenderTest {
             waitForIdle()
             expect("Test Movie")
         }
-        assertTrue(SHOW !in platform.tracked, "stopping the show turns its smart downloads off")
-        assertEquals(setOf(MOVIE_VIDEO), platform.downloadProgress.value.keys)
+        assertTrue(SHOW !in platform.tracked, "stopping the show turns its keep next off")
+        assertEquals(setOf(MOVIE_VIDEO), platform.downloads.value.keys)
+    }
+
+    @Test
+    fun `playing an episode from the downloads page moves the keep next window`() {
+        platform.tracked += SHOW
+        platform.setProgress((3..7).associate { episodeVideo(it) to 1f })
+        render("downloads-play", 412, 1100, waitFor = "S1 E4 · Fourth", content = {
+            SharedDownloadsScreen(store, platform, onOpenTitle = {})
+        }) {
+            onNodeWithText("S1 E4 · Fourth").performClick()
+            waitUntil(timeoutMillis = 5_000) { episodeVideo(3) !in platform.downloads.value }
+        }
+        assertEquals(episodeVideo(4), platform.played.single().videoId)
+        // Episodes 4 to 7 are left and the show has no eighth, so nothing more downloads.
+        assertEquals(emptyList(), platform.enqueued)
     }
 
     @Test

@@ -15,8 +15,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToOneOrNull
@@ -31,6 +33,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.download.StreamHold
+import quay.data.download.StreamSession
 import quay.data.model.EpisodeId
 import quay.data.model.MarkerSource
 import quay.data.model.TitleId
@@ -59,6 +62,8 @@ internal class PhonePlayback(
 ) : Player.Listener {
     /** The phone's own player; [player] hands playback to it whenever no Cast session runs. */
     private val localPlayer: ExoPlayer = ExoPlayer.Builder(app)
+        // Streams from the server go through the stream cache while [cacheSession] is open.
+        .setMediaSourceFactory(DefaultMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBackBuffer(30_000, true)
@@ -122,6 +127,9 @@ internal class PhonePlayback(
     /** Pauses offline downloads while this player streams from the server. */
     private var streamHold: StreamHold? = null
 
+    /** Keeps what this player streams on disk and fetches ahead of it; see [PhoneDownloads.streamCache]. */
+    private var cacheSession: StreamSession? = null
+
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     val trailer: Boolean get() = slot.trailer
 
@@ -150,6 +158,12 @@ internal class PhonePlayback(
             while (isActive) {
                 delay(10_000)
                 if (player.isPlaying) savePosition()
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                cacheSession?.position(localPlayer.currentPosition / 1_000.0)
+                delay(1_000)
             }
         }
     }
@@ -207,18 +221,29 @@ internal class PhonePlayback(
     private suspend fun openSource(): Source {
         streamHold?.release()
         streamHold = null
+        cacheSession?.close()
+        cacheSession = null
         if (trailer) {
             streamHold = PhoneDownloads.gate.holdForStream()
             val stream = youtube.resolve(slot.videoId)
             val type = if (stream.hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4
             return Source(Uri.parse(stream.url), type, serverPosition = null, castable = false)
         }
-        val localUri = PhoneDownloads.localPlaylistUri(app, slot.videoId)
+        val localUri = PhoneDownloads.localPlaylistUri(slot.videoId)
         if (localUri != null) {
             return Source(localUri, MimeTypes.APPLICATION_M3U8, serverPosition = null, castable = false)
         }
         streamHold = PhoneDownloads.gate.holdForStream()
         val playback = app.phoneAuth.startPlayback(slot.videoId)
+        val session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl) {
+            app.phoneAuth.startPlayback(slot.videoId).streamUrl
+        }
+        cacheSession = session
+        // A package the cache cannot read plays straight from the server.
+        if (!session.awaitReady()) {
+            session.close()
+            cacheSession = null
+        }
         val uri = Uri.parse(playback.streamUrl)
         return Source(uri, MimeTypes.APPLICATION_M3U8, playback.positionSeconds, castable = true)
     }
@@ -328,6 +353,8 @@ internal class PhonePlayback(
         loadJob?.cancel()
         streamHold?.release()
         streamHold = null
+        cacheSession?.close()
+        cacheSession = null
         savePosition()
         sends.close()
         player.removeListener(this)
