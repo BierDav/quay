@@ -154,7 +154,7 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 		return errKeepBars
 	}
 	out := sqlcgen.FinishPackagedVideoParams{ID: video.ID}
-	if err = remux(ctx, packageDir, input, probe, &out, crop); err != nil {
+	if err = remux(ctx, packageDir, input, probe, &out, crop, nil); err != nil {
 		return err
 	}
 	_ = os.Remove(source)
@@ -165,7 +165,7 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 		stored.Y += video.Crop.Y
 	}
 	prefix := videoPrefix(video.ID) + "/" + uuid.NewString()
-	bytes, err := s.publishFiles(ctx, packageDir, prefix)
+	bytes, err := s.publishFiles(ctx, packageDir, prefix, nil)
 	if err == nil {
 		err = s.swapPackage(ctx, video, prefix, bytes, out, &stored)
 	}

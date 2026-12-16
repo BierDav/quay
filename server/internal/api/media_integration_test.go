@@ -25,6 +25,7 @@ import (
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 	"github.com/BierDav/quay/server/internal/store/storetest"
 )
@@ -239,6 +240,15 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 			t.Fatal("package writes did not overlap")
 		}
 	}
+	// While the package is stored, clients see it publishing.
+	publishing, err := q.GetVideoProcessing(ctx, video.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publishing.State != model.VideoStatePackaging || publishing.Stage == nil || *publishing.Stage != "publishing" ||
+		publishing.Progress == nil || *publishing.Progress >= 1 {
+		t.Fatalf("processing while storing the package is %s/%v at %v", publishing.State, publishing.Stage, publishing.Progress)
+	}
 	stopInterruptedWorker()
 	requeued, err := q.GetVideo(ctx, video.ID)
 	if err != nil {
@@ -276,6 +286,10 @@ waitForReady:
 				}
 			}
 		}
+	}
+
+	if _, processingErr := q.GetVideoProcessing(ctx, video.ID); !store.IsNotFound(processingErr) {
+		t.Fatalf("a ready video still shows processing: %v", processingErr)
 	}
 
 	playbackPath := "/v1/videos/" + video.ID.String() + "/playback"

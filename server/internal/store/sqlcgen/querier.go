@@ -51,6 +51,7 @@ type Querier interface {
 	GetTitlePreference(ctx context.Context, arg GetTitlePreferenceParams) (TitlePreference, error)
 	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
+	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
 	// Bytes in S3 now: packages not evicted or being restored, plus source and
 	// package room for every unfinished upload.
@@ -100,6 +101,9 @@ type Querier interface {
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
+	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
+	// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
+	RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error)
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error

@@ -311,6 +311,26 @@ func (q *Queries) GetVideo(ctx context.Context, id uuid.UUID) (Video, error) {
 	return i, err
 }
 
+const getVideoProcessing = `-- name: GetVideoProcessing :one
+SELECT id, title_id, episode_id, state, stage, progress, created_at, updated_at FROM video_processing WHERE id = $1
+`
+
+func (q *Queries) GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error) {
+	row := q.db.QueryRow(ctx, getVideoProcessing, id)
+	var i VideoProcessing
+	err := row.Scan(
+		&i.ID,
+		&i.TitleID,
+		&i.EpisodeID,
+		&i.State,
+		&i.Stage,
+		&i.Progress,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const hasOtherActiveUpload = `-- name: HasOtherActiveUpload :one
 SELECT EXISTS (
     SELECT 1 FROM videos WHERE title_id = $1 AND episode_id IS NOT DISTINCT FROM $2::uuid
@@ -693,6 +713,40 @@ func (q *Queries) RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetPa
 		&i.CropCheckedAt,
 	)
 	return i, err
+}
+
+const recordPackagingProgress = `-- name: RecordPackagingProgress :execrows
+WITH held AS (
+    SELECT v.id AS video_id FROM videos v
+    WHERE v.id = $3 AND v.packaging_id = $4::uuid AND v.state = 'packaging'
+    FOR NO KEY UPDATE
+)
+UPDATE video_processing p
+SET stage = $1::text, progress = $2::double precision, updated_at = now()
+FROM held
+WHERE p.id = held.video_id
+`
+
+type RecordPackagingProgressParams struct {
+	Stage       string
+	Progress    *float64
+	ID          uuid.UUID
+	PackagingID uuid.UUID
+}
+
+// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
+// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
+func (q *Queries) RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPackagingProgress,
+		arg.Stage,
+		arg.Progress,
+		arg.ID,
+		arg.PackagingID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const removeMediaCleanup = `-- name: RemoveMediaCleanup :exec
