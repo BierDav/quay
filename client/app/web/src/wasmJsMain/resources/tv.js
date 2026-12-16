@@ -18,5 +18,8 @@
             launcher.postMessage({ type: 'quay-tv', action: action, url: url }, '*');
         };
         window.quayTvBridge('ready');
+        // The app may have started before this hello (the launcher sends it once the frame has loaded): TvWeb.kt
+        // listens for this to offer what needs the bridge.
+        window.dispatchEvent(new Event('quay-tv-bridge-ready'));
     });
 }());
