@@ -3,6 +3,7 @@ package quay.ui.shared.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import quay.api.generated.models.LinkStatus
@@ -54,6 +57,8 @@ import quay.ui.resources.account_library_syncing
 import quay.ui.resources.account_pause_metered
 import quay.ui.resources.account_pause_metered_body
 import quay.ui.resources.account_sign_out
+import quay.ui.resources.account_stream_cache
+import quay.ui.resources.account_stream_cache_body
 import quay.ui.resources.account_title
 import quay.ui.resources.action_retry
 import quay.ui.resources.attribution_data
@@ -144,6 +149,7 @@ fun SharedAccountScreen(
                     Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
                 }
             }
+            platform.streamCacheBytes?.let { StreamCacheSection(platform, it) }
             extra()
             LanguageSection()
             WatchSyncSection(platform)
@@ -345,6 +351,34 @@ private fun LanguageOption(label: String, detail: String?, selected: Boolean, on
             Text(label, style = MaterialTheme.typography.bodyLarge)
             detail?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** The stream cache sizes to pick from. */
+private val STREAM_CACHE_SIZES = listOf(512L shl 20, 1L shl 30, 2L shl 30, 5L shl 30, 10L shl 30, 20L shl 30)
+
+/** How much disk the stream cache may use. */
+@Composable
+private fun StreamCacheSection(platform: QuayPlatformBridge, sizeFlow: StateFlow<Long>) {
+    val size by sizeFlow.collectAsStateWithLifecycle()
+    val used by platform.streamCacheUsedBytes.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider(Modifier.padding(bottom = 8.dp))
+        Text(text = quayString(Res.string.account_stream_cache), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = quayString(Res.string.account_stream_cache_body, formatFileBytes(used).ifEmpty { "0 MB" }),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (option in STREAM_CACHE_SIZES) {
+                FilterChip(
+                    selected = option == size,
+                    onClick = { platform.setStreamCacheBytes(option) },
+                    label = { Text(formatFileBytes(option)) },
+                )
             }
         }
     }

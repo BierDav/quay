@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -109,7 +110,6 @@ import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
-import quay.data.model.smartDownloadPlan
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
@@ -133,6 +133,7 @@ import quay.ui.resources.title_downloads_on
 import quay.ui.resources.title_episode
 import quay.ui.resources.title_genres
 import quay.ui.resources.title_important_information
+import quay.ui.resources.title_keep_next
 import quay.ui.resources.title_less
 import quay.ui.resources.title_like
 import quay.ui.resources.title_liked
@@ -164,6 +165,7 @@ import quay.ui.shared.pageSides
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 
+/** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
 internal const val SMART_DOWNLOAD_WINDOW = 5
 
 /** Everything a title page shows from the local database: details, videos, episodes, progress, preferences. */
@@ -199,8 +201,6 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
     return TitleScreenData(title, videos, episodes, progress, syncedPref)
 }
 
-private fun SelectShowEpisodes.ref() = EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id)
-
 /**
  * The episode Watch now plays: the next unwatched or in-progress one, or the latest available episode once the
  * profile has caught up.
@@ -224,7 +224,7 @@ fun episodeCode(season: Long?, episode: Long?): String? {
     return "S" + season.toString().padStart(2, '0') + "E" + episode.toString().padStart(2, '0')
 }
 
-/** Downloads of one title: the movie file, or every episode, plus the smart-download window for shows. */
+/** Downloads of one title: the movie file, or a show's episodes one by one and its keep-next window. */
 private class TitleDownloads(
     private val titleId: String,
     private val name: String,
@@ -245,35 +245,33 @@ private class TitleDownloads(
     }
     val active: Map<String, Float> = videoIds.mapNotNull { id -> downloads[id]?.let { id to it } }.toMap()
 
-    /** On while anything is on disk, or while a show is tracked for smart downloads (even with nothing left). */
+    /** On while anything is on disk, or while a show keeps its next episodes (even with nothing left). */
     val enabled get() = active.isNotEmpty() || tracked
     val overallProgress: Float? = active.values.takeIf { it.isNotEmpty() }?.average()?.toFloat()
 
-    private fun setTracked(value: Boolean) {
-        platform.setSeriesTracked(titleId, value)
-        onTrackedChange(value)
+    /** Downloads the film, or deletes its download. */
+    fun toggleMovie() {
+        val videoId = movieVideoId ?: return
+        if (videoId in active) platform.removeDownload(videoId) else platform.enqueueDownload(videoId, name)
     }
 
-    private fun label(episode: EpisodeRef) = "$name S${episode.seasonNumber}E${episode.episodeNumber}"
-
-    /** Turns downloads for the whole title off, or on starting at [pivotEpisodeId] for shows. */
-    fun toggleAll(pivotEpisodeId: String?) {
-        if (enabled) {
+    /**
+     * Turns keep next on, downloading the next unwatched episodes from [pivotEpisodeId], or off, which stops the
+     * show's downloads and deletes them.
+     */
+    fun setKeepNext(on: Boolean, pivotEpisodeId: String?) {
+        platform.setSeriesTracked(titleId, on)
+        onTrackedChange(on)
+        if (!on) {
             active.keys.forEach(platform::removeDownload)
-            if (tracked) setTracked(false)
             return
         }
-        if (episodes.isEmpty()) {
-            movieVideoId?.let { platform.enqueueDownload(it, name) }
-            return
-        }
-        setTracked(true)
         val sorted = episodes.map { it.ref() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
         val start = sorted.indexOfFirst { it.episodeId == pivotEpisodeId }.coerceAtLeast(0)
         sorted.drop(start)
             .filter { it.videoId != null && episodeProgress[it.episodeId]?.watched != true }
             .take(SMART_DOWNLOAD_WINDOW)
-            .forEach { ep -> ep.videoId?.let { platform.enqueueDownload(it, label(ep)) } }
+            .forEach { ep -> ep.videoId?.let { platform.enqueueDownload(it, episodeDownloadLabel(name, ep)) } }
     }
 
     fun toggleEpisode(episodeId: String) {
@@ -282,30 +280,8 @@ private class TitleDownloads(
         if (downloads[videoId] != null) {
             platform.removeDownload(videoId)
         } else {
-            setTracked(true)
-            platform.enqueueDownload(videoId, label(episode.ref()))
+            platform.enqueueDownload(videoId, episodeDownloadLabel(name, episode.ref()))
         }
-    }
-
-    /**
-     * Keeps a rolling window of upcoming episodes on disk while watching a tracked show: episodes before
-     * [activeEpisodeId] are removed and the next [SMART_DOWNLOAD_WINDOW] are fetched. A tracked show with nothing
-     * on disk starts a fresh window.
-     */
-    fun rotate(activeEpisodeId: String) {
-        if (episodes.isEmpty()) return
-        val refs = episodes.map { it.ref() }
-        val downloaded = downloads.keys
-        val plan = smartDownloadPlan(refs, activeEpisodeId, downloaded, SMART_DOWNLOAD_WINDOW)
-        plan.toDeleteVideoIds.forEach(platform::removeDownload)
-        val hasShowDownloads = refs.any { it.videoId != null && it.videoId in downloaded }
-        val next = plan.toDownload.ifEmpty {
-            if (!tracked || hasShowDownloads) return@ifEmpty emptyList()
-            val sorted = refs.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
-            val idx = sorted.indexOfFirst { it.episodeId == activeEpisodeId }.coerceAtLeast(0)
-            sorted.drop(idx).filter { it.videoId != null && it.videoId !in downloaded }.take(SMART_DOWNLOAD_WINDOW)
-        }
-        next.forEach { ep -> ep.videoId?.let { platform.enqueueDownload(it, label(ep)) } }
     }
 }
 
@@ -324,7 +300,8 @@ fun SharedTitleScreen(
     val (title, videos, episodes, progress, syncedPref) = rememberTitleScreenData(titleId, store, library)
     val language = contentLanguage()
     val scope = rememberCoroutineScope()
-    val allDownloads by platform.downloadProgress.collectAsStateWithLifecycle()
+    val downloadStates by platform.downloads.collectAsStateWithLifecycle()
+    val allDownloads = remember(downloadStates) { downloadStates.mapValues { it.value.progress } }
     val episodeProgress = remember(progress) {
         progress.mapNotNull { row -> row.episode_id?.let { it to row } }.toMap()
     }
@@ -345,7 +322,7 @@ fun SharedTitleScreen(
         onTrackedChange = { tracked = it },
         platform = platform,
     )
-    LaunchedEffect(downloads.videoIds) { platform.refreshCompletedDownloads(downloads.videoIds) }
+    LaunchedEffect(platform) { platform.refreshDownloads() }
     var seasonsSyncing by remember(titleId) { mutableStateOf(true) }
     LaunchedEffect(titleId, artwork?.kind) {
         if (artwork?.kind == TitleKind.SHOW) {
@@ -365,7 +342,7 @@ fun SharedTitleScreen(
     }
     val logoPath = artwork?.logo?.resolve(language)?.takeIf { it.isNotBlank() }
     fun play(videoId: String, episodeId: String?, subtitle: String?, fromStart: Boolean = false) {
-        episodeId?.let(downloads::rotate)
+        episodeId?.let { scope.launch { keepNextFrom(platform, store, titleId, it, name) } }
         val start = if (fromStart) 0.0 else null
         platform.play(PlaybackRequest(titleId, episodeId, videoId, name, subtitle, startPositionSeconds = start))
     }
@@ -414,9 +391,16 @@ fun SharedTitleScreen(
             downloadAvailable = platform.supportsDownloads && (downloads.videoIds.isNotEmpty() || downloads.enabled),
             downloadEnabled = downloads.enabled,
             downloadProgress = downloads.overallProgress,
+            keepNext = tracked.takeIf { artwork?.kind == TitleKind.SHOW },
             wide = wide,
             onOpenTrailer = openTrailer,
-            onToggleDownload = { downloads.toggleAll(nextEpisode?.id) },
+            onToggleDownload = {
+                if (artwork?.kind == TitleKind.SHOW) {
+                    downloads.setKeepNext(!tracked, nextEpisode?.id)
+                } else {
+                    downloads.toggleMovie()
+                }
+            },
             onUpdatePreference = { wl, wd, rt ->
                 scope.launch { saveTitlePreference(platform, titleId, wl, wd, rt) }
             },
@@ -694,6 +678,8 @@ private fun TitleSummaryHeader(
     downloadAvailable: Boolean,
     downloadEnabled: Boolean,
     downloadProgress: Float?,
+    /** For a show, whether it keeps its next episodes downloaded; null for a film. */
+    keepNext: Boolean?,
     wide: Boolean,
     onOpenTrailer: (() -> Unit)?,
     onToggleDownload: () -> Unit,
@@ -755,6 +741,7 @@ private fun TitleSummaryHeader(
             downloadAvailable = downloadAvailable,
             downloadEnabled = downloadEnabled,
             downloadProgress = downloadProgress,
+            keepNext = keepNext,
             onToggleDownload = onToggleDownload,
             onUpdate = onUpdatePreference,
             arrangement = if (wide) Arrangement.spacedBy(16.dp) else Arrangement.SpaceEvenly,
@@ -793,13 +780,13 @@ private fun ActionIconRow(
     downloadAvailable: Boolean,
     downloadEnabled: Boolean,
     downloadProgress: Float?,
+    keepNext: Boolean?,
     onToggleDownload: () -> Unit,
     onUpdate: (Boolean, Boolean, Int?) -> Unit,
     arrangement: Arrangement.Horizontal,
 ) {
     var localWatchlisted by remember(watchlisted) { mutableStateOf(watchlisted) }
     var localRating by remember(rating) { mutableStateOf(rating) }
-    val downloadComplete = downloadEnabled && (downloadProgress ?: 0f) >= 1f
     val liked = localRating == 1
     val disliked = localRating == -1
     Row(
@@ -814,14 +801,7 @@ private fun ActionIconRow(
                 onUpdate(localWatchlisted, watched, localRating)
             },
         )
-        if (downloadAvailable) {
-            ActionIconButton(
-                icon = if (downloadComplete) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                label = downloadActionLabel(downloadEnabled, downloadComplete, inProgress = downloadProgress != null),
-                progress = downloadProgress?.takeIf { downloadEnabled && it < 1f },
-                onClick = onToggleDownload,
-            )
-        }
+        if (downloadAvailable) DownloadActionButton(downloadEnabled, downloadProgress, keepNext, onToggleDownload)
         ActionIconButton(
             icon = if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
             label = quayString(if (liked) Res.string.title_liked else Res.string.title_like),
@@ -841,6 +821,27 @@ private fun ActionIconRow(
             },
         )
     }
+}
+
+/** A show's keep next switch, only on or off (what it keeps shows on the Downloads page), or a film's download. */
+@Composable
+private fun DownloadActionButton(enabled: Boolean, progress: Float?, keepNext: Boolean?, onClick: () -> Unit) {
+    if (keepNext != null) {
+        ActionIconButton(
+            icon = Icons.Rounded.Autorenew,
+            label = quayString(Res.string.title_keep_next, SMART_DOWNLOAD_WINDOW),
+            active = keepNext,
+            onClick = onClick,
+        )
+        return
+    }
+    val complete = enabled && (progress ?: 0f) >= 1f
+    ActionIconButton(
+        icon = if (complete) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+        label = downloadActionLabel(enabled, complete, inProgress = progress != null),
+        progress = progress?.takeIf { enabled && it < 1f },
+        onClick = onClick,
+    )
 }
 
 @Composable

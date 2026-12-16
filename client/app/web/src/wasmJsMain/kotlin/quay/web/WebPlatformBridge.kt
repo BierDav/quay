@@ -4,13 +4,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import quay.api.QuayApiClient
+import quay.data.download.DownloadState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 
 /** The browser's side of the shared screens: streaming in the shared player, no offline downloads. */
 internal class WebPlatformBridge(private val auth: WebAuth) : QuayPlatformBridge {
-    override val downloadProgress: StateFlow<Map<String, Float>> = MutableStateFlow(emptyMap())
-    override val downloadSpeedBytesPerSec: StateFlow<Map<String, Long>> = MutableStateFlow(emptyMap())
+    override val downloads: StateFlow<Map<String, DownloadState>> = MutableStateFlow(emptyMap())
     private val pauseOnMeteredState = MutableStateFlow(false)
     override val pauseOnMetered: StateFlow<Boolean> = pauseOnMeteredState.asStateFlow()
     override val supportsDownloads: Boolean get() = false
@@ -21,9 +21,7 @@ internal class WebPlatformBridge(private val auth: WebAuth) : QuayPlatformBridge
 
     override fun isSeriesTracked(titleId: String): Boolean = false
     override fun setSeriesTracked(titleId: String, tracked: Boolean) = Unit
-    override fun listDownloadedVideoIds(): List<String> = emptyList()
     override fun downloadedSizeBytes(videoId: String): Long = 0L
-    override fun refreshCompletedDownloads(videoIds: List<String>) = Unit
     override fun enqueueDownload(videoId: String, label: String) = Unit
     override fun removeDownload(videoId: String) = Unit
 

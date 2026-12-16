@@ -54,8 +54,8 @@ fun resolvePlayablePivot(episodes: List<EpisodeRef>, progressByEpisode: Map<Stri
 }
 
 /**
- * Computes which older downloaded episodes to delete and which upcoming episodes to download
- * when the user starts watching [activeEpisodeId].
+ * Keep next: once [activeEpisodeId] plays, the downloads of the episodes before it go, and it and the episodes
+ * after it download until [windowSize] of them are kept.
  */
 fun smartDownloadPlan(
     episodes: List<EpisodeRef>,
@@ -70,16 +70,10 @@ fun smartDownloadPlan(
     val toDelete = sorted.subList(0, activeIdx)
         .mapNotNull { it.videoId }
         .filter { it in downloadedVideoIds }
-
-    val hasAnyShowDownload = sorted.any { it.videoId != null && it.videoId in downloadedVideoIds }
-    val toDownload = if (hasAnyShowDownload) {
-        sorted.drop(activeIdx)
-            .filter { it.videoId != null }
-            .take(windowSize)
-            .filter { it.videoId !in downloadedVideoIds }
-    } else {
-        emptyList()
-    }
+    val toDownload = sorted.drop(activeIdx)
+        .filter { it.videoId != null }
+        .take(windowSize)
+        .filter { it.videoId !in downloadedVideoIds }
     return SmartDownloadPlan(toDeleteVideoIds = toDelete, toDownload = toDownload)
 }
 

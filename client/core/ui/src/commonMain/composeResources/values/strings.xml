@@ -13,6 +13,8 @@
     <string name="account_library_connecting">Connecting to library</string>
     <string name="account_pause_metered">Pause downloads on metered networks</string>
     <string name="account_pause_metered_body">Waits for an unmetered connection instead of downloading over cellular or a hotspot.</string>
+    <string name="account_stream_cache">Stream cache</string>
+    <string name="account_stream_cache_body">Keeps what you stream on disk: a minute behind where you are, and as much ahead as fits, so playback does not stall. Using %1$s.</string>
     <string name="account_sign_out">Sign out</string>
     <string name="action_retry">Retry</string>
     <string name="watch_sync_status_failed">Could not load watch sync status.</string>
@@ -45,10 +47,13 @@
     <string name="downloads_cancel">Cancel download</string>
     <string name="downloads_delete">Delete download</string>
     <string name="downloads_retry">Retry download</string>
-    <string name="downloads_smart_reason">Smart downloads · keeps the next %1$d episodes</string>
+    <string name="downloads_smart_reason">Keeps the next %1$d episodes</string>
     <string name="downloads_episodes_reason">Downloaded episodes</string>
     <string name="downloads_group_count">%1$d of %2$d downloaded</string>
     <string name="downloads_failed_count">%1$d failed</string>
+    <string name="downloads_status_queued">Queued</string>
+    <string name="downloads_status_paused_stream">Paused while you stream</string>
+    <string name="downloads_status_paused_metered">Paused until you are on an unmetered network</string>
     <string name="downloads_show_stop">Stop downloading this show</string>
     <string name="downloads_show_delete">Delete the downloads of this show</string>
     <string name="catalog_see_all">See all %1$s</string>
@@ -85,6 +90,7 @@
     <string name="title_more">More</string>
     <string name="title_downloads_on">Downloads on</string>
     <string name="title_download">Download</string>
+    <string name="title_keep_next">Keep next %1$d</string>
     <string name="title_watchlisted">Watchlisted</string>
     <string name="title_watchlist">Watchlist</string>
     <string name="title_liked">Liked</string>

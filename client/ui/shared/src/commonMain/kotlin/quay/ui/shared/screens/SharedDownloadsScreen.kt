@@ -22,8 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -39,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.download.DownloadState
+import quay.data.download.DownloadStatus
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
@@ -62,12 +68,16 @@ import quay.ui.resources.downloads_delete
 import quay.ui.resources.downloads_episodes_reason
 import quay.ui.resources.downloads_failed_count
 import quay.ui.resources.downloads_group_count
+import quay.ui.resources.downloads_in_progress
 import quay.ui.resources.downloads_none
 import quay.ui.resources.downloads_none_body
 import quay.ui.resources.downloads_retry
 import quay.ui.resources.downloads_show_delete
 import quay.ui.resources.downloads_show_stop
 import quay.ui.resources.downloads_smart_reason
+import quay.ui.resources.downloads_status_paused_metered
+import quay.ui.resources.downloads_status_paused_stream
+import quay.ui.resources.downloads_status_queued
 import quay.ui.resources.downloads_untitled
 import quay.ui.resources.nav_downloads
 import quay.ui.shared.IoDispatcher
@@ -86,15 +96,16 @@ private data class DownloadItemUi(
     val titleImageUrl: String?,
     val seasonNumber: Long?,
     val episodeNumber: Long?,
-    val progress: Float,
+    val state: DownloadState,
     val sizeBytes: Long,
 ) {
-    val done get() = progress >= 1f
+    val done get() = state.done
+    val failed get() = state.status == DownloadStatus.FAILED
 }
 
 /**
- * The downloads of one reason: a show's episodes, which its smart downloads keep on disk and only the whole show
- * starts or stops, or a single film (or a video no longer in the library) with its own controls.
+ * The downloads of one reason: a show's episodes, which keep next holds on disk and only the whole show starts or
+ * stops, or a single film (or a video no longer in the library) with its own controls.
  */
 private data class DownloadGroupUi(
     val key: String,
@@ -120,11 +131,11 @@ internal fun formatFileBytes(bytes: Long): String {
 private suspend fun resolveDownloadItems(
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
-    progressMap: Map<String, Float>,
+    states: Map<String, DownloadState>,
     language: String,
     untitled: String,
 ): List<DownloadItemUi> = withContext(IoDispatcher) {
-    progressMap.map { (videoId, progress) ->
+    states.map { (videoId, state) ->
         val row = runCatching {
             store.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
         }.getOrNull()
@@ -149,8 +160,8 @@ private suspend fun resolveDownloadItems(
             titleImageUrl = tmdbArtworkUrl(titleArtwork, "w500"),
             seasonNumber = row?.season_number,
             episodeNumber = row?.episode_number,
-            progress = progress,
-            sizeBytes = if (progress >= 1f) platform.downloadedSizeBytes(videoId) else 0L,
+            state = state,
+            sizeBytes = if (state.done) platform.downloadedSizeBytes(videoId) else 0L,
         )
     }
 }
@@ -170,6 +181,23 @@ private fun groupDownloads(items: List<DownloadItemUi>, platform: QuayPlatformBr
     return (shows + others).sortedWith(compareBy({ !it.active }, { it.first.titleName }))
 }
 
+/** What a download is doing now, in a few words; null once it is done. */
+@Composable
+private fun statusText(state: DownloadState): String? = when (state.status) {
+    DownloadStatus.DONE -> null
+
+    DownloadStatus.FAILED -> state.error
+
+    DownloadStatus.QUEUED -> quayString(Res.string.downloads_status_queued)
+
+    DownloadStatus.WAITING_FOR_STREAM -> quayString(Res.string.downloads_status_paused_stream)
+
+    DownloadStatus.WAITING_FOR_UNMETERED -> quayString(Res.string.downloads_status_paused_metered)
+
+    DownloadStatus.DOWNLOADING -> formatDownloadSpeed(state.bytesPerSecond).ifEmpty { null }
+        ?: quayString(Res.string.downloads_in_progress)
+}
+
 @Suppress("LongMethod")
 @Composable
 fun SharedDownloadsScreen(
@@ -180,21 +208,24 @@ fun SharedDownloadsScreen(
 ) {
     val language = contentLanguage()
     val untitled = quayString(Res.string.downloads_untitled)
-    val progressMap by platform.downloadProgress.collectAsStateWithLifecycle()
-    val speeds by platform.downloadSpeedBytesPerSec.collectAsStateWithLifecycle()
-    val errors by platform.downloadErrors.collectAsStateWithLifecycle()
+    val states by platform.downloads.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<DownloadItemUi>>(emptyList()) }
-    // Bumped when a show's smart downloads are turned off, so its group's reason is read again.
+    // Bumped when a show's keep next is turned off, so its group's reason is read again.
     var trackingChanges by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(platform) {
-        val onDisk = withContext(IoDispatcher) { platform.listDownloadedVideoIds() }
-        platform.refreshCompletedDownloads(onDisk)
-    }
-    LaunchedEffect(progressMap, store, language) {
-        items = resolveDownloadItems(store, platform, progressMap, language, untitled)
+    LaunchedEffect(platform) { platform.refreshDownloads() }
+    LaunchedEffect(states, store, language) {
+        items = resolveDownloadItems(store, platform, states, language, untitled)
     }
     val groups = remember(items, trackingChanges) { groupDownloads(items, platform) }
+    val play = { item: DownloadItemUi ->
+        val titleId = item.titleId
+        if (titleId != null) {
+            platform.play(PlaybackRequest(titleId, item.episodeId, item.videoId, item.titleName, item.subtitle))
+            item.episodeId?.let { scope.launch { keepNextFrom(platform, store, titleId, it, item.titleName) } }
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
@@ -217,25 +248,13 @@ fun SharedDownloadsScreen(
                 item { EmptyDownloadsState() }
             }
             items(groups, key = { it.key }) { group ->
-                val play = { item: DownloadItemUi ->
-                    item.titleId?.let { titleId ->
-                        platform.play(
-                            PlaybackRequest(titleId, item.episodeId, item.videoId, item.titleName, item.subtitle),
-                        )
-                    }
-                    Unit
-                }
                 if (group.show) {
                     ShowDownloads(
                         group = group,
-                        speeds = speeds,
-                        errors = errors,
                         thumbWidth = thumbWidth,
                         onOpenTitle = { group.first.titleId?.let(onOpenTitle) },
                         onPlay = play,
-                        onRetry = {
-                            group.items.filter { it.videoId in errors }.forEach { platform.retryDownload(it.videoId) }
-                        },
+                        onRetry = { group.items.filter { it.failed }.forEach { platform.retryDownload(it.videoId) } },
                         onRemove = {
                             group.first.titleId?.let { platform.setSeriesTracked(it, false) }
                             group.items.forEach { platform.removeDownload(it.videoId) }
@@ -246,12 +265,10 @@ fun SharedDownloadsScreen(
                     val item = group.first
                     DownloadRow(
                         item = item,
-                        speedBytesPerSec = speeds[item.videoId] ?: 0L,
-                        error = errors[item.videoId],
                         thumbWidth = thumbWidth,
                         onClick = { if (item.done) play(item) else item.titleId?.let(onOpenTitle) },
                         actions = {
-                            if (item.videoId in errors) {
+                            if (item.failed) {
                                 IconButton(onClick = { platform.retryDownload(item.videoId) }) {
                                     Icon(
                                         Icons.Rounded.Refresh,
@@ -276,12 +293,35 @@ fun SharedDownloadsScreen(
     }
 }
 
-/** A show's downloads: the show with why it downloads, what it has and its only controls, then each episode. */
+/** What a show's downloads are doing together: the most pressing state of any of them. */
+@Composable
+private fun groupActivity(items: List<DownloadItemUi>): String? {
+    val running = items.filter { it.state.status == DownloadStatus.DOWNLOADING }
+    val waiting = items.map { it.state.status }
+    return when {
+        running.isNotEmpty() -> listOfNotNull(
+            quayString(Res.string.downloads_in_progress),
+            formatDownloadSpeed(running.sumOf { it.state.bytesPerSecond }).ifEmpty { null },
+        ).joinToString(" · ")
+
+        DownloadStatus.WAITING_FOR_STREAM in waiting -> quayString(Res.string.downloads_status_paused_stream)
+
+        DownloadStatus.WAITING_FOR_UNMETERED in waiting -> quayString(Res.string.downloads_status_paused_metered)
+
+        DownloadStatus.QUEUED in waiting -> quayString(Res.string.downloads_status_queued)
+
+        else -> null
+    }
+}
+
+/**
+ * A show's downloads: why it downloads, how far it got and what it does now, its only controls, then each episode
+ * with its own progress and state.
+ */
+@Suppress("LongMethod")
 @Composable
 private fun ShowDownloads(
     group: DownloadGroupUi,
-    speeds: Map<String, Long>,
-    errors: Map<String, String>,
     thumbWidth: Dp,
     onOpenTitle: () -> Unit,
     onPlay: (DownloadItemUi) -> Unit,
@@ -290,7 +330,13 @@ private fun ShowDownloads(
 ) {
     val shape = RoundedCornerShape(16.dp)
     val done = group.items.count { it.done }
-    val failed = group.items.count { it.videoId in errors }
+    val failed = group.items.count { it.failed }
+    val activity = groupActivity(group.items)
+    val status = listOfNotNull(
+        quayString(Res.string.downloads_group_count, done, group.items.size),
+        activity,
+        if (failed > 0) quayString(Res.string.downloads_failed_count, failed) else null,
+    ).joinToString(" · ")
     val statusColor = if (failed > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -307,21 +353,31 @@ private fun ShowDownloads(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        if (group.tracked) {
-                            quayString(Res.string.downloads_smart_reason, SMART_DOWNLOAD_WINDOW)
-                        } else {
-                            quayString(Res.string.downloads_episodes_reason)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        quayString(Res.string.downloads_group_count, done, group.items.size) +
-                            if (failed > 0) " · " + quayString(Res.string.downloads_failed_count, failed) else "",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = statusColor,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            if (group.tracked) Icons.Rounded.Autorenew else Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = if (group.tracked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            if (group.tracked) {
+                                quayString(Res.string.downloads_smart_reason, SMART_DOWNLOAD_WINDOW)
+                            } else {
+                                quayString(Res.string.downloads_episodes_reason)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(status, style = MaterialTheme.typography.labelMedium, color = statusColor)
                 }
                 if (failed > 0) {
                     IconButton(onClick = onRetry) {
@@ -337,11 +393,17 @@ private fun ShowDownloads(
                     )
                 }
             }
+            if (group.active) {
+                val progress = group.items.map { it.state.progress.coerceIn(0f, 1f) }.average().toFloat()
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = if (failed > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+            }
             for (item in group.items) {
                 DownloadRow(
                     item = item,
-                    speedBytesPerSec = speeds[item.videoId] ?: 0L,
-                    error = errors[item.videoId],
                     thumbWidth = thumbWidth * 0.75f,
                     title = item.subtitle ?: item.titleName,
                     onClick = { if (item.done) onPlay(item) else onOpenTitle() },
@@ -404,12 +466,10 @@ private fun Artwork(url: String?, description: String, width: Dp, showPlay: Bool
     }
 }
 
-/** One download: its progress while it runs, its size once done, or why it failed. [actions] go at the end. */
+/** One download: its progress and what it is doing while it runs, its size once done, or why it failed. */
 @Composable
 private fun DownloadRow(
     item: DownloadItemUi,
-    speedBytesPerSec: Long,
-    error: String?,
     thumbWidth: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -436,50 +496,30 @@ private fun DownloadRow(
                     )
                 }
             }
-            when {
-                item.done -> {
-                    val size = formatFileBytes(item.sizeBytes)
-                    if (size.isNotEmpty()) {
-                        Text(
-                            size,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                else -> {
-                    val percent = "${(item.progress * 100).toInt()}%"
-                    val speed = formatDownloadSpeed(speedBytesPerSec)
-                    LinearProgressIndicator(
-                        progress = { item.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                        color = if (error !=
-                            null
-                        ) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
+            if (item.done) {
+                val size = formatFileBytes(item.sizeBytes)
+                if (size.isNotEmpty()) {
                     Text(
-                        when {
-                            error != null -> "$percent • $error"
-                            speed.isNotEmpty() -> "$percent • $speed"
-                            else -> percent
-                        },
+                        size,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (error !=
-                            null
-                        ) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            } else {
+                val color = if (item.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                LinearProgressIndicator(
+                    progress = { item.state.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = color,
+                )
+                val percent = "${(item.state.progress * 100).toInt()}%"
+                Text(
+                    listOfNotNull(percent, statusText(item.state)).joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (item.failed) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         actions()
