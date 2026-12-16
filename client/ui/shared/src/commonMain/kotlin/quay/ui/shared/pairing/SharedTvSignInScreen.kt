@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import quay.ui.resources.quay_mark
 import quay.ui.resources.sign_in_title
 import quay.ui.resources.tv_pair_declined
 import quay.ui.resources.tv_pair_here
+import quay.ui.resources.tv_pair_on_tv
 import quay.ui.resources.tv_pair_qr
 import quay.ui.resources.tv_pair_signing_in
 import quay.ui.resources.tv_pair_starting
@@ -44,8 +46,9 @@ import quay.ui.resources.tv_pair_unreachable
 
 /**
  * Signing in on a TV from another device: the code to approve, large enough to read from the sofa, and a QR code of
- * the address that approves it. Signing in on the TV itself (the identity provider's page, typed with the remote)
- * stays as [onSignInHere]; it is the only thing to focus, so the remote lands on it.
+ * the address that approves it. [onOpenPairPage] opens that address on the TV itself (in its browser, where the
+ * platform has one), and [onSignInHere] signs in on the identity provider's page in the app; the remote lands on the
+ * first.
  */
 @Composable
 fun SharedTvSignInScreen(
@@ -53,6 +56,7 @@ fun SharedTvSignInScreen(
     error: String?,
     onSignInHere: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenPairPage: ((String) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxSize(), color = colors.surface) {
@@ -95,8 +99,18 @@ fun SharedTvSignInScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (error != null || state.unreachable) colors.error else colors.onSurfaceVariant,
                 )
-                OutlinedButton(onClick = onSignInHere, enabled = !state.signingIn) {
-                    Text(quayString(Res.string.tv_pair_here))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val url = state.verificationUrl
+                    if (onOpenPairPage != null) {
+                        OutlinedButton(onClick = {
+                            url?.let(onOpenPairPage)
+                        }, enabled = url != null && !state.signingIn) {
+                            Text(quayString(Res.string.tv_pair_on_tv))
+                        }
+                    }
+                    TextButton(onClick = onSignInHere, enabled = !state.signingIn) {
+                        Text(quayString(Res.string.tv_pair_here))
+                    }
                 }
             }
             Surface(

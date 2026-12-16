@@ -16,6 +16,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import quay.ui.resources.pair_done
 import quay.ui.theme.QuayTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 private val screenshots =
     File(System.getProperty("quay.screenshotDir") ?: "build/screenshots", "pairing").apply { mkdirs() }
@@ -49,6 +51,7 @@ private class WaitingTv(private val answer: PairingAnswer<PairingRequest>) : Pai
 class PairingScreensRenderTest {
     @Test
     fun tvShowsTheCodeAndItsQrCode() = runDesktopComposeUiTest(width = 1920, height = 1080) {
+        val opened = mutableListOf<String>()
         setContent {
             // The TV's 10-foot scale: a 1080p screen is 960 dp wide.
             CompositionLocalProvider(LocalDensity provides Density(2f)) {
@@ -60,6 +63,7 @@ class PairingScreensRenderTest {
                         ),
                         error = null,
                         onSignInHere = {},
+                        onOpenPairPage = { opened += it },
                     )
                 }
             }
@@ -67,8 +71,10 @@ class PairingScreensRenderTest {
         onNodeWithText("K7QX-M4PD").assertIsDisplayed()
         onNodeWithText("On your phone or computer, scan the QR code or go to quay.quickme.at/pair").assertIsDisplayed()
         onNodeWithContentDescription("QR code that opens the sign-in page for this TV").assertIsDisplayed()
-        onNodeWithText("Sign in on this TV instead").assertIsDisplayed()
+        onNodeWithText("Use the sign-in page here").assertIsDisplayed()
         save("tv-sign-in")
+        onNodeWithText("Sign in on this TV").performClick()
+        assertEquals(listOf("https://quay.quickme.at/pair?code=K7QX-M4PD"), opened)
     }
 
     @Test
