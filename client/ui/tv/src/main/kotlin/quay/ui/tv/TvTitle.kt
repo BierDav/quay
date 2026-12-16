@@ -60,8 +60,16 @@ import quay.ui.shared.tmdbArtworkUrl
 
 internal const val TITLE_INITIAL_FOCUS = "title-play"
 
-/** The main button of a title page: what it says, how far along it is, and what it plays. */
-private data class TitleAction(val label: String, val progress: Float?, val play: (() -> Unit)?)
+/**
+ * The main button of a title page: what it says, how far along it is, and what it plays; [note] says what else is
+ * going on, such as a replacement video still processing.
+ */
+private data class TitleAction(
+    val label: String,
+    val progress: Float?,
+    val play: (() -> Unit)?,
+    val note: String? = null,
+)
 
 private fun SelectForTitle.fraction(): Float? = duration_seconds?.takeIf { it > 0.0 }
     ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
@@ -203,11 +211,13 @@ private fun titleAction(
     return TitleAction(if (loading) "Loading…" else "Not available yet", null, null)
 }
 
-/** A film on its way says how far it is until it plays. */
+/** A film on its way says how far it is until it plays, on the button or, while another video plays, below it. */
 @Composable
 private fun TitleAction.orProcessing(processing: VideoProcessing?): TitleAction {
-    if (play != null || processing == null) return this
-    return copy(label = processingText(processing).line, progress = processing.progress)
+    if (processing == null) return this
+    val line = processingText(processing).line
+    if (play != null) return copy(note = line)
+    return copy(label = line, progress = processing.progress)
 }
 
 @Composable
@@ -247,6 +257,9 @@ private fun TvTitleHeader(
             Text(action.label, Modifier.padding(start = 8.dp))
         }
         action.progress?.let { TvProgressBar(it, Modifier.width(220.dp)) }
+        action.note?.let {
+            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
