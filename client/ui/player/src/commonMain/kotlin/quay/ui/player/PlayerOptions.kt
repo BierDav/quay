@@ -116,7 +116,7 @@ internal fun PlayerOptionsDrawer(
         ) {
             PlayerPanelSurface(shown, focus) {
                 when (shown) {
-                    PlayerPanel.TRACKS -> MediaOptions(playback)
+                    PlayerPanel.TRACKS -> MediaOptions(playback, onDismiss)
 
                     PlayerPanel.SETTINGS -> {
                         VideoSizeOptions(zoom, onZoom = onZoom)
@@ -184,17 +184,14 @@ private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
 }
 
 @Composable
-private fun MediaOptions(playback: PlayerSession) {
+private fun MediaOptions(playback: PlayerSession, onClose: () -> Unit) {
     val player = playback.player
     val tracks = player.tracks
     val subtitles = tracks.filter { it.type == TrackType.TEXT }
     val audio = tracks.filter { it.type == TrackType.AUDIO }
-    if (subtitles.isEmpty() && audio.isEmpty()) {
-        Text(
-            "This video has no alternative audio or subtitle tracks.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = playerInk.copy(alpha = .72f),
-        )
+    if (subtitles.isEmpty() && audio.size <= 1) {
+        NoTrackChoices(onClose)
+        return
     }
     if (subtitles.isNotEmpty()) {
         OptionGroup("Subtitles") {
@@ -206,6 +203,21 @@ private fun MediaOptions(playback: PlayerSession) {
     }
     if (audio.size > 1) {
         OptionGroup("Audio") { TrackChips(audio) { player.selectTrack(it) } }
+    }
+}
+
+/** Says there is nothing to choose, with something to focus, so a remote that opened the panel can close it. */
+@Composable
+private fun NoTrackChoices(onClose: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "This video has no alternative audio or subtitle tracks.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = playerInk.copy(alpha = .72f),
+        )
+        TextButton(onClick = onClose, colors = ButtonDefaults.textButtonColors(contentColor = playerInk)) {
+            Text("Close")
+        }
     }
 }
 
