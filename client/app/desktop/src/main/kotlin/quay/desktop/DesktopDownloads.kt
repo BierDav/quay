@@ -203,8 +203,8 @@ internal object DesktopDownloads {
         synchronized(jobs) {
             jobs.remove(videoId)?.cancel()
             _running.value = jobs.isNotEmpty()
+            videoDir(videoId).deleteRecursively()
         }
-        videoDir(videoId).deleteRecursively()
         _progress.update { it - videoId }
         _speedBytesPerSec.update { it - videoId }
         _errors.update { it - videoId }
@@ -255,14 +255,18 @@ internal object DesktopDownloads {
     private suspend fun downloadHls(auth: DesktopAuth, videoId: String) {
         awaitAllowedNetwork(videoId)
         var (mediaUrl, mediaText) = retryTransient(::isTransient) { mediaPlaylist(auth, videoId) }
-        currentCoroutineContext().ensureActive() // removed during the fetch: write nothing
-        // Segments already on disk from an earlier try are kept while the video's playlist is the same.
+        // Segments already on disk from an earlier try are kept while the video's playlist is the same. Under the
+        // lock remove() deletes with, so a download removed meanwhile cannot bring its folder back.
         val dir = videoDir(videoId)
-        val source = File(dir, SOURCE_PLAYLIST)
-        if (!source.exists() || source.readText() != mediaText) {
-            dir.deleteRecursively()
-            dir.mkdirs()
-            source.writeText(mediaText)
+        val job = currentCoroutineContext()
+        synchronized(jobs) {
+            job.ensureActive()
+            val source = File(dir, SOURCE_PLAYLIST)
+            if (!source.exists() || source.readText() != mediaText) {
+                dir.deleteRecursively()
+                dir.mkdirs()
+                source.writeText(mediaText)
+            }
         }
         val lines = mediaText.lines()
         val segmentLines = lines.mapIndexedNotNull { idx, line ->
