@@ -20,6 +20,7 @@ import quay.api.generated.models.ConnectMedia
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.ReportReceiversInputBody
 import quay.api.generated.models.SendConnectCommandInputBody
+import quay.player.PlaybackStatus
 import quay.ui.shared.PlaybackRequest
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
@@ -576,19 +577,17 @@ private fun ConnectMedia.toRequest(position: Double?) = PlaybackRequest(
     startPositionSeconds = position,
 )
 
-/** What plays here, as Connect reports it. */
-fun PlaybackRequest.toConnectPlayback(
-    positionSeconds: Double,
-    durationSeconds: Double,
-    paused: Boolean,
-    volume: Double? = null,
-): ConnectPlayback? = if (trailer) {
+/**
+ * What plays here, as Connect reports it, from the player's shared [status]. Anything but [PlaybackStatus.playing]
+ * counts as paused: a player that loads or stalls must not have other devices run the clock ahead of it.
+ */
+fun PlaybackRequest.toConnectPlayback(status: PlaybackStatus, volume: Double? = null): ConnectPlayback? = if (trailer) {
     null
 } else {
     ConnectPlayback(
-        durationSeconds = durationSeconds.coerceAtLeast(0.0),
-        paused = paused,
-        positionSeconds = positionSeconds.coerceAtLeast(0.0),
+        durationSeconds = status.durationMs / MILLIS_PER_SECOND,
+        paused = !status.playing,
+        positionSeconds = status.positionMs / MILLIS_PER_SECOND,
         title = title,
         titleId = titleId,
         videoId = videoId,
@@ -602,6 +601,8 @@ fun PlaybackRequest.toConnectPlayback(
 fun connectDeviceName(name: String): String = name.trim().take(MAX_NAME).ifEmpty { "Quay" }
 
 private const val MAX_NAME = 80
+
+private const val MILLIS_PER_SECOND = 1_000.0
 
 /** How long a notice about a failed command stays. */
 val ConnectErrorDuration: Duration = 4_000.milliseconds

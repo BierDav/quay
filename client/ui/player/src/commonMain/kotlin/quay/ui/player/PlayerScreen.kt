@@ -742,7 +742,7 @@ private fun PlayerChrome(
             ) {
                 val elsewhere = extras.elsewhere
                 PlayPauseButton(
-                    elsewhere?.playing ?: playback.player.isPlaying,
+                    elsewhere?.playing ?: playback.status.showsPause,
                     onToggle = elsewhere?.togglePlay ?: playback::togglePlay,
                     modifier = Modifier.chromeHover(overlay).pointerHoverIcon(PointerIcon.Hand)
                         .focusRequester(overlay.controlsFocus),

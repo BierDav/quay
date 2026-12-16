@@ -85,6 +85,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
+import quay.player.PlaybackStatus
 import kotlin.math.roundToLong
 
 @Composable
@@ -103,8 +104,8 @@ internal fun PhonePlayerScreen(
     val context = LocalActivity.current as Activity
     val levels = remember(context) { PlayerLevels(context) }
     LaunchedEffect(levels) { levels.applyVolumeChanges() }
-    val clock = rememberPlayerClock(player)
-    val overlay = remember(player) { PlayerOverlay(player) }
+    val clock = rememberPlayerClock(playback)
+    val overlay = remember(playback) { PlayerOverlay(playback) }
     var zoom by rememberSaveable { mutableStateOf(VideoZoom.FIT) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val displayInsets = if (pip) VideoDisplayInsets.Zero else videoDisplayInsetsPx()
@@ -287,7 +288,8 @@ private class ZoomMotion {
     }
 }
 
-private class PlayerOverlay(private val player: Player) {
+private class PlayerOverlay(private val playback: PhonePlayback) {
+    private val player: Player get() = playback.player
     var scrubbing by mutableStateOf(false)
     var controls by mutableStateOf(true)
     var startedWithTitleOnly by mutableStateOf(true)
@@ -316,19 +318,14 @@ private class PlayerOverlay(private val player: Player) {
     /** Remote control: OK toggles playback, left/right seek, and every key shows the controls. */
     fun onKey(key: PlayerKey) {
         when (key) {
-            PlayerKey.TOGGLE -> if (player.playWhenReady) player.pause() else resume()
-            PlayerKey.PLAY -> resume()
-            PlayerKey.PAUSE -> player.pause()
+            PlayerKey.TOGGLE -> playback.togglePlay()
+            PlayerKey.PLAY -> playback.play()
+            PlayerKey.PAUSE -> playback.pause()
             PlayerKey.SEEK_BACK -> seek(-PLAYER_KEY_SEEK_MS)
             PlayerKey.SEEK_FORWARD -> seek(PLAYER_KEY_SEEK_MS)
             PlayerKey.REVEAL -> Unit
         }
         reveal()
-    }
-
-    private fun resume() {
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-        player.play()
     }
 
     fun setLevel(feedback: LevelFeedback?) {
@@ -378,25 +375,24 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: 
     }
 }
 
+/** The playback's shared status and the video's size, sampled for the screen. */
 private data class PlayerClock(
-    val position: Long = 0,
-    val duration: Long = 0,
-    val playing: Boolean = false,
+    val status: PlaybackStatus = PlaybackStatus(),
     val videoSize: VideoSize = VideoSize.UNKNOWN,
-)
+) {
+    val position: Long get() = status.positionMs
+    val duration: Long get() = status.durationMs
+
+    /** Frames advance; a stall for media is not playing. */
+    val playing: Boolean get() = status.playing
+}
 
 @Composable
-private fun rememberPlayerClock(player: Player): PlayerClock {
-    var clock by remember(player) { mutableStateOf(PlayerClock()) }
-    LaunchedEffect(player) {
+private fun rememberPlayerClock(playback: PhonePlayback): PlayerClock {
+    var clock by remember(playback) { mutableStateOf(PlayerClock()) }
+    LaunchedEffect(playback) {
         while (isActive) {
-            clock =
-                PlayerClock(
-                    player.currentPosition,
-                    player.duration.coerceAtLeast(0),
-                    player.isPlaying,
-                    player.videoSize,
-                )
+            clock = PlayerClock(playback.status, playback.player.videoSize)
             delay(160)
         }
     }
@@ -446,7 +442,8 @@ private fun VideoSurface(
             },
             modifier = Modifier.fillMaxSize().onSizeChanged(onViewportSize),
             update = {
-                it.keepScreenOn = clock.playing
+                // Kept on while play is wanted, through stalls for media too.
+                it.keepScreenOn = clock.status.showsPause
                 it.videoSurfaceView?.apply {
                     if (scaleX != scale || this.translationX != translationX) {
                         scaleX = scale
@@ -567,13 +564,8 @@ private fun PlayerChrome(
                 enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
                 exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
             ) {
-                PlayPauseButton(clock.playing, onToggle = {
-                    if (clock.playing) {
-                        player.pause()
-                    } else {
-                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-                        player.play()
-                    }
+                PlayPauseButton(clock.status.showsPause, onToggle = {
+                    playback.togglePlay()
                     overlay.reveal()
                 })
             }
