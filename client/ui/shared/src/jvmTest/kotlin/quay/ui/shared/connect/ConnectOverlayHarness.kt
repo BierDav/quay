@@ -125,7 +125,10 @@ internal open class ConnectOverlayHarness {
         setContent {
             WithBackInput(back) {
                 QuayTheme {
-                    Box(Modifier.size(width.dp, height.dp).background(MaterialTheme.colorScheme.background)) {
+                    Box(
+                        Modifier.size(width.dp, height.dp).background(MaterialTheme.colorScheme.background)
+                            .connectTouchpad(host),
+                    ) {
                         if (shellInsets != null) {
                             ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets)
                         } else {
