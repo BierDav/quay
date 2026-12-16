@@ -1,6 +1,9 @@
 package quay.ui.shared
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,6 +12,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -18,25 +23,30 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.max
 
 /**
  * The side rail's geometry, the same on every platform that shows one: phones in landscape, tablets, the Mac and
- * the browser. The rail has no surface of its own; pages draw under it and [railScrim] keeps it readable.
+ * the browser. The rail has no surface of its own; pages draw under it and [RailScrim] keeps it readable.
  */
 object QuayRail {
     /** Width of the rail's items column, measured from the safe area's start edge (past any display cutout). */
@@ -66,9 +76,12 @@ object QuayRail {
     /** How far before the rail's end the scrim starts fading: just past the widest label, which ends ~16dp before. */
     internal val ScrimHold: Dp = 12.dp
 
+    /** How strongly the scrim blurs the page where it holds, before easing out with its tint. */
+    internal val ScrimBlur: Dp = 24.dp
+
     /** The scrim's opacity at the window edge and where the fade starts, over whatever content lies beneath. */
-    internal const val SCRIM_EDGE_ALPHA = 0.94f
-    internal const val SCRIM_HOLD_ALPHA = 0.84f
+    internal const val SCRIM_EDGE_ALPHA = 0.9f
+    internal const val SCRIM_HOLD_ALPHA = 0.8f
 }
 
 /**
@@ -208,51 +221,90 @@ internal fun railLayout(
 }
 
 /**
- * Darkens whatever scrolls under the rail toward the page [background], so the rail's icons and labels keep their
- * contrast over bright artwork: opaque enough across the items from the window's physical edge (under any
- * cutout in [insets]), then easing out past the rail's end with no visible band. [background] is read as it draws,
- * so colours easing only redraw it.
+ * Blurs and darkens whatever scrolls under the rail, so its icons and labels keep their contrast over bright artwork:
+ * a live blur of [haze] (the pages) under a tint toward the page [background], both at full strength across the
+ * items from the window's physical edge (under any cutout in [insets]), then easing out together past the rail's
+ * end with no visible band. Where blur is unsupported, the tint alone keeps the contrast.
  */
-internal fun Modifier.railScrim(background: () -> Color, insets: WindowInsets): Modifier = drawBehind {
-    val background = background()
-    val cutout = if (layoutDirection == LayoutDirection.Ltr) {
-        insets.getLeft(this, layoutDirection)
+@Composable
+internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowInsets) {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val cutout = if (direction == LayoutDirection.Ltr) {
+        insets.getLeft(density, direction)
     } else {
-        insets.getRight(this, layoutDirection)
+        insets.getRight(density, direction)
     }
-    val end = cutout + QuayRail.Width.toPx()
-    val hold = (end - QuayRail.ScrimHold.toPx()).coerceAtLeast(0f)
-    val fadeEnd = end + QuayRail.ScrimFade.toPx()
-    val brush = Brush.horizontalGradient(
-        colorStops = railScrimStops(hold / fadeEnd).map { (x, alpha) -> x to background.copy(alpha = alpha) }
-            .toTypedArray(),
-        startX = 0f,
-        endX = fadeEnd,
+    val end = cutout + with(density) { QuayRail.Width.toPx() }
+    val fadeEnd = end + with(density) { QuayRail.ScrimFade.toPx() }
+    val hold = (end - with(density) { QuayRail.ScrimHold.toPx() }).coerceAtLeast(0f)
+    // Right to left, the rail and so the scrim sit at the right edge: the ramp runs the other way.
+    val rtl = direction == LayoutDirection.Rtl
+    val style = scrimStyle(background(), hold = hold, fadeEnd = fadeEnd, edgeAtEnd = rtl, horizontal = true)
+    Box(
+        Modifier.fillMaxHeight()
+            .width(with(density) { fadeEnd.toDp() })
+            .hazeBlur(input = HazeInput.Sources(haze), style = style),
     )
-    // Right to left, the rail and so the scrim sit at the right edge: mirror the gradient onto it.
-    scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f, pivot = center) {
-        drawRect(brush, topLeft = Offset.Zero, size = Size(fadeEnd, size.height))
-    }
 }
 
 /**
- * [railScrim] turned on its side for the bottom navigation bar of phones held upright: darkens whatever scrolls under
- * the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own ramp and fade, from the window's
- * bottom edge up past the bar's top.
+ * [RailScrim] turned on its side for the bottom navigation bar of phones held upright: blurs and darkens whatever
+ * scrolls under the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own ramp and fade, from
+ * the window's bottom edge up past the bar's top.
  */
-internal fun Modifier.barScrim(background: () -> Color, insets: WindowInsets, barHeight: Dp): Modifier = drawBehind {
-    val background = background()
-    val end = insets.getBottom(this) + barHeight.toPx()
+@Composable
+internal fun BoxScope.BarScrim(haze: HazeState, background: () -> Color, insets: WindowInsets, barHeight: Dp) {
+    val density = LocalDensity.current
+    val end = insets.getBottom(density) + with(density) { barHeight.toPx() }
+    val fadeEnd = end + with(density) { QuayRail.ScrimFade.toPx() }
     // The bar's items start about as far below its top as the rail's labels end before its edge.
-    val hold = (end - QuayRail.ScrimHold.toPx()).coerceAtLeast(0f)
-    val fadeEnd = end + QuayRail.ScrimFade.toPx()
-    val brush = Brush.verticalGradient(
-        colorStops = railScrimStops(hold / fadeEnd).map { (y, alpha) -> y to background.copy(alpha = alpha) }
-            .toTypedArray(),
-        startY = size.height,
-        endY = size.height - fadeEnd,
+    val hold = (end - with(density) { QuayRail.ScrimHold.toPx() }).coerceAtLeast(0f)
+    val style = scrimStyle(background(), hold = hold, fadeEnd = fadeEnd, edgeAtEnd = true, horizontal = false)
+    Box(
+        Modifier.align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(with(density) { fadeEnd.toDp() })
+            .hazeBlur(input = HazeInput.Sources(haze), style = style),
     )
-    drawRect(brush, topLeft = Offset(0f, size.height - fadeEnd), size = Size(size.width, fadeEnd))
+}
+
+/**
+ * The scrim's blur and tint over a strip [fadeEnd] pixels deep along its [horizontal] or vertical axis, with the
+ * window's edge at its start or, [edgeAtEnd], at its end: blurred and tinted fully up to [hold] pixels from that
+ * edge, then easing out by [fadeEnd], the tint along [railScrimStops].
+ */
+@Composable
+private fun scrimStyle(
+    background: Color,
+    hold: Float,
+    fadeEnd: Float,
+    edgeAtEnd: Boolean,
+    horizontal: Boolean,
+): HazeBlurStyle = remember(background, hold, fadeEnd, edgeAtEnd, horizontal) {
+    val edge = if (edgeAtEnd) fadeEnd else 0f
+    val far = fadeEnd - edge
+    val holdAt = if (edgeAtEnd) fadeEnd - hold else hold
+    val stops = railScrimStops(hold / fadeEnd).map { (t, alpha) -> t to background.copy(alpha = alpha) }
+        .toTypedArray()
+    val tint = if (horizontal) {
+        Brush.horizontalGradient(colorStops = stops, startX = edge, endX = far)
+    } else {
+        Brush.verticalGradient(colorStops = stops, startY = edge, endY = far)
+    }
+    val progressive = if (horizontal) {
+        HazeProgressive.horizontalGradient(FastOutSlowInEasing, holdAt, 1f, far, 0f)
+    } else {
+        HazeProgressive.verticalGradient(FastOutSlowInEasing, holdAt, 1f, far, 0f)
+    }
+    HazeBlurStyle {
+        blurRadius(QuayRail.ScrimBlur)
+        noiseFactor(0f)
+        backgroundColor(background)
+        progressive(progressive)
+        colorEffects(listOf(HazeColorEffect.tint(tint)))
+        fallbackColorEffect(HazeColorEffect.tint(tint))
+    }
 }
 
 /**
