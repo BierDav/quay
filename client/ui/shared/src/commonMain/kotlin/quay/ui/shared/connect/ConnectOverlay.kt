@@ -113,6 +113,9 @@ class ConnectHost(val connect: QuayConnect) {
     /** A finger opening or closing the bar, while it holds it. */
     internal val drag = OpenDrag(this)
 
+    /** A touchpad or wheel dragging the bar; the app takes its events while it runs ([connectTouchpad]). */
+    internal val touchpad = TouchpadDrag()
+
     /** Back (or Escape): gives up a drag where it started, or else closes the bar. */
     internal fun back() {
         if (drag.dragging) drag.abort() else collapse()
@@ -162,7 +165,8 @@ fun ConnectOverlay(
     // The bar takes the open list with it when it leaves.
     LaunchedEffect(visible) { if (!visible) host.collapse() }
     val seek = remember { SeekDrag() }
-    val touchpad = rememberTouchpadDrag()
+    val touchpad = host.touchpad
+    AttachTouchpad(touchpad)
     ConnectBack(host, seek)
 
     val state = OverlayState(nowPlaying, selected ?: last.value, visible)
@@ -191,7 +195,6 @@ fun ConnectOverlay(
             ) {
                 ConnectLayers(host, state, bar, look, { fillState.value }, layout)
             }
-            if (touchpad.active) TouchpadCapture(touchpad)
         }
     }
 }
@@ -209,6 +212,12 @@ private fun ConnectBack(host: ConnectHost, seek: SeekDrag) {
         onBackCompleted = { if (seek.fraction != null) seek.fraction = null else host.back() },
     )
 }
+
+/**
+ * Goes around both the app's pages and its [ConnectOverlay]: while a touchpad drags the bar, it takes the touchpad's
+ * events wherever they land, as the bar moves out from under the cursor, and lets presses through.
+ */
+fun Modifier.connectTouchpad(host: ConnectHost?): Modifier = if (host == null) this else touchpadCapture(host.touchpad)
 
 /**
  * What the overlay shows this frame: [device] to watch on, what it plays ([nowPlaying], null while idle), and whether
