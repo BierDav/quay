@@ -4,6 +4,7 @@ package quay.web
 
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
+import quay.ui.shared.connect.ConnectDeviceStore
 import quay.ui.shared.connect.connectDeviceName
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.js
@@ -15,6 +16,24 @@ import kotlin.js.js
  */
 internal fun webConnectIdentity(): ConnectIdentity =
     ConnectIdentity("web-" + randomDeviceId(), connectDeviceName(browserDeviceName()), ConnectDevice.Kind.WEB)
+
+/**
+ * The device this browser last watched on, in `localStorage`: unlike the tab's own ID it is the browser's choice,
+ * shared by its tabs and kept across visits.
+ */
+internal object WebWatchOn : ConnectDeviceStore {
+    override fun load(): String? = runCatching { storageGet(KEY_WATCH_ON) }.getOrNull()
+
+    override fun save(deviceId: String) {
+        runCatching { storageSet(KEY_WATCH_ON, deviceId) }
+    }
+}
+
+private const val KEY_WATCH_ON = "quay.connect.watchOn"
+
+private fun storageGet(key: String): String? = js("window.localStorage.getItem(key)")
+
+private fun storageSet(key: String, value: String): Unit = js("window.localStorage.setItem(key, value)")
 
 /** "Chrome on Mac", "Safari on iPhone" and the like, from the user agent. */
 private fun browserDeviceName(): String {

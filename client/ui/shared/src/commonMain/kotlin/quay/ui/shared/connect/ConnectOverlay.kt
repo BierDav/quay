@@ -16,52 +16,46 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -71,66 +65,67 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.lerp
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.api.generated.models.ConnectDevice
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.connect_collapse
 import quay.ui.resources.connect_open
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
 
-/** The app's Quay Connect, its phone controller and device menu, shared by the bar, the title page and the player. */
+/** The app's Quay Connect, with whether its bar is open into the device list. */
 @Stable
 class ConnectHost(val connect: QuayConnect) {
-    val sheet = ConnectSheetState()
+    /** Whether the bar has grown into the list of devices. */
+    var expanded by mutableStateOf(false)
+        private set
 
-    /** Whether the device menu is open. */
-    var menuOpen by mutableStateOf(false)
+    fun expand() {
+        expanded = true
+    }
 
-    /** Whether the overlay is laid out for a wide window, where the device menu stands in for the controller. */
-    internal var wide = false
+    fun collapse() {
+        expanded = false
+    }
 
-    /** Opens the list of devices, e.g. from a title's Play on button: the menu on wide windows, else the controller. */
-    fun openPicker() {
-        if (wide) menuOpen = true else sheet.expand()
+    /** A finger opening or closing the bar, while it holds it. */
+    internal val drag = OpenDrag(this)
+
+    /** Back (or Escape): gives up a drag where it started, or else closes the bar. */
+    internal fun back() {
+        if (drag.dragging) drag.abort() else collapse()
     }
 }
 
-/** The app's [ConnectHost], or null in an app without Connect (previews, tests). */
-@Suppress("CompositionLocalAllowlist") // The title page's Play on button and the player reach the one Connect sheet.
-val LocalConnectHost = staticCompositionLocalOf<ConnectHost?> { null }
-
 /**
- * Quay Connect over the app. While another device plays, a bar shows it: the show's cover and colour, what plays,
- * a fill that grows with playback (drag it sideways to seek), the device as a menu of every device, and play/pause.
+ * Quay Connect over the app: a bar with the device to watch on ([QuayConnect.selected]) whenever this device is
+ * online. While that device plays, the bar shows it: the show's cover and colour, what plays, the device it plays on,
+ * a fill that grows with playback (drag it sideways to seek) and play/pause. Otherwise it is a quiet device select
+ * in Quay's own colours: "Watch on" and the device.
  *
- * On a wide window the bar sits at the bottom right and holds everything; with nothing playing elsewhere a device
- * menu stands there alone once other devices are online. On a phone the bar sits above the navigation bar and grows
- * into the full controller with a tap or an upward drag, its cover, title and fill carried into it.
+ * A tap on the bar grows it in place into a list of every device, the bar's row staying on top as its header; a tap
+ * on the header, outside it or back folds it again. Dragged up or down, it follows the finger ([OpenDrag]), giving
+ * way less and less past open or closed, and so does a drag on the list past its top or end. The bar sits above the
+ * navigation bar on a phone and at the bottom right on a wide window; [connectBarClearance] keeps pages clear of it.
  */
 @Composable
 fun ConnectOverlay(
@@ -142,11 +137,10 @@ fun ConnectOverlay(
     cover: @Composable (videoId: String) -> Any? = { rememberConnectArtwork(store, it) },
 ) {
     val connect = host.connect
-    val sheet = host.sheet
-    SideEffect { host.wide = wide }
     val devices by connect.devices.collectAsStateWithLifecycle()
     val online by connect.online.collectAsStateWithLifecycle()
     val optimistic by connect.optimistic.collectAsStateWithLifecycle()
+    val remembered by connect.remembered.collectAsStateWithLifecycle()
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -154,59 +148,406 @@ fun ConnectOverlay(
             tick++
         }
     }
-    LaunchedEffect(sheet) { sheet.run() }
-    val motion = MaterialTheme.motionScheme
-    val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    LaunchedEffect(sheet, haptics, motion, density) {
-        sheet.click = { haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
-        sheet.spec = motion.defaultSpatialSpec()
-        with(density) {
-            sheet.flingAt = FLING_AT.toPx()
-            sheet.bounceLimit = BOUNCE_LIMIT.toPx()
-        }
-    }
     // Read so positions advance and optimistic commands show.
     val nowPlaying = remember(devices, optimistic, tick) { connect.nowPlaying() }
-    // What left keeps showing while it slides away.
-    val last = remember { mutableStateOf<RemotePlayback?>(null) }
-    SideEffect { if (nowPlaying != null) last.value = nowPlaying }
-    val shown = nowPlaying ?: last.value
-    val others = devices.count { it.canPlay && it.id != connect.identity.id }
-    val state = OverlayState(nowPlaying, shown, devices, online, showChip = others > 0 || host.menuOpen)
-    val look = rememberConnectLook(shown?.let { cover(it.playback.videoId) })
+    val selected = remember(devices, optimistic, tick, remembered) { connect.selected() }
+    // The device it last showed keeps showing while the bar slides away.
+    val last = remember { mutableStateOf<ConnectDevice?>(null) }
+    SideEffect { if (selected != null) last.value = selected }
+    val visible = online && selected != null
+    // The bar takes the open list with it when it leaves.
+    LaunchedEffect(visible) { if (!visible) host.collapse() }
     val seek = remember { SeekDrag() }
-    val fillState = rememberBarFill(shown, seek)
-    val fill = { fillState.value }
-    // One device menu at a time: the bar's while something plays elsewhere, else the wide window's own.
-    val bar = BarState(devices, online, seek, ownsMenu = !wide || nowPlaying != null)
+    ConnectBack(host, seek)
+
+    val state = OverlayState(nowPlaying, selected ?: last.value, visible)
+    val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
+    val fillState = rememberBarFill(nowPlaying, seek)
+    val bar = BarState(devices, online, seek, selected?.id)
 
     // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        if (wide) {
-            WideLayers(host, state, bar, look, fill, modifier)
-        } else {
-            PhoneLayers(host, state, bar, look, fill, barBottom, modifier)
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            if (host.expanded) OutsideTaps(host::collapse)
+            val layout = PanelLayout(
+                sizes = if (wide) BarSizes.Wide else BarSizes.Phone,
+                width = if (wide) Modifier.width(WIDE_BAR_WIDTH) else Modifier.fillMaxWidth(),
+                maxHeight = maxHeight * MAX_HEIGHT_SHARE,
+            )
+            Box(
+                Modifier.fillMaxSize().then(
+                    if (wide) {
+                        Modifier.padding(WIDE_MARGIN)
+                    } else {
+                        Modifier.padding(start = PHONE_MARGIN, end = PHONE_MARGIN, bottom = barBottom + PHONE_MARGIN)
+                    },
+                ),
+                contentAlignment = if (wide) Alignment.BottomEnd else Alignment.BottomCenter,
+            ) {
+                ConnectLayers(host, state, bar, look, { fillState.value }, layout)
+            }
         }
     }
 }
 
-/** What the overlay shows this frame: [nowPlaying] plays elsewhere now; [shown] also covers one sliding away. */
-internal class OverlayState(
-    val nowPlaying: RemotePlayback?,
-    val shown: RemotePlayback?,
-    val devices: List<ConnectDevice>,
-    val online: Boolean,
-    val showChip: Boolean,
-)
+/**
+ * Back (Escape) on the bar: mid-seek it gives the seek up, the fill springing back to playback and the finger seeking
+ * nothing more; otherwise [ConnectHost.back].
+ */
+@Composable
+private fun ConnectBack(host: ConnectHost, seek: SeekDrag) {
+    val back = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        back,
+        isBackEnabled = host.expanded || host.drag.dragging || seek.fraction != null,
+        onBackCompleted = { if (seek.fraction != null) seek.fraction = null else host.back() },
+    )
+}
 
-/** The devices the bar's menu lists, the drag that seeks, and whether the bar's chip opens the menu now. */
+/**
+ * What the overlay shows this frame: [device] to watch on, what it plays ([nowPlaying], null while idle), and whether
+ * the bar shows at all; [device] also covers the one sliding away.
+ */
+internal class OverlayState(val nowPlaying: RemotePlayback?, val device: ConnectDevice?, val visible: Boolean)
+
+/** The devices the open bar lists with the [selected] one, and the drag that seeks. */
 internal class BarState(
     val devices: List<ConnectDevice>,
     val online: Boolean,
     val seek: SeekDrag,
-    val ownsMenu: Boolean = true,
+    val selected: String? = null,
 )
+
+/** How the bar is laid out: its [sizes], its [width] and the tallest it grows to, its list included. */
+private class PanelLayout(val sizes: BarSizes, val width: Modifier, val maxHeight: Dp)
+
+/** The bar, sliding in from below once this device is online and out when it goes offline. */
+@Composable
+private fun ConnectLayers(
+    host: ConnectHost,
+    state: OverlayState,
+    bar: BarState,
+    look: ConnectLook,
+    fill: () -> Float,
+    layout: PanelLayout,
+) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = state.visible,
+        enter = slideInVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeIn(motion.defaultEffectsSpec()),
+        exit = slideOutVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeOut(motion.fastEffectsSpec()),
+    ) {
+        state.device?.let { ConnectPanel(host, state.nowPlaying, it, bar, look, fill, layout) }
+    }
+}
+
+/**
+ * How much of a page's bottom the Connect bar covers while it shows (this device online), the bar's margins
+ * included: pages add it to their bottom padding so their last row scrolls clear of it.
+ */
+@Composable
+fun connectBarClearance(host: ConnectHost?, wide: Boolean): Dp {
+    if (host == null) return 0.dp
+    val online by host.connect.online.collectAsStateWithLifecycle()
+    val devices by host.connect.devices.collectAsStateWithLifecycle()
+    val remembered by host.connect.remembered.collectAsStateWithLifecycle()
+    val shown = online && remember(devices, remembered) { host.connect.selected() } != null
+    return when {
+        !shown -> 0.dp
+        wide -> BarSizes.Wide.height + WIDE_MARGIN * 2
+        else -> BarSizes.Phone.height + PHONE_MARGIN * 2
+    }
+}
+
+/** While the bar is open: catches a tap beside it, which folds it. It draws nothing; this is no full-screen mode. */
+@Composable
+private fun OutsideTaps(onTap: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize()
+            // The header's own click speaks for it; this only catches taps beside the bar.
+            .clickable(interactionSource = null, indication = null, onClick = onTap)
+            .clearAndSetSemantics {},
+    )
+}
+
+/**
+ * The bar, and the container it grows into: one shape that rises from the bottom on the theme's spatial spring (or
+ * with the finger, while one drags it), its shadow deepening as it opens, the bar's row riding up as its header and
+ * the devices unfolding below. Its corners stay the bar's. It lifts a little while a drag seeks, and squashes a
+ * little under a drag down past closed.
+ */
+@Composable
+private fun ConnectPanel(
+    host: ConnectHost,
+    playing: RemotePlayback?,
+    device: ConnectDevice,
+    bar: BarState,
+    look: ConnectLook,
+    fill: () -> Float,
+    layout: PanelLayout,
+) {
+    val sizes = layout.sizes
+    val motion = MaterialTheme.motionScheme
+    val drag = host.drag
+    val expansion = rememberExpansion(host)
+    val listShown by remember { derivedStateOf { host.expanded || drag.dragging || expansion.value > 0f } }
+    val lift by animateFloatAsState(
+        if (bar.seek.fraction != null) 1f else 0f,
+        motion.defaultSpatialSpec(),
+        label = "lift",
+    )
+    val fling = with(LocalDensity.current) { OPEN_FLING.toPx() }
+    val gestures = rememberSeekGestures(host.connect, playing, bar.seek, fill, drag, fling)
+    val stagger = rememberStagger(Unit)
+    Column(layout.width) {
+        SeekBubbleRow(playing?.durationSeconds ?: 0.0, bar.seek, Modifier.fillMaxWidth())
+        GrowingColumn(
+            expansion = { expansion.value },
+            listMax = layout.maxHeight - sizes.height,
+            drag = drag,
+            modifier = Modifier.fillMaxWidth()
+                .graphicsLayer {
+                    val open = expansion.value.coerceIn(0f, 1f)
+                    val scale = 1f + LIFT_SCALE * lift
+                    // Below closed (a drag down, or the spring's overshoot): squashed onto its bottom edge.
+                    val under = (-expansion.value).coerceAtLeast(0f) * drag.range
+                    val squash = (under / size.height * SQUASH).coerceAtMost(MAX_SQUASH)
+                    transformOrigin = BOTTOM_CENTER
+                    scaleX = scale * (1f + squash * SQUASH_WIDEN)
+                    scaleY = scale * (1f - squash)
+                    shadowElevation = (2f + 6f * lift + OPEN_ELEVATION * open) * density
+                    shape = RoundedCornerShape(sizes.corner)
+                    clip = true
+                }
+                .background(look.tint.container),
+        ) {
+            val label = quayString(if (host.expanded) Res.string.connect_collapse else Res.string.connect_open)
+            Box(
+                Modifier.fillMaxWidth().height(sizes.height)
+                    .drawBehind { drawBarFill(look, fill(), lift, Rect(Offset.Zero, size)) }
+                    // A dark state layer: it deepens the fill rather than lightening it, so the light text and the
+                    // accent device line keep their contrast while hovered or pressed.
+                    .clickable(
+                        interactionSource = null,
+                        indication = ripple(color = Color.Black),
+                        onClickLabel = label,
+                    ) { if (host.expanded) host.collapse() else host.expand() }
+                    .barGestures { gestures.value }
+                    .testTag(BAR_TAG),
+            ) {
+                ConnectBar(
+                    host.connect,
+                    playing,
+                    device,
+                    bar,
+                    look,
+                    sizes,
+                    stagger = stagger,
+                    expanded = host.expanded,
+                )
+            }
+            if (listShown) BarDevices(host, bar, look, fling) { expansion.value }
+        }
+    }
+}
+
+/**
+ * How open the bar is: 0 folded, 1 open, a touch past 1 as the spring overshoots. It springs to [ConnectHost.expanded]
+ * on the theme's spatial spring, carrying on at the speed a drag let go with, and follows the finger while one holds
+ * it.
+ */
+@Composable
+private fun rememberExpansion(host: ConnectHost): State<Float> {
+    val expansion = remember { Animatable(if (host.expanded) 1f else 0f) }
+    val spec by rememberUpdatedState(MaterialTheme.motionScheme.defaultSpatialSpec<Float>())
+    LaunchedEffect(host) {
+        snapshotFlow { host.drag.held to host.expanded }.collectLatest { (held, open) ->
+            if (held != null) {
+                expansion.snapTo(held)
+            } else {
+                expansion.animateTo(if (open) 1f else 0f, spec, host.drag.takeVelocity())
+            }
+        }
+    }
+    return expansion.asState()
+}
+
+/**
+ * The header and, under it, the list, the list's height scaled by [expansion] (0 folded, 1 open, a touch past 1
+ * as the spring overshoots) so the container grows with it. The list is never taller than [listMax]; past that it
+ * scrolls. It tells [drag] how it measured, for the finger to move it.
+ */
+@Composable
+private fun GrowingColumn(
+    expansion: () -> Float,
+    listMax: Dp,
+    drag: OpenDrag,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content, modifier) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val header = measurables[0].measure(Constraints.fixedWidth(width))
+        val list = measurables.getOrNull(1)?.measure(
+            Constraints(minWidth = width, maxWidth = width, maxHeight = listMax.roundToPx().coerceAtLeast(0)),
+        )
+        val grown = ((list?.height ?: 0) * expansion().coerceAtLeast(0f)).roundToInt()
+        drag.measured(list?.height ?: 0, OVERSCROLL.toPx())
+        layout(width, header.height + grown) {
+            list?.place(0, header.height)
+            header.place(0, 0)
+        }
+    }
+}
+
+/**
+ * The open bar's devices on the bar's own fill, the selected one on the show's lighter tint with its check in the
+ * accent. They fade in as it grows; picking one selects it (moving playback there, if any) and folds the bar. A drag
+ * on the list past its top or end moves the bar instead ([ListOverscroll]).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, fling: Float, expansion: () -> Float) {
+    val overscroll = remember(host, fling) { ListOverscroll(host.drag, fling) }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val colors = MenuDefaults.selectableItemColors(
+        containerColor = Color.Transparent,
+        textColor = ink,
+        leadingIconColor = ink,
+        trailingContentColor = look.tint.accent,
+        selectedContainerColor = look.tint.progress,
+        selectedTextColor = ink,
+        selectedLeadingIconColor = ink,
+        selectedTrailingContentColor = look.tint.accent,
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .graphicsLayer { alpha = ((expansion() - LIST_FADE_FROM) / LIST_FADE).coerceIn(0f, 1f) }
+            .nestedScroll(overscroll)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp)
+            .padding(top = 4.dp, bottom = 8.dp)
+            .testTag(DEVICES_TAG),
+    ) {
+        ConnectDeviceMenu(
+            host.connect,
+            bar.devices,
+            bar.online,
+            bar.selected,
+            onPick = { host.collapse() },
+            Modifier.fillMaxWidth(),
+            colors = colors,
+        )
+    }
+}
+
+/**
+ * Opening and closing the bar with a drag up or down on it. While the finger holds it, [held] is how open it is (0
+ * closed, 1 open), following the finger one to one over the height the list grows by; past open or closed it gives
+ * way less and less, never more than the overscroll it measured with (below 0 the bar squashes, above 1 it
+ * stretches). Let go, it springs open or closed by where it stands, or by the way it was flung, carrying on at the
+ * speed it was let go with. Back (Escape) while it drags gives the drag up: the bar springs back to how it was.
+ */
+@Stable
+internal class OpenDrag(private val host: ConnectHost) {
+    /** How open the bar is while a finger holds it; null while none does, or once it gave the drag up. */
+    var held by mutableStateOf<Float?>(null)
+        private set
+
+    val dragging: Boolean get() = held != null
+
+    /** The height the list grows the container by, as it last measured, in pixels. */
+    var range = 0f
+        private set
+
+    /** The most a drag past open or closed moves the bar, in pixels. */
+    private var stretch = 0f
+    private var from = 0f
+    private var pulled = 0f
+
+    /** The speed a release left the bar with, in openness per second, for its spring to carry on from. */
+    private var velocity = 0f
+
+    fun measured(range: Int, stretch: Float) {
+        this.range = range.toFloat()
+        this.stretch = stretch
+    }
+
+    fun start() {
+        from = if (host.expanded) 1f else 0f
+        pulled = 0f
+        velocity = 0f
+        held = from
+    }
+
+    /** The finger moved [dy] down; before the list has measured, it catches up once it has. */
+    fun move(dy: Float) {
+        if (held == null) return
+        pulled += dy
+        held = if (range > 0f) rubberBand(from - pulled / range) else from
+    }
+
+    /** [open] where the finger would take it; past 0 or 1, the farther it goes the less it gives, up to [stretch]. */
+    private fun rubberBand(open: Float): Float {
+        val edge = open.coerceIn(0f, 1f)
+        val over = abs(open - edge) * range * RESISTANCE
+        if (over == 0f) return edge
+        val given = stretch * over / (stretch + over)
+        return edge + (if (open > edge) given else -given) / range
+    }
+
+    /** Let go at [velocity] pixels per second down: open past halfway or flung up faster than [fling]. */
+    fun end(velocity: Float, fling: Float) {
+        val at = held ?: return
+        val open = when {
+            velocity < -fling -> true
+            velocity > fling -> false
+            else -> at > HALF
+        }
+        this.velocity = if (range > 0f) -velocity / range else 0f
+        held = null
+        // This device may have gone offline under the finger, taking the bar with it; there is nothing to open then.
+        if (open && host.connect.online.value) host.expand() else host.collapse()
+    }
+
+    /** Gives the drag up: the bar springs back to how it was before, and the finger moves nothing more. */
+    fun abort() {
+        velocity = 0f
+        held = null
+    }
+
+    fun takeVelocity(): Float = velocity.also { velocity = 0f }
+}
+
+/**
+ * Hands the open list's drags past its ends to [drag]: on from its top down, the bar follows the finger towards
+ * closed, and up past its end, it stretches. Once a drag goes to the bar it stays there until the finger lifts,
+ * when it settles by position and speed just as a drag on the header does.
+ */
+private class ListOverscroll(private val drag: OpenDrag, private val fling: Float) : NestedScrollConnection {
+    private var driving = false
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (!driving || source != NestedScrollSource.UserInput) return Offset.Zero
+        drag.move(available.y)
+        return Offset(0f, available.y)
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (driving || source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
+        driving = true
+        drag.start()
+        drag.move(available.y)
+        return Offset(0f, available.y)
+    }
+
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        if (!driving) return Velocity.Zero
+        driving = false
+        drag.end(available.y, fling)
+        return available
+    }
+}
 
 /**
  * A drag seeking on the bar: [fraction] while the finger is down, then [released] until the device catches up. Both
@@ -230,7 +571,7 @@ internal class SeekDrag {
 /** What a seek belongs to: this device playing this video. */
 internal fun RemotePlayback.seekKey(): String = "${device.id}/${playback.videoId}"
 
-/** The bar's actions on a drag: seeking sideways, and on a phone, moving the controller up and down. */
+/** The bar's actions on a drag: seeking sideways, and opening or closing it up and down. */
 internal class BarGestures(
     val onSeekStart: () -> Unit,
     val onSeek: (fractionDelta: Float) -> Unit,
@@ -238,18 +579,20 @@ internal class BarGestures(
     val onSeekCancel: () -> Unit = {},
     val onVertical: ((delta: Float) -> Unit)? = null,
     val onVerticalEnd: ((velocity: Float) -> Unit)? = null,
+    val onVerticalStart: () -> Unit = {},
 )
 
 /**
  * The bar's drags, locked to the axis of their first [AXIS_LOCK] of movement so they never fight: sideways seeks,
- * up and down (on a phone) moves the controller. Once a drag picks its axis it takes the pointer, so the bar's
- * buttons under the finger don't also fire; a tap without a drag still reaches them.
+ * up and down opens and closes the bar. A seek whose finger leaves the bar is given up, the fill springing back to
+ * playback, so sliding off is the way to change one's mind. Once a drag picks its axis it takes
+ * the pointer, so the bar's buttons under the finger don't also fire; a tap without a drag still reaches them.
  */
 internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = pointerInput(Unit) {
     val lock = AXIS_LOCK.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val drag = AxisDrag(gestures(), lock, size.width.toFloat())
+        val drag = AxisDrag(gestures(), lock, size.width.toFloat(), size.height.toFloat())
         drag.start(down)
         var finished = false
         try {
@@ -257,17 +600,23 @@ internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = point
             while (going) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                 going = change != null && change.pressed && drag.move(change)
+                if (change != null && !change.pressed) drag.release(change)
             }
             finished = true
         } finally {
-            // Also when the handler goes away mid-drag: the controller settles rather than staying half open.
+            // Also when the handler goes away mid-drag, so a drag is always ended once.
             drag.end(cancelled = !finished)
         }
     }
 }
 
 /** One drag on the bar: it gathers movement until [lock], then picks its axis and keeps to it. */
-private class AxisDrag(private val gestures: BarGestures, private val lock: Float, private val width: Float) {
+private class AxisDrag(
+    private val gestures: BarGestures,
+    private val lock: Float,
+    private val width: Float,
+    private val height: Float,
+) {
     private val tracker = VelocityTracker()
     private var moved = Offset.Zero
     private var axis: Orientation? = null
@@ -275,7 +624,12 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
     /** Set once the drag turned out not to be the bar's: vertical where only seeking is wanted. */
     private var abandoned = false
 
-    fun start(down: PointerInputChange) = tracker.addPosition(down.uptimeMillis, down.position)
+    /** Set once a seek left the bar and was given up. */
+    private var left = false
+
+    // The down itself, so the tracker starts from where the finger is: it adds up the moves after it from there,
+    // which keeps the speed right while the bar moves under the finger.
+    fun start(down: PointerInputChange) = tracker.addPointerInputChange(down)
 
     /** Takes [change]; false once the drag is not the bar's (someone else consumed it, or it went the other way). */
     fun move(change: PointerInputChange): Boolean {
@@ -287,7 +641,19 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
             if (axis == Orientation.Horizontal) gestures.onSeek(step / width) else gestures.onVertical?.invoke(step)
             change.consume()
         }
-        return !abandoned
+        leaveIfOff(change.position)
+        return !abandoned && !left
+    }
+
+    /** The finger lifted at [change]: a seek let go off the bar is given up, like one that slid off it. */
+    fun release(change: PointerInputChange) = leaveIfOff(change.position)
+
+    private fun leaveIfOff(position: Offset) {
+        val off = position.x !in 0f..width || position.y !in 0f..height
+        if (axis == Orientation.Horizontal && !left && off) {
+            left = true
+            gestures.onSeekCancel()
+        }
     }
 
     /** Past the lock: the axis most of the movement so far took, and all of that movement along it. */
@@ -300,7 +666,7 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
             return null
         }
         axis = if (horizontal) Orientation.Horizontal else Orientation.Vertical
-        if (horizontal) gestures.onSeekStart()
+        if (horizontal) gestures.onSeekStart() else gestures.onVerticalStart()
         return along(moved)
     }
 
@@ -308,25 +674,33 @@ private class AxisDrag(private val gestures: BarGestures, private val lock: Floa
 
     fun end(cancelled: Boolean) {
         when (axis) {
-            Orientation.Horizontal -> if (cancelled) gestures.onSeekCancel() else gestures.onSeekEnd()
+            Orientation.Horizontal -> if (left) {
+                Unit
+            } else if (cancelled) {
+                gestures.onSeekCancel()
+            } else {
+                gestures.onSeekEnd()
+            }
 
-            Orientation.Vertical ->
-                gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
+            Orientation.Vertical -> gestures.onVerticalEnd?.invoke(if (cancelled) 0f else tracker.calculateVelocity().y)
 
             null -> Unit
         }
     }
 }
 
-/** Seeking on the bar: the fill follows the finger and, let go, [QuayConnect.seek] goes to the device. */
+/**
+ * Seeking on the bar: the fill follows the finger and, let go, [QuayConnect.seek] goes to the device. Up and down it
+ * [open]s or closes the bar, a release faster than [fling] pixels per second deciding which.
+ */
 @Composable
 private fun rememberSeekGestures(
     connect: QuayConnect,
     playing: RemotePlayback?,
     seek: SeekDrag,
     fill: () -> Float,
-    onVertical: ((Float) -> Unit)? = null,
-    onVerticalEnd: ((Float) -> Unit)? = null,
+    open: OpenDrag,
+    fling: Float,
 ): State<BarGestures> {
     val current by rememberUpdatedState(playing)
     return rememberUpdatedState(
@@ -352,8 +726,9 @@ private fun rememberSeekGestures(
                 seek.fraction = null
             },
             onSeekCancel = { seek.fraction = null },
-            onVertical = onVertical,
-            onVerticalEnd = onVerticalEnd,
+            onVertical = open::move,
+            onVerticalEnd = { open.end(it, fling) },
+            onVerticalStart = open::start,
         ),
     )
 }
@@ -378,6 +753,8 @@ private fun rememberBarFill(playing: RemotePlayback?, seek: SeekDrag): State<Flo
             // The device's state moved on: a seek is either confirmed or overtaken by now.
             seek.released = null
         }
+        // Nothing plays: the fill drains away.
+        fill.animateTo(0f, spec)
     }
     return fill.asState()
 }
@@ -454,91 +831,9 @@ internal fun DrawScope.drawBarFill(look: ConnectLook, fraction: Float, edge: Flo
     }
 }
 
-/** Wide windows: the bar at the bottom right, or with nothing playing elsewhere, the device menu on its own. */
-@Composable
-private fun WideLayers(
-    host: ConnectHost,
-    state: OverlayState,
-    bar: BarState,
-    look: ConnectLook,
-    fill: () -> Float,
-    modifier: Modifier = Modifier,
-) {
-    val motion = MaterialTheme.motionScheme
-    // The menu belongs to the chip it opened from: when the other one takes over, it closes.
-    val barShown = state.nowPlaying != null
-    val anchor = remember { booleanArrayOf(barShown) }
-    LaunchedEffect(barShown) {
-        if (anchor[0] != barShown) host.menuOpen = false
-        anchor[0] = barShown
-    }
-    Box(modifier.fillMaxSize().padding(WIDE_MARGIN), contentAlignment = Alignment.BottomEnd) {
-        AnimatedVisibility(
-            visible = state.nowPlaying != null,
-            enter = slideInVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeIn(motion.defaultEffectsSpec()),
-            exit = slideOutVertically(motion.defaultSpatialSpec()) { it * 2 } + fadeOut(motion.fastEffectsSpec()),
-        ) {
-            state.shown?.let { WideBar(host, it, bar, look, fill) }
-        }
-        AnimatedVisibility(
-            visible = state.nowPlaying == null && state.showChip,
-            enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.6f, transformOrigin = BOTTOM_END) +
-                fadeIn(motion.defaultEffectsSpec()),
-            exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f, transformOrigin = BOTTOM_END) +
-                fadeOut(motion.fastEffectsSpec()),
-        ) {
-            val label =
-                state.devices.firstOrNull { it.active }
-                    ?: state.devices.firstOrNull { it.id == host.connect.identity.id }
-            DeviceChip(
-                host,
-                bar,
-                MaterialTheme.colorScheme.primary,
-                standalone = true,
-                label = label,
-                ownsMenu = !barShown,
-            )
-        }
-    }
-}
-
-/** The wide bar: everything about what plays elsewhere, in one place, lifting a little while a drag seeks. */
-@Composable
-private fun WideBar(host: ConnectHost, playing: RemotePlayback, bar: BarState, look: ConnectLook, fill: () -> Float) {
-    val sizes = BarSizes.Wide
-    val motion = MaterialTheme.motionScheme
-    val seeking = bar.seek.fraction != null
-    val lift by animateFloatAsState(if (seeking) 1f else 0f, motion.defaultSpatialSpec(), label = "lift")
-    val gestures = rememberSeekGestures(host.connect, playing, bar.seek, fill)
-    val stagger = rememberStagger(Unit)
-    val shape = RoundedCornerShape(sizes.corner)
-    Column(horizontalAlignment = Alignment.End) {
-        SeekBubbleRow(playing, bar.seek, Modifier.width(WIDE_BAR_WIDTH))
-        Box(
-            Modifier.size(WIDE_BAR_WIDTH, sizes.height)
-                .graphicsLayer {
-                    val scale = 1f + LIFT_SCALE * lift
-                    scaleX = scale
-                    scaleY = scale
-                    shadowElevation = (2f + 6f * lift) * density
-                    this.shape = shape
-                    clip = true
-                }
-                .background(look.tint.container)
-                .drawBehind {
-                    drawBarFill(look, fill(), lift, Rect(Offset.Zero, size))
-                }
-                .barGestures { gestures.value }
-                .testTag(BAR_TAG),
-        ) {
-            ConnectBar(host, playing, bar, look, sizes, stagger = stagger)
-        }
-    }
-}
-
 /** While a drag seeks: the time it seeks to, in a bubble above the bar that follows the finger. */
 @Composable
-private fun SeekBubbleRow(playing: RemotePlayback, seek: SeekDrag, modifier: Modifier = Modifier) {
+private fun SeekBubbleRow(durationSeconds: Double, seek: SeekDrag, modifier: Modifier = Modifier) {
     val motion = MaterialTheme.motionScheme
     val fraction = seek.fraction
     // Where the bubble last was, so it fades out there rather than at the bar's start.
@@ -552,7 +847,7 @@ private fun SeekBubbleRow(playing: RemotePlayback, seek: SeekDrag, modifier: Mod
                 enter = scaleIn(motion.fastSpatialSpec(), initialScale = 0.6f) + fadeIn(motion.fastEffectsSpec()),
                 exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f) + fadeOut(motion.fastEffectsSpec()),
             ) {
-                SeekBubble(formatPlaybackTime(last * playing.durationSeconds))
+                SeekBubble(formatPlaybackTime(last * durationSeconds))
             }
         },
         modifier = modifier.padding(bottom = 8.dp),
@@ -564,319 +859,6 @@ private fun SeekBubbleRow(playing: RemotePlayback, seek: SeekDrag, modifier: Mod
             .roundToInt().coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0))
         layout(constraints.maxWidth, bubble.height) { bubble.place(x, 0) }
     }
-}
-
-/**
- * The phone: the bar above the navigation bar, springing up from the bottom edge when something starts playing
- * elsewhere, and growing into the full-screen controller. The sheet is the bar, grown: its shape starts at the
- * bar's bounds, corners and colour; the cover and title ride from the bar to their places in the sheet.
- */
-@Composable
-private fun PhoneLayers(
-    host: ConnectHost,
-    state: OverlayState,
-    bar: BarState,
-    look: ConnectLook,
-    fill: () -> Float,
-    barBottom: Dp,
-    modifier: Modifier = Modifier,
-) {
-    val sheet = host.sheet
-    val motion = MaterialTheme.motionScheme
-    val present = state.nowPlaying != null || sheet.progress > 0f
-    val arrival = remember { Animatable(0f) }
-    LaunchedEffect(present) { arrival.animateTo(if (present) 1f else 0f, motion.defaultSpatialSpec()) }
-    if (!present && arrival.value <= 0f) return
-    val shared = remember { SharedBounds() }
-    BoxWithConstraints(modifier.fillMaxSize().onGloballyPositioned { shared.origin = it.positionInRoot() }) {
-        val density = LocalDensity.current
-        val geometry = remember(constraints.maxWidth, constraints.maxHeight, barBottom, density) {
-            ConnectGeometry.phone(density, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), barBottom)
-        }
-        val extent = (geometry.bar.top - geometry.sheet.top).coerceAtLeast(1f)
-        val drag = rememberSheetDrag(sheet, extent)
-        val progress = sheet.progress
-        val rect = geometry.at(progress)
-        val corner = lerp(geometry.barCorner, geometry.sheetCorner, progress)
-        // Below the screen's bottom edge until it arrives; the spring's overshoot lifts it a touch past its place.
-        val away = (1f - arrival.value) * (constraints.maxHeight - geometry.bar.top)
-        if (progress > 0f) Scrim(progress, sheet::collapse)
-        // While a drag seeks, the fill's edge rises to the bar's height.
-        val edge by animateFloatAsState(
-            if (bar.seek.fraction != null) 1f else 0f,
-            motion.defaultSpatialSpec(),
-            label = "edge",
-        )
-        SheetBackdrop(look, rect, corner, progress, sheet.bounce.coerceAtLeast(0f) + away, edge) {
-            if (state.shown != null) fill() else null
-        }
-        if (progress > 0f) {
-            SheetLayer(host, state, look, geometry.sheet.size(density), rect, corner, shared)
-                .Draw(drag.modifier.nestedScroll(drag.scroll))
-        }
-        val playing = state.shown
-        if (playing != null && sheet.showsBar()) {
-            PhoneBar(host, playing, bar, look, fill, geometry, rect, away, shared)
-        }
-        if (playing != null && progress > 0f && progress < 1f) SharedLayer(shared, playing, look, progress)
-    }
-}
-
-/**
- * The growing shape at [rect]: the bar's tint turning into the sheet's, and while it is still a bar, the fill from
- * the left ([fill] gives null with nothing to show), its [edge] rising while a drag seeks.
- */
-@Composable
-private fun SheetBackdrop(
-    look: ConnectLook,
-    rect: Rect,
-    corner: Float,
-    progress: Float,
-    offset: Float,
-    edge: Float,
-    fill: () -> Float?,
-) {
-    val sheetFill = lerp(look.tint.container, look.tint.sheet, (progress * 1.6f).coerceAtMost(1f))
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            clip = true
-            shape = RectShape(rect, corner)
-            translationY = offset
-        }.drawBehind {
-            drawRect(sheetFill)
-            // The bar's fill fades out as the sheet grows.
-            val shown = (1f - progress / BAR_FADE).coerceIn(0f, 1f)
-            val fraction = fill()
-            if (fraction != null && shown > 0f) drawBarFill(look, fraction, edge, rect, shown)
-        },
-    )
-}
-
-/** Whether the phone's bar is there: until the sheet has grown past it, and while a drag that began on it goes on, so
- * its handler sees the release. */
-private fun ConnectSheetState.showsBar() = progress < BAR_FADE_END || dragging
-
-@Composable
-private fun Scrim(progress: Float, onClick: () -> Unit) {
-    Box(
-        Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = SCRIM_ALPHA * progress))
-            // The sheet's own Collapse button speaks for it; the scrim only catches taps beside it.
-            .clickable(interactionSource = null, indication = null, onClick = onClick)
-            .clearAndSetSemantics {},
-    )
-}
-
-/** The phone's bar: a tap or an upward drag opens the controller, a sideways drag seeks. */
-@Composable
-private fun PhoneBar(
-    host: ConnectHost,
-    playing: RemotePlayback,
-    bar: BarState,
-    look: ConnectLook,
-    fill: () -> Float,
-    geometry: ConnectGeometry,
-    rect: Rect,
-    away: Float,
-    shared: SharedBounds,
-) {
-    val sheet = host.sheet
-    val density = LocalDensity.current
-    val sizes = BarSizes.Phone
-    val extent = (geometry.bar.top - geometry.sheet.top).coerceAtLeast(1f)
-    val gestures = rememberSeekGestures(
-        host.connect,
-        playing,
-        bar.seek,
-        fill,
-        onVertical = { dy -> sheet.drag(dy, extent) },
-        onVerticalEnd = { v -> sheet.release(v, extent) },
-    )
-    val stagger = rememberStagger(Unit)
-    val size = geometry.bar.size(density)
-    // One box over the overlay, so the bar and its bubble keep the overlay's coordinates.
-    Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.offset {
-                IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtLeast(0f) + away).roundToInt())
-            }
-                .size(size.width, size.height)
-                .graphicsLayer { alpha = (1f - sheet.progress / BAR_FADE).coerceIn(0f, 1f) }
-                .clip(RoundedCornerShape(sizes.corner))
-                .clickable(onClickLabel = quayString(Res.string.connect_open)) { sheet.expand() }
-                .barGestures { gestures.value }
-                .testTag(BAR_TAG),
-        ) {
-            ConnectBar(
-                host,
-                playing,
-                bar,
-                look,
-                sizes,
-                stagger = stagger,
-                shared = shared,
-                hideShared = sheet.progress > 0f,
-            )
-        }
-        if (bar.seek.fraction != null) {
-            Box(
-                Modifier.offset {
-                    IntOffset(rect.left.roundToInt(), (rect.top - with(density) { BUBBLE_SPACE.toPx() }).roundToInt())
-                }
-                    .width(size.width),
-            ) { SeekBubbleRow(playing, bar.seek, Modifier.width(size.width)) }
-        }
-    }
-}
-
-/**
- * Where the shared parts sit in the bar and in the sheet, relative to the overlay, so the cover and title can ride
- * from one to the other as the sheet opens.
- */
-@Stable
-internal class SharedBounds {
-    enum class Part { BarCover, BarTitle, SheetCover, SheetTitle }
-
-    private val bounds = mutableStateMapOf<Part, Rect>()
-
-    /** The overlay's own position in the window. */
-    var origin by mutableStateOf(Offset.Zero)
-
-    operator fun get(part: Part): Rect? = bounds[part]?.translate(-origin)
-
-    fun measure(part: Part): Modifier = Modifier.onGloballyPositioned { bounds[part] = it.boundsInRoot() }
-}
-
-/** The cover and title on their way between the bar and the sheet, at [progress]. */
-@Composable
-private fun SharedLayer(shared: SharedBounds, playing: RemotePlayback, look: ConnectLook, progress: Float) {
-    val density = LocalDensity.current
-    Box(Modifier.fillMaxSize()) {
-        val barCover = shared[SharedBounds.Part.BarCover]
-        val sheetCover = shared[SharedBounds.Part.SheetCover]
-        if (barCover != null && sheetCover != null) {
-            val r = lerpRect(barCover, sheetCover, progress)
-            val corner = lerp(BarSizes.Phone.coverCorner, SHEET_COVER_CORNER, progress)
-            with(density) {
-                ConnectCover(
-                    look,
-                    corner = corner,
-                    modifier = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
-                        .size(r.width.toDp(), r.height.toDp()),
-                )
-            }
-        }
-        val barTitle = shared[SharedBounds.Part.BarTitle]
-        val sheetTitle = shared[SharedBounds.Part.SheetTitle]
-        if (barTitle != null && sheetTitle != null) {
-            val r = lerpRect(barTitle, sheetTitle, progress)
-            val style = lerp(MaterialTheme.typography.titleSmall, MaterialTheme.typography.headlineSmall, progress)
-            with(density) {
-                Text(
-                    playing.playback.title,
-                    style = style,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
-                        .width(maxOf(r.width, sheetTitle.width).toDp()),
-                )
-            }
-        }
-    }
-}
-
-private fun lerpRect(a: Rect, b: Rect, t: Float) =
-    Rect(lerp(a.left, b.left, t), lerp(a.top, b.top, t), lerp(a.right, b.right, t), lerp(a.bottom, b.bottom, t))
-
-/** The drag that opens and closes the sheet: on the sheet itself, and from its scrolling content. */
-internal class SheetDrag(val modifier: Modifier, val scroll: NestedScrollConnection)
-
-@Composable
-private fun rememberSheetDrag(sheet: ConnectSheetState, extent: Float): SheetDrag {
-    val currentExtent by rememberUpdatedState(extent)
-    val state = rememberDraggableState { delta -> sheet.drag(delta, currentExtent) }
-    val scroll = remember(sheet) { SheetScrollConnection(sheet) { currentExtent } }
-    return SheetDrag(
-        Modifier.draggable(state, Orientation.Vertical, onDragStopped = { v -> sheet.release(v, currentExtent) }),
-        scroll,
-    )
-}
-
-/**
- * Lets the open sheet's scrolling content close it: a pull down that the content cannot scroll (it is at its top)
- * moves the sheet instead, and while the sheet is pulled, pushing back up moves the sheet before the content
- * scrolls again. Letting go hands the fling to the sheet, which settles open or closed.
- */
-internal class SheetScrollConnection(private val sheet: ConnectSheetState, private val extent: () -> Float) :
-    NestedScrollConnection {
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || available.y >= 0f || !sheet.dragging) return Offset.Zero
-        return Offset(0f, sheet.drag(available.y, extent(), overshoot = false))
-    }
-
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
-        return Offset(0f, sheet.drag(available.y, extent()))
-    }
-
-    override suspend fun onPreFling(available: Velocity): Velocity {
-        if (!sheet.dragging) return Velocity.Zero
-        sheet.release(available.y, extent())
-        return available
-    }
-}
-
-/** The controller's content, laid out at the open sheet's size and riding the growing shape's top edge. */
-private class SheetLayer(
-    val host: ConnectHost,
-    val state: OverlayState,
-    val look: ConnectLook,
-    val size: DpRect,
-    val rect: Rect,
-    val corner: Float,
-    val shared: SharedBounds,
-) {
-    @Composable
-    fun Draw(modifier: Modifier = Modifier) {
-        val sheet = host.sheet
-        Box(
-            Modifier.offset {
-                IntOffset(rect.left.roundToInt(), (rect.top + sheet.bounce.coerceAtMost(0f)).roundToInt())
-            }
-                .size(size.width, size.height)
-                .graphicsLayer {
-                    alpha = ((sheet.progress - 0.15f) / 0.45f).coerceIn(0f, 1f)
-                    clip = true
-                    shape = RectShape(Rect(0f, 0f, rect.width, rect.height), corner)
-                }
-                .then(modifier),
-        ) {
-            ConnectSheetContent(
-                connect = host.connect,
-                nowPlaying = state.nowPlaying,
-                devices = state.devices,
-                online = state.online,
-                look = look,
-                onCollapse = sheet::collapse,
-                shared = shared,
-                hideShared = sheet.progress < 1f,
-            )
-        }
-    }
-}
-
-private fun Rect.size(density: Density) = with(density) { DpRect(width.toDp(), height.toDp()) }
-
-internal data class DpRect(val width: Dp, val height: Dp)
-
-/** A rounded rectangle at [rect] within the layer, drawn as the sheet's outline. */
-private class RectShape(private val rect: Rect, private val corner: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        if (corner <= 0f) {
-            Outline.Rectangle(rect)
-        } else {
-            Outline.Rounded(RoundRect(rect, CornerRadius(corner)))
-        }
 }
 
 /** The bar's measurements: its height, its corner and the cover's height, whose corner follows from the inset. */
@@ -893,42 +875,37 @@ internal class BarSizes(val height: Dp, val corner: Dp, val cover: Dp) {
     }
 }
 
-/** Where the phone's bar sits and where the sheet opens to, in pixels. */
-internal data class ConnectGeometry(val bar: Rect, val sheet: Rect, val barCorner: Float, val sheetCorner: Float) {
-    fun at(progress: Float) = lerpRect(bar, sheet, progress)
-
-    companion object {
-        fun phone(density: Density, width: Float, height: Float, barBottom: Dp) = with(density) {
-            val margin = 8.dp.toPx()
-            val barHeight = BarSizes.Phone.height.toPx()
-            val bottom = height - barBottom.toPx() - margin
-            ConnectGeometry(
-                bar = Rect(margin, bottom - barHeight, width - margin, bottom),
-                sheet = Rect(0f, 0f, width, height),
-                barCorner = BarSizes.Phone.corner.toPx(),
-                sheetCorner = 0f,
-            )
-        }
-    }
-}
-
 internal const val BAR_TAG = "connect-bar"
+internal const val DEVICES_TAG = "connect-devices"
 private const val TICK_MS = 500L
-private const val SCRIM_ALPHA = 0.4f
-private const val BAR_FADE = 0.3f
-private const val BAR_FADE_END = 0.4f
 private const val MILLIS = 1_000.0
 
 /** A change bigger than this (a seek, another title) settles on a spring rather than following frame by frame. */
 private const val JUMP = 0.01f
 private const val SETTLED = 0.0005f
 private const val LIFT_SCALE = 0.025f
+
+/** The most of the window the open bar takes, its list included. */
+private const val MAX_HEIGHT_SHARE = 0.6f
+
+/** The open list fades in over this much of the opening, from [LIST_FADE_FROM]. */
+private const val LIST_FADE_FROM = 0.15f
+private const val LIST_FADE = 0.5f
+private const val OPEN_ELEVATION = 4f
+private const val HALF = 0.5f
+private val OPEN_FLING = 500.dp
 private val AXIS_LOCK = 8.dp
 private val EDGE_WIDTH = 3.dp
-private val FLING_AT = 500.dp
-private val BOUNCE_LIMIT = 64.dp
+private val PHONE_MARGIN = 8.dp
 private val WIDE_MARGIN = 16.dp
 private val WIDE_BAR_WIDTH = 400.dp
-private val BUBBLE_SPACE = 44.dp
-internal val SHEET_COVER_CORNER = 20.dp
-private val BOTTOM_END = TransformOrigin(1f, 1f)
+private val BOTTOM_CENTER = TransformOrigin(0.5f, 1f)
+
+/** The most a drag past open or closed moves the bar, and how much of the finger's way it gives at first. */
+private val OVERSCROLL = 24.dp
+private const val RESISTANCE = 0.5f
+
+/** The bar's squash below closed: its height's share per pixel under, at most [MAX_SQUASH], widening a little. */
+private const val SQUASH = 0.3f
+private const val MAX_SQUASH = 0.12f
+private const val SQUASH_WIDEN = 0.25f

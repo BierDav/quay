@@ -46,11 +46,30 @@ data class RemotePlayback(val device: ConnectDevice, val playback: ConnectPlayba
 }
 
 /**
+ * Where this install keeps the device it last watched on or picked, so the choice outlives the app: Android's
+ * shared preferences, the Mac's Java preferences or the browser's `localStorage`, beside Connect's device ID.
+ */
+interface ConnectDeviceStore {
+    fun load(): String?
+
+    fun save(deviceId: String)
+}
+
+/** Keeps the choice in memory only; for tests and previews. */
+class InMemoryConnectDeviceStore(private var deviceId: String? = null) : ConnectDeviceStore {
+    override fun load(): String? = deviceId
+
+    override fun save(deviceId: String) {
+        this.deviceId = deviceId
+    }
+}
+
+/**
  * This app's side of Quay Connect: keeps the device online and the list of the profile's devices current,
  * reports what plays here, carries out commands sent to this device ([receiver]), and sends commands to others.
  *
- * Like Spotify Connect, playback starts on the profile's active device: [play] hands a title to whichever
- * device plays now, wherever it is, and plays here only when this device is the active one or none is.
+ * Like Spotify Connect, playback goes to the [selected] device: the one playing elsewhere, else the one this app
+ * last watched on or picked ([remembered], kept in [store]), else this one.
  */
 class QuayConnect(
     val identity: ConnectIdentity,
@@ -59,6 +78,7 @@ class QuayConnect(
     private val time: TimeSource = TimeSource.Monotonic,
     /** Whether [play] always plays here: a TV is the screen in front of whoever presses Play. */
     private val alwaysPlayHere: Boolean = false,
+    private val store: ConnectDeviceStore = InMemoryConnectDeviceStore(),
 ) {
     private val devicesState = MutableStateFlow<List<ConnectDevice>>(emptyList())
     private val onlineState = MutableStateFlow(false)
@@ -73,6 +93,11 @@ class QuayConnect(
     /** The last command that failed, for a moment's notice; [clearError] dismisses it. */
     val error: StateFlow<String?> = errorState.asStateFlow()
 
+    private val rememberedState = MutableStateFlow(store.load())
+
+    /** The device this app last watched on or picked, whether or not it is online now. */
+    val remembered: StateFlow<String?> = rememberedState.asStateFlow()
+
     /** Carries out commands for this device; the app sets it while it can play. */
     var receiver: ConnectReceiver? = null
 
@@ -81,6 +106,10 @@ class QuayConnect(
 
     /** Optimistic state for a device just commanded, until its next report. */
     private val pending = MutableStateFlow<Map<String, Pending>>(emptyMap())
+
+    /** Playback just moved to another device, shown there until it reports its own; see [handedOff]. */
+    @Volatile
+    private var handoff: Handoff? = null
 
     private val reports = Channel<ConnectPlayback?>(Channel.CONFLATED)
     private var latestLocal: ConnectPlayback? = null
@@ -171,6 +200,8 @@ class QuayConnect(
         // (or while it seeks) would otherwise flick the controls back for a moment.
         devicesState.value = devices
         prunePending()
+        // The device reported what it plays now, or left: its own state speaks for it from here.
+        handoff?.let { moved -> if (devices.none { it.id == moved.to && it.playback == null }) handoff = null }
     }
 
     private fun apply(command: ConnectCommand) {
@@ -184,20 +215,29 @@ class QuayConnect(
         }
     }
 
-    /** The active device, if another device is it and can play. */
-    val activeRemote: ConnectDevice?
-        get() = devicesState.value.firstOrNull { it.active && it.id != identity.id && it.canPlay }
+    /**
+     * The device the Connect bar shows and [play] plays on: the one playing elsewhere ([nowPlaying]); else the
+     * [remembered] one while it is online and can play; else this one, without forgetting the remembered one, which
+     * is selected again once it is back. Null while this device is not in the list (offline).
+     */
+    fun selected(): ConnectDevice? {
+        val devices = devicesState.value
+        return nowPlaying()?.device?.takeIf { it.canPlay }
+            ?: devices.firstOrNull { it.id == rememberedState.value && it.canPlay }
+            ?: devices.firstOrNull { it.id == identity.id }
+    }
 
     /**
-     * Plays [request] on the active device: sends it there when that is another device, otherwise (or when
-     * sending fails, or for a YouTube trailer, which only this app can open) hands it to [playHere].
+     * Plays [request] on the [selected] device, which it remembers; this device's own plays, YouTube trailers
+     * (which only this app can open) and a send that fails go to [playHere].
      */
     fun play(request: PlaybackRequest, playHere: (PlaybackRequest) -> Unit) {
-        val target = activeRemote.takeUnless { alwaysPlayHere || request.trailer }
-        if (target == null) {
+        val target = selected().takeUnless { alwaysPlayHere || request.trailer }
+        if (target == null || target.id == identity.id) {
             playHere(request)
             return
         }
+        remember(target)
         scope.launch {
             val sent = attempt {
                 server.send(
@@ -244,14 +284,61 @@ class QuayConnect(
 
     fun stop(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.STOP)
 
-    /** Makes [device] the active one; what plays elsewhere moves there at the same position. */
+    /**
+     * Picks [device] in the bar: while something plays elsewhere or here, it moves there ([activate]); otherwise
+     * the device is only selected for the next play, and nothing is sent.
+     */
+    fun pick(device: ConnectDevice) {
+        val moving = nowPlaying() != null || latestLocal != null
+        if (moving && !device.active) activate(device) else remember(device)
+    }
+
+    /**
+     * Makes [device] the active one and the one to watch on; what plays elsewhere, or here, moves there at the same
+     * position.
+     */
     fun activate(device: ConnectDevice) {
-        scope.launch { attempt { server.activate(device.id) } }
+        remember(device)
+        handOff(nowPlaying() ?: playingHere(), device)
+        scope.launch { if (!attempt { server.activate(device.id) }) handoff = null }
+    }
+
+    /** What this device's own player plays, as the list names this device; null when nothing does. */
+    private fun playingHere(): RemotePlayback? {
+        val local = latestLocal ?: return null
+        val here = devicesState.value.firstOrNull { it.id == identity.id } ?: return null
+        return RemotePlayback(here, local, local.positionSeconds)
+    }
+
+    private fun remember(device: ConnectDevice) {
+        if (rememberedState.value == device.id) return
+        rememberedState.value = device.id
+        store.save(device.id)
     }
 
     /** Moves what [from] plays to [to]: [to] carries on where [from] stands, then [from] stops. */
     fun transfer(from: ConnectDevice, to: ConnectDevice) {
-        scope.launch { attempt { server.transfer(from.id, to.id) } }
+        handOff(remoteOf(from), to)
+        scope.launch { if (!attempt { server.transfer(from.id, to.id) }) handoff = null }
+    }
+
+    /**
+     * Notes that [moving] goes to [to]. The server makes [to] active at once, but [to] reports what it plays only
+     * once its player has started; until then [to] shows [moving] carrying on, so the bar stays and names it
+     * instead of leaving for that moment. Nothing to note for this device, whose own player takes over.
+     */
+    private fun handOff(moving: RemotePlayback?, to: ConnectDevice) {
+        handoff = moving?.takeIf { to.id != identity.id && it.device.id != to.id }?.let {
+            Handoff(to.id, it.playback.copy(positionSeconds = it.positionSeconds), time.markNow())
+        }
+    }
+
+    /** What [device] was just handed and has not reported yet, advanced to this moment; null otherwise. */
+    private fun handedOff(device: ConnectDevice): RemotePlayback? {
+        val moved = handoff?.takeIf { it.to == device.id && it.at.elapsedNow() < HANDOFF_HOLD } ?: return null
+        val playback = moved.playback
+        val position = playback.positionSeconds + if (playback.paused) 0.0 else moved.at.elapsedNow().seconds()
+        return RemotePlayback(device, playback, position.clampTo(playback))
     }
 
     fun clearError() {
@@ -292,7 +379,7 @@ class QuayConnect(
 
     /** What [device] plays now as the controls show it, with the position advanced to this moment. */
     fun remoteOf(device: ConnectDevice): RemotePlayback? {
-        val playback = device.playback ?: return null
+        val playback = device.playback ?: return handedOff(device)
         pending.value[device.id]?.takeIf { it.holds(device) }?.let { optimistic ->
             val position = optimistic.position + if (optimistic.paused) 0.0 else optimistic.at.elapsedNow().seconds()
             return RemotePlayback(device, playback.copy(paused = optimistic.paused), position.clampTo(playback))
@@ -304,7 +391,7 @@ class QuayConnect(
 
     /** The playback the mini player controls: the active device's, when that is another device that plays. */
     fun nowPlaying(): RemotePlayback? = devicesState.value
-        .firstOrNull { it.active && it.id != identity.id && it.playback != null }
+        .firstOrNull { it.active && it.id != identity.id }
         ?.let(::remoteOf)
 
     /** Drops the optimistic states that no longer hold for their device. */
@@ -352,6 +439,9 @@ class QuayConnect(
         }
     }
 
+    /** Playback handed [to] a device [at] a moment, as it stood then. */
+    private class Handoff(val to: String, val playback: ConnectPlayback, val at: TimeMark)
+
     private data class Sent(val playback: ConnectPlayback?, val at: TimeMark, val stream: Int) {
         /** Where the last report expects playback to stand now. */
         fun expected(): Double {
@@ -366,6 +456,9 @@ class QuayConnect(
         val REPORT_INTERVAL: Duration = 5.seconds
         const val SEEK_SLACK_SECONDS = 3.0
         val PENDING_HOLD: Duration = 5.seconds
+
+        /** How long a device may take to start what was handed to it before the bar lets it go. */
+        val HANDOFF_HOLD: Duration = 15.seconds
         const val UNAUTHORIZED = 401
 
         fun Duration.seconds(): Double = inWholeMilliseconds / 1_000.0

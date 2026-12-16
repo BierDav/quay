@@ -18,8 +18,9 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * The colours Connect's bar and controller take from what plays: [container] behind the bar, [progress] filling it
- * from the left as playback advances, [sheet] behind the open controller and [accent] for the device line.
+ * The colours Connect's bar takes from what plays: [container] behind the bar and its open list, [progress] filling
+ * it from the left as playback advances, [sheet], the darkest, for the play button's glyph and [accent] for the
+ * device line and the play button.
  *
  * Each is pinned to a relative luminance rather than a lightness, so a yellow and a blue show read the same: the
  * fills stay dark enough for Quay's light text (onSurfaceVariant still clears WCAG's 4.5:1 on [progress]) and the
