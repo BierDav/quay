@@ -73,7 +73,7 @@ func packageLocal(ctx context.Context, t *testing.T, source string) (string, sql
 		t.Fatal(err)
 	}
 	var out sqlcgen.FinishPackagedVideoParams
-	if err := remux(ctx, dir, input, probe, &out, nil); err != nil {
+	if err := remux(ctx, dir, input, probe, &out, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return dir, out, input, probe
@@ -144,7 +144,7 @@ func TestCutBarsEncodesThePictureAlone(t *testing.T) {
 	needTools(t)
 	dir, out, input, probe := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), true))
 	logger := slog.New(slog.DiscardHandler)
-	if err := cutBars(t.Context(), dir, input, probe, &out, logger); err != nil {
+	if err := cutBars(t.Context(), dir, input, probe, &out, nil, logger); err != nil {
 		t.Fatal(err)
 	}
 	if out.CropCheckedAt == nil || !reflect.DeepEqual(out.Crop, &model.VideoCrop{X: 0, Y: 44, Width: 640, Height: 272}) {
@@ -327,7 +327,7 @@ func TestDetectCropOnSampleFiles(t *testing.T) {
 func cutSample(t *testing.T, path, target string) (sqlcgen.FinishPackagedVideoParams, error) {
 	t.Helper()
 	dir, out, input, probe := packageLocal(t.Context(), t, path)
-	if err := cutBars(t.Context(), dir, input, probe, &out, slog.New(slog.DiscardHandler)); err != nil {
+	if err := cutBars(t.Context(), dir, input, probe, &out, nil, slog.New(slog.DiscardHandler)); err != nil {
 		return out, err
 	}
 	//nolint:gosec // A directory the developer names for the samples.

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,7 +104,8 @@ func (s *Service) runPackage(ctx context.Context, scratch string, job sqlcgen.Cl
 	renewCtx, stopRenewal := context.WithCancel(ctx)
 	defer stopRenewal()
 	go s.renewLease(renewCtx, job.ID, attempt, logger)
-	if err := s.packageVideo(ctx, scratch, &out, logger); err != nil {
+	progress := newPackagingProgress(s.recordPackaging(job.ID, attempt), logger.With("video_id", job.ID))
+	if err := s.packageVideo(ctx, scratch, &out, progress, logger); err != nil {
 		return err
 	}
 	return s.finishPackage(ctx, job, out)
@@ -303,8 +305,11 @@ func probeSource(ctx context.Context, input []string) (probeResult, error) {
 	return probe, nil
 }
 
-func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger) error {
+func (s *Service) packageVideo(
+	ctx context.Context, scratch string, out *sqlcgen.FinishPackagedVideoParams, progress *packagingProgress, logger *slog.Logger,
+) error {
 	started := time.Now()
+	progress.Stage(ctx, stageProbing, false)
 	source, err := s.Storage.OpenSource(ctx, sourceKey(out.ID))
 	if err != nil {
 		return errors.New("could not open staged source")
@@ -320,14 +325,14 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 	if err != nil {
 		return err
 	}
-	if err = remux(ctx, dir, input, probe, out, nil); err != nil {
+	if err = remux(ctx, dir, input, probe, out, nil, progress); err != nil {
 		return err
 	}
-	if err = cutBars(ctx, dir, input, probe, out, logger); err != nil {
+	if err = cutBars(ctx, dir, input, probe, out, progress, logger); err != nil {
 		return err
 	}
 	packaged := time.Now()
-	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix)
+	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix, progress)
 	if err == nil {
 		logger.Info("stored HLS package", "video_id", out.ID, "bytes", out.PackageBytes, "cropped", out.Crop != nil,
 			"package_ms", packaged.Sub(started).Milliseconds(), "store_ms", time.Since(packaged).Milliseconds())
@@ -338,7 +343,11 @@ func (s *Service) packageVideo(ctx context.Context, scratch string, out *sqlcgen
 // cutBars looks for black bars in the package in dir and, when the video has
 // them, packages the source into dir again with the bars cut out. Detection
 // failures leave the package as it is, unchecked, for `quay trim-bars`.
-func cutBars(ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger) error {
+func cutBars(
+	ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams,
+	progress *packagingProgress, logger *slog.Logger,
+) error {
+	progress.Stage(ctx, stageAnalyzing, false)
 	crop, err := detectCrop(ctx, dirOpener(dir), out.Video.Width, out.Video.Height)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -362,35 +371,70 @@ func cutBars(ctx context.Context, dir string, input []string, probe probeResult,
 		return err
 	}
 	out.Crop = crop
-	return remux(ctx, dir, input, probe, out, crop)
+	return remux(ctx, dir, input, probe, out, crop, progress)
 }
 
 // remux packages the source into dir as HLS. The video stream is copied when
 // its codec plays everywhere and nothing is cut out of it; otherwise it is
-// encoded, with crop (when set) cut out.
-func remux(ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop) error {
+// encoded, with crop (when set) cut out. It reports how far ffmpeg is to
+// progress (which can be nil) as the packaging or encoding stage.
+func remux(
+	ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams,
+	crop *model.VideoCrop, progress *packagingProgress,
+) error {
 	out.Video = nil
 	subtitles := setPackageMetadata(out, probe)
 	if out.Video == nil {
 		return errors.New("source has no video stream")
 	}
-	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, input...)
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
+	measured := progress != nil && out.DurationSeconds != nil
+	if measured {
+		args = append(args, "-progress", "pipe:1", "-nostats")
+	}
+	args = append(args, input...)
 	args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
 	args, encoded := appendVideoCodec(args, out.Video, sourcePixFmt(probe), crop)
 	args = appendAudioCodecs(args, out.Audio)
 	args = appendPlaylists(args, out.Audio, subtitles)
-	if !encoded {
+	stage := stagePackaging
+	if encoded {
+		stage = stageEncoding
+	} else {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, packagingTimeout)
 		defer cancel()
 	}
+	progress.Stage(ctx, stage, measured)
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	command := exec.CommandContext(ctx, "ffmpeg", args...)
 	command.Dir = dir
-	if packageErr := command.Run(); packageErr != nil {
+	var report func(float64)
+	if measured {
+		duration := *out.DurationSeconds
+		report = func(seconds float64) { progress.Update(ctx, seconds/duration) }
+	}
+	if packageErr := runFFmpeg(command, report); packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
 	}
 	return addSubtitlePlaylists(dir, out)
+}
+
+// runFFmpeg runs command, passing the positions (in seconds) ffmpeg writes to
+// its standard output with `-progress pipe:1` to report when report is set.
+func runFFmpeg(command *exec.Cmd, report func(float64)) error {
+	if report == nil {
+		return command.Run()
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := command.Start(); err != nil {
+		return err
+	}
+	readFFmpegProgress(stdout, report)
+	return command.Wait()
 }
 
 func dirOpener(dir string) packageOpener {
@@ -423,7 +467,9 @@ func clearDir(dir string) error {
 	return nil
 }
 
-func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, error) {
+// publishFiles stores the package in dir under prefix, reporting the share of
+// its bytes stored so far to progress (which can be nil).
+func (s *Service) publishFiles(ctx context.Context, dir, prefix string, progress *packagingProgress) (int64, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return 0, err
@@ -450,6 +496,8 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 		total += info.Size()
 		files = append(files, info)
 	}
+	progress.Stage(ctx, stagePublishing, true)
+	var stored atomic.Int64
 	writes, writeCtx := errgroup.WithContext(ctx)
 	writes.SetLimit(packageWriteConcurrency)
 	for _, info := range files {
@@ -457,7 +505,13 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string) (int64, 
 			break
 		}
 		writes.Go(func() error {
-			return s.publishFile(writeCtx, root, prefix, info, packageContentType(info.Name()))
+			if err := s.publishFile(writeCtx, root, prefix, info, packageContentType(info.Name())); err != nil {
+				return err
+			}
+			if total > 0 {
+				progress.Update(writeCtx, float64(stored.Add(info.Size()))/float64(total))
+			}
+			return nil
 		})
 	}
 	if err := writes.Wait(); err != nil {
