@@ -142,13 +142,19 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 - **Links** (a trailer on YouTube, say, or any page of the Quay server that isn't the app) open in the TV's own
   browser; Quay stays open behind it, and the TV's Back or app bar returns to it. Off the TV, and with `?tv=1` in a
   desktop browser, they open in a new tab as usual.
-- **Sign-in:** not in the TV app's web view, which has no pointer for the identity provider's pages. The TV signs in
-  by pairing ([design.md](design.md#sign-in)): the TV app shows a code, someone signs in and approves it on a phone,
-  or on the TV with **Sign in on this TV**, which opens the server's `/pair` page in the TV's browser
-  (`openInTvBrowser`, offered only when `canOpenInTvBrowser()`, `TvWeb.kt`), and the TV app asks the server for its
-  session. Until the pairing sign-in lands, the TV app's sign-in screen only says that signing in on the TV isn't
-  available yet. The TV's browser couldn't run the usual sign-in for the app either: the identity provider would
-  return there, to a page that isn't the TV app and has neither its PKCE verifier nor its storage.
+- **Sign-in:** by pairing ([design.md](design.md#sign-in)), never inside the TV app's web view, which has no
+  pointer for the identity provider's pages. The TV shows a code (`XXXX-XXXX`) and a QR code; scanning it opens
+  `/pair?code=…` in the browser app, which asks **Sign in on your TV?**. Signed out there, it says a TV is waiting,
+  signs in through the identity provider as usual, keeps the code in the tab through that redirect and then asks.
+  The Quay app's **Account › Sign in a TV** takes the code typed in instead. **Sign in on this TV** opens that same
+  `/pair` page in the TV's own browser (`openInTvBrowser`), where the remote has a pointer; the TV app keeps waiting
+  behind it. It shows only when the launcher hosts the page (`canOpenInTvBrowser()`; `tvExternalOpener` in
+  `TvWeb.kt`), since opening the page in the app's own view would stop the TV waiting. The TV app then signs in by
+  itself and keeps the session in its storage. Codes last ten minutes and are replaced on their own.
+  **Use the sign-in page here** (the identity provider's page inside the app) is offered only where the app can use
+  it (`tvInAppSignIn()`): with `?tv=1` in a desktop browser and on Android TV, not in the Samsung TV app. The TV's
+  browser couldn't run the usual sign-in for the app either: the identity provider would return there, to a page
+  that isn't the TV app and has neither its PKCE verifier nor its storage.
 
 ### How the pieces fit
 
@@ -181,8 +187,8 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 - `client/app/web/.../TvWeb.kt` detects TV mode, catches the remote's Back and media keys before Compose (on the
   window, while capturing), keeps the keyboard on Compose's canvas, and scales the density. In the TV app
   (`isTizenApp`) it sends every link (`openLink`, also Compose's `LocalUriHandler`) and Back on Home (`exitTvApp`)
-  over the bridge when the launcher answered (`hasTvBridge`), and shows the sign-in screen without the identity
-  provider (`TvSignIn.kt`).
+  over the bridge when the launcher answered (`hasTvBridge`); its pairing sign-in offers no identity provider's
+  page (`tvInAppSignIn`) and opens the pairing page in the TV's browser (`tvExternalOpener`).
 - `client/ui/shared/.../tv/` holds TV mode itself, for every platform: `TvRemoteScope` (D-pad focus, the focus
   ring, Back as a `NavigationEventInput`, leaving the app at the root), `TvPageFocus` (each page's first and
   remembered focus, after Android TV's `TvFocusMemory`). The shared screens read `LocalTvMode` where TV mode
@@ -210,6 +216,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 - **Video**: the player streams Quay's HLS (fMP4) through hls.js and Media Source Extensions, which Tizen's
   Chromium supports for H.264 and HEVC video with AAC audio. Surround tracks (AC-3, E-AC-3) depend on what the
   TV's MSE accepts; a track it refuses won't play. Not yet tried on the TV.
-- **Sign-in**: until the pairing sign-in lands, a TV app that isn't signed in yet can't sign in.
+- **Sign-in with an old launcher**: a launcher from before the bridge can't open the TV's browser, so the TV app
+  offers no **Sign in on this TV**; signing in from a phone with the code still works.
 - **Links with an old launcher**: a launcher from before the bridge opens the web app as the whole page, where
   links can't reach the TV's browser; they open nothing.

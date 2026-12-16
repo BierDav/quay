@@ -62,7 +62,7 @@ fun main() {
                         hostScope,
                         tv = true,
                         tvPairing = tvPairing,
-                        openExternal = openTvExternal,
+                        openExternal = remember { tvExternalOpener() },
                     )
                 }
             } else {
