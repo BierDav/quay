@@ -908,89 +908,6 @@ class SharedScreensRenderTest {
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
     }
 
-    @Test
-    fun `a TV remote walks Home, opens a title with OK and Back returns to the card that opened it`() {
-        val remote = TvRemote()
-        var exits = 0
-        render("home-tv", 960, 540, waitFor = "More", content = {
-            TvRemoteScope(remote, onExit = { exits++ }) {
-                val viewModel = remember { HomeViewModel(session.library) }
-                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
-            }
-        }) {
-            // The hero's watch button has focus from the start, not the hero page or the rail.
-            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
-            press(Key.DirectionRight)
-            assertEquals("More", focusedLabel())
-            // Down leaves the hero for the rows below it.
-            repeat(4) { if (!focusedLabel().startsWith("Test Movie")) press(Key.DirectionDown) }
-            val card = focusedLabel()
-            assertTrue(card.startsWith("Test Movie"), "a card in the first row has focus: $card")
-            val cardBounds = focusedBounds()
-            captureScreenshot("home-tv-card")
-
-            press(Key.Enter)
-            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() }
-            waitUntil(timeoutMillis = 5_000) { focusedLabel().isNotEmpty() && focusedBounds() != cardBounds }
-            captureScreenshot("title-tv")
-
-            runOnIdle { remote.back() }
-            waitForIdle()
-            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isEmpty() }
-            waitUntil(timeoutMillis = 5_000) { focusedLabel() == card }
-            assertEquals(cardBounds, focusedBounds(), "Back gives focus to the card that opened the title")
-            assertEquals(0, exits)
-
-            // On Home itself there is nowhere left to go back to: Back leaves the app.
-            runOnIdle { remote.back() }
-            waitForIdle()
-            assertEquals(1, exits)
-        }
-    }
-
-    @Test
-    fun `Back on a TV returns from another tab to Home before it leaves the app`() {
-        val remote = TvRemote()
-        var exits = 0
-        render("search-tv", 960, 540, waitFor = "More", content = {
-            TvRemoteScope(remote, onExit = { exits++ }) {
-                val viewModel = remember { HomeViewModel(session.library) }
-                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
-            }
-        }) {
-            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
-            // Left from the hero reaches the rail (its nearest item), and up and down move along it.
-            press(Key.DirectionLeft)
-            repeat(3) { if (focusedLabel() != "Home") press(Key.DirectionUp) }
-            assertEquals("Home", focusedLabel())
-            press(Key.DirectionDown)
-            assertEquals("Search", focusedLabel())
-            press(Key.Enter)
-            waitForIdle()
-            assertTrue(onNodeWithText("Search").fetchSemanticsNode().config.contains(SemanticsProperties.Selected))
-            runOnIdle { remote.back() }
-            waitForIdle()
-            assertEquals(0, exits, "Back on Search goes to Home, not out of the app")
-            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
-        }
-    }
-
-    private fun ComposeUiTest.press(key: Key) {
-        onRoot().performKeyInput { pressKey(key) }
-        waitForIdle()
-    }
-
-    /** The text, or else the description, of what has focus; empty when nothing has. */
-    private fun ComposeUiTest.focusedLabel(): String {
-        val node = onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull() ?: return ""
-        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
-        val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
-        return text ?: description ?: ""
-    }
-
-    private fun ComposeUiTest.focusedBounds() =
-        onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
-
     // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
     // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
     // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
@@ -1535,5 +1452,161 @@ class HeroScrimRenderTest {
             )
         }
         return requireNotNull(edges)
+    }
+}
+
+/** The shared screens driven by a TV remote: focus, OK and Back. */
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
+class TvRemoteRenderTest {
+    private lateinit var dbDir: File
+    private lateinit var scope: CoroutineScope
+    private lateinit var store: ProfileSyncStore
+    private lateinit var platform: FakePlatform
+    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+
+    @BeforeTest
+    fun setUp() = runBlocking {
+        // Navigation 3's entry lifecycle owners assert they run on Main;
+        // an unconfined Main makes the test thread count as Main.
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        dbDir = Files.createTempDirectory("quay-tv-test").toFile()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        store = ProfileSyncStore.openLocal(
+            ProfileId(PROFILE),
+            DatabaseDriverFactory(),
+            scope,
+            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
+        )
+        seed(store)
+        platform = FakePlatform(mockApi())
+    }
+
+    @AfterTest
+    fun tearDown() = runBlocking {
+        SingletonImageLoader.reset()
+        store.close()
+        scope.cancel()
+        dbDir.deleteRecursively()
+        Dispatchers.resetMain()
+    }
+
+    private val session get() = QuaySession(
+        "Ada",
+        "https://quay.test",
+        store,
+        OfflineFirstLibraryRepository(store.session.database),
+    )
+
+    @Test
+    fun `a TV remote walks Home, opens a title with OK and Back returns to the card that opened it`() {
+        val remote = TvRemote()
+        var exits = 0
+        render("home-tv", 960, 540, waitFor = "More", content = {
+            TvRemoteScope(remote, onExit = { exits++ }) {
+                val viewModel = remember { HomeViewModel(session.library) }
+                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            }
+        }) {
+            // The hero's watch button has focus from the start, not the hero page or the rail.
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
+            press(Key.DirectionRight)
+            assertEquals("More", focusedLabel())
+            // Down leaves the hero for the rows below it.
+            repeat(4) { if (!focusedLabel().startsWith("Test Movie")) press(Key.DirectionDown) }
+            val card = focusedLabel()
+            assertTrue(card.startsWith("Test Movie"), "a card in the first row has focus: $card")
+            val cardBounds = focusedBounds()
+            captureScreenshot("home-tv-card")
+
+            press(Key.Enter)
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().isNotEmpty() && focusedBounds() != cardBounds }
+            captureScreenshot("title-tv")
+
+            runOnIdle { remote.back() }
+            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isEmpty() }
+            waitUntil(timeoutMillis = 5_000) { focusedLabel() == card }
+            assertEquals(cardBounds, focusedBounds(), "Back gives focus to the card that opened the title")
+            assertEquals(0, exits)
+
+            // On Home itself there is nowhere left to go back to: Back leaves the app.
+            runOnIdle { remote.back() }
+            waitForIdle()
+            assertEquals(1, exits)
+        }
+    }
+
+    @Test
+    fun `Back on a TV returns from another tab to Home before it leaves the app`() {
+        val remote = TvRemote()
+        var exits = 0
+        render("search-tv", 960, 540, waitFor = "More", content = {
+            TvRemoteScope(remote, onExit = { exits++ }) {
+                val viewModel = remember { HomeViewModel(session.library) }
+                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            }
+        }) {
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
+            // Left from the hero reaches the rail (its nearest item), and up and down move along it.
+            press(Key.DirectionLeft)
+            repeat(3) { if (focusedLabel() != "Home") press(Key.DirectionUp) }
+            assertEquals("Home", focusedLabel())
+            press(Key.DirectionDown)
+            assertEquals("Search", focusedLabel())
+            press(Key.Enter)
+            waitForIdle()
+            assertTrue(onNodeWithText("Search").fetchSemanticsNode().config.contains(SemanticsProperties.Selected))
+            runOnIdle { remote.back() }
+            waitForIdle()
+            assertEquals(0, exits, "Back on Search goes to Home, not out of the app")
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
+    private fun ComposeUiTest.press(key: Key) {
+        onRoot().performKeyInput { pressKey(key) }
+        waitForIdle()
+    }
+
+    /** The text, or else the description, of what has focus; empty when nothing has. */
+    private fun ComposeUiTest.focusedLabel(): String {
+        val node = onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull() ?: return ""
+        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+        val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+        return text ?: description ?: ""
+    }
+
+    private fun ComposeUiTest.focusedBounds() =
+        onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+
+    // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
+    // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
+    // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
+    // TestMotion ends animations on their next frame, as Android's animator duration scale of 0 does.
+    private fun render(
+        name: String,
+        width: Int,
+        height: Int,
+        waitFor: String,
+        content: @Composable () -> Unit,
+        checks: ComposeUiTest.() -> Unit,
+    ) = runDesktopComposeUiTest(width, height, effectContext = TestMotion(), testTimeout = 6.minutes) {
+        setContent { QuayTheme { Surface(content = content) } }
+        try {
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+        } finally {
+            captureScreenshot(name)
+        }
+        checks()
+    }
+
+    private fun ComposeUiTest.captureScreenshot(name: String) {
+        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+            .encodeToData(EncodedImageFormat.PNG)
+        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 }
