@@ -5,7 +5,11 @@ package quay.web
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -19,6 +23,7 @@ import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.shared.tv.webOrigin
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 import kotlin.js.js
 
 /**
@@ -80,6 +85,34 @@ internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden
  */
 internal fun tvExternalOpener(): ((String) -> Unit)? =
     if (canOpenInTvBrowser()) ({ url -> openInTvBrowser(url) }) else null
+
+/**
+ * [tvExternalOpener], again once the launcher's bridge arrives: the launcher says hello when the frame has loaded,
+ * which can be after the app's first frame, and `tv.js` then dispatches `quay-tv-bridge-ready`.
+ */
+@Composable
+internal fun rememberTvExternalOpener(): ((String) -> Unit)? {
+    var opener by remember { mutableStateOf(tvExternalOpener()) }
+    DisposableEffect(Unit) {
+        val listener = onTvBridgeReady { opener = tvExternalOpener() }
+        opener = tvExternalOpener() // in case it arrived before the listener
+        onDispose { stopTvBridgeReady(listener) }
+    }
+    return opener
+}
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun onTvBridgeReady(onReady: () -> Unit): JsAny = js(
+    """(() => {
+        const listener = () => onReady();
+        window.addEventListener('quay-tv-bridge-ready', listener);
+        return listener;
+    })()""",
+)
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun stopTvBridgeReady(listener: JsAny): Unit =
+    js("window.removeEventListener('quay-tv-bridge-ready', listener)")
 
 /**
  * Whether the identity provider's page may open inside the app on this TV. Not on a Samsung TV: the app's own view
