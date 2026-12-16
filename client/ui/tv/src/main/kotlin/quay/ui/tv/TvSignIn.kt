@@ -61,29 +61,35 @@ internal const val SIGN_IN_FOCUS = "sign-in"
 private const val SERVER_FOCUS = "server"
 
 /**
- * Signs the TV in. [start] opens the server's sign-in page on the TV and finishes sign-in when that page returns;
- * [pairing] lets another device sign it in instead (null where [server] can't be paired with), and [finishPaired]
- * keeps the session that device approved, true once the TV is signed in with it.
+ * Signs the TV in. [start] opens the server's sign-in page on the TV and finishes sign-in when that page returns.
+ * [useServer] makes an address the server the TV signs in to, without signing in yet. [pairingOrigin] is a server
+ * as the origin another device can sign the TV in through (null where it can't), [pairing] that origin's pairing
+ * API, and [finishPaired] keeps the session a device approved there, true once the TV is signed in with it.
  */
 interface TvSignIn {
     fun start(server: String)
 
-    fun pairing(server: String): TvPairingApi? = null
+    fun useServer(server: String) = Unit
 
-    suspend fun finishPaired(server: String, session: SessionDTO): Boolean = false
+    fun pairingOrigin(server: String): String? = null
+
+    fun pairing(origin: String): TvPairingApi? = null
+
+    suspend fun finishPaired(origin: String, session: SessionDTO): Boolean = false
 }
 
 @Composable
 internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, modifier: Modifier = Modifier) {
     var address by rememberSaveable(server) { mutableStateOf(server.ifBlank { "https://" }) }
     val focus = remember(server) { TvFocusMemory(if (server.isBlank()) SERVER_FOCUS else SIGN_IN_FOCUS) }
-    val api = remember(server, signIn) { signIn.pairing(server) }
-    val pairing = remember(api) { api?.let { TvPairing(it) } }
-    if (pairing != null) {
+    // The code shown is always for the server in use: the same origin starts the pairing and keeps its session.
+    val origin = remember(server, signIn) { signIn.pairingOrigin(server) }
+    val pairing = remember(origin, signIn) { origin?.let(signIn::pairing)?.let { TvPairing(it) } }
+    if (origin != null && pairing != null) {
         LaunchedEffect(pairing) {
             // A session that fails to open leaves the TV signed out with an error; it shows a new code meanwhile.
             do {
-                val signedIn = signIn.finishPaired(server, pairing.awaitSession())
+                val signedIn = signIn.finishPaired(origin, pairing.awaitSession())
             } while (!signedIn)
         }
     }
@@ -110,11 +116,15 @@ internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, mo
             TvTextField(
                 value = address,
                 onValueChange = { address = it },
-                onDone = { signIn.start(address) },
+                onDone = { signIn.useServer(address) },
                 modifier = Modifier.fillMaxWidth().restorableFocus(focus, SERVER_FOCUS),
             )
             if (error != null) {
                 Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            if (address.trim().trimEnd('/') != server) {
+                // A new address shows its own code once it is in use; signing in below uses it too.
+                Button(onClick = { signIn.useServer(address) }) { Text("Use this server") }
             }
             Button(
                 onClick = { signIn.start(address) },

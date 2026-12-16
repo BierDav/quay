@@ -78,7 +78,7 @@ fun SignInTvSection(platform: QuayPlatformBridge, profileName: String, modifier:
 
 /**
  * "Sign in on your TV?" over the app, for the address a TV's QR code opens (`/pair?code=…`): it looks [code] up at
- * once and asks to approve it. Closing it after the question declines the TV.
+ * once and asks to approve it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,13 +90,9 @@ fun PairingApprovalDialog(
     modifier: Modifier = Modifier,
 ) {
     val approval = remember(platform, code) { PairingApproval(QuayPairingApprovalApi(platform), code) }
-    val scope = rememberCoroutineScope()
     LaunchedEffect(approval) { approval.lookUp() }
-    val state by approval.state.collectAsStateWithLifecycle()
-    BasicAlertDialog(onDismissRequest = {
-        if (state is PairingApprovalState.Confirming) scope.launch { approval.decline() }
-        onDismiss()
-    }) {
+    // Closing only closes: the TV keeps its code until it runs out, and Cancel is what turns it away.
+    BasicAlertDialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
