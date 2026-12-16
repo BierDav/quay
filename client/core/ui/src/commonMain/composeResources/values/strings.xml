@@ -152,6 +152,7 @@
     <string name="card_mark_watched">Mark as watched</string>
     <string name="card_mark_unwatched">Mark as unwatched</string>
     <string name="pair_tv_title">Sign in a TV</string>
+    <string name="pair_sign_in_first">Sign in, then approve your TV with the code %1$s.</string>
     <string name="pair_tv_body">Enter the code your TV shows to sign it in to your account.</string>
     <string name="pair_code_label">Code</string>
     <string name="pair_continue">Continue</string>

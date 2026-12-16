@@ -98,6 +98,27 @@ class PairingScreensRenderTest {
     }
 
     @Test
+    fun aSamsungTvSignsInOnlyOutsideTheApp() = runDesktopComposeUiTest(width = 1920, height = 1080) {
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                QuayTheme {
+                    SharedTvSignInScreen(
+                        state = TvPairingState(
+                            code = "K7QX-M4PD",
+                            verificationUrl = "https://quay.quickme.at/pair?code=K7QX-M4PD",
+                        ),
+                        error = null,
+                        onOpenPairPage = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText("Sign in on this TV").assertIsDisplayed()
+        onNodeWithText("Use the sign-in page here").assertDoesNotExist()
+        save("tv-sign-in-samsung")
+    }
+
+    @Test
     fun accountAsksBeforeSigningATvIn() = runDesktopComposeUiTest(width = 480, height = 520) {
         val approval =
             PairingApproval(WaitingTv(PairingAnswer.Ok(PairingRequest("K7QX-M4PD", "Samsung TV"))), "k7qxm4pd")
