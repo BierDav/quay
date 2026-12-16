@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -11,6 +13,7 @@ import (
 	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
+	"github.com/BierDav/quay/server/internal/tmdb"
 )
 
 // HomeRowDTO is one row of the home feed.
@@ -28,6 +31,8 @@ type HeroItemDTO struct {
 	Logo                *string    `json:"logo,omitempty" doc:"TMDB title logo path."`
 	Genres              []string   `json:"genres" nullable:"false" doc:"Genre names."`
 	RottenTomatoes      *int32     `json:"rottenTomatoes,omitempty" minimum:"0" maximum:"100" doc:"Tomatometer percentage."`
+	AgeRating           *string    `json:"ageRating,omitempty" doc:"Age rating as certified for the viewer's region, such as 12, FSK 16 or PG."`
+	MinimumAge          *int32     `json:"minimumAge,omitempty" minimum:"0" doc:"Youngest age the age rating admits, when it names one."`
 	TitleID             *uuid.UUID `json:"titleId,omitempty" format:"uuid" doc:"Quay title, when the title is in the library."`
 	PreviewVideoID      *uuid.UUID `json:"previewVideoId,omitempty" format:"uuid" doc:"Video to play as a muted preview."`
 	PreviewStartSeconds float64    `json:"previewStartSeconds" doc:"Where the preview starts, in seconds."`
@@ -70,12 +75,15 @@ type catalogSourceOutput struct {
 }
 
 type titleRatingsInput struct {
-	TitleID uuid.UUID `path:"titleId" format:"uuid" doc:"Title UUID."`
+	TitleID  uuid.UUID `path:"titleId" format:"uuid" doc:"Title UUID."`
+	Language string    `query:"lang" default:"en-US" doc:"TMDB language tag; a region in it picks whose age rating comes first."`
 }
 
 type titleRatingsOutput struct {
 	Body struct {
-		RottenTomatoes *int32 `json:"rottenTomatoes,omitempty" minimum:"0" maximum:"100" doc:"Tomatometer percentage."`
+		RottenTomatoes *int32  `json:"rottenTomatoes,omitempty" minimum:"0" maximum:"100" doc:"Tomatometer percentage."`
+		AgeRating      *string `json:"ageRating,omitempty" doc:"Age rating as certified for the viewer's region, such as 12, FSK 16 or PG."`
+		MinimumAge     *int32  `json:"minimumAge,omitempty" minimum:"0" doc:"Youngest age the age rating admits, when it names one."`
 	}
 }
 
@@ -166,7 +174,7 @@ func registerHomeRoutes(api huma.API, deps Dependencies) {
 		OperationID: "getTitleRatings",
 		Method:      http.MethodGet,
 		Path:        "/v1/catalog/titles/{titleId}/ratings",
-		Summary:     "Get critic scores for a title",
+		Summary:     "Get critic scores and the age rating of a title",
 		Tags:        []string{"catalog"},
 		Security:    bearerSecurity,
 		Errors:      []int{401, 404, 503},
@@ -181,15 +189,32 @@ func registerHomeRoutes(api huma.API, deps Dependencies) {
 			}
 			return nil, huma.Error500InternalServerError("failed to load title", err)
 		}
-		score, _ := deps.Home.Tomatometer(ctx, title.Kind, title.TmdbID)
+		// Both are best effort: a title without either simply shows neither.
+		var score *int
+		var cert *tmdb.Certification
+		var wg sync.WaitGroup
+		wg.Go(func() { score, _ = deps.Home.Tomatometer(ctx, title.Kind, title.TmdbID) })
+		if deps.Home.TMDB != nil {
+			wg.Go(func() {
+				// Optional, so a slow TMDB never holds back the critic score for long.
+				certCtx, cancel := context.WithTimeout(ctx, ageRatingBudget)
+				defer cancel()
+				cert, _ = deps.Home.AgeRating(certCtx, title.Kind, title.TmdbID, input.Language)
+			})
+		}
+		wg.Wait()
 		out := &titleRatingsOutput{}
 		if score != nil {
 			v := int32(*score) //nolint:gosec // Percentages fit in int32.
 			out.Body.RottenTomatoes = &v
 		}
+		out.Body.AgeRating, out.Body.MinimumAge = ageRatingFields(cert)
 		return out, nil
 	})
 }
+
+// ageRatingBudget bounds the age-rating lookup on the ratings endpoint, like the hero's own decoration budget.
+const ageRatingBudget = 4 * time.Second
 
 func homeProfile(ctx context.Context, deps Dependencies) (uuid.UUID, error) {
 	if deps.Home == nil || deps.Home.TMDB == nil {
@@ -233,5 +258,19 @@ func mapHeroItem(it home.HeroItem) HeroItemDTO {
 		v := int32(*it.RottenTomatoes) //nolint:gosec // Percentages fit in int32.
 		dto.RottenTomatoes = &v
 	}
+	dto.AgeRating, dto.MinimumAge = ageRatingFields(it.AgeRating)
 	return dto
+}
+
+// ageRatingFields maps an age rating to its label and minimum age as the API returns them; nil for none.
+func ageRatingFields(cert *tmdb.Certification) (label *string, minimumAge *int32) {
+	if cert == nil {
+		return nil, nil
+	}
+	l := cert.Label
+	if cert.MinimumAge != nil {
+		v := int32(*cert.MinimumAge) //nolint:gosec // Ages fit in int32.
+		minimumAge = &v
+	}
+	return &l, minimumAge
 }

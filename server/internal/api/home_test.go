@@ -50,6 +50,12 @@ func TestHomeAndCatalogSourceRoutes(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"logos": []any{}})
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/release_dates") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
+				{"iso_3166_1": "AT", "release_dates": []map[string]any{{"certification": "12", "type": 3}}},
+			}})
+			return
+		}
 		items := make([]map[string]any, 0, 8)
 		for i := 1; i <= 8; i++ {
 			items = append(items, map[string]any{
@@ -110,6 +116,9 @@ func TestHomeAndCatalogSourceRoutes(t *testing.T) {
 		}
 		if body.Items[0].Kind != model.TitleKindMovie {
 			t.Errorf("expected movie kind, got %q", body.Items[0].Kind)
+		}
+		if it := body.Items[0]; it.AgeRating == nil || *it.AgeRating != "12" || it.MinimumAge == nil || *it.MinimumAge != 12 {
+			t.Errorf("expected Austria's 12 as the age rating, got %v / %v", it.AgeRating, it.MinimumAge)
 		}
 	}
 
