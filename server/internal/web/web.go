@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// pairPage is the approval page for signing in a TV; it is the app itself.
+const pairPage = "/pair"
+
 // Handler serves the files in dir. Webpack's content-hashed assets (`<hash>.wasm`, `<hash>.js`) are cached
 // forever; everything else (index.html, quay.js, resources) is revalidated on every load so a new image shows up
 // at once. A precompressed `<file>.gz` next to a file is sent to clients that accept gzip.
@@ -21,6 +24,12 @@ func Handler(dir string) http.Handler {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 			return
+		}
+		if path.Clean("/"+r.URL.Path) == pairPage {
+			// The TV pairing QR code opens /pair?code=…; the app reads the code from the address.
+			page := r.Clone(r.Context())
+			page.URL.Path = "/"
+			r = page
 		}
 		name := path.Clean("/" + r.URL.Path)
 		if strings.HasSuffix(r.URL.Path, "/") {

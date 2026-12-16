@@ -276,8 +276,6 @@ func (s *SignIn) Exchange(ctx context.Context, code, verifier string) (api.Sessi
 		return api.SessionDTO{}, api.ErrSignInState
 	}
 	sum := sha256.Sum256([]byte(verifier))
-	rawToken := "quay_session_" + randomSecret()
-	expiresAt := time.Now().Add(sessionTTL)
 	var response api.SessionDTO
 	err := s.store.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		profileID, err := q.ConsumeLoginCode(ctx, sqlcgen.ConsumeLoginCodeParams{
@@ -289,22 +287,29 @@ func (s *SignIn) Exchange(ctx context.Context, code, verifier string) (api.Sessi
 		if err != nil {
 			return err
 		}
-		profile, err := q.GetProfileByID(ctx, *profileID)
-		if err != nil {
-			return err
-		}
-		if _, err := q.CreateToken(ctx, sqlcgen.CreateTokenParams{
-			ProfileID: *profileID, Kind: model.TokenKindSession, Name: "Quay app",
-			Hash: HashToken(rawToken), ExpiresAt: &expiresAt,
-		}); err != nil {
-			return err
-		}
-		response = api.SessionDTO{Token: rawToken, Profile: api.ProfileDTO{
-			ID: profile.ID, Username: profile.Username, DisplayName: profile.DisplayName, AvatarURL: profile.AvatarUrl,
-		}}
-		return nil
+		response, err = createSession(ctx, q, *profileID, "Quay app")
+		return err
 	})
 	return response, err
+}
+
+// createSession issues a new app session token for profileID, named after the device it is for.
+func createSession(ctx context.Context, q *sqlcgen.Queries, profileID uuid.UUID, name string) (api.SessionDTO, error) {
+	profile, err := q.GetProfileByID(ctx, profileID)
+	if err != nil {
+		return api.SessionDTO{}, err
+	}
+	rawToken := "quay_session_" + randomSecret()
+	expiresAt := time.Now().Add(sessionTTL)
+	if _, err := q.CreateToken(ctx, sqlcgen.CreateTokenParams{
+		ProfileID: profileID, Kind: model.TokenKindSession, Name: name,
+		Hash: HashToken(rawToken), ExpiresAt: &expiresAt,
+	}); err != nil {
+		return api.SessionDTO{}, err
+	}
+	return api.SessionDTO{Token: rawToken, Profile: api.ProfileDTO{
+		ID: profile.ID, Username: profile.Username, DisplayName: profile.DisplayName, AvatarURL: profile.AvatarUrl,
+	}}, nil
 }
 
 // Revoke deletes the current app session.

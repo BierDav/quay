@@ -63,7 +63,7 @@ codegen, and testing architecture.
 
 | Area | Endpoints |
 | --- | --- |
-| Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session`, `POST /v1/auth/sync-token`, `GET /.well-known/jwks.json` |
+| Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `POST /v1/auth/pairings/{poll,lookup,approve,deny}`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session`, `POST /v1/auth/sync-token`, `GET /.well-known/jwks.json` |
 | Profile | `GET /v1/me`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
 | Catalogue | `GET /v1/home` (continue watching, next up, recently added), `GET /v1/search` (TMDB), `POST /v1/titles` (add by TMDB or IMDb ID), `GET /v1/titles`, `GET`/`DELETE /v1/titles/{id}`, `GET /v1/titles/{id}/seasons/{number}` |
 | Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT /v1/videos/{id}/markers` |
@@ -75,7 +75,7 @@ codegen, and testing architecture.
 
 Every endpoint needs a bearer token except `/livez`, `/readyz`,
 `/.well-known/jwks.json`, the browser sign-in/pairing pages,
-`POST /v1/auth/pairings`, and `POST /v1/auth/token`. Lists use cursor
+`POST /v1/auth/pairings`, `POST /v1/auth/pairings/poll` and `POST /v1/auth/token`. Lists use cursor
 pagination. Errors are `application/problem+json`.
 
 ## Sign-in
@@ -90,11 +90,17 @@ kind of token, and signing out a device is deleting a row.
   through Logto, finds or creates the profile from the `sub` claim, and
   redirects to `quay://auth?code=…`. The app exchanges the one-time code and
   its PKCE verifier at `POST /v1/auth/token` for a session token.
-- **TV:** the TV calls `POST /v1/auth/pairings` and shows a short code and a
-  QR code for `/pair?code=…`. Opened on a phone, the page signs in through
-  Logto and asks to confirm "Sign in on the TV?". The TV polls
-  `POST /v1/auth/token` with its device code (RFC 8628 style) and gets a
-  session token.
+- **TV:** the TV calls `POST /v1/auth/pairings` and shows a short code
+  (`XXXX-XXXX`, 32 letters and digits without 0/O and 1/I) and a QR code for
+  `/pair?code=…`. Opened on a phone or computer, the browser app signs in
+  as usual if it has to and asks "Sign in on the TV?"; the apps' Account
+  screen takes the code typed in. Approving needs an app session (not an API
+  token). The TV polls `POST /v1/auth/pairings/poll` with a secret poll token
+  that never leaves it (only its SHA-256 is stored) and collects a session
+  for the approving profile once; the pairing row is deleted as it does.
+  Pairings expire after ten minutes, at most 500 are open at once, and a
+  profile that looks up ten unknown codes in ten minutes is refused for the
+  rest of that window, so codes can't be tried one after another.
 - **Who may sign in:** an account needs the Logto role `media` (the `roles`
   claim, checked at every sign-in). Without it the sign-in is refused and no
   profile is created.
