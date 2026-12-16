@@ -123,6 +123,9 @@ class QuayRailTest {
             val firstCard = bounds(CARD_TAG)
             assertEquals(QuayRail.Width + 20.dp, firstCard.left, "the first card starts clear of the rail")
             assertPageUnderScrim(pixelAt(4.dp, 300.dp))
+            // Where a page puts its start-edge controls (a title's back button, 16dp past the rail), the scrim is
+            // gone: the white page shows untouched.
+            assertEquals(Color.White, pixelAt(QuayRail.Width + 16.dp, 300.dp), "no scrim over the page's gutter")
         }
         renderRail("rail-bleed-row-scrolled", 1280, 800, page = Page.Busy, rowScroll = 260) {
             assertTrue(bounds(CARD_TAG).left < QuayRail.Width, "a scrolled row runs under the rail")

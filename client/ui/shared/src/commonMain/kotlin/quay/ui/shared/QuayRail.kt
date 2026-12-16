@@ -57,10 +57,13 @@ object QuayRail {
      */
     internal val MinAccountGap: Dp = 160.dp
 
-    /** How far past the rail's end the scrim keeps fading out. */
-    internal val ScrimFade: Dp = 56.dp
+    /**
+     * How far past the rail's end the scrim keeps fading out: gone before the page's own gutter ends, so it never
+     * darkens what a page puts at its start edge, like a title's back button 16dp past the rail.
+     */
+    internal val ScrimFade: Dp = 14.dp
 
-    /** How far before the rail's end the scrim starts fading: past the widest label, which ends ~16dp before. */
+    /** How far before the rail's end the scrim starts fading: just past the widest label, which ends ~16dp before. */
     internal val ScrimHold: Dp = 12.dp
 
     /** The scrim's opacity at the window edge and where the fade starts, over whatever content lies beneath. */
