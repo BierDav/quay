@@ -334,3 +334,53 @@ func TestConnectEventsEndOnceTheTokenIsRevoked(t *testing.T) {
 		t.Fatalf("the signed-out device is still online: %+v", devices)
 	}
 }
+
+func TestConnectCastsThroughTheDeviceThatReachesTheReceiver(t *testing.T) {
+	t.Parallel()
+	hub := connect.NewHub()
+	t.Cleanup(hub.Close)
+	handler, _ := api.New(api.Dependencies{
+		Auth:    tokenAuth{"alice": {ProfileID: uuid.New(), TokenID: uuid.New()}},
+		Connect: hub,
+		Version: "test",
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	mac := openDevice(t, server, "alice", "mac", "desktop")
+	phone := openDevice(t, server, "alice", "phone", "phone")
+
+	// The mac reaches an Apple TV; the phone sees it on the mac.
+	if status, body := call(t, server, "alice", http.MethodPut, "/v1/connect/devices/mac/receivers",
+		`{"receivers":[{"id":"airplay","name":"Apple TV","kind":"airplay"}]}`); status != http.StatusNoContent {
+		t.Fatalf("receivers: %d %s", status, body)
+	}
+	phone.devicesUntil(t, func(d []connect.Device) bool {
+		for _, device := range d {
+			if device.ID == "mac" && len(device.Receivers) == 1 && device.Receivers[0].Kind == connect.ReceiverAirPlay {
+				return true
+			}
+		}
+		return false
+	})
+	if status, _ := call(t, server, "alice", http.MethodPut, "/v1/connect/devices/mac/receivers",
+		`{"receivers":[{"id":"airplay","name":"Apple TV","kind":"miracast"}]}`); status == http.StatusNoContent {
+		t.Fatal("an unknown kind of receiver was taken")
+	}
+
+	// The phone casts to it: the mac gets the command, with what to play.
+	titleID, videoID := uuid.New(), uuid.New()
+	if status, body := call(t, server, "alice", http.MethodPost, "/v1/connect/devices/mac/commands",
+		`{"from":"phone","action":"cast","receiverId":"airplay","positionSeconds":30,"media":{"titleId":"`+
+			titleID.String()+`","videoId":"`+videoID.String()+`","title":"Arrival"}}`); status != http.StatusAccepted {
+		t.Fatalf("cast: %d %s", status, body)
+	}
+	if cmd := mac.command(t); cmd.Action != connect.ActionCast || cmd.ReceiverID != "airplay" ||
+		cmd.Media == nil || cmd.Media.VideoID != videoID {
+		t.Fatalf("mac got %+v", cmd)
+	}
+	if status, _ := call(t, server, "alice", http.MethodPost, "/v1/connect/devices/mac/commands",
+		`{"action":"cast","receiverId":"kitchen"}`); status != http.StatusNotFound {
+		t.Fatalf("an unknown receiver: %d, want 404", status)
+	}
+	phone.noCommand(t)
+}
