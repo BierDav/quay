@@ -140,6 +140,8 @@ class HlsDownloadsTest {
         engine.remove("v1")
         engine.refresh()
         assertFalse("v1" in engine.downloads.value, "a removed download came back")
+        // Let the removal finish before the test deletes the folder too.
+        withTimeout(10_000) { while (Path(root, "v1").exists()) kotlinx.coroutines.delay(10) }
     }
 
     @Test

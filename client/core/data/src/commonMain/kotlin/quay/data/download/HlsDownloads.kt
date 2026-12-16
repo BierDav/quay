@@ -174,7 +174,28 @@ class HlsDownloads(
     suspend fun refresh() {
         val removedBefore = removed.value
         val removingBefore = removals.value.keys
-        val found = root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
+        val found = scanDisk()
+        val listed = mutableMapOf<String, DownloadState>()
+        states.update { current ->
+            listed.clear()
+            for ((videoId, state) in found) {
+                val free = videoId !in current && jobs.value[videoId] == null && videoId !in removingBefore &&
+                    removals.value[videoId] == null && removed.value[videoId] == removedBefore[videoId]
+                if (free) listed[videoId] = state
+            }
+            current + listed
+        }
+        // A removal that ran meanwhile may have found nothing to clear yet; take back what it removed.
+        val removedNow = removed.value
+        for ((videoId, state) in listed) {
+            if (removedNow[videoId] == removedBefore[videoId]) continue
+            states.update { current -> if (current[videoId] === state) current - videoId else current }
+        }
+    }
+
+    /** Downloads found on disk, finished or stopped before they finished. */
+    private fun scanDisk(): List<Pair<String, DownloadState>> =
+        root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
             val label = Path(dir, LABEL).readTextOrNull().orEmpty()
             when {
                 Path(dir, COMPLETE).exists() -> dir.name to DownloadState(DownloadStatus.DONE, 1f, label)
@@ -197,13 +218,6 @@ class HlsDownloads(
                 else -> null
             }
         }
-        states.update { current ->
-            current + found.filter { (videoId, _) ->
-                videoId !in current && jobs.value[videoId] == null && videoId !in removingBefore &&
-                    removals.value[videoId] == null && removed.value[videoId] == removedBefore[videoId]
-            }
-        }
-    }
 
     private fun savedFraction(dir: Path): Float {
         val total = Path(dir, TOTAL).readTextOrNull()?.trim()?.toIntOrNull() ?: return 0f
