@@ -2,7 +2,7 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := check
 
 .PHONY: help generate check-generated lint lint-server lint-migrations lint-client \
-        test test-server test-client check build-server build-client build-web format
+        test test-server test-client check build-server build-client build-web tizen format
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -58,5 +58,8 @@ build-client: ## Compile Android debug APK, macOS desktop client and browser app
 
 build-web: ## Build the browser app the server image serves (client/app/web/build/dist/wasmJs/productionExecutable)
 	cd client && ./gradlew :app:web:wasmJsBrowserDistribution
+
+tizen: ## Package the Samsung TV launcher as tizen/build/Quay.wgt (QUAY_TV_URL, TIZEN_SECURITY_PROFILE; see docs/samsung-tv.md)
+	tizen/build.sh
 
 check: check-generated lint-server test build-client ## Run full CI-equivalent verification

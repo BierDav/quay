@@ -56,6 +56,9 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.savedstate.serialization.SavedStateConfiguration
 import coil3.compose.SubcomposeAsyncImage
 import dev.chrisbanes.haze.hazeSource
@@ -88,6 +91,7 @@ import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
 
 private val QuayRouteSavedStateConfig = SavedStateConfiguration {
@@ -209,6 +213,11 @@ private fun QuayAppContent(
             searchFocusRequest++
         }
     }
+    if (LocalTvMode.current) {
+        TvBackToHome(enabled = backStack.size == 1 && backStack.firstOrNull() != QuayRoute.Home) {
+            switchTab(backStack, QuayRoute.Home)
+        }
+    }
     val activeDestination = when (backStack.firstOrNull()) {
         QuayRoute.Search -> TopLevelDestination.SEARCH
         QuayRoute.Downloads -> TopLevelDestination.DOWNLOADS
@@ -284,9 +293,11 @@ internal fun RailShell(
         RailPagePadding(insets.union(ime), density, QuayRail.Width, bottomClearance)
     }
     val haze = rememberHazeState()
+    // On a TV the rail's scrim doesn't blur the pages, so they needn't be recorded for it either.
+    val blurSource = if (LocalTvMode.current) Modifier else Modifier.hazeSource(haze)
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
-            Surface(chrome.contentModifier.fillMaxSize().hazeSource(haze), color = background, content = pages)
+            Surface(chrome.contentModifier.fillMaxSize().then(blurSource), color = background, content = pages)
         }
         RailScrim(haze, { navColors?.scheme?.background ?: background }, insets)
         SchemeTheme(navColors) {
@@ -544,6 +555,16 @@ private fun QuayNavHost(
             }
         },
     )
+}
+
+/**
+ * On a TV, Back on the first page of Search, Downloads or Account returns to Home, as on Android TV, so only Back on
+ * Home leaves the app.
+ */
+@Composable
+private fun TvBackToHome(enabled: Boolean, toHome: () -> Unit) {
+    val state = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(state, isBackEnabled = enabled, onBackCompleted = toHome)
 }
 
 @Composable
