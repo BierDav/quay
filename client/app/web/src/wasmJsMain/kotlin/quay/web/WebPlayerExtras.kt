@@ -34,7 +34,7 @@ internal class WebPlayerExtras(
 ) : PlayerExtras {
     override val elsewhere: PlayerElsewhere?
         get() = when {
-            cast.isConnected -> PlayerElsewhere(
+            casting -> PlayerElsewhere(
                 label = cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
                 icon = Icons.Rounded.CastConnected,
                 playing = !cast.remotePaused,
@@ -48,8 +48,11 @@ internal class WebPlayerExtras(
 
     override val hasConnect: Boolean get() = true
 
-    /** Whether Google Cast plays the video, while the page's own player waits paused. */
-    val casting: Boolean get() = cast.isConnected
+    /**
+     * Whether Google Cast plays the video, while the page's own player waits paused. Only a session picked in this
+     * tab: one the SDK joined from another Quay tab plays that tab's video.
+     */
+    val casting: Boolean get() = cast.isConnected && cast.pickedHere
 
     @Composable
     override fun ColumnScope.ConnectPanel(close: () -> Unit) {
@@ -71,7 +74,7 @@ internal class WebPlayerExtras(
 
     @Composable
     override fun RowScope.Actions() {
-        if (!cast.isConnected) PictureInPictureButton(pip)
+        if (!casting) PictureInPictureButton(pip)
     }
 }
 
