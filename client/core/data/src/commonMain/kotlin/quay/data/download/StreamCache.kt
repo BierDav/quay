@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -64,6 +65,9 @@ class StreamCache(
     /** Sessions that were closed and may still be writing, so a reopened video waits for them. */
     private val stopping = MutableStateFlow<Map<String, StreamSession>>(emptyMap())
 
+    /** How many sessions were opened, numbering each so a late close never replaces a newer stopping one. */
+    private val opened = MutableStateFlow(0L)
+
     /** How much the cache holds now. */
     val usedBytes: StateFlow<Long> = used.asStateFlow()
 
@@ -82,7 +86,7 @@ class StreamCache(
      */
     fun open(videoId: String, masterUrl: String, refreshUrl: suspend () -> String): StreamSession {
         require(isSafeFileName(videoId)) { "Unexpected video ID" }
-        val session = StreamSession(this, videoId, masterUrl, refreshUrl)
+        val session = StreamSession(this, videoId, masterUrl, refreshUrl, opened.updateAndGet { it + 1 })
         var previous: StreamSession? = null
         sessions.update { current ->
             previous = current[videoId]
@@ -107,7 +111,10 @@ class StreamCache(
 
     internal fun closed(session: StreamSession) {
         // Stopping first: an open() that no longer sees this session among the open ones finds it here.
-        stopping.update { it + (session.videoId to session) }
+        stopping.update { current ->
+            val known = current[session.videoId]
+            if (known != null && known.number > session.number) current else current + (session.videoId to session)
+        }
         sessions.update { current -> if (current[session.videoId] === session) current - session.videoId else current }
         session.stopped.invokeOnCompletion {
             stopping.update { current ->
@@ -233,16 +240,18 @@ class StreamCache(
         }
     }
 
+    // Each deletes from disk first, so a deletion that fails leaves the file indexed to be dropped again later.
     private fun deleteFile(videoId: String, name: String) {
-        val size = index?.get(videoId)?.remove(name) ?: return
+        if (index?.get(videoId)?.containsKey(name) != true) return
         SystemFileSystem.delete(Path(dir(videoId), name), mustExist = false)
+        val size = index?.get(videoId)?.remove(name) ?: return
         used.update { it - size }
     }
 
     private fun deleteVideo(videoId: String) {
+        dir(videoId).deleteRecursively()
         val size = index?.remove(videoId)?.values?.sum() ?: 0L
         lastUsed.remove(videoId)
-        dir(videoId).deleteRecursively()
         used.update { it - size }
     }
 
@@ -307,6 +316,8 @@ class StreamSession internal constructor(
     val videoId: String,
     private val masterUrl: String,
     private val refreshUrl: suspend () -> String,
+    /** The order sessions were opened in. */
+    internal val number: Long,
 ) {
     internal val scope = cache.newSessionScope()
     private val job: Job get() = scope.coroutineContext[Job]!!
@@ -365,9 +376,12 @@ class StreamSession internal constructor(
 
     /** Stops fetching ahead; what is on disk stays for the next time, until the cache needs the room. */
     fun close() {
+        if (!isClosed.compareAndSet(expect = false, update = true)) return
         scope.cancel()
         cache.closed(this)
     }
+
+    private val isClosed = MutableStateFlow(false)
 
     /** The name of [url] in this video's folder when the player asks for it through this session, else null. */
     fun nameOf(url: String): String? {
