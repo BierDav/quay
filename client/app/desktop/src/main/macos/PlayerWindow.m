@@ -448,14 +448,30 @@ JNIEXPORT void JNICALL Java_quay_desktop_player_MacPlayerWindow_enterMovieMode(
     onMain(^{ enterMovieMode(window, aspect); });
 }
 
-/** Animates back to the size [enterMovieMode] remembered and drops the movie's minimum size. */
+/**
+ * A frame of [size] where the movie stood in [from]: centred on it, as [movieFrame] centred the movie on the window,
+ * and kept on the screen. Leaving a movie gives Quay back its size, never its old place, so a window moved while
+ * the movie played stays where it was moved.
+ */
+static NSRect resizedInPlace(NSWindow *window, NSRect from, NSSize size) {
+    NSRect visible = (window.screen ?: NSScreen.mainScreen).visibleFrame;
+    NSRect target = NSMakeRect(round(NSMidX(from) - size.width / 2), round(NSMidY(from) - size.height / 2),
+        size.width, size.height);
+    target.origin.x = MAX(NSMinX(visible), MIN(target.origin.x, NSMaxX(visible) - size.width));
+    // Taller than this screen: keep the title bar on it rather than the bottom edge.
+    target.origin.y = MIN(MAX(NSMinY(visible), target.origin.y), NSMaxY(visible) - size.height);
+    return target;
+}
+
+/** Animates back to the size [enterMovieMode] remembered, where the window is now, and drops the movie's minimum. */
 static void restoreWindowSize(NSWindow *window) {
     NSValue *frame = objc_getAssociatedObject(window, SavedFrameKey);
     NSValue *minSize = objc_getAssociatedObject(window, SavedMinSizeKey);
     if (!frame) return;
     objc_setAssociatedObject(window, SavedFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(window, SavedMinSizeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    animate(0.35, ^{ [window.animator setFrame:frame.rectValue display:YES]; }, ^{
+    NSRect target = resizedInPlace(window, window.frame, frame.rectValue.size);
+    animate(0.35, ^{ [window.animator setFrame:target display:YES]; }, ^{
         window.contentMinSize = minSize.sizeValue;
     });
 }
@@ -531,12 +547,13 @@ static void animateFullscreenTransitions(NSWindow *window) {
             NSValue *windowed = objc_getAssociatedObject(w, WindowedFrameKey);
             objc_setAssociatedObject(w, WindowedFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             NSRect target = windowed ? windowed.rectValue : w.frame;
-            // A movie closed in fullscreen: head straight for the size it took over, not the movie's.
+            // A movie closed in fullscreen: head straight for the size it took over, not the movie's, where the
+            // movie's window stood.
             NSValue *saved = objc_getAssociatedObject(w, SavedFrameKey);
             NSValue *minSize = objc_getAssociatedObject(w, SavedMinSizeKey);
             BOOL restoring = objc_getAssociatedObject(w, PendingRestoreKey) && saved;
             if (restoring) {
-                target = saved.rectValue;
+                target = resizedInPlace(w, target, saved.rectValue.size);
                 objc_setAssociatedObject(w, PendingRestoreKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 objc_setAssociatedObject(w, SavedFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 objc_setAssociatedObject(w, SavedMinSizeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
