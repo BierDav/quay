@@ -58,6 +58,8 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.savedstate.serialization.SavedStateConfiguration
 import coil3.compose.SubcomposeAsyncImage
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.modules.SerializersModule
@@ -259,9 +261,9 @@ private fun QuayAppContent(
 
 /**
  * Pages fill the whole window, under the rail and any cutout beside it, and keep their content clear of both
- * through [LocalPagePadding], and of the Connect bar by [bottomClearance]. The rail has no surface: a scrim from the
- * window's edge keeps it readable. The rail and its scrim wear [navColors], the top page's colours, and the pages
- * their own.
+ * through [LocalPagePadding], and of the Connect bar by [bottomClearance]. The rail has no surface: [RailScrim]
+ * blurs and darkens the pages from the window's edge to keep it readable. The rail and its scrim wear [navColors],
+ * the top page's colours, and the pages their own.
  */
 @Composable
 internal fun RailShell(
@@ -280,11 +282,12 @@ internal fun RailShell(
     val pagePadding = remember(insets, ime, density, bottomClearance) {
         RailPagePadding(insets.union(ime), density, QuayRail.Width, bottomClearance)
     }
+    val haze = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
-            Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
+            Surface(chrome.contentModifier.fillMaxSize().hazeSource(haze), color = background, content = pages)
         }
-        Box(Modifier.fillMaxSize().railScrim({ navColors?.scheme?.background ?: background }, insets))
+        RailScrim(haze, { navColors?.scheme?.background ?: background }, insets)
         SchemeTheme(navColors) {
             val colors = MaterialTheme.colorScheme
             val itemColors = NavigationRailItemDefaults.colors(
@@ -316,7 +319,7 @@ internal fun RailShell(
 /**
  * Phones upright: pages fill the whole window, under Material's navigation bar on the bottom inset, and keep their
  * content clear of it, and of the Connect bar above it by [bottomClearance], through [LocalPagePadding]. Like the
- * rail, the bar has no surface: [barScrim] keeps it readable over whatever scrolls beneath. The bar and its scrim
+ * rail, the bar has no surface: [BarScrim] keeps it readable over whatever scrolls beneath. The bar and its scrim
  * wear [navColors], the top page's colours, and the pages their own.
  */
 @Composable
@@ -341,14 +344,12 @@ internal fun BarShell(
     val pagePadding = remember(pageInsets, density, bottomClearance) {
         RailPagePadding(pageInsets, density, 0.dp, bottomClearance)
     }
+    val haze = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
-            Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
+            Surface(chrome.contentModifier.fillMaxSize().hazeSource(haze), color = background, content = pages)
         }
-        Box(
-            Modifier.fillMaxSize()
-                .barScrim({ navColors?.scheme?.background ?: background }, insets, NavigationBarHeight),
-        )
+        BarScrim(haze, { navColors?.scheme?.background ?: background }, insets, NavigationBarHeight)
         SchemeTheme(navColors) {
             val colors = MaterialTheme.colorScheme
             val itemColors = NavigationBarItemDefaults.colors(
