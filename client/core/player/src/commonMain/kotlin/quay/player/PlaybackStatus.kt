@@ -41,7 +41,40 @@ data class PlaybackStatus(
 
     /** What the play/pause button and a toggle act on: pause while play is wanted, even while it loads. */
     val showsPause: Boolean get() = playWhenReady && phase != PlaybackPhase.ENDED && phase != PlaybackPhase.FAILED
+
+    /** Whether there is playback for a media session to control: anything but the end or a failure. */
+    val controllable: Boolean get() = phase != PlaybackPhase.ENDED && phase != PlaybackPhase.FAILED
+
+    /**
+     * What an explicit Play (a Play button, a media key, Connect's resume) does: nothing while play is already
+     * wanted, so a redundant Play never restarts a video in its last moments; from the start once it played to
+     * the end; otherwise resume where it stands.
+     */
+    val onPlay: PlayAction
+        get() = when {
+            showsPause -> PlayAction.NONE
+
+            phase == PlaybackPhase.ENDED || (durationMs > 0 && positionMs >= durationMs - END_SLACK_MS) ->
+                PlayAction.RESTART
+
+            else -> PlayAction.RESUME
+        }
 }
+
+/** See [PlaybackStatus.onPlay]. */
+enum class PlayAction {
+    /** Already playing or about to; leave it be. */
+    NONE,
+
+    /** Play from where it stands. */
+    RESUME,
+
+    /** Seek to the start, then play. */
+    RESTART,
+}
+
+/** How close to the end a paused video counts as played through, for players that don't report the end. */
+private const val END_SLACK_MS = 250L
 
 /**
  * Maps what a platform player reports onto [PlaybackStatus]; every backend (Media3 on Android, Nucleus over

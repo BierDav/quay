@@ -89,4 +89,37 @@ class PlaybackStatusTest {
         assertEquals(0, unknown.positionMs)
         assertEquals(0, unknown.durationMs)
     }
+
+    @Test
+    fun `a pause while the stream opens offers play, and play wanted offers pause`() {
+        // Android keeps the intent while it resolves the stream and applies it when preparing the item.
+        assertTrue(status(opening = true, playWhenReady = true).showsPause)
+        val pausedWhileOpening = status(opening = true, playWhenReady = false)
+        assertEquals(PlaybackPhase.LOADING, pausedWhileOpening.phase)
+        assertFalse(pausedWhileOpening.showsPause)
+    }
+
+    @Test
+    fun `play is ignored while play is already wanted, even in the last moments`() {
+        val nearTheEnd = playbackStatus(false, false, false, false, true, positionMs = 89_900, durationMs = 90_000)
+        assertEquals(PlayAction.NONE, nearTheEnd.onPlay)
+        assertEquals(PlayAction.NONE, status(buffering = true).onPlay)
+        assertEquals(PlayAction.NONE, status(opening = true).onPlay)
+    }
+
+    @Test
+    fun `play resumes a paused video and restarts one that played to the end`() {
+        assertEquals(PlayAction.RESUME, status(playWhenReady = false).onPlay)
+        assertEquals(PlayAction.RESTART, status(ended = true).onPlay)
+        val pausedAtTheEnd = playbackStatus(false, false, false, false, false, positionMs = 89_900, durationMs = 90_000)
+        assertEquals(PlayAction.RESTART, pausedAtTheEnd.onPlay)
+    }
+
+    @Test
+    fun `the media session goes away at the end and on a failure, even one before the stream opened`() {
+        assertTrue(status(opening = true).controllable)
+        assertTrue(status(playWhenReady = false).controllable)
+        assertFalse(status(ended = true).controllable)
+        assertFalse(status(opening = true, failed = true).controllable)
+    }
 }
