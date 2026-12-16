@@ -294,12 +294,20 @@ class QuayConnect(
     }
 
     /**
-     * Makes [device] the active one and the one to watch on; what plays elsewhere moves there at the same position.
+     * Makes [device] the active one and the one to watch on; what plays elsewhere, or here, moves there at the same
+     * position.
      */
     fun activate(device: ConnectDevice) {
         remember(device)
-        handOff(nowPlaying(), device)
+        handOff(nowPlaying() ?: playingHere(), device)
         scope.launch { if (!attempt { server.activate(device.id) }) handoff = null }
+    }
+
+    /** What this device's own player plays, as the list names this device; null when nothing does. */
+    private fun playingHere(): RemotePlayback? {
+        val local = latestLocal ?: return null
+        val here = devicesState.value.firstOrNull { it.id == identity.id } ?: return null
+        return RemotePlayback(here, local, local.positionSeconds)
     }
 
     private fun remember(device: ConnectDevice) {

@@ -600,6 +600,7 @@ internal fun Modifier.barGestures(gestures: () -> BarGestures): Modifier = point
             while (going) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                 going = change != null && change.pressed && drag.move(change)
+                if (change != null && !change.pressed) drag.release(change)
             }
             finished = true
         } finally {
@@ -640,12 +641,19 @@ private class AxisDrag(
             if (axis == Orientation.Horizontal) gestures.onSeek(step / width) else gestures.onVertical?.invoke(step)
             change.consume()
         }
-        val position = change.position
-        if (axis == Orientation.Horizontal && (position.x !in 0f..width || position.y !in 0f..height)) {
+        leaveIfOff(change.position)
+        return !abandoned && !left
+    }
+
+    /** The finger lifted at [change]: a seek let go off the bar is given up, like one that slid off it. */
+    fun release(change: PointerInputChange) = leaveIfOff(change.position)
+
+    private fun leaveIfOff(position: Offset) {
+        val off = position.x !in 0f..width || position.y !in 0f..height
+        if (axis == Orientation.Horizontal && !left && off) {
             left = true
             gestures.onSeekCancel()
         }
-        return !abandoned && !left
     }
 
     /** Past the lock: the axis most of the movement so far took, and all of that movement along it. */

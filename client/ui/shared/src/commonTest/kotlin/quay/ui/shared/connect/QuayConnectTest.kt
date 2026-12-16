@@ -539,6 +539,24 @@ class QuayConnectTest {
     }
 
     @Test
+    fun `playback moved from this device shows on the new one until it reports`() = runTest {
+        val connect = connect()
+        server.events.trySend(ConnectEvent.Devices(listOf(device("tv", ConnectDevice.Kind.TV), device("phone"))))
+        runCurrent()
+        connect.report(playback(300.0))
+        runCurrent()
+        connect.pick(device("tv", ConnectDevice.Kind.TV))
+        runCurrent()
+        // The TV is active but its player has not started yet.
+        server.events.trySend(
+            ConnectEvent.Devices(listOf(device("tv", ConnectDevice.Kind.TV, active = true), device("phone"))),
+        )
+        runCurrent()
+        assertEquals("tv", connect.nowPlaying()?.device?.id, "the bar stays, on the TV")
+        assertEquals(300.0, connect.nowPlaying()?.positionSeconds)
+    }
+
+    @Test
     fun `a handoff the device never starts, or one to this device, lets the bar go`() = runTest {
         val connect = connect()
         val tv = device("tv", ConnectDevice.Kind.TV, active = true, playback = playback(600.0))
