@@ -87,14 +87,20 @@ internal fun rememberTouchpadDrag(): TouchpadDrag {
     return drag
 }
 
-/** Over the whole overlay while [touchpad] drags: takes every touchpad and wheel event for it, wherever it lands. */
+/**
+ * Over the whole overlay while [touchpad] drags: takes every touchpad and wheel event for it, wherever it lands. A
+ * press there ends the drag at once, so the layer is gone for the next one.
+ */
 @Composable
 internal fun TouchpadCapture(touchpad: TouchpadDrag) {
     Box(
         Modifier.fillMaxSize().pointerInput(touchpad) {
             val step = wheelStep.toPx()
             awaitPointerEventScope {
-                while (true) touchpad.take(awaitPointerEvent(), step)
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type == PointerEventType.Press) touchpad.end() else touchpad.take(event, step)
+                }
             }
         },
     )
@@ -156,6 +162,7 @@ internal fun listGestures(drag: OpenDrag, fling: Float) = BarGestures(
     onVertical = drag::move,
     onVerticalEnd = { drag.end(it, fling) },
     onVerticalStart = drag::start,
+    onVerticalCancel = drag::abort,
 )
 
 private fun PointerEventType.isScroll() =
