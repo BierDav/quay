@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.SharedPreferencesLanguageStore
+import quay.ui.shared.pairing.TvPairingRunner
 
 class QuayApplication : Application() {
     internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -16,6 +17,9 @@ class QuayApplication : Application() {
 
     internal lateinit var phoneAuth: PhoneAuth
         private set
+
+    /** A TV's pairing, from poll to kept session, outside any screen or activity. */
+    internal val tvPairing = TvPairingRunner(appScope)
 
     /** This phone's or TV's Quay Connect. */
     internal val connect by lazy { AndroidConnect(this) }

@@ -105,7 +105,8 @@ internal class PhoneAuth(
                         SERVER,
                         session.server,
                     ).putString(PROFILE, session.profile).putString(NAME, session.name)
-                        .putString(TOKEN, session.token).remove(PENDING_SERVER).remove(VERIFIER).commit(),
+                        .putString(TOKEN, session.token).putString(SESSION_SERVER, session.server)
+                        .remove(PENDING_SERVER).remove(VERIFIER).commit(),
                 )
                 connect(session)
             }
@@ -123,8 +124,16 @@ internal class PhoneAuth(
             mutableState.value = if (server == null) {
                 PhoneAuthState.SignedOut(input, "Enter a valid HTTPS server address.")
             } else {
-                prefs.edit().putString(SERVER, server).apply()
-                PhoneAuthState.SignedOut(server)
+                val edit = prefs.edit().putString(SERVER, server)
+                // A session kept for another server must never be sent to this one: it goes with the switch.
+                if (keptSessionServer()?.let(::httpsOrigin) != server) {
+                    edit.remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER)
+                }
+                if (edit.commit()) {
+                    PhoneAuthState.SignedOut(server)
+                } else {
+                    PhoneAuthState.SignedOut(server, "Could not save the server address.")
+                }
             }
         }
     }
@@ -136,7 +145,9 @@ internal class PhoneAuth(
     suspend fun signInPaired(serverInput: String, session: SessionDTO): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             val server = httpsOrigin(serverInput) ?: return@withLock false
-            if (mutableState.value !is PhoneAuthState.SignedOut) return@withLock false
+            // Only an approval for the server the TV uses now counts: the user may have switched meanwhile.
+            val selected = mutableState.value as? PhoneAuthState.SignedOut ?: return@withLock false
+            if (httpsOrigin(selected.server) != server) return@withLock false
             val paired = PhoneSession(
                 server,
                 session.profile.id,
@@ -145,11 +156,18 @@ internal class PhoneAuth(
             )
             mutableState.value = PhoneAuthState.Starting
             mutableState.value = recover(PhoneAuthState.SignedOut(server, "Sign-in failed. Try signing in again.")) {
-                checkSaved(
-                    prefs.edit().putString(SERVER, paired.server).putString(PROFILE, paired.profile)
-                        .putString(NAME, paired.name).putString(TOKEN, paired.token).commit(),
-                )
-                connect(paired)
+                // The session is kept, with its own server, only once its profile opened; if keeping it fails,
+                // the profile closes again, so no state is left that a restart would resume with.
+                val signedIn = connect(paired)
+                val saved = prefs.edit().putString(SERVER, paired.server).putString(SESSION_SERVER, paired.server)
+                    .putString(PROFILE, paired.profile).putString(NAME, paired.name).putString(TOKEN, paired.token)
+                    .commit()
+                if (!saved) {
+                    currentSession = null
+                    host.signOut(driver)
+                    throw IOException("Could not save credentials")
+                }
+                signedIn
             }
             mutableState.value is PhoneAuthState.SignedIn
         }
@@ -165,7 +183,7 @@ internal class PhoneAuth(
                     if (!response.success && response.status != 401) throw IOException("Session revocation failed")
                 }
                 checkSaved(
-                    prefs.edit().remove(PROFILE).remove(NAME).remove(TOKEN).remove(VERIFIER)
+                    prefs.edit().remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER).remove(VERIFIER)
                         .putLong(CLEAR_EPOCH, prefs.getLong(CLEAR_EPOCH, 0) + 1).commit(),
                 )
                 host.signOut(driver)
@@ -236,9 +254,15 @@ internal class PhoneAuth(
     private fun loadSession(): PhoneSession? {
         val profile = prefs.getString(PROFILE, null) ?: return null
         val token = prefs.getString(TOKEN, null) ?: return null
-        val server = httpsOrigin(server()) ?: return null
+        val server = keptSessionServer()?.let(::httpsOrigin) ?: return null
         return PhoneSession(server, profile, prefs.getString(NAME, null) ?: "Quay user", token)
     }
+
+    /**
+     * The server the kept session belongs to. Installs from before it was stored kept the session's server as the
+     * server address, which only changed with a new session then.
+     */
+    private fun keptSessionServer(): String? = prefs.getString(SESSION_SERVER, null) ?: prefs.getString(SERVER, null)
 
     private fun server() = prefs.getString(SERVER, null) ?: BuildConfig.QUAY_SERVER_URL
 
@@ -265,6 +289,7 @@ internal class PhoneAuth(
 
     private companion object {
         const val SERVER = "server"
+        const val SESSION_SERVER = "session_server"
         const val PENDING_SERVER = "pending_server"
         const val VERIFIER = "verifier"
         const val PROFILE = "profile"

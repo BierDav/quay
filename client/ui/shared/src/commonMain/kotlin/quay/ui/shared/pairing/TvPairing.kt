@@ -1,11 +1,14 @@
 package quay.ui.shared.pairing
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import quay.api.QuayApiClient
 import quay.api.generated.models.PairingDTO
 import quay.api.generated.models.PairingPollDTO
@@ -142,5 +145,40 @@ class TvPairing(private val api: TvPairingApi, private val retryDelay: Duration 
 
     private companion object {
         const val MAX_INTERVAL_SECONDS = 30L
+    }
+}
+
+/**
+ * Keeps a TV's pairing running in [scope], which outlives the sign-in screen: from each poll to keeping the approved
+ * session, nothing the screen does (going away as the TV signs in, being shown again) can cancel it halfway, and a
+ * screen shown again picks up the same code. One server at a time: pairing with another origin stops the old
+ * pairing. Call it from the main thread.
+ */
+class TvPairingRunner(private val scope: CoroutineScope) {
+    private var origin: String? = null
+    private var current: TvPairing? = null
+    private var job: Job? = null
+
+    /**
+     * The pairing for [origin], started with [api] unless one is running for it. [finish] keeps an approved session
+     * with the origin it was approved on and returns whether the TV is now signed in; until then, codes keep coming.
+     */
+    fun pair(
+        origin: String,
+        api: () -> TvPairingApi,
+        finish: suspend (origin: String, session: SessionDTO) -> Boolean,
+    ): TvPairing {
+        val running = current
+        if (origin == this.origin && running != null && job?.isActive == true) return running
+        job?.cancel()
+        val pairing = TvPairing(api())
+        this.origin = origin
+        current = pairing
+        job = scope.launch {
+            do {
+                val signedIn = finish(origin, pairing.awaitSession())
+            } while (!signedIn)
+        }
+        return pairing
     }
 }

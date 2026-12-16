@@ -12,9 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import quay.api.generated.models.SessionDTO
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.tv.QuayTvApp
@@ -68,14 +66,11 @@ class TvActivity : ComponentActivity() {
                         scope.launch { app.phoneAuth.useServer(server) }
                     }
 
-                    override fun pairingOrigin(server: String) = app.phoneAuth.serverOrigin(server)
-
-                    override fun pairing(origin: String) = QuayTvPairingApi(origin, tvName())
-
-                    // The server hands the session out once, and the sign-in screen goes away as the TV signs in;
-                    // keeping the session runs in the app's scope so that can't cancel it halfway.
-                    override suspend fun finishPaired(origin: String, session: SessionDTO) =
-                        app.appScope.async { app.phoneAuth.signInPaired(origin, session) }.await()
+                    override fun pairing(server: String) = app.phoneAuth.serverOrigin(server)?.let { origin ->
+                        app.tvPairing.pair(origin, { QuayTvPairingApi(origin, tvName()) }) { approvedOn, session ->
+                            app.phoneAuth.signInPaired(approvedOn, session)
+                        }
+                    }
                 }
             }
             QuayTvApp(
