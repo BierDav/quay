@@ -868,108 +868,6 @@ class SharedScreensRenderTest {
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
     }
 
-    @Test
-    fun `hero scrims cover their artwork to the last pixel wherever an edge falls between pixels`() {
-        useFakeArtwork()
-        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'") }
-        platform = FakePlatform(mockApi(heroBackdrops = true))
-        val heroes = listOf(
-            Triple(
-                quay.ui.shared.screens.TITLE_HERO_TAG,
-                "87%",
-                @Composable {
-                    SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
-                },
-            ),
-            Triple(
-                quay.ui.shared.screens.HOME_HERO_TAG,
-                "More",
-                @Composable {
-                    val viewModel = remember { HomeViewModel(session.library) }
-                    val state by viewModel.uiState.collectAsState()
-                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
-                },
-            ),
-        )
-        // A page halfway through a swipe sits between pixels, and a stretched list ends between them.
-        val transforms = listOf<Pair<String, GraphicsLayerScope.() -> Unit>>(
-            "at rest" to {},
-            "moved 0.3 px" to { translationX = 0.3f },
-            "moved 0.5 px" to { translationX = 0.5f },
-            "stretched" to {
-                scaleY = STRETCH
-                transformOrigin = TransformOrigin(0f, 0f)
-            },
-        )
-        for ((tag, waitFor, screen) in heroes) {
-            for (density in listOf(1f, 1.5f, 2f, 2.25f)) {
-                for ((name, transform) in transforms) {
-                    val edges = heroEdges(density, tag, waitFor, transform, screen)
-                    assertTrue(
-                        edges.left <= RAW_ARTWORK_LIMIT && edges.bottom <= RAW_ARTWORK_LIMIT,
-                        "$tag $name at ${density}x: artwork shows past the scrim at the left edge " +
-                            "(${edges.left}) or the bottom (${edges.bottom})",
-                    )
-                }
-            }
-        }
-    }
-
-    private class HeroEdges(val left: Float, val bottom: Float)
-
-    /** How much brighter than the page the hero's left pixel column and its last pixel rows get, at most. */
-    private fun heroEdges(
-        density: Float,
-        tag: String,
-        waitFor: String,
-        transform: GraphicsLayerScope.() -> Unit,
-        screen: @Composable () -> Unit,
-    ): HeroEdges {
-        var edges: HeroEdges? = null
-        runDesktopComposeUiTest((1100 * density).toInt(), (820 * density).toInt(), testTimeout = 6.minutes) {
-            var background = Color.Unspecified
-            setContent {
-                CompositionLocalProvider(LocalDensity provides Density(density)) {
-                    QuayTheme {
-                        background = MaterialTheme.colorScheme.background
-                        Surface { Box(Modifier.graphicsLayer(transform)) { screen() } }
-                    }
-                }
-            }
-            waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            // Home's hero keeps animating, so the artwork gets a few frames to arrive instead of waiting for idle.
-            mainClock.autoAdvance = false
-            repeat(5) { mainClock.advanceTimeByFrame() }
-            val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
-            val pixels = onRoot().captureToImage().toPixelMap()
-            fun brightness(color: Color) = (color.red + color.green + color.blue) / 3f * 255f
-            val page = brightness(background)
-            fun excess(x: Int, y: Int) = brightness(pixels[x, y]) - page
-            val left = (bounds.left.value * density).toInt()
-            val right = (bounds.right.value * density).toInt() - 4
-            val bottom = (bounds.bottom.value * density).toInt()
-            val inside = (bounds.top.value * density).toInt() + 40 until bottom - 40
-            edges = HeroEdges(
-                left = inside.step(3).maxOf { excess(left, it) },
-                bottom = (bottom - 1..(bottom * STRETCH).toInt() + 1).maxOf { y ->
-                    (left + 4 until right step 3).maxOf { excess(it, y) }
-                },
-            )
-        }
-        return requireNotNull(edges)
-    }
-
-    private fun useFakeArtwork() {
-        val artwork = fakeArtwork()
-        SingletonImageLoader.setUnsafe(
-            ImageLoader.Builder(PlatformContext.INSTANCE).components {
-                add(FakeArtworkFetcher.Factory(artwork))
-            }.build(),
-        )
-    }
-
     // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
     private fun render(
         name: String,
@@ -1071,6 +969,15 @@ private suspend fun seed(store: ProfileSyncStore) {
 }
 
 /** Hands every artwork request the same decoded picture, the way Coil's memory cache would on a warm app. */
+private fun useFakeArtwork() {
+    val artwork = fakeArtwork()
+    SingletonImageLoader.setUnsafe(
+        ImageLoader.Builder(PlatformContext.INSTANCE).components {
+            add(FakeArtworkFetcher.Factory(artwork))
+        }.build(),
+    )
+}
+
 private class FakeArtworkFetcher(private val image: CoilImage) : Fetcher {
     override suspend fun fetch() = ImageFetchResult(image, false, DataSource.MEMORY)
 
@@ -1350,4 +1257,149 @@ private fun WithBackInput(input: NavigationEventInput, content: @Composable () -
         onDispose { owner.navigationEventDispatcher.removeInput(input) }
     }
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, content = content)
+}
+
+/** The heroes' scrims at every density and sub-pixel offset: many full renders, so a class of its own. */
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
+class HeroScrimRenderTest {
+    private lateinit var dbDir: File
+    private lateinit var scope: CoroutineScope
+    private lateinit var store: ProfileSyncStore
+    private lateinit var platform: FakePlatform
+
+    @BeforeTest
+    fun setUp() = runBlocking {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        dbDir = Files.createTempDirectory("quay-scrim-test").toFile()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        store = ProfileSyncStore.openLocal(
+            ProfileId(PROFILE),
+            DatabaseDriverFactory(),
+            scope,
+            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
+        )
+        seed(store)
+        platform = FakePlatform(mockApi())
+    }
+
+    @AfterTest
+    fun tearDown() = runBlocking {
+        SingletonImageLoader.reset()
+        store.close()
+        scope.cancel()
+        dbDir.deleteRecursively()
+        Dispatchers.resetMain()
+    }
+
+    private val session get() = QuaySession(
+        "Ada",
+        "https://quay.test",
+        store,
+        OfflineFirstLibraryRepository(store.session.database),
+    )
+
+    @Test
+    fun `hero scrims cover their artwork to the last pixel wherever an edge falls between pixels`() {
+        useFakeArtwork()
+        runBlocking { store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'") }
+        platform = FakePlatform(mockApi(heroBackdrops = true))
+        val heroes = listOf(
+            Triple(
+                quay.ui.shared.screens.TITLE_HERO_TAG,
+                "87%",
+                @Composable {
+                    SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+                },
+            ),
+            Triple(
+                quay.ui.shared.screens.HOME_HERO_TAG,
+                "More",
+                @Composable {
+                    val viewModel = remember { HomeViewModel(session.library) }
+                    val state by viewModel.uiState.collectAsState()
+                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
+                },
+            ),
+        )
+        // A page halfway through a swipe sits between pixels, and a stretched list ends between them.
+        val transforms = listOf<Pair<String, GraphicsLayerScope.() -> Unit>>(
+            "at rest" to {},
+            "moved 0.3 px" to { translationX = 0.3f },
+            "moved 0.5 px" to { translationX = 0.5f },
+            "stretched" to {
+                scaleY = STRETCH
+                transformOrigin = TransformOrigin(0f, 0f)
+            },
+        )
+        for ((tag, waitFor, screen) in heroes) {
+            for (density in listOf(1f, 1.5f, 2f, 2.25f)) {
+                for ((name, transform) in transforms) {
+                    val edges = heroEdges(density, tag, waitFor, transform, screen)
+                    assertTrue(
+                        edges.left <= RAW_ARTWORK_LIMIT && edges.bottom <= RAW_ARTWORK_LIMIT,
+                        "$tag $name at ${density}x: artwork shows past the scrim at the left edge " +
+                            "(${edges.left}) or the bottom (${edges.bottom})",
+                    )
+                }
+            }
+        }
+    }
+
+    private class HeroEdges(val left: Float, val bottom: Float)
+
+    /** How much brighter than the page the hero's left pixel column and its last pixel rows get, at most. */
+    private fun heroEdges(
+        density: Float,
+        tag: String,
+        waitFor: String,
+        transform: GraphicsLayerScope.() -> Unit,
+        screen: @Composable () -> Unit,
+    ): HeroEdges {
+        var edges: HeroEdges? = null
+        runDesktopComposeUiTest((1100 * density).toInt(), (820 * density).toInt(), testTimeout = 6.minutes) {
+            var background = Color.Unspecified
+            // Frame by frame from the start: a free-running clock would play Home's ten-second backdrop drift and
+            // its carousel frame after frame before the page counts as idle, which CI's CPU renderer can't afford.
+            mainClock.autoAdvance = false
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(density)) {
+                    QuayTheme {
+                        background = MaterialTheme.colorScheme.background
+                        Surface { Box(Modifier.graphicsLayer(transform)) { screen() } }
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 15_000) {
+                mainClock.advanceTimeByFrame()
+                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            // The artwork arrives on its own time; measure only once it covers the middle of the hero.
+            waitUntil(timeoutMillis = 15_000) {
+                mainClock.advanceTimeByFrame()
+                val hero = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+                val middle = onRoot().captureToImage().toPixelMap()[
+                    ((hero.left + hero.right).value / 2 * density).toInt(),
+                    ((hero.top.value + 120) * density).toInt(),
+                ]
+                abs(middle.red - background.red) + abs(middle.green - background.green) > 0.1f
+            }
+            repeat(5) { mainClock.advanceTimeByFrame() }
+            val bounds = onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            val pixels = onRoot().captureToImage().toPixelMap()
+            fun brightness(color: Color) = (color.red + color.green + color.blue) / 3f * 255f
+            val page = brightness(background)
+            fun excess(x: Int, y: Int) = brightness(pixels[x, y]) - page
+            val left = (bounds.left.value * density).toInt()
+            val right = (bounds.right.value * density).toInt() - 4
+            val bottom = (bounds.bottom.value * density).toInt()
+            val inside = (bounds.top.value * density).toInt() + 40 until bottom - 40
+            edges = HeroEdges(
+                left = inside.step(3).maxOf { excess(left, it) },
+                bottom = (bottom - 1..(bottom * STRETCH).toInt() + 1).maxOf { y ->
+                    (left + 4 until right step 3).maxOf { excess(it, y) }
+                },
+            )
+        }
+        return requireNotNull(edges)
+    }
 }
