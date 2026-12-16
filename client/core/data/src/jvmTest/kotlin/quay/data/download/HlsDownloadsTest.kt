@@ -3,9 +3,11 @@ package quay.data.download
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
@@ -39,8 +41,9 @@ class HlsDownloadsTest {
         withTimeout(10_000) { downloads.first { it[videoId]?.status == status } }.getValue(videoId)
 
     @AfterTest
-    fun tearDown() {
-        scope.cancel()
+    fun tearDown() = runBlocking<Unit> {
+        // Joined, so nothing the test started still writes into the folder while it is deleted.
+        scope.coroutineContext.job.cancelAndJoin()
         root.deleteRecursively()
     }
 
@@ -96,6 +99,21 @@ class HlsDownloadsTest {
         engine.awaitStatus("v1", DownloadStatus.DONE)
         assertEquals(before, server.requestsOf(server.segmentName("main", 0)), "a saved segment was fetched again")
         assertEquals(2, server.requestsOf(broken))
+    }
+
+    @Test
+    fun retryingTheMomentItFailsStartsAgain() = runBlocking<Unit> {
+        val engine = downloads()
+        server.failing[server.segmentName("main", 0)] = 404
+        // Unconfined: retries on the thread that reports the failure, before the failed run has returned.
+        launch(Dispatchers.Unconfined) {
+            engine.downloads.first { it["v1"]?.status == DownloadStatus.FAILED }
+            server.failing.clear()
+            engine.retry("v1")
+        }
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertNotNull(engine.localPlaylist("v1"))
     }
 
     @Test
