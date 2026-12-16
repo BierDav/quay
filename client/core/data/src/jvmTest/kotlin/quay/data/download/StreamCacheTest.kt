@@ -3,9 +3,10 @@ package quay.data.download
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
@@ -47,8 +48,9 @@ class StreamCacheTest {
     }
 
     @AfterTest
-    fun tearDown() {
-        scope.cancel()
+    fun tearDown() = runBlocking<Unit> {
+        // Joined, so nothing the test started still writes into the folder while it is deleted.
+        scope.coroutineContext.job.cancelAndJoin()
         root.deleteRecursively()
     }
 

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -228,16 +229,22 @@ class HlsDownloads(
     @Suppress("TooGenericExceptionCaught") // Any failure stops the download and is shown on the Downloads page.
     private suspend fun run(videoId: String) {
         removals.value[videoId]?.join()
-        try {
+        val error: String? = try {
             gate.exclusive { download(videoId) }
-            currentCoroutineContext().ensureActive() // removed meanwhile: a late result must not list it again
-            set(videoId) { it.copy(status = DownloadStatus.DONE, progress = 1f, error = null, bytesPerSecond = 0L) }
+            null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            currentCoroutineContext().ensureActive()
-            set(videoId) {
-                it.copy(status = DownloadStatus.FAILED, error = downloadFailureMessage(failure), bytesPerSecond = 0L)
+            downloadFailureMessage(failure)
+        }
+        currentCoroutineContext().ensureActive() // removed meanwhile: a late result must not list it again
+        // Let go of the video before saying it stopped, so a retry the moment it failed starts a new run.
+        jobs.forget(videoId, currentCoroutineContext().job)
+        set(videoId) {
+            if (error == null) {
+                it.copy(status = DownloadStatus.DONE, progress = 1f, error = null, bytesPerSecond = 0L)
+            } else {
+                it.copy(status = DownloadStatus.FAILED, error = error, bytesPerSecond = 0L)
             }
         }
     }
