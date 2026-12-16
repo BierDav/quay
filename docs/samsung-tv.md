@@ -2,8 +2,12 @@
 
 Samsung TVs run Tizen, whose apps are web pages packaged as a `.wgt`. Quay's TV app is a small package,
 installed once through the TV's Developer Mode, whose only page is a launcher: it checks the TV's web engine and
-shows the Quay web app from the server (`https://quay.quickme.at/` by default) in a frame over the whole screen. Every deploy of the web app reaches
-the TV the next time Quay opens on it; the package only needs reinstalling when the launcher itself changes.
+shows the Quay web app from the server (`https://quay.quickme.at/` by default) in a frame over the whole screen.
+Every deploy of the web app reaches the TV the next time Quay opens on it; the package only needs reinstalling when
+the launcher itself changes.
+
+The app's own web view shows **nothing but Quay**, which the remote drives. It has no pointer, so any other page
+(a link, the identity provider's sign-in, the pairing page) opens in the TV's own browser, which has one.
 
 On the TV the web app runs in **TV mode**: the same shared screens as in a browser, at 10-foot scale and driven by
 the remote (see [TV mode](#tv-mode)).
@@ -30,7 +34,7 @@ for it, which an install tool such as Apps2Samsung adds (below). Settings, as en
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `QUAY_TV_URL` | `https://quay.quickme.at/` | the web app the TV opens |
-| `QUAY_TV_ALLOW_NAVIGATION` | the URL's host and `*.` its parent domain | hosts the app may show; the identity provider's sign-in pages must be among them (add social sign-in hosts if it offers any) |
+| `QUAY_TV_ALLOW_NAVIGATION` | the URL's host | hosts the app's own web view may show; only Quay (other pages open in the TV's browser) |
 | `QUAY_TV_PACKAGE` | `QuayMedia1` | Tizen package ID (10 letters or digits); the app ID is `<package>.Quay` |
 | `QUAY_TV_VERSION` | `1.0.0` | package version; raise it to install a new launcher over an old one |
 | `TIZEN_SECURITY_PROFILE` | none | sign with this Tizen CLI certificate profile ([Tizen Studio](#alternative-tizen-studio-cli)) |
@@ -110,14 +114,16 @@ Samsung's own tools work too; they need a Samsung certificate made with the Cert
 - **The launcher** (anything in `tizen/`) needs a new package: raise `QUAY_TV_VERSION`, build, install again the
   same way. A launcher with the [bridge](#how-the-pieces-fit) still opens a web app from before it, as the whole
   page (without links in the TV's browser), so the two can be updated in either order. Moving from a launcher
-  without the bridge to one with it signs the TV out once: the framed web app keeps its own storage (below). Keep the same certificate, or uninstall Quay first.
+  without the bridge to one with it signs the TV out once: the framed web app keeps its own storage (below). Keep
+  the same certificate, or uninstall Quay first.
 - Packages signed for Developer Mode keep working; if the TV ever refuses to start Quay over its certificate,
   sign and install it again.
 
 ## TV mode
 
-The web app switches to TV mode when its user agent says Tizen (or `window.tizen` exists), and with `?tv=1` in
-any browser, to try it with a keyboard (`?tv=0` turns it off again for that tab).
+The web app switches to TV mode when the TV app's launcher opens it (with `?tv=tizen`), and with `?tv=1` in any
+browser, to try it with a keyboard (`?tv=0` turns it off again for that tab). Not from the user agent: the TV's own
+browser says Tizen too, and shows the normal web app, for its pointer (the pairing page, say).
 
 - **D-pad:** the arrows move focus between everything on screen that can be pressed (rail, hero buttons, cards,
   row headers, buttons on title pages), and **OK** presses it. A white ring with a dark halo marks the focused
@@ -133,16 +139,16 @@ any browser, to try it with a keyboard (`?tv=0` turns it off again for that tab)
 - **10-foot scale:** everything is laid out on a 960 dp wide screen (twice as large on a 1080p TV), with a safe
   margin at the edges. The blur behind the rail, the title header and the player's controls becomes a plain tint,
   which a TV's engine draws far more cheaply.
-- **Links** that leave Quay (a trailer on YouTube, say) open in the TV's own browser; Quay stays open behind it,
-  and the TV's Back or app bar returns to it. Off the TV, and with `?tv=1` in a desktop browser, they open in a new
-  tab as usual.
-- **Sign-in:** **Continue to sign in** opens the identity provider's page in a window of the Quay app; fill it in
-  with the remote and the TV's on-screen keyboard, and the window closes and Quay signs in. The session stays in the
-  app's storage. (The Android TV app signs in on the same page.) It doesn't open in the TV's browser: the identity
-  provider would return there, to a page that isn't the TV app and has neither its PKCE verifier nor its storage, so
-  the app would never learn the sign-in happened. Signing in from the TV's browser (or a phone) needs the TV pairing
-  in [design.md](design.md#sign-in): the TV app shows a code, the browser approves it, and the TV app asks the server
-  for the session. Its verification page can open in the TV's browser with `openInTvBrowser` (`TvWeb.kt`).
+- **Links** (a trailer on YouTube, say, or any page of the Quay server that isn't the app) open in the TV's own
+  browser; Quay stays open behind it, and the TV's Back or app bar returns to it. Off the TV, and with `?tv=1` in a
+  desktop browser, they open in a new tab as usual.
+- **Sign-in:** not in the TV app's web view, which has no pointer for the identity provider's pages. The TV signs in
+  by pairing ([design.md](design.md#sign-in)): the TV app shows a code, someone signs in and approves it on a phone,
+  or on the TV with **Sign in on this TV**, which opens the server's `/pair` page in the TV's browser
+  (`openInTvBrowser`, offered only when `canOpenInTvBrowser()`, `TvWeb.kt`), and the TV app asks the server for its
+  session. Until the pairing sign-in lands, the TV app's sign-in screen only says that signing in on the TV isn't
+  available yet. The TV's browser couldn't run the usual sign-in for the app either: the identity provider would
+  return there, to a page that isn't the TV app and has neither its PKCE verifier nor its storage.
 
 ### How the pieces fit
 
@@ -169,14 +175,13 @@ any browser, to try it with a keyboard (`?tv=0` turns it off again for that tab)
     when it starts with `?tv=tizen`).
 - In the frame, the web app is a third party to the launcher's `file://` page, and the TV's Chromium keeps its
   storage (local storage, IndexedDB with PowerSync's database) apart from the same server's storage as a whole
-  page; it persists across launches. The identity provider refuses to show in a frame (`X-Frame-Options`), so the
-  sign-in runs in a window of the app's own (`window.open`); when the identity provider returns there with
-  `?code=…`, `tv.js` hands the code to the page that opened the window (same origin only) and closes it, and that
-  page exchanges it with the PKCE verifier it kept.
+  page; it persists across launches. (The identity provider refuses to show in a frame anyway,
+  `X-Frame-Options`.)
 - `client/app/web/.../TvWeb.kt` detects TV mode, catches the remote's Back and media keys before Compose (on the
-  window, while capturing), keeps the keyboard on Compose's canvas, and scales the density. It sends links that
-  leave the app's origin (`openLink`, also Compose's `LocalUriHandler`) and Back on Home (`exitTvApp`) over the
-  bridge when the launcher answered (`hasTvBridge`), and opens the sign-in window (`openSignInWindow`).
+  window, while capturing), keeps the keyboard on Compose's canvas, and scales the density. In the TV app
+  (`isTizenApp`) it sends every link (`openLink`, also Compose's `LocalUriHandler`) and Back on Home (`exitTvApp`)
+  over the bridge when the launcher answered (`hasTvBridge`), and shows the sign-in screen without the identity
+  provider (`TvSignIn.kt`).
 - `client/ui/shared/.../tv/` holds TV mode itself, for every platform: `TvRemoteScope` (D-pad focus, the focus
   ring, Back as a `NavigationEventInput`, leaving the app at the root), `TvPageFocus` (each page's first and
   remembered focus, after Android TV's `TvFocusMemory`). The shared screens read `LocalTvMode` where TV mode
@@ -187,8 +192,6 @@ any browser, to try it with a keyboard (`?tv=0` turns it off again for that tab)
 - **"Quay can't be reached"**: the TV can't load `<url>readyz`. Check the TV's network; the launcher retries on its
   own and on OK.
 - **"This TV's web engine is too old"**: update the TV's software. The message names the engine it found.
-- **The sign-in page doesn't open**: its host isn't in `QUAY_TV_ALLOW_NAVIGATION`. Rebuild with it added and
-  reinstall.
 - **Links don't open in the TV's browser**: the launcher is from before the bridge, or the web app is (it then runs
   as the whole page); install the current launcher, deploy the current web app.
 - **Debugging**: with Tizen Studio, a web app started in debug mode (Tizen Studio's *Debug As*, or
@@ -206,7 +209,6 @@ any browser, to try it with a keyboard (`?tv=0` turns it off again for that tab)
 - **Video**: the player streams Quay's HLS (fMP4) through hls.js and Media Source Extensions, which Tizen's
   Chromium supports for H.264 and HEVC video with AAC audio. Surround tracks (AC-3, E-AC-3) depend on what the
   TV's MSE accepts; a track it refuses won't play. Not yet tried on the TV.
-- **Sign-in page**: the identity provider's page is a normal web page, outside Quay's code, so Quay's D-pad
-  handling doesn't run there; how far the TV's own arrow-key handling moves between its fields is untested. The
-  on-screen keyboard and OK work. A phone-based sign-in (the TV pairing in [design.md](design.md#sign-in), not
-  built yet on the server) would avoid typing on the TV.
+- **Sign-in**: until the pairing sign-in lands, a TV app that isn't signed in yet can't sign in.
+- **Links with an old launcher**: a launcher from before the bridge opens the web app as the whole page, where
+  links can't reach the TV's browser; they open nothing.

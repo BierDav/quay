@@ -36,11 +36,9 @@ import quay.ui.shared.screens.SharedSignInScreen
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
-    // The sign-in window of the Samsung TV app has handed its answer back and closes (tv.js).
-    if (isSignInWindow()) return
     val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val profileHost = ActiveProfileHost(scope = hostScope)
-    val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin(), scope = hostScope)
+    val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
     val languageSettings = LanguageSettings(LocalStorageLanguageStore())
     val tvRemote = createTvRemote()
 
@@ -75,12 +73,17 @@ private fun WebApp(auth: WebAuth, profileHost: ActiveProfileHost, hostScope: Cor
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
-            is WebAuthState.SignedOut -> SharedSignInScreen(
-                server = auth.server,
-                error = state.error,
-                onSignIn = { auth.signIn() },
-                serverEditable = false,
-            )
+            is WebAuthState.SignedOut -> if (isTizenApp()) {
+                // The TV app's web view shows only Quay: no identity provider's pages, which need a pointer.
+                TvSignInUnavailable()
+            } else {
+                SharedSignInScreen(
+                    server = auth.server,
+                    error = state.error,
+                    onSignIn = { auth.signIn() },
+                    serverEditable = false,
+                )
+            }
 
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }

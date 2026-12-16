@@ -23,8 +23,8 @@
 
     <access origin="*" subdomains="true"/>
     <!--
-      The web app (in the launcher's frame) and the sign-in pages it opens in a window of the app's own; anything else
-      stays out of the app (links leave through the TV's browser instead).
+      The web app, in the launcher's frame, and nothing else: the app's web view has no pointer, so other pages (the
+      identity provider's sign-in, links) open in the TV's browser through the launcher instead.
     -->
     <tizen:allow-navigation>@ALLOW_NAVIGATION@</tizen:allow-navigation>
     <!--
