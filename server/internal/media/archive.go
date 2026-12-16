@@ -1,6 +1,7 @@
 package media
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -337,6 +339,7 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 	if err != nil {
 		return true, err
 	}
+	sortForPlayback(entries)
 	copies, copyCtx := errgroup.WithContext(ctx)
 	copies.SetLimit(restoreConcurrency)
 	for _, entry := range entries {
@@ -362,6 +365,30 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 	logger.Info("restored package from the archive", "video_id", request.VideoID, "files", len(entries),
 		"bytes", request.PackageBytes, "restore_ms", time.Since(started).Milliseconds())
 	return true, nil
+}
+
+// sortForPlayback orders a package's files the way a player reads them:
+// playlists, init segments and subtitles first, then media segments by their
+// place in the video, every rendition side by side. In name order all of one
+// audio track's segments would come before the first video segment.
+func sortForPlayback(entries []sqlcgen.ListArchiveEntriesRow) {
+	slices.SortStableFunc(entries, func(a, b sqlcgen.ListArchiveEntriesRow) int {
+		return cmp.Or(cmp.Compare(segmentNumber(a.Name), segmentNumber(b.Name)), strings.Compare(a.Name, b.Name))
+	})
+}
+
+// segmentNumber is the number of a media segment ("segment-main-000042.m4s"
+// is 42), or -1 for any other file.
+func segmentNumber(name string) int {
+	stem, ok := strings.CutSuffix(name, ".m4s")
+	if !ok {
+		return -1
+	}
+	number, err := strconv.Atoi(stem[strings.LastIndexByte(stem, '-')+1:])
+	if err != nil {
+		return -1
+	}
+	return number
 }
 
 // cleanArchive deletes archive files of removed videos.
@@ -434,6 +461,17 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 	}
 	if err != nil {
 		return nil, time.Time{}, err
+	}
+	if archived.EvictedAt != nil {
+		// A restore copies files back one at a time, long before it ends; a
+		// file it has copied plays from S3, not from Drive (0.5-2 s per read).
+		object, size, modified, getErr := s.Storage.Get(ctx, key)
+		if getErr == nil && size == entry.SizeBytes {
+			return object, modified, nil
+		}
+		if getErr == nil {
+			_ = object.Close()
+		}
 	}
 	file := &archiveFile{ctx: ctx, archive: s.Archive, id: archived.ArchiveFileID, base: entry.ByteOffset, size: entry.SizeBytes}
 	// Open the read where the response starts, before its headers go out, so
