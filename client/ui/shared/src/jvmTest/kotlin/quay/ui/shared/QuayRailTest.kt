@@ -73,7 +73,8 @@ import org.jetbrains.skia.Surface as SkiaSurface
 
 /**
  * The side rail as every platform shows it: its layout in tall and short windows, pages bleeding under it, its
- * contrast over the brightest content, and display cutouts on either side. Renders go to `build/screenshots`.
+ * contrast over the brightest content, and display cutouts on either side. The bottom bar of phones held upright
+ * shares its scrim and must keep the same contrast. Renders go to `build/screenshots`.
  */
 @OptIn(ExperimentalTestApi::class)
 class QuayRailTest {
@@ -133,19 +134,39 @@ class QuayRailTest {
     }
 
     @Test
-    fun `icons and labels keep their contrast over white and busy bright pages`() {
+    fun `icons and labels keep their contrast over white and busy bright pages`() =
+        assertItemContrast("rail", 1280, 800, bar = false)
+
+    @Test
+    fun `the bottom bar keeps the rail's contrast over white and busy bright pages`() =
+        assertItemContrast("bar", 412, 915, bar = true)
+
+    @Test
+    fun `pages bleed under the bottom bar and their content clears it`() {
+        // A Pixel upright: the status bar on top, the gesture bar below.
+        val insets = WindowInsets(top = 24.dp, bottom = 24.dp)
+        renderRail("bar-bleed", 412, 915, page = Page.White, insets = insets, bar = true) {
+            assertEquals(915.dp, bounds(PAGE_TAG).bottom, "the page runs to the window's bottom edge, under the bar")
+            assertEquals(915.dp - 24.dp - 80.dp, bounds(CARD_TAG).bottom, "content ends above the bar")
+            // The page draws under the bar, and the scrim covers it there.
+            assertPageUnderScrim(pixelAt(206.dp, 915.dp - 4.dp))
+            assertTrue(pixelAt(206.dp, 400.dp).luminance() > 0.95f, "the page shows above the bar")
+        }
+    }
+
+    private fun assertItemContrast(shell: String, width: Int, height: Int, bar: Boolean) {
         val report = StringBuilder()
         for (page in listOf(Page.White, Page.Busy)) {
             val name = page.name.lowercase()
             var items = emptyMap<String, ItemBounds>()
-            renderRail("rail-contrast-$name", 1280, 800, page = page) {
+            renderRail("$shell-contrast-$name", width, height, page = page, bar = bar) {
                 items = listOf("Home", "Search", "Downloads", "Account").associateWith { label ->
                     ItemBounds(icon = bounds("$ICON_TAG-$label"), label = bounds(label))
                 }
             }
             // The same window without items: what the items sit on is the scrimmed page alone.
             var behind: PixelMap? = null
-            renderRail("rail-contrast-$name-scrim", 1280, 800, page = page, withItems = false) {
+            renderRail("$shell-contrast-$name-scrim", width, height, page = page, withItems = false, bar = bar) {
                 behind = onRoot().captureToImage().toPixelMap()
             }
             val pixels = requireNotNull(behind)
@@ -179,7 +200,7 @@ class QuayRailTest {
                 }
             }
         }
-        File(screenshots, "rail-contrast.txt").writeText(report.toString())
+        File(screenshots, "$shell-contrast.txt").writeText(report.toString())
         println(report)
     }
 
@@ -236,12 +257,8 @@ class QuayRailTest {
                 waitForIdle()
                 val lowest = onNodeWithText("Account", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom
                 assertTrue(lowest <= height.dp - 48.dp, "wide=$wide: Account clears the navigation bar: $lowest")
-                if (wide) {
-                    assertEquals(300.dp, pageBottom, "the page clears the keyboard")
-                } else {
-                    // Above the 80dp bar on its 48dp inset, the keyboard covers 300 - 128 = 172dp of the page.
-                    assertEquals(172.dp, pageBottom, "the page clears the keyboard where it rises past the bar")
-                }
+                // The page runs under the bar too, so its content clears whichever rises higher: here the keyboard.
+                assertEquals(300.dp, pageBottom, "wide=$wide: the page clears the keyboard")
             }
         }
     }
@@ -257,7 +274,10 @@ class QuayRailTest {
 
     private enum class Page { White, Busy }
 
-    /** Renders [RailShell] at 2x over a full-window [page] with a row of cards that uses the page's gutters. */
+    /**
+     * Renders [RailShell], or [BarShell] when [bar], at 2x over a full-window [page] with a row of cards that uses
+     * the page's gutters.
+     */
     private fun renderRail(
         name: String,
         width: Int,
@@ -266,6 +286,7 @@ class QuayRailTest {
         insets: WindowInsets = WindowInsets(0.dp),
         withItems: Boolean = true,
         rowScroll: Int = 0,
+        bar: Boolean = false,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 2.minutes) {
         val image = if (page == Page.White) whiteImage() else busyImage()
@@ -274,12 +295,13 @@ class QuayRailTest {
             CompositionLocalProvider(LocalDensity provides Density(SCALE.toFloat())) {
                 QuayTheme {
                     Surface {
-                        RailShell(
-                            items = if (withItems) testItems() else emptyList(),
-                            active = TopLevelDestination.HOME,
-                            onSelect = {},
-                            chrome = ShellChrome(windowInsets = insets),
-                        ) { TestPage(image, row) }
+                        val items = if (withItems) testItems() else emptyList()
+                        val chrome = ShellChrome(windowInsets = insets)
+                        if (bar) {
+                            BarShell(items, TopLevelDestination.HOME, {}, chrome) { TestPage(image, row) }
+                        } else {
+                            RailShell(items, TopLevelDestination.HOME, {}, chrome) { TestPage(image, row) }
+                        }
                     }
                 }
             }

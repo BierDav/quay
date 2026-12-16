@@ -210,9 +210,11 @@ internal fun railLayout(
 /**
  * Darkens whatever scrolls under the rail toward the page [background], so the rail's icons and labels keep their
  * contrast over bright artwork: opaque enough across the items from the window's physical edge (under any
- * cutout in [insets]), then easing out past the rail's end with no visible band.
+ * cutout in [insets]), then easing out past the rail's end with no visible band. [background] is read as it draws,
+ * so colours easing only redraw it.
  */
-internal fun Modifier.railScrim(background: Color, insets: WindowInsets): Modifier = drawBehind {
+internal fun Modifier.railScrim(background: () -> Color, insets: WindowInsets): Modifier = drawBehind {
+    val background = background()
     val cutout = if (layoutDirection == LayoutDirection.Ltr) {
         insets.getLeft(this, layoutDirection)
     } else {
@@ -231,6 +233,26 @@ internal fun Modifier.railScrim(background: Color, insets: WindowInsets): Modifi
     scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f, pivot = center) {
         drawRect(brush, topLeft = Offset.Zero, size = Size(fadeEnd, size.height))
     }
+}
+
+/**
+ * [railScrim] turned on its side for the bottom navigation bar of phones held upright: darkens whatever scrolls under
+ * the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own ramp and fade, from the window's
+ * bottom edge up past the bar's top.
+ */
+internal fun Modifier.barScrim(background: () -> Color, insets: WindowInsets, barHeight: Dp): Modifier = drawBehind {
+    val background = background()
+    val end = insets.getBottom(this) + barHeight.toPx()
+    // The bar's items start about as far below its top as the rail's labels end before its edge.
+    val hold = (end - QuayRail.ScrimHold.toPx()).coerceAtLeast(0f)
+    val fadeEnd = end + QuayRail.ScrimFade.toPx()
+    val brush = Brush.verticalGradient(
+        colorStops = railScrimStops(hold / fadeEnd).map { (y, alpha) -> y to background.copy(alpha = alpha) }
+            .toTypedArray(),
+        startY = size.height,
+        endY = size.height - fadeEnd,
+    )
+    drawRect(brush, topLeft = Offset(0f, size.height - fadeEnd), size = Size(size.width, fadeEnd))
 }
 
 /**

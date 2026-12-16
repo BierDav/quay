@@ -1,9 +1,7 @@
 package quay.ui.shared
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -25,6 +22,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -43,8 +41,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -216,10 +216,25 @@ private fun QuayAppContent(
     // Kept across back stack changes, so moving between pages leaves the rail's items alone.
     val items = remember(platform.supportsDownloads, avatarUrl) { navItems(platform.supportsDownloads, avatarUrl) }
     val onSelect: (NavItem) -> Unit = remember(backStack) { { switchTab(backStack, it.route) } }
+    // Each page wears its own colours and keeps them; only the bar or rail takes on the top page's as you move.
+    val titleThemes = remember { TitleThemes() }
+    val neutral = MaterialTheme.colorScheme
+    val schemeOf: (NavKey?) -> ColorScheme = { key ->
+        (key as? QuayRoute.TitleDetail)?.let { titleThemes.scheme(it.titleId) } ?: neutral
+    }
+    val navColors = rememberEasedScheme { schemeOf(backStack.lastOrNull()) }
+    val onSwipe: (PageSwipe?) -> Unit = { swipe ->
+        if (swipe == null) {
+            navColors.release()
+        } else {
+            navColors.follow(schemeOf(swipe.from), schemeOf(swipe.to), swipe.fraction)
+        }
+    }
     val pages: @Composable () -> Unit = {
         QuayNavHost(
             backStack = backStack,
             forwardHistory = forwardHistory,
+            onSwipe = onSwipe,
             homeState = homeState,
             session = session,
             platform = platform,
@@ -228,22 +243,25 @@ private fun QuayAppContent(
             onSearchFocus = { searchFocusRequest = 0 },
         )
     }
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val wide = maxWidth >= RAIL_MIN_WIDTH
-        val clearance = connectBarClearance(connect, wide)
-        if (wide) {
-            RailShell(items, activeDestination, onSelect, chrome, clearance, pages)
-        } else {
-            BarShell(items, activeDestination, onSelect, chrome, clearance, pages)
+    CompositionLocalProvider(LocalTitleThemes provides titleThemes) {
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            val wide = maxWidth >= RAIL_MIN_WIDTH
+            val clearance = connectBarClearance(connect, wide)
+            if (wide) {
+                RailShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
+            } else {
+                BarShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
+            }
+            ShellConnectOverlay(connect, session.store, wide, chrome.windowInsets)
         }
-        ShellConnectOverlay(connect, session.store, wide, chrome.windowInsets)
     }
 }
 
 /**
  * Pages fill the whole window, under the rail and any cutout beside it, and keep their content clear of both
  * through [LocalPagePadding], and of the Connect bar by [bottomClearance]. The rail has no surface: a scrim from the
- * window's edge keeps it readable.
+ * window's edge keeps it readable. The rail and its scrim wear [navColors], the top page's colours, and the pages
+ * their own.
  */
 @Composable
 internal fun RailShell(
@@ -251,11 +269,11 @@ internal fun RailShell(
     active: TopLevelDestination,
     onSelect: (NavItem) -> Unit,
     chrome: ShellChrome,
+    navColors: EasedScheme? = null,
     bottomClearance: Dp = 0.dp,
     pages: @Composable () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val background = colors.background
+    val background = MaterialTheme.colorScheme.background
     val density = LocalDensity.current
     val insets = chrome.windowInsets
     val ime = chrome.imeInsets
@@ -266,35 +284,40 @@ internal fun RailShell(
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
             Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
         }
-        Box(Modifier.fillMaxSize().railScrim(background, insets))
-        val itemColors = NavigationRailItemDefaults.colors(
-            selectedIconColor = colors.onPrimary,
-            selectedTextColor = colors.primary,
-            indicatorColor = colors.primary,
-        )
+        Box(Modifier.fillMaxSize().railScrim({ navColors?.scheme?.background ?: background }, insets))
+        SchemeTheme(navColors) {
+            val colors = MaterialTheme.colorScheme
+            val itemColors = NavigationRailItemDefaults.colors(
+                selectedIconColor = colors.onPrimary,
+                selectedTextColor = colors.primary,
+                indicatorColor = colors.primary,
+            )
 
-        @Composable
-        fun Item(item: NavItem) = NavigationRailItem(
-            selected = active == item.destination,
-            onClick = { onSelect(item) },
-            icon = item.icon,
-            label = { Text(quayString(item.label)) },
-            colors = itemColors,
-        )
-        QuayNavigationRail(
-            insets = insets,
-            // Taps between the items stop at the rail rather than reaching a card that scrolled under it.
-            modifier = chrome.railModifier.blockPointerInput(),
-            topPadding = chrome.railTopPadding,
-            mainItems = { items.filter { it.destination != TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
-            account = { items.filter { it.destination == TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
-        )
+            @Composable
+            fun Item(item: NavItem) = NavigationRailItem(
+                selected = active == item.destination,
+                onClick = { onSelect(item) },
+                icon = item.icon,
+                label = { Text(quayString(item.label)) },
+                colors = itemColors,
+            )
+            QuayNavigationRail(
+                insets = insets,
+                // Taps between the items stop at the rail rather than reaching a card that scrolled under it.
+                modifier = chrome.railModifier.blockPointerInput(),
+                topPadding = chrome.railTopPadding,
+                mainItems = { items.filter { it.destination != TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
+                account = { items.filter { it.destination == TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
+            )
+        }
     }
 }
 
 /**
- * Phones upright: pages above Material's navigation bar, which sits on the navigation bar's inset, their content
- * clear of the Connect bar above it by [bottomClearance].
+ * Phones upright: pages fill the whole window, under Material's navigation bar on the bottom inset, and keep their
+ * content clear of it, and of the Connect bar above it by [bottomClearance], through [LocalPagePadding]. Like the
+ * rail, the bar has no surface: [barScrim] keeps it readable over whatever scrolls beneath. The bar and its scrim
+ * wear [navColors], the top page's colours, and the pages their own.
  */
 @Composable
 internal fun BarShell(
@@ -302,43 +325,52 @@ internal fun BarShell(
     active: TopLevelDestination,
     onSelect: (NavItem) -> Unit,
     chrome: ShellChrome,
+    navColors: EasedScheme? = null,
     bottomClearance: Dp = 0.dp,
     pages: @Composable () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val background = colors.background
+    val background = MaterialTheme.colorScheme.background
     val density = LocalDensity.current
     val insets = chrome.windowInsets
     val ime = chrome.imeInsets
-    // The bar sits on the bottom inset; the keyboard pushes a page's content up only where it rises past the bar.
+    // A page's content ends above the bar, or above the keyboard where that rises higher.
     val pageInsets = remember(insets, ime) {
         val bar = insets.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = NavigationBarHeight))
-        insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top).union(ime.exclude(bar))
+        insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top).union(bar).union(ime)
     }
     val pagePadding = remember(pageInsets, density, bottomClearance) {
         RailPagePadding(pageInsets, density, 0.dp, bottomClearance)
     }
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = colors.onPrimary,
-        selectedTextColor = colors.primary,
-        indicatorColor = colors.primary,
-    )
-    Column(Modifier.fillMaxSize().background(background)) {
+    Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPagePadding provides pagePadding) {
-            Surface(chrome.contentModifier.weight(1f).fillMaxWidth(), color = background, content = pages)
+            Surface(chrome.contentModifier.fillMaxSize(), color = background, content = pages)
         }
-        NavigationBar(
-            containerColor = background,
-            windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-        ) {
-            for (item in items) {
-                NavigationBarItem(
-                    selected = active == item.destination,
-                    onClick = { onSelect(item) },
-                    icon = item.icon,
-                    label = { Text(quayString(item.label)) },
-                    colors = itemColors,
-                )
+        Box(
+            Modifier.fillMaxSize()
+                .barScrim({ navColors?.scheme?.background ?: background }, insets, NavigationBarHeight),
+        )
+        SchemeTheme(navColors) {
+            val colors = MaterialTheme.colorScheme
+            val itemColors = NavigationBarItemDefaults.colors(
+                selectedIconColor = colors.onPrimary,
+                selectedTextColor = colors.primary,
+                indicatorColor = colors.primary,
+            )
+            NavigationBar(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                containerColor = Color.Transparent,
+                tonalElevation = 0.dp,
+                windowInsets = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            ) {
+                for (item in items) {
+                    NavigationBarItem(
+                        selected = active == item.destination,
+                        onClick = { onSelect(item) },
+                        icon = item.icon,
+                        label = { Text(quayString(item.label)) },
+                        colors = itemColors,
+                    )
+                }
             }
         }
     }
@@ -434,6 +466,7 @@ private fun AccountNavigationIcon(avatarUrl: String?) {
 private fun QuayNavHost(
     backStack: androidx.navigation3.runtime.NavBackStack<NavKey>,
     forwardHistory: ForwardHistory?,
+    onSwipe: (PageSwipe?) -> Unit,
     homeState: HomeUiState,
     session: QuaySession,
     platform: QuayPlatformBridge,
@@ -447,6 +480,7 @@ private fun QuayNavHost(
         backStack = backStack,
         onBack = goBack,
         forward = forwardHistory,
+        onSwipe = onSwipe,
         entryDecorators = listOf(
             rememberSaveableStateHolderNavEntryDecorator(),
             rememberViewModelStoreNavEntryDecorator(),
@@ -493,15 +527,18 @@ private fun QuayNavHost(
                 SharedAccountScreen(session, platform, onSignOut)
             }
             entry<QuayRoute.TitleDetail> { route ->
-                SharedTitleScreen(
-                    titleId = route.titleId,
-                    summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
-                    store = session.store,
-                    library = session.library,
-                    platform = platform,
-                    onOpenTitle = openTitle,
-                    onBack = { backFrom(route) },
-                )
+                // A title's page wears its own colours, whatever is on top of it or under it.
+                TitleTheme(LocalTitleThemes.current?.scheme(route.titleId)) {
+                    SharedTitleScreen(
+                        titleId = route.titleId,
+                        summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                        store = session.store,
+                        library = session.library,
+                        platform = platform,
+                        onOpenTitle = openTitle,
+                        onBack = { backFrom(route) },
+                    )
+                }
             }
         },
     )

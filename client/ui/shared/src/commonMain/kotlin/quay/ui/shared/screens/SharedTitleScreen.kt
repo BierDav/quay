@@ -96,6 +96,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.api.generated.models.TitleRatingsOutputBody
 import quay.api.generated.models.TitleTrailerOutputBody
 import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
@@ -121,6 +122,7 @@ import quay.ui.resources.card_play_from_start
 import quay.ui.resources.card_resume
 import quay.ui.resources.downloads_done
 import quay.ui.resources.downloads_in_progress
+import quay.ui.resources.hero_episode_code
 import quay.ui.resources.title_choose_season
 import quay.ui.resources.title_continue_watching
 import quay.ui.resources.title_dislike
@@ -142,6 +144,8 @@ import quay.ui.resources.title_original_title
 import quay.ui.resources.title_release_year
 import quay.ui.resources.title_runtime
 import quay.ui.resources.title_season
+import quay.ui.resources.title_seasons
+import quay.ui.resources.title_seasons_one
 import quay.ui.resources.title_status
 import quay.ui.resources.title_trailer
 import quay.ui.resources.title_unavailable
@@ -152,10 +156,12 @@ import quay.ui.resources.title_watchlisted
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.ReportTitleSeed
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 
 internal const val SMART_DOWNLOAD_WINDOW = 5
@@ -349,21 +355,13 @@ fun SharedTitleScreen(
     }
     var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
     var recommendationsLoading by remember(titleId) { mutableStateOf(true) }
-    var rottenTomatoes by remember(titleId) { mutableStateOf<Int?>(null) }
     val recommendationsLang = tmdbLanguageTag()
+    val ratings = rememberTitleRatings(titleId, platform)
     LaunchedEffect(titleId, recommendationsLang) {
         recommendations = runCatching {
             platform.withApi { it.catalog.listTitleRecommendations(titleId, lang = recommendationsLang).body().items }
         }.getOrDefault(emptyList())
         recommendationsLoading = false
-    }
-    LaunchedEffect(titleId) {
-        rottenTomatoes = runCatching {
-            platform.withApi { it.catalog.getTitleRatings(titleId).body().rottenTomatoes }
-        }.getOrNull()
-    }
-    val artworkUrl = remember(artwork) {
-        artwork?.let { tmdbArtworkUrl(it.backdrop, "w780") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780") }
     }
     val logoPath = artwork?.logo?.resolve(language)?.takeIf { it.isNotBlank() }
     fun play(videoId: String, episodeId: String?, subtitle: String?, fromStart: Boolean = false) {
@@ -376,7 +374,13 @@ fun SharedTitleScreen(
     val watchNow: Pair<String, () -> Unit>? = when {
         nextEpisode != null && nextVideoId != null -> {
             val code = episodeCode(nextEpisode.season_number, nextEpisode.episode_number)
-            code.orEmpty() to { play(nextVideoId, nextEpisode.id, code) }
+            // Written the way the home hero writes it, "S1 · E2".
+            val label = quayString(
+                Res.string.hero_episode_code,
+                nextEpisode.season_number.toInt(),
+                nextEpisode.episode_number.toInt(),
+            )
+            label to { play(nextVideoId, nextEpisode.id, code) }
         }
 
         movieVideoId != null -> "Quay" to { play(movieVideoId, null, null) }
@@ -388,13 +392,17 @@ fun SharedTitleScreen(
         { launchTrailer(platform, titleId, name, artwork?.year, trailer) }
     }
 
+    val seasonCount = remember(episodes) { episodes.map { it.season_number }.distinct().size }
     val summaryHeader: @Composable (Boolean) -> Unit = { wide ->
-        val genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }
         TitleSummaryHeader(
             name = name,
             logoPath = logoPath,
-            metadata = listOfNotNull(artwork?.year?.toString()) + genres,
-            rottenTomatoes = rottenTomatoes,
+            metadata = listOfNotNull(
+                artwork?.year?.toString(),
+                titleLength(artwork?.kind, title?.runtimeMinutes, seasonCount),
+            ),
+            rottenTomatoes = ratings?.rottenTomatoes,
+            ageRating = ratings?.let { ageRatingText(it.minimumAge, it.ageRating) },
             overview = title?.overview?.resolve(language).orEmpty(),
             watchNowLabel = quayString(
                 if (hasInProgress) Res.string.title_continue_watching else Res.string.title_watch_now,
@@ -407,7 +415,7 @@ fun SharedTitleScreen(
             downloadEnabled = downloads.enabled,
             downloadProgress = downloads.overallProgress,
             wide = wide,
-            onOpenTrailer = openTrailer.takeIf { wide },
+            onOpenTrailer = openTrailer,
             onToggleDownload = { downloads.toggleAll(nextEpisode?.id) },
             onUpdatePreference = { wl, wd, rt ->
                 scope.launch { saveTitlePreference(platform, titleId, wl, wd, rt) }
@@ -415,6 +423,8 @@ fun SharedTitleScreen(
         )
     }
 
+    // This page, and the navigation bar while it is on top, take their colours from the title's artwork.
+    ReportTitleSeed(titleId, artwork?.let(::titleArtworkUrl))
     ProvideTitleActions(store, platform, onOpenTitle) {
         Surface(
             modifier = modifier.fillMaxSize(),
@@ -439,7 +449,6 @@ fun SharedTitleScreen(
                             artwork,
                             name = name,
                             logoPath = logoPath,
-                            artworkUrl = artworkUrl,
                             onOpenTrailer = openTrailer.takeUnless { wide },
                             summary = if (wide) ({ summaryHeader(true) }) else null,
                         )
@@ -521,7 +530,7 @@ fun SharedTitleScreen(
                     logoPath = logoPath,
                     listState = listState,
                     hazeState = hazeState,
-                    collapseAfter = if (wide) 300.dp else 240.dp,
+                    collapseAfter = 360.dp,
                 )
                 Surface(
                     modifier = Modifier.align(Alignment.TopStart)
@@ -538,6 +547,28 @@ fun SharedTitleScreen(
             }
         }
     }
+}
+
+/** The title's Rotten Tomatoes score and age rating, once the server answered; null while loading or failed. */
+@Composable
+private fun rememberTitleRatings(titleId: String, platform: QuayPlatformBridge): TitleRatingsOutputBody? {
+    var ratings by remember(titleId) { mutableStateOf<TitleRatingsOutputBody?>(null) }
+    val language = tmdbLanguageTag()
+    LaunchedEffect(titleId, language) {
+        ratings = runCatching {
+            platform.withApi { it.catalog.getTitleRatings(titleId, lang = language).body() }
+        }.getOrNull()
+    }
+    return ratings
+}
+
+/** How long a title is: a movie's runtime ("2 h 14 min"), a show's number of seasons ("3 seasons"). */
+@Composable
+private fun titleLength(kind: TitleKind?, runtimeMinutes: Int?, seasons: Int): String? = when {
+    kind == TitleKind.SHOW && seasons == 1 -> quayString(Res.string.title_seasons_one)
+    kind == TitleKind.SHOW && seasons > 1 -> quayString(Res.string.title_seasons, seasons)
+    kind == TitleKind.MOVIE && runtimeMinutes != null && runtimeMinutes > 0 -> formatDuration(runtimeMinutes)
+    else -> null
 }
 
 /** The title's YouTube trailer as TMDB names it, once the server found one; null while loading or when none. */
@@ -603,7 +634,6 @@ private fun TitleHero(
     artwork: TitleSummary?,
     name: String,
     logoPath: String?,
-    artworkUrl: String?,
     onOpenTrailer: (() -> Unit)?,
     summary: (@Composable () -> Unit)?,
 ) {
@@ -615,39 +645,36 @@ private fun TitleHero(
     val pageStart = page.calculateStartPadding(direction)
     val pageEnd = page.calculateEndPadding(direction)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = if (wide) 468.dp else 400.dp).testTag(TITLE_HERO_TAG),
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 560.dp else 480.dp).testTag(TITLE_HERO_TAG),
     ) {
         artwork?.let { TitleArtwork(it, Modifier.matchParentSize().heroScrim(scrim, background)) }
         if (summary != null) {
             Box(
                 Modifier.align(Alignment.BottomStart)
-                    .padding(start = pageStart, top = 84.dp, bottom = 32.dp)
+                    .padding(start = pageStart, top = 120.dp, bottom = 24.dp)
                     .widthIn(max = minOf(560.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
                     .fillMaxWidth(),
             ) {
                 summary()
             }
-        }
-        if (summary == null && name.isNotBlank()) {
-            TitleLogo(
-                name = name,
-                logoPath = logoPath,
-                large = false,
-                centered = true,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(start = pageStart + 24.dp, end = pageEnd + 24.dp)
-                    .padding(bottom = if (onOpenTrailer != null) 68.dp else 16.dp),
-            )
-        }
-        if (onOpenTrailer != null) {
-            HeroPillButton(
-                quayString(Res.string.title_trailer),
-                Icons.Rounded.PlayArrow,
-                onOpenTrailer,
-                Modifier.align(Alignment.BottomCenter).padding(start = pageStart, end = pageEnd, bottom = 12.dp),
-            )
+        } else if (name.isNotBlank() || onOpenTrailer != null) {
+            // On narrow layouts the trailer and the logo sit low on the artwork, the summary below it.
+            Column(
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(start = pageStart + 24.dp, end = pageEnd + 24.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                onOpenTrailer?.let { TrailerButton(it) }
+                if (name.isNotBlank()) TitleLogo(name = name, logoPath = logoPath, large = false, centered = true)
+            }
         }
     }
+}
+
+@Composable
+private fun TrailerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    HeroPillButton(quayString(Res.string.title_trailer), Icons.Rounded.PlayArrow, onClick, modifier)
 }
 
 @Suppress("LongParameterList")
@@ -657,6 +684,7 @@ private fun TitleSummaryHeader(
     logoPath: String?,
     metadata: List<String>,
     rottenTomatoes: Int?,
+    ageRating: String?,
     overview: String,
     watchNowLabel: String,
     watchNow: Pair<String, () -> Unit>?,
@@ -673,36 +701,24 @@ private fun TitleSummaryHeader(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val alignment = if (wide) Alignment.Start else Alignment.CenterHorizontally
-    val textAlignment = if (wide) TextAlign.Start else TextAlign.Center
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         horizontalAlignment = alignment,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // On narrow layouts the logo already sits on the artwork above.
-        if (wide) TitleLogo(name = name, logoPath = logoPath, large = true, centered = false)
-        if (metadata.isNotEmpty() || rottenTomatoes != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp, alignment),
-            ) {
-                if (metadata.isNotEmpty()) {
-                    Text(
-                        metadata.joinToString(" · "),
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = textAlignment,
-                    )
-                }
-                rottenTomatoes?.let { score ->
-                    RottenTomatoesBadge(
-                        score = score,
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+        // On narrow layouts the trailer and the logo already sit on the artwork above.
+        if (wide) {
+            onOpenTrailer?.let { TrailerButton(it, Modifier.padding(bottom = 6.dp)) }
+            TitleLogo(name = name, logoPath = logoPath, large = true, centered = false)
         }
+        TitleRatingsRow(
+            rottenTomatoes = rottenTomatoes,
+            ageRating = ageRating,
+            details = metadata.joinToString(" · "),
+            textColor = MaterialTheme.colorScheme.onSurface,
+            secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            arrangement = Arrangement.spacedBy(10.dp, alignment),
+        )
         if (overview.isNotBlank()) {
             val expandable = overview.length > 140
             val interactionSource = remember { MutableInteractionSource() }
@@ -731,7 +747,7 @@ private fun TitleSummaryHeader(
                 }
             }
         }
-        TitlePlaybackActions(watchNow, watchNowLabel, onOpenTrailer)
+        TitlePlaybackActions(watchNow, watchNowLabel)
         ActionIconRow(
             watchlisted = watchlisted,
             watched = watched,
@@ -747,18 +763,17 @@ private fun TitleSummaryHeader(
 }
 
 @Composable
-private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String, onOpenTrailer: (() -> Unit)?) {
-    if (watchNow == null && onOpenTrailer == null) return
-    val width = if (onOpenTrailer != null) 380.dp else 560.dp
-    Row(
-        modifier = Modifier.widthIn(max = width).fillMaxWidth().padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        watchNow?.let { (subtitle, onClick) -> WatchNowPill(label, subtitle, onClick, Modifier.weight(1f)) }
-        onOpenTrailer?.let { HeroPillButton(quayString(Res.string.title_trailer), Icons.Rounded.PlayArrow, it) }
-    }
+private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String) {
+    val (subtitle, onClick) = watchNow ?: return
+    WatchNowPill(
+        label,
+        subtitle,
+        onClick,
+        Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).testTag(TITLE_WATCH_TAG),
+    )
 }
+
+internal const val TITLE_WATCH_TAG = "title-watch"
 
 @Composable
 private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress: Boolean): String = quayString(
