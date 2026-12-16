@@ -458,7 +458,8 @@ static NSRect resizedInPlace(NSWindow *window, NSRect from, NSSize size) {
     NSRect target = NSMakeRect(round(NSMidX(from) - size.width / 2), round(NSMidY(from) - size.height / 2),
         size.width, size.height);
     target.origin.x = MAX(NSMinX(visible), MIN(target.origin.x, NSMaxX(visible) - size.width));
-    target.origin.y = MAX(NSMinY(visible), MIN(target.origin.y, NSMaxY(visible) - size.height));
+    // Taller than this screen: keep the title bar on it rather than the bottom edge.
+    target.origin.y = MIN(MAX(NSMinY(visible), target.origin.y), NSMaxY(visible) - size.height);
     return target;
 }
 
