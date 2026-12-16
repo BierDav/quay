@@ -35,7 +35,7 @@ const (
 	queryTimeout  = 20 * time.Second
 	pageTimeout   = 10 * time.Second
 	pageLimit     = 4 << 20
-	pageWorkers   = 4
+	pageWorkers   = 8
 	tomatometerID = "Q108403393" // Wikidata item "Tomatometer score"
 	rottenTomato  = "Q105584"    // Wikidata item "Rotten Tomatoes"
 )
@@ -131,9 +131,9 @@ func (c *Client) Tomatometer(ctx context.Context, keys []Key) (map[Key]int, erro
 		go func() {
 			qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
 			defer cancel()
-			found, err := c.lookup(qctx, batch)
+			found, unread, err := c.lookup(qctx, batch)
 			if err == nil {
-				c.store(batch, found, now)
+				c.store(batch, found, unread, now)
 			}
 			results <- result{found: found, batch: batch, err: err}
 		}()
@@ -155,13 +155,17 @@ func (c *Client) Tomatometer(ctx context.Context, keys []Key) (map[Key]int, erro
 	return out, errors.Join(errs...)
 }
 
-func (c *Client) store(batch []Key, found map[Key]int, now time.Time) {
+// store caches a batch's scores and misses, except titles whose page couldn't be read, so the next request retries them.
+func (c *Client) store(batch []Key, found map[Key]int, unread map[Key]bool, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.cache) > cacheLimit {
 		clear(c.cache)
 	}
 	for _, k := range batch {
+		if unread[k] {
+			continue
+		}
 		score, ok := found[k]
 		ttl := missTTL
 		if ok {
@@ -171,23 +175,29 @@ func (c *Client) store(batch []Key, found map[Key]int, now time.Time) {
 	}
 }
 
-// lookup reads each title's score from its Rotten Tomatoes page, falling back to the score Wikidata records.
-func (c *Client) lookup(ctx context.Context, keys []Key) (map[Key]int, error) {
+// lookup reads each title's score from its Rotten Tomatoes page, falling back to the score Wikidata records. It also
+// returns the titles whose page couldn't be read, such as when it timed out.
+func (c *Client) lookup(ctx context.Context, keys []Key) (map[Key]int, map[Key]bool, error) {
 	recorded, pages, err := c.query(ctx, keys)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	unread := map[Key]bool{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	work := make(chan Key)
 	for range min(pageWorkers, len(pages)) {
 		wg.Go(func() {
 			for k := range work {
-				if score, ok := c.page(ctx, pages[k]); ok {
-					mu.Lock()
+				score, ok, err := c.page(ctx, pages[k])
+				mu.Lock()
+				if ok {
 					recorded[k] = score
-					mu.Unlock()
 				}
+				if err != nil {
+					unread[k] = true
+				}
+				mu.Unlock()
 			}
 		})
 	}
@@ -196,7 +206,7 @@ func (c *Client) lookup(ctx context.Context, keys []Key) (map[Key]int, error) {
 	}
 	close(work)
 	wg.Wait()
-	return recorded, nil
+	return recorded, unread, nil
 }
 
 // pagePath is a Rotten Tomatoes page identifier as Wikidata records it, such as "m/dune_part_three" or "tv/severance".
@@ -204,29 +214,35 @@ var pagePath = regexp.MustCompile(`^(m|tv)/[A-Za-z0-9_-]+$`)
 
 var jsonLD = regexp.MustCompile(`(?s)<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>`)
 
-// page reads the Tomatometer from a Rotten Tomatoes page's structured data.
-func (c *Client) page(ctx context.Context, path string) (int, bool) {
+// page reads the Tomatometer from a Rotten Tomatoes page's structured data. A page that doesn't exist has no score;
+// any other failure is an error.
+func (c *Client) page(ctx context.Context, path string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, pageTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.site+"/"+path, nil)
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "text/html")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return 0, false
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		return 0, false, nil
+	default:
+		return 0, false, fmt.Errorf("rotten tomatoes returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, pageLimit))
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
-	return PageScore(body)
+	score, ok := PageScore(body)
+	return score, ok, nil
 }
 
 // PageScore finds the Tomatometer in a Rotten Tomatoes page's JSON-LD, which names its aggregate rating
