@@ -133,6 +133,16 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun refreshRightAfterRemovingDoesNotListItAgain() = runBlocking<Unit> {
+        val engine = downloads()
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        engine.remove("v1")
+        engine.refresh()
+        assertFalse("v1" in engine.downloads.value, "a removed download came back")
+    }
+
+    @Test
     fun refreshListsFinishedInterruptedAndOldDownloads() = runBlocking<Unit> {
         val engine = downloads()
         engine.enqueue("done")

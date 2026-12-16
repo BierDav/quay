@@ -1,6 +1,7 @@
 package quay.data.download
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -76,7 +77,10 @@ class HlsDownloads(
 ) {
     private val states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     private val jobs = MutableStateFlow<Map<String, Job>>(emptyMap())
-    private val removals = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val removals = MutableStateFlow<Map<String, CompletableJob>>(emptyMap())
+
+    /** How often each video was removed, so a scan of the disk from before a removal does not list it again. */
+    private val removed = MutableStateFlow<Map<String, Int>>(emptyMap())
     private var meteredCheckedAt = 0L
     private var metered = false
 
@@ -135,28 +139,32 @@ class HlsDownloads(
      */
     fun remove(videoId: String) {
         if (!isSafeFileName(videoId)) return
-        var running: Job? = null
+        // Done once the folder is gone. Published before the download is let go, so one enqueued from now on waits
+        // for the deletion; a plain Job, as joining it must not start anything.
+        val removal = Job()
         var earlier: Job? = null
-        val removal = scope.launch(io, start = CoroutineStart.LAZY) {
-            earlier?.join()
-            running?.cancelAndJoin()
-            dir(videoId).deleteRecursively()
-        }
-        // Published before the job is let go, so a download enqueued from now on waits for the deletion.
         removals.update { current ->
             earlier = current[videoId]
             current + (videoId to removal)
         }
         removal.invokeOnCompletion { removals.forget(videoId, removal) }
+        var running: Job? = null
         jobs.update { current ->
             running = current[videoId]
             current - videoId
         }
+        removed.update { it + (videoId to (it[videoId] ?: 0) + 1) }
         states.update { it - videoId }
-        removal.start()
+        val waitFor = earlier
+        val stop = running
+        scope.launch(io) {
+            waitFor?.join()
+            stop?.cancelAndJoin()
+            dir(videoId).deleteRecursively()
+        }.invokeOnCompletion { removal.complete() }
     }
 
-    private fun MutableStateFlow<Map<String, Job>>.forget(videoId: String, job: Job) =
+    private fun <J : Job> MutableStateFlow<Map<String, J>>.forget(videoId: String, job: J) =
         update { current -> if (current[videoId] === job) current - videoId else current }
 
     /**
@@ -164,6 +172,7 @@ class HlsDownloads(
      * app was quit), which are listed as failed so they can be retried.
      */
     suspend fun refresh() {
+        val removedBefore = removed.value
         val found = root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
             val label = Path(dir, LABEL).readTextOrNull().orEmpty()
             when {
@@ -188,7 +197,10 @@ class HlsDownloads(
             }
         }
         states.update { current ->
-            current + found.filter { (videoId, _) -> videoId !in current && jobs.value[videoId] == null }
+            current + found.filter { (videoId, _) ->
+                videoId !in current && jobs.value[videoId] == null && removals.value[videoId] == null &&
+                    removed.value[videoId] == removedBefore[videoId]
+            }
         }
     }
 

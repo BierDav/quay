@@ -111,6 +111,15 @@ class StreamCacheTest {
     }
 
     @Test
+    fun reopeningAClosedVideoKeepsServingIt() = runBlocking<Unit> {
+        val cache = cache()
+        play(cache, "v1").close()
+        val again = play(cache, "v1")
+        assertEquals(Path(root, "v1", server.segmentName("main", 2)), again.file(server.segmentName("main", 2)))
+        assertTrue(Path(root, "v1", server.segmentName("main", 2)).exists())
+    }
+
+    @Test
     fun dropsVideosNoLongerPlayingFirst() = runBlocking<Unit> {
         val cache = cache()
         val first = play(cache, "old")
