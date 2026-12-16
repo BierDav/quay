@@ -286,7 +286,7 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logg
 }
 
 // restoreNext copies the most recently requested evicted package back to S3.
-// Until it is done, playback reads the package from the archive.
+// Playback reads each file from the archive until its copy is complete.
 func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, error) {
 	q := s.DB.Queries()
 	request, err := q.FindRestoreRequest(ctx)

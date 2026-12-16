@@ -224,9 +224,10 @@ playback of an evicted package ── each file is a ranged read of the pack
   well. A file evicted while a stream looks it up is read from Drive.
 - **Restore order:** the worker copies playlists, init segments and
   subtitles first, then the media segments by their place in the video,
-  every rendition side by side, and `/stream` serves each file it has
-  copied from S3 at once, so playback leaves Drive within seconds instead
-  of when the whole package (1-3 min) is back.
+  every rendition side by side. `/stream` serves each file from S3 as soon
+  as its copy is complete, not only once the whole package (1-3 min) is
+  back; a file not copied yet (after a seek ahead, say) still comes from
+  Drive.
 - **Delete:** a removed video's pack goes into `archive_cleanup`, which the
   worker deletes from Drive.
 
