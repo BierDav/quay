@@ -91,7 +91,10 @@ internal open class ConnectOverlayHarness {
 
     protected class Fixture(val host: ConnectHost, val server: FakeConnectServer, val scope: CoroutineScope)
 
-    /** The overlay on a phone ([wide] false) or a wide window, the TV playing [playback] unless it is null. */
+    /**
+     * The overlay on a phone ([wide] false) or a wide window, the TV playing [playback] unless it is null, with
+     * [cast] for what else the bar lists to cast to.
+     */
     protected fun ComposeUiTest.overlay(
         wide: Boolean,
         playback: ConnectPlayback? = arrival,
@@ -101,6 +104,7 @@ internal open class ConnectOverlayHarness {
         shellInsets: WindowInsets? = null,
         back: NavigationEventInput? = null,
         remembered: String? = null,
+        cast: ConnectCastTargets? = null,
     ): Fixture {
         val server = FakeConnectServer()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -130,9 +134,9 @@ internal open class ConnectOverlayHarness {
                             .connectTouchpad(host),
                     ) {
                         if (shellInsets != null) {
-                            ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets)
+                            ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets, cast = cast)
                         } else {
-                            ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
+                            ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cast = cast)
                         }
                     }
                 }

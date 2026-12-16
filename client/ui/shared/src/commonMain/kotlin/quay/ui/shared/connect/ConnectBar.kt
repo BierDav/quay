@@ -7,6 +7,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -428,12 +429,7 @@ internal fun ConnectDeviceMenu(
             )
         }
         playable.forEachIndexed { index, device ->
-            val appear = remember { Animatable(0f) }
-            LaunchedEffect(Unit) {
-                // A short stagger: each item starts a beat after the one above, on the theme's spring.
-                delay(STAGGER_MS * index)
-                appear.animateTo(1f, motion.fastSpatialSpec())
-            }
+            val appear = rememberArrival(index)
             val picked = device.id == selected
             SelectableDropdownMenuItem(
                 selected = picked,
@@ -460,13 +456,25 @@ internal fun ConnectDeviceMenu(
                         exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
                     ) { Icon(Icons.Rounded.Check, contentDescription = null) }
                 },
-                modifier = Modifier.graphicsLayer {
-                    alpha = appear.value
-                    translationY = (1f - appear.value) * STAGGER_RISE.toPx()
-                },
+                modifier = Modifier.staggered { appear.value },
             )
         }
     }
+}
+
+/**
+ * How far the open list's item at [index] has arrived, 0 to 1: a short stagger, each item starting a beat after the
+ * one above, on the theme's spring.
+ */
+@Composable
+internal fun rememberArrival(index: Int): Animatable<Float, AnimationVector1D> {
+    val appear = remember { Animatable(0f) }
+    val spec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(Unit) {
+        delay(STAGGER_MS * index)
+        appear.animateTo(1f, spec)
+    }
+    return appear
 }
 
 /** The time a drag seeks to, in a bubble riding above the finger. */
@@ -507,9 +515,13 @@ internal fun rememberStagger(key: Any?, count: Int = STAGGERED): List<Float> {
 }
 
 /** Fades and lifts a part in as [progress] goes from 0 to 1. */
-internal fun Modifier.staggered(progress: Float): Modifier = graphicsLayer {
-    alpha = progress.coerceIn(0f, 1f)
-    translationY = (1f - progress) * STAGGER_RISE.toPx()
+internal fun Modifier.staggered(progress: Float): Modifier = staggered { progress }
+
+/** Fades and lifts a part in as [progress] goes from 0 to 1, read as it draws. */
+internal fun Modifier.staggered(progress: () -> Float): Modifier = graphicsLayer {
+    val p = progress()
+    alpha = p.coerceIn(0f, 1f)
+    translationY = (1f - p) * STAGGER_RISE.toPx()
 }
 
 /** Digits of one width, so times don't jitter as they count. */

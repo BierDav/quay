@@ -294,6 +294,15 @@ class QuayConnect(
     }
 
     /**
+     * Casting from here: unless something plays on another device, this device becomes the one to watch on, so what
+     * plays next starts here and goes on to the receiver this device casts to. Nothing moves.
+     */
+    fun watchHere() {
+        if (nowPlaying() != null) return
+        devicesState.value.firstOrNull { it.id == identity.id }?.let(::remember)
+    }
+
+    /**
      * Makes [device] the active one and the one to watch on; what plays elsewhere, or here, moves there at the same
      * position.
      */

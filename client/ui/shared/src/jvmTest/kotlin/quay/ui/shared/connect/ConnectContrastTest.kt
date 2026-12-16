@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -95,6 +98,16 @@ class ConnectContrastTest {
         }
         for ((name, cover) in listOf("phone-open-bright" to BRIGHT, "phone-open-dark" to DARK)) {
             render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { open(name) }
+        }
+        // The open bar with its cast section below the Quay devices: its header, each receiver and the one it casts to.
+        for ((name, cover) in listOf("phone-open-cast-bright" to BRIGHT, "phone-open-cast-dark" to DARK)) {
+            render(name, 420, 860, wide = false, playing = true, open = true, cover = cover, cast = CAST) {
+                open(name)
+                castSection(name)
+            }
+        }
+        render("wide-open-cast-idle", 1100, 800, wide = true, playing = false, open = true, cast = CAST) {
+            castSection("wide-open-cast-idle")
         }
         // Wide windows (web, desktop): the bar, tinted both ways, hovered and open.
         render("wide-bar-bright", 1100, 800, wide = true, playing = true, cover = BRIGHT) { bar("wide-bar-bright") }
@@ -248,6 +261,17 @@ class ConnectContrastTest {
         menuIcons(surface, "Pixel", active = false)
     }
 
+    /** The cast section: its header, then each receiver's name, line and icon, and the check of the one it casts to. */
+    private fun ComposeUiTest.castSection(surface: String) {
+        text(surface, "Cast to")
+        text(surface, "Kitchen TV")
+        text(surface, "Google Cast")
+        menuIcons(surface, "Kitchen TV", active = false)
+        text(surface, "Bedroom speaker")
+        text(surface, "Casting from this device")
+        menuIcons(surface, "Bedroom speaker", active = true)
+    }
+
     private fun render(
         name: String,
         width: Int,
@@ -258,6 +282,7 @@ class ConnectContrastTest {
         cover: ByteArray? = null,
         hover: String? = null,
         remembered: String? = null,
+        cast: ConnectCastTargets? = null,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 3.minutes) {
         val server = FakeConnectServer()
@@ -283,7 +308,7 @@ class ConnectContrastTest {
             Scaled {
                 // The app's content behind the overlay.
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cover = { cover })
+                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cast = cast, cover = { cover })
                 }
             }
         }
@@ -428,6 +453,25 @@ class ConnectContrastTest {
         const val TEXT = 4.5
         const val ICON = 3.0
         val PLAYER_INK = Color(0xFFF7F7F7)
+
+        /** A Chromecast to pick and a speaker this device already casts to. */
+        val CAST = object : ConnectCastTargets {
+            private val targets = listOf(
+                CastTarget("kitchen", "Kitchen TV", "Google Cast", Icons.Rounded.Cast),
+                CastTarget(
+                    "bedroom",
+                    "Bedroom speaker",
+                    "Casting from this device",
+                    Icons.Rounded.CastConnected,
+                    selected = true,
+                ),
+            )
+
+            @Composable
+            override fun targets(): List<CastTarget> = targets
+
+            override fun pick(target: CastTarget) = Unit
+        }
 
         /** A sunlit cover: pale sky, a yellow sun and orange sand. */
         val BRIGHT: ByteArray = cover(java.awt.Color(0xF4F1E6), java.awt.Color(0xFFD23F), java.awt.Color(0xF08A24))
