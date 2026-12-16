@@ -322,10 +322,11 @@ class QuayConnect(
     /**
      * Casts to [receiverId], which only [device] reaches, through it: what plays, here or elsewhere, moves to the
      * receiver at the same position, and [device] is the one to watch on from now on. With nothing playing, [device]
-     * only connects to the receiver, and what plays next on it starts there.
+     * only connects to the receiver, and what plays next on it starts there. What [device] plays itself is not sent
+     * again: it only routes its own player there, without restarting it.
      */
     fun castVia(device: ConnectDevice, receiverId: String) {
-        val moving = nowPlaying() ?: playingHere()
+        val moving = (nowPlaying() ?: playingHere())?.takeIf { it.device.id != device.id }
         remember(device)
         handOff(moving, device)
         scope.launch {

@@ -656,6 +656,20 @@ class QuayConnectTest {
     }
 
     @Test
+    fun `casting through the device that plays only routes it there, without sending the video again`() = runTest {
+        val connect = connect()
+        val mac = device("mac", active = true, playback = playback(600.0, paused = false))
+        server.events.trySend(ConnectEvent.Devices(listOf(mac, device("phone"))))
+        runCurrent()
+        connect.castVia(mac, "airplay")
+        runCurrent()
+        val cast = server.sent.single().second
+        assertEquals("airplay", cast.receiverId)
+        assertNull(cast.media)
+        assertNull(cast.positionSeconds)
+    }
+
+    @Test
     fun `casting through another device while nothing plays only connects it`() = runTest {
         val connect = connect()
         server.events.trySend(ConnectEvent.Devices(listOf(device("mac"), device("phone"))))
