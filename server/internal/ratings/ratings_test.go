@@ -73,7 +73,7 @@ func TestTomatometerBatchesFiltersAndCaches(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	client := ratings.New(srv.URL, "Quay/test")
+	client := ratings.New(srv.URL, srv.URL, "Quay/test")
 	keys := []ratings.Key{
 		{Kind: ratings.Movie, ID: 27205},
 		{Kind: ratings.Movie, ID: 157336},
@@ -110,5 +110,89 @@ func TestTomatometerBatchesFiltersAndCaches(t *testing.T) {
 	}
 	if len(got2) != len(got) {
 		t.Fatalf("cached result size %d != %d", len(got2), len(got))
+	}
+}
+
+func TestPageScore(t *testing.T) {
+	t.Parallel()
+	page := func(rating string) []byte {
+		return []byte(`<html><script type="application/ld+json">{"@type":"Movie","aggregateRating":` + rating + `}</script></html>`)
+	}
+	cases := []struct {
+		name string
+		html []byte
+		want int
+		ok   bool
+	}{
+		{"string value", page(`{"name":"Tomatometer","ratingValue":"78","reviewCount":215}`), 78, true},
+		{"number value", page(`{"name":"Tomatometer","ratingValue":94}`), 94, true},
+		{"no reviews yet", page(`{"name":"Tomatometer","ratingValue":null}`), 0, false},
+		{"other rating", page(`{"name":"Popcornmeter","ratingValue":"91"}`), 0, false},
+		{"no json-ld", []byte(`<html></html>`), 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := ratings.PageScore(tc.html)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("%s: PageScore() = (%d, %v), want (%d, %v)", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestTomatometerPrefersRottenTomatoesPage(t *testing.T) {
+	t.Parallel()
+	var pages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/m/dune_part_three":
+			_, _ = w.Write([]byte(`<script type="application/ld+json">{"aggregateRating":{"name":"Tomatometer","ratingValue":"78"}}</script>`))
+			return
+		case "/m/gone":
+			http.NotFound(w, r)
+			return
+		case "/m/busy":
+			pages.Add(1)
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		type val struct {
+			Value string `json:"value"`
+		}
+		bindings := []map[string]val{
+			// A new release: Wikidata knows the page but records no score.
+			{"id": {"1170608"}, "page": {"m/dune_part_three"}},
+			// The page can't be read, so Wikidata's recorded score stands.
+			{"id": {"438631"}, "page": {"m/gone"}},
+			{"id": {"438631"}, "score": {"83%"}},
+			// Identifiers that aren't a Rotten Tomatoes page path are never fetched.
+			{"id": {"7"}, "page": {"../admin"}},
+			// A page that fails is tried again on the next request.
+			{"id": {"9"}, "page": {"m/busy"}},
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": map[string]any{"bindings": bindings}})
+	}))
+	t.Cleanup(srv.Close)
+
+	client := ratings.New(srv.URL, srv.URL, "Quay/test")
+	keys := []ratings.Key{
+		{Kind: ratings.Movie, ID: 1170608}, {Kind: ratings.Movie, ID: 438631}, {Kind: ratings.Movie, ID: 7}, {Kind: ratings.Movie, ID: 9},
+	}
+	got, err := client.Tomatometer(context.Background(), keys)
+	if err != nil {
+		t.Fatalf("Tomatometer() error = %v", err)
+	}
+	want := map[ratings.Key]int{{Kind: ratings.Movie, ID: 1170608}: 78, {Kind: ratings.Movie, ID: 438631}: 83}
+	if len(got) != len(want) {
+		t.Fatalf("Tomatometer() = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("Tomatometer()[%v] = %d, want %d", k, got[k], v)
+		}
+	}
+	if _, err := client.Tomatometer(context.Background(), keys); err != nil {
+		t.Fatalf("second Tomatometer() error = %v", err)
+	}
+	if pages.Load() != 2 {
+		t.Errorf("failed page fetched %d times over two requests, want 2", pages.Load())
 	}
 }
