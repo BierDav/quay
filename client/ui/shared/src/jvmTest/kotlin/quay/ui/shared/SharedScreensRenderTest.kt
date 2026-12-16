@@ -15,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
@@ -835,8 +836,10 @@ class SharedScreensRenderTest {
                 override fun traceEventEnd() = Unit
             },
         )
+        // Home and the title settle without drawing the hero's 10-second zoom frame by frame; the swipe animates.
+        val motion = TestMotion()
         try {
-            runDesktopComposeUiTest(1280, 820, testTimeout = 6.minutes) {
+            runDesktopComposeUiTest(1280, 820, effectContext = motion, testTimeout = 6.minutes) {
                 setContent {
                     WithBackInput(swipe) {
                         QuayTheme {
@@ -855,6 +858,7 @@ class SharedScreensRenderTest {
                     onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()
                 }
                 waitForIdle()
+                motion.scale = 1f
                 mainClock.autoAdvance = false
                 repeat(30) { mainClock.advanceTimeByFrame() }
 
@@ -897,6 +901,9 @@ class SharedScreensRenderTest {
     }
 
     // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
+    // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
+    // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
+    // TestMotion ends animations on their next frame, as Android's animator duration scale of 0 does.
     private fun render(
         name: String,
         width: Int,
@@ -904,7 +911,7 @@ class SharedScreensRenderTest {
         waitFor: String,
         content: @Composable () -> Unit,
         checks: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, height, testTimeout = 6.minutes) {
+    ) = runDesktopComposeUiTest(width, height, effectContext = TestMotion(), testTimeout = 6.minutes) {
         setContent { QuayTheme { Surface(content = content) } }
         try {
             waitUntil(timeoutMillis = 15_000) {
@@ -994,6 +1001,14 @@ private suspend fun seed(store: ProfileSyncStore) {
         VALUES ('w1', '$PROFILE', '$MOVIE', 1, 0, NULL, '$TS', '$TS')
         """.trimIndent(),
     )
+}
+
+/**
+ * Scales every animation's duration by [scale], read each frame: 0 finishes animations on their next frame, so
+ * waiting for idle doesn't draw each of their frames on the CPU, and 1 plays them as the app does.
+ */
+private class TestMotion(var scale: Float = 0f) : MotionDurationScale {
+    override val scaleFactor: Float get() = scale
 }
 
 /** Hands every artwork request the same decoded picture, the way Coil's memory cache would on a warm app. */
