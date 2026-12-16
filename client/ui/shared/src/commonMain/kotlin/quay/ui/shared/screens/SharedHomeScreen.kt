@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -578,7 +577,7 @@ private fun ContinueWatchingRow(
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             modifier = Modifier.padding(gutters(horizontalPadding)),
         )
-        LazyRow(
+        ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
