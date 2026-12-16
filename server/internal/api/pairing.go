@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -33,7 +34,8 @@ const (
 // PairingService signs a TV in from another device: the TV starts a pairing and polls it, and a signed-in
 // profile approves or denies its code.
 type PairingService interface {
-	Start(ctx context.Context, deviceName string) (PairingDTO, error)
+	// Start opens a pairing for the TV at client, which may have only a few open at once.
+	Start(ctx context.Context, deviceName string, client netip.Addr) (PairingDTO, error)
 	Poll(ctx context.Context, pollToken string) (PairingPollDTO, error)
 	Lookup(ctx context.Context, profileID uuid.UUID, code string) (PairingRequestDTO, error)
 	Approve(ctx context.Context, profileID uuid.UUID, code string) error
@@ -118,8 +120,21 @@ func pairingProfile(ctx context.Context, service PairingService) (uuid.UUID, err
 	return p.ProfileID, nil
 }
 
+// Per client address and replica, before any database work: a TV starts a pairing about every ten minutes and polls
+// every few seconds; a household with several TVs behind one address stays well inside these.
+const (
+	pairingStartsPerSecond = 1.0 / 20
+	pairingStartBurst      = 5
+	pairingPollsPerSecond  = 2
+	pairingPollBurst       = 10
+)
+
+var errPairingRateLimited = huma.Error429TooManyRequests("too many requests; slow down")
+
 func registerPairingRoutes(api huma.API, service PairingService) {
 	const path = "/v1/auth/pairings"
+	starts := newIPLimiter(pairingStartsPerSecond, pairingStartBurst)
+	polls := newIPLimiter(pairingPollsPerSecond, pairingPollBurst)
 	huma.Register(api, huma.Operation{
 		OperationID: "startPairing", Method: http.MethodPost, Path: path,
 		Tags: []string{"auth"}, Summary: "Start signing in a TV from another device",
@@ -129,7 +144,11 @@ func registerPairingRoutes(api huma.API, service PairingService) {
 		if service == nil {
 			return nil, pairingError(nil)
 		}
-		pairing, err := service.Start(ctx, in.Body.DeviceName)
+		client := ClientIPFromContext(ctx)
+		if !starts.allow(client) {
+			return nil, errPairingRateLimited
+		}
+		pairing, err := service.Start(ctx, in.Body.DeviceName, client)
 		if err != nil {
 			return nil, pairingError(err)
 		}
@@ -140,10 +159,13 @@ func registerPairingRoutes(api huma.API, service PairingService) {
 		OperationID: "pollPairing", Method: http.MethodPost, Path: path + "/poll",
 		Tags: []string{"auth"}, Summary: "Check whether a TV's code was approved",
 		Description:  "Public. An approved pairing returns its session once; after that it is expired.",
-		MaxBodyBytes: 1024, Errors: []int{400, 503},
+		MaxBodyBytes: 1024, Errors: []int{400, 429, 503},
 	}, func(ctx context.Context, in *pollPairingInput) (*pollPairingOutput, error) {
 		if service == nil {
 			return nil, pairingError(nil)
+		}
+		if !polls.allow(ClientIPFromContext(ctx)) {
+			return nil, errPairingRateLimited
 		}
 		status, err := service.Poll(ctx, in.Body.PollToken)
 		if err != nil {

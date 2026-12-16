@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -23,8 +24,10 @@ const (
 	// them make 2^40 codes.
 	pairingCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	pairingCodeLength   = 8
-	// maxOpenPairings bounds the rows anyone can make without signing in.
-	maxOpenPairings = 500
+	// maxOpenPairings bounds the rows anyone can make without signing in, and maxClientPairings those one address
+	// can; a household's TVs behind one address need only a few.
+	maxOpenPairings   = 500
+	maxClientPairings = 5
 	// maxPairingMisses is how many unknown codes a profile may look up in ten minutes.
 	maxPairingMisses = 10
 	maxDeviceName    = 60
@@ -98,166 +101,175 @@ func cleanDeviceName(name string) string {
 	return name
 }
 
-// Start opens a pairing for a TV.
-func (p *Pairing) Start(ctx context.Context, deviceName string) (api.PairingDTO, error) {
-	q := p.store.Queries()
-	if err := q.DeleteExpiredPairings(ctx); err != nil {
-		return api.PairingDTO{}, err
-	}
-	if err := q.DeleteStalePairingMisses(ctx); err != nil {
-		return api.PairingDTO{}, err
-	}
-	open, err := q.CountOpenPairings(ctx)
-	if err != nil {
-		return api.PairingDTO{}, err
-	}
-	if open >= maxOpenPairings {
-		return api.PairingDTO{}, api.ErrPairingLimited
-	}
+// Start opens a pairing for a TV at client. The caps on open pairings, in all and from one address, are checked
+// and kept under one lock, so concurrent starts on any replica can't exceed them.
+func (p *Pairing) Start(ctx context.Context, deviceName string, client netip.Addr) (api.PairingDTO, error) {
 	name := cleanDeviceName(deviceName)
+	clientIP := client.String()
 	pollToken := randomSecret()
-	// A clash with an open code is rare (a few hundred out of 2^40); draw again a few times.
-	for range 5 {
-		code := randomPairingCode()
-		row, err := q.CreatePairing(ctx, sqlcgen.CreatePairingParams{
-			DeviceCodeHash: HashToken(pollToken), UserCode: code, DeviceName: &name,
-			ExpiresAt: time.Now().Add(pairingTTL),
-		})
-		if store.IsNotFound(err) {
-			continue
+	var result api.PairingDTO
+	err := p.store.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if err := q.LockPairingKey(ctx, "quay.pairing.start"); err != nil {
+			return err
 		}
+		if err := q.DeleteExpiredPairings(ctx); err != nil {
+			return err
+		}
+		if err := q.DeleteStalePairingMisses(ctx); err != nil {
+			return err
+		}
+		open, err := q.CountOpenPairings(ctx, clientIP)
 		if err != nil {
-			return api.PairingDTO{}, err
+			return err
 		}
-		shown := formatPairingCode(code)
-		return api.PairingDTO{
-			Code:            shown,
-			PollToken:       pollToken,
-			VerificationURL: p.publicURL + "/pair?" + url.Values{"code": {shown}}.Encode(),
-			ExpiresAt:       row.ExpiresAt,
-			Interval:        pairingInterval,
-		}, nil
-	}
-	return api.PairingDTO{}, errors.New("could not draw a free pairing code")
+		if open.Total >= maxOpenPairings || open.FromClient >= maxClientPairings {
+			return api.ErrPairingLimited
+		}
+		// A clash with an open code is rare (a few hundred out of 2^40); draw again a few times.
+		for range 5 {
+			code := randomPairingCode()
+			row, err := q.CreatePairing(ctx, sqlcgen.CreatePairingParams{
+				DeviceCodeHash: HashToken(pollToken), UserCode: code, DeviceName: &name, ClientIp: &clientIP,
+				ExpiresAt: time.Now().Add(pairingTTL),
+			})
+			if store.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			shown := formatPairingCode(code)
+			result = api.PairingDTO{
+				Code:            shown,
+				PollToken:       pollToken,
+				VerificationURL: p.publicURL + "/pair?" + url.Values{"code": {shown}}.Encode(),
+				ExpiresAt:       row.ExpiresAt,
+				Interval:        pairingInterval,
+			}
+			return nil
+		}
+		return errors.New("could not draw a free pairing code")
+	})
+	return result, err
 }
 
-// Poll reports a pairing's state; an approved pairing is deleted as its session is handed out, so a session is
-// issued once.
+// Poll reports a pairing's state. The pairing is read and acted on under its row lock, so an approval or denial
+// lands wholly before or after a poll; an answered pairing is deleted as the poll reports it, so a session is issued
+// once.
 func (p *Pairing) Poll(ctx context.Context, pollToken string) (api.PairingPollDTO, error) {
 	if len(pollToken) != pollTokenLength || !unreserved(pollToken) {
 		return api.PairingPollDTO{Status: api.PairingExpired}, nil
 	}
-	hash := HashToken(pollToken)
 	var result api.PairingPollDTO
 	err := p.store.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
-		approved, err := q.ConsumeApprovedPairing(ctx, hash)
-		if err == nil && approved.ProfileID != nil {
-			name := defaultTVName
-			if approved.DeviceName != nil {
-				name = *approved.DeviceName
-			}
-			session, sessionErr := createSession(ctx, q, *approved.ProfileID, name)
-			if sessionErr != nil {
-				return sessionErr
-			}
-			result = api.PairingPollDTO{Status: api.PairingApproved, Session: &session}
+		row, err := q.LockPairingByPollToken(ctx, HashToken(pollToken))
+		switch {
+		case store.IsNotFound(err):
+			result.Status = api.PairingExpired
 			return nil
-		}
-		if err != nil && !store.IsNotFound(err) {
+		case err != nil:
 			return err
-		}
-		denied, err := q.ConsumeDeniedPairing(ctx, hash)
-		if err != nil {
-			return err
-		}
-		if denied > 0 {
-			result = api.PairingPollDTO{Status: api.PairingDenied}
+		case !row.Live:
+			result.Status = api.PairingExpired
 			return nil
-		}
-		pending, err := q.PairingPending(ctx, hash)
-		if err != nil {
-			return err
-		}
-		result = api.PairingPollDTO{Status: api.PairingExpired}
-		if pending {
+		case row.DeniedAt != nil:
+			result.Status = api.PairingDenied
+			return q.DeletePairing(ctx, row.ID)
+		case row.ConfirmedAt == nil || row.ProfileID == nil:
 			result.Status = api.PairingPending
+			return nil
 		}
+		if deleteErr := q.DeletePairing(ctx, row.ID); deleteErr != nil {
+			return deleteErr
+		}
+		name := defaultTVName
+		if row.DeviceName != nil {
+			name = *row.DeviceName
+		}
+		session, err := createSession(ctx, q, *row.ProfileID, name)
+		if err != nil {
+			return err
+		}
+		result = api.PairingPollDTO{Status: api.PairingApproved, Session: &session}
 		return nil
 	})
 	return result, err
 }
 
-// answerable checks a profile's budget of unknown codes and normalizes code; a code that does not exist counts
-// against the budget, so trying codes until one hits a stranger's TV stops after a handful.
-func (p *Pairing) answerable(ctx context.Context, profileID uuid.UUID, code string) (string, error) {
-	misses, err := p.store.Queries().PairingMisses(ctx, profileID)
+// answered runs op for code on behalf of profileID, holding that profile's lock from checking its budget of
+// unknown codes to recording a miss, so concurrent requests can't all slip under the budget. op reports whether a
+// TV was waiting for the code; a code that does not exist counts against the budget, so trying codes until one hits
+// a stranger's TV stops after a handful.
+func (p *Pairing) answered(
+	ctx context.Context, profileID uuid.UUID, code string,
+	op func(context.Context, *sqlcgen.Queries, string) (bool, error),
+) error {
+	var outcome error
+	err := p.store.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if err := q.LockPairingKey(ctx, "quay.pairing.profile."+profileID.String()); err != nil {
+			return err
+		}
+		misses, err := q.PairingMisses(ctx, profileID)
+		if err != nil {
+			return err
+		}
+		if misses >= maxPairingMisses {
+			outcome = api.ErrPairingLimited
+			return nil
+		}
+		found := false
+		if normalized := normalizePairingCode(code); normalized != "" {
+			if found, err = op(ctx, q, normalized); err != nil {
+				return err
+			}
+		}
+		if found {
+			return nil
+		}
+		// The miss is committed along with the transaction; the caller still learns the code was not found.
+		outcome = api.ErrPairingNotFound
+		return q.RecordPairingMiss(ctx, profileID)
+	})
 	if err != nil {
-		return "", err
-	}
-	if misses >= maxPairingMisses {
-		return "", api.ErrPairingLimited
-	}
-	return normalizePairingCode(code), nil
-}
-
-func (p *Pairing) miss(ctx context.Context, profileID uuid.UUID) error {
-	if err := p.store.Queries().RecordPairingMiss(ctx, profileID); err != nil {
 		return err
 	}
-	return api.ErrPairingNotFound
+	return outcome
 }
 
 // Lookup returns the TV waiting for code.
 func (p *Pairing) Lookup(ctx context.Context, profileID uuid.UUID, code string) (api.PairingRequestDTO, error) {
-	normalized, err := p.answerable(ctx, profileID, code)
-	if err != nil {
-		return api.PairingRequestDTO{}, err
-	}
-	if normalized == "" {
-		return api.PairingRequestDTO{}, p.miss(ctx, profileID)
-	}
-	row, err := p.store.Queries().GetOpenPairing(ctx, normalized)
-	if store.IsNotFound(err) {
-		return api.PairingRequestDTO{}, p.miss(ctx, profileID)
-	}
-	if err != nil {
-		return api.PairingRequestDTO{}, err
-	}
-	name := defaultTVName
-	if row.DeviceName != nil {
-		name = *row.DeviceName
-	}
-	return api.PairingRequestDTO{Code: formatPairingCode(row.UserCode), DeviceName: name, ExpiresAt: row.ExpiresAt}, nil
+	var request api.PairingRequestDTO
+	err := p.answered(ctx, profileID, code, func(ctx context.Context, q *sqlcgen.Queries, code string) (bool, error) {
+		row, err := q.GetOpenPairing(ctx, code)
+		if store.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		name := defaultTVName
+		if row.DeviceName != nil {
+			name = *row.DeviceName
+		}
+		request = api.PairingRequestDTO{Code: formatPairingCode(row.UserCode), DeviceName: name, ExpiresAt: row.ExpiresAt}
+		return true, nil
+	})
+	return request, err
 }
 
-// Approve signs the TV waiting for code in to profileID.
+// Approve signs the TV waiting for code in to profileID. The TV collects the session with its next poll, before
+// the pairing's original deadline.
 func (p *Pairing) Approve(ctx context.Context, profileID uuid.UUID, code string) error {
-	return p.answer(ctx, profileID, code, func(q *sqlcgen.Queries, code string) (int64, error) {
-		return q.ApprovePairing(ctx, sqlcgen.ApprovePairingParams{UserCode: code, ProfileID: &profileID})
+	return p.answered(ctx, profileID, code, func(ctx context.Context, q *sqlcgen.Queries, code string) (bool, error) {
+		n, err := q.ApprovePairing(ctx, sqlcgen.ApprovePairingParams{UserCode: code, ProfileID: &profileID})
+		return n > 0, err
 	})
 }
 
 // Deny turns the TV waiting for code away.
 func (p *Pairing) Deny(ctx context.Context, profileID uuid.UUID, code string) error {
-	return p.answer(ctx, profileID, code, func(q *sqlcgen.Queries, code string) (int64, error) {
-		return q.DenyPairing(ctx, code)
+	return p.answered(ctx, profileID, code, func(ctx context.Context, q *sqlcgen.Queries, code string) (bool, error) {
+		n, err := q.DenyPairing(ctx, code)
+		return n > 0, err
 	})
-}
-
-func (p *Pairing) answer(ctx context.Context, profileID uuid.UUID, code string, update func(*sqlcgen.Queries, string) (int64, error)) error {
-	normalized, err := p.answerable(ctx, profileID, code)
-	if err != nil {
-		return err
-	}
-	if normalized == "" {
-		return p.miss(ctx, profileID)
-	}
-	n, err := update(p.store.Queries(), normalized)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return p.miss(ctx, profileID)
-	}
-	return nil
 }

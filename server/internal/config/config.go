@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -36,6 +37,36 @@ type Server struct {
 	Drive            Drive
 	// WebDir holds the browser app build served at the site root; empty or missing serves none.
 	WebDir string
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header names the client (QUAY_TRUSTED_PROXIES:
+	// comma-separated addresses or CIDRs, "none" for none). By default loopback and private networks, where a
+	// cluster's ingress runs.
+	TrustedProxies []netip.Prefix
+}
+
+// defaultTrustedProxies is loopback and the private and unique-local networks.
+const defaultTrustedProxies = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+func parseTrustedProxies(value string) ([]netip.Prefix, error) {
+	if strings.EqualFold(value, "none") {
+		return nil, nil
+	}
+	var prefixes []netip.Prefix
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("QUAY_TRUSTED_PROXIES: %q is not an address or CIDR", item)
+		}
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }
 
 // Drive is the Google Drive folder that archives packaged videos. All fields
@@ -114,6 +145,10 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
+	proxies, err := parseTrustedProxies(getString(lookup, "QUAY_TRUSTED_PROXIES", defaultTrustedProxies))
+	if err != nil {
+		return Server{}, err
+	}
 
 	cfg := Server{
 		Common:           common,
@@ -134,6 +169,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		TMDBToken:        getString(lookup, "QUAY_TMDB_TOKEN", ""),
 		Drive:            drive,
 		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
+		TrustedProxies:   proxies,
 	}
 
 	if err := cfg.Validate(); err != nil {

@@ -18,16 +18,15 @@ type Querier interface {
 	ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimVideoRow, error)
 	ClearRestoreRequest(ctx context.Context, arg ClearRestoreRequestParams) error
 	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
-	ConsumeApprovedPairing(ctx context.Context, deviceCodeHash []byte) (ConsumeApprovedPairingRow, error)
-	ConsumeDeniedPairing(ctx context.Context, deviceCodeHash []byte) (int64, error)
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
-	CountOpenPairings(ctx context.Context) (int64, error)
+	CountOpenPairings(ctx context.Context, clientIp string) (CountOpenPairingsRow, error)
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteExpiredPairings(ctx context.Context) error
+	DeletePairing(ctx context.Context, id uuid.UUID) error
 	DeleteStalePairingMisses(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteVideo(ctx context.Context, id uuid.UUID) error
@@ -95,6 +94,11 @@ type Querier interface {
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
+	// The pairing of a TV, locked until the poll transaction ends, so no answer lands between reading and acting on it.
+	LockPairingByPollToken(ctx context.Context, deviceCodeHash []byte) (LockPairingByPollTokenRow, error)
+	// Holds a transaction-scoped lock on a key, such as all starts or one profile, so the pairing limits hold across
+	// concurrent requests and replicas.
+	LockPairingKey(ctx context.Context, lockKey string) error
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
@@ -107,7 +111,6 @@ type Querier interface {
 	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error)
 	PairingMisses(ctx context.Context, profileID uuid.UUID) (int32, error)
-	PairingPending(ctx context.Context, deviceCodeHash []byte) (bool, error)
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)

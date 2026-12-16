@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
@@ -85,6 +86,9 @@ type Dependencies struct {
 	// the token is revoked or expired; 0 means 5 minutes.
 	ConnectRecheck time.Duration
 	Version        string
+	// TrustedProxies are the reverse proxies (the cluster's ingress) whose X-Forwarded-For names the client; with
+	// none, the connection's peer is the client.
+	TrustedProxies []netip.Prefix
 	// Web serves the browser app for every path no API route claims; nil serves nothing there.
 	Web http.Handler
 }
@@ -111,6 +115,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	}
 
 	api := humago.New(mux, cfg)
+	api.UseMiddleware(clientIPMiddleware(deps.TrustedProxies))
 	api.UseMiddleware(bearerAuthMiddleware(api, deps.Auth))
 
 	registerSystemRoutes(api, deps)

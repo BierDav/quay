@@ -145,17 +145,19 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	connectHub := connect.NewHub()
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
-		Store:     s,
-		Auth:      auth.NewTokenAuthenticator(s),
-		SignIn:    signIn,
-		Pairing:   auth.NewPairing(s, cfg.PublicURL),
-		WatchSync: stoSync,
-		Media:     videos,
-		Episodes:  episodes,
-		Home:      homeFeed,
-		Connect:   connectHub,
-		Version:   version,
-		Web:       webApp,
+		Store:   s,
+		Auth:    auth.NewTokenAuthenticator(s),
+		SignIn:  signIn,
+		Pairing: auth.NewPairing(s, cfg.PublicURL),
+		// The ingress in front of the server names the client in X-Forwarded-For.
+		TrustedProxies: cfg.TrustedProxies,
+		WatchSync:      stoSync,
+		Media:          videos,
+		Episodes:       episodes,
+		Home:           homeFeed,
+		Connect:        connectHub,
+		Version:        version,
+		Web:            webApp,
 	})
 
 	if episodes != nil {

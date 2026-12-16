@@ -14,7 +14,7 @@ import (
 
 const approvePairing = `-- name: ApprovePairing :execrows
 UPDATE pairings
-SET profile_id = $2, confirmed_at = now(), expires_at = GREATEST(expires_at, now() + INTERVAL '1 minute')
+SET profile_id = $2, confirmed_at = now()
 WHERE user_code = $1 AND expires_at > now() AND confirmed_at IS NULL AND denied_at IS NULL
 `
 
@@ -31,51 +31,28 @@ func (q *Queries) ApprovePairing(ctx context.Context, arg ApprovePairingParams) 
 	return result.RowsAffected(), nil
 }
 
-const consumeApprovedPairing = `-- name: ConsumeApprovedPairing :one
-DELETE FROM pairings
-WHERE device_code_hash = $1 AND confirmed_at IS NOT NULL AND profile_id IS NOT NULL AND expires_at > now()
-RETURNING profile_id, device_name
+const countOpenPairings = `-- name: CountOpenPairings :one
+SELECT count(*) AS total,
+       count(*) FILTER (WHERE client_ip = $1::text) AS from_client
+FROM pairings
+WHERE expires_at > now()
 `
 
-type ConsumeApprovedPairingRow struct {
-	ProfileID  *uuid.UUID
-	DeviceName *string
+type CountOpenPairingsRow struct {
+	Total      int64
+	FromClient int64
 }
 
-func (q *Queries) ConsumeApprovedPairing(ctx context.Context, deviceCodeHash []byte) (ConsumeApprovedPairingRow, error) {
-	row := q.db.QueryRow(ctx, consumeApprovedPairing, deviceCodeHash)
-	var i ConsumeApprovedPairingRow
-	err := row.Scan(&i.ProfileID, &i.DeviceName)
+func (q *Queries) CountOpenPairings(ctx context.Context, clientIp string) (CountOpenPairingsRow, error) {
+	row := q.db.QueryRow(ctx, countOpenPairings, clientIp)
+	var i CountOpenPairingsRow
+	err := row.Scan(&i.Total, &i.FromClient)
 	return i, err
 }
 
-const consumeDeniedPairing = `-- name: ConsumeDeniedPairing :execrows
-DELETE FROM pairings
-WHERE device_code_hash = $1 AND denied_at IS NOT NULL
-`
-
-func (q *Queries) ConsumeDeniedPairing(ctx context.Context, deviceCodeHash []byte) (int64, error) {
-	result, err := q.db.Exec(ctx, consumeDeniedPairing, deviceCodeHash)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const countOpenPairings = `-- name: CountOpenPairings :one
-SELECT count(*) FROM pairings WHERE expires_at > now()
-`
-
-func (q *Queries) CountOpenPairings(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenPairings)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createPairing = `-- name: CreatePairing :one
-INSERT INTO pairings (device_code_hash, user_code, device_name, expires_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO pairings (device_code_hash, user_code, device_name, client_ip, expires_at)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (user_code) DO NOTHING
 RETURNING id, expires_at
 `
@@ -84,6 +61,7 @@ type CreatePairingParams struct {
 	DeviceCodeHash []byte
 	UserCode       string
 	DeviceName     *string
+	ClientIp       *string
 	ExpiresAt      time.Time
 }
 
@@ -97,6 +75,7 @@ func (q *Queries) CreatePairing(ctx context.Context, arg CreatePairingParams) (C
 		arg.DeviceCodeHash,
 		arg.UserCode,
 		arg.DeviceName,
+		arg.ClientIp,
 		arg.ExpiresAt,
 	)
 	var i CreatePairingRow
@@ -110,6 +89,15 @@ DELETE FROM pairings WHERE expires_at <= now()
 
 func (q *Queries) DeleteExpiredPairings(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteExpiredPairings)
+	return err
+}
+
+const deletePairing = `-- name: DeletePairing :exec
+DELETE FROM pairings WHERE id = $1
+`
+
+func (q *Queries) DeletePairing(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deletePairing, id)
 	return err
 }
 
@@ -155,6 +143,48 @@ func (q *Queries) GetOpenPairing(ctx context.Context, userCode string) (GetOpenP
 	return i, err
 }
 
+const lockPairingByPollToken = `-- name: LockPairingByPollToken :one
+SELECT id, profile_id, device_name, confirmed_at, denied_at, (expires_at > now())::boolean AS live
+FROM pairings
+WHERE device_code_hash = $1
+FOR UPDATE
+`
+
+type LockPairingByPollTokenRow struct {
+	ID          uuid.UUID
+	ProfileID   *uuid.UUID
+	DeviceName  *string
+	ConfirmedAt *time.Time
+	DeniedAt    *time.Time
+	Live        bool
+}
+
+// The pairing of a TV, locked until the poll transaction ends, so no answer lands between reading and acting on it.
+func (q *Queries) LockPairingByPollToken(ctx context.Context, deviceCodeHash []byte) (LockPairingByPollTokenRow, error) {
+	row := q.db.QueryRow(ctx, lockPairingByPollToken, deviceCodeHash)
+	var i LockPairingByPollTokenRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProfileID,
+		&i.DeviceName,
+		&i.ConfirmedAt,
+		&i.DeniedAt,
+		&i.Live,
+	)
+	return i, err
+}
+
+const lockPairingKey = `-- name: LockPairingKey :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// Holds a transaction-scoped lock on a key, such as all starts or one profile, so the pairing limits hold across
+// concurrent requests and replicas.
+func (q *Queries) LockPairingKey(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockPairingKey, lockKey)
+	return err
+}
+
 const pairingMisses = `-- name: PairingMisses :one
 SELECT COALESCE((
     SELECT misses FROM pairing_misses
@@ -167,20 +197,6 @@ func (q *Queries) PairingMisses(ctx context.Context, profileID uuid.UUID) (int32
 	var misses int32
 	err := row.Scan(&misses)
 	return misses, err
-}
-
-const pairingPending = `-- name: PairingPending :one
-SELECT EXISTS (
-    SELECT 1 FROM pairings
-    WHERE device_code_hash = $1 AND expires_at > now() AND confirmed_at IS NULL AND denied_at IS NULL
-)
-`
-
-func (q *Queries) PairingPending(ctx context.Context, deviceCodeHash []byte) (bool, error) {
-	row := q.db.QueryRow(ctx, pairingPending, deviceCodeHash)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const recordPairingMiss = `-- name: RecordPairingMiss :exec
