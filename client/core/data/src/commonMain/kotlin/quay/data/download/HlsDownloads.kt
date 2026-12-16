@@ -173,6 +173,7 @@ class HlsDownloads(
      */
     suspend fun refresh() {
         val removedBefore = removed.value
+        val removingBefore = removals.value.keys
         val found = root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
             val label = Path(dir, LABEL).readTextOrNull().orEmpty()
             when {
@@ -198,8 +199,8 @@ class HlsDownloads(
         }
         states.update { current ->
             current + found.filter { (videoId, _) ->
-                videoId !in current && jobs.value[videoId] == null && removals.value[videoId] == null &&
-                    removed.value[videoId] == removedBefore[videoId]
+                videoId !in current && jobs.value[videoId] == null && videoId !in removingBefore &&
+                    removals.value[videoId] == null && removed.value[videoId] == removedBefore[videoId]
             }
         }
     }

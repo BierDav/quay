@@ -2,6 +2,7 @@ package quay.data.download
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -107,7 +108,7 @@ class StreamCache(
     internal fun closed(session: StreamSession) {
         sessions.update { current -> if (current[session.videoId] === session) current - session.videoId else current }
         stopping.update { it + (session.videoId to session) }
-        session.job.invokeOnCompletion {
+        session.stopped.invokeOnCompletion {
             stopping.update { current ->
                 if (current[session.videoId] === session) current - session.videoId else current
             }
@@ -151,9 +152,8 @@ class StreamCache(
     }
 
     /**
-     * Saves [part] as [name] and accounts for it in place of the [held] bytes set aside while it was written, then
-     * shrinks the cache back to its size if it grew past it: a player may read further ahead than the cache holds,
-     * and what it read already sits in its own buffer. Returns the file's size.
+     * Saves [part] as [name] and accounts for it in place of the [held] bytes set aside while it was written.
+     * Returns the file's size.
      */
     internal suspend fun commit(videoId: String, name: String, part: Path, held: Long): Long = lock.withLock {
         val files = loadIndex().getOrPut(videoId) { mutableMapOf() }
@@ -163,7 +163,6 @@ class StreamCache(
         reserved.update { it - held }
         used.update { it - (files[name] ?: 0L) + size }
         files[name] = size
-        enforce(target = null)
         size
     }
 
@@ -174,8 +173,18 @@ class StreamCache(
         enforce(target = null)
     }
 
-    /** Counts [bytes] more for a file being written that outgrew what was set aside for it. */
-    internal fun grow(bytes: Long) = reserved.update { it + bytes }
+    /**
+     * Counts [bytes] more for a file being written that outgrew what was set aside for it, and makes room for them.
+     * A file fetched ahead of [aheadOf] seconds only takes room from what lies further ahead, and false means it
+     * must stop; a file the player waits for ([aheadOf] null) always gets it, as far as the cache can make room.
+     */
+    internal suspend fun grow(bytes: Long, aheadOf: Double?): Boolean = lock.withLock {
+        loadIndex()
+        if (aheadOf != null && !fits(bytes, aheadOf)) return@withLock false
+        reserved.update { it + bytes }
+        enforce(target = null)
+        true
+    }
 
     /** Gives back what was set aside for a file that was not saved. */
     internal fun release(bytes: Long) = reserved.update { it - bytes }
@@ -186,11 +195,15 @@ class StreamCache(
     /** Makes room for [need] more bytes to fetch something that starts at [target] seconds; false if it cannot. */
     internal suspend fun makeRoom(need: Long, target: Double): Boolean = lock.withLock {
         loadIndex()
+        fits(need, target)
+    }
+
+    private fun fits(need: Long, target: Double): Boolean {
         while (used.value + reserved.value + need > maxBytes.value) {
-            val victim = victim(target) ?: return@withLock false
+            val victim = victim(target) ?: return false
             victim()
         }
-        true
+        return true
     }
 
     /** Drops what [victim] picks until the cache fits; [target] null means from each session's playhead. */
@@ -268,7 +281,8 @@ class StreamCache(
 
     internal fun newSessionScope() = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
 
-    internal suspend fun fetchFile(url: String, dest: Path, onBytes: (Int) -> Unit) = http.file(url, dest, onBytes)
+    internal suspend fun fetchFile(url: String, dest: Path, onBytes: suspend (Int) -> Unit) =
+        http.file(url, dest, onBytes)
 
     internal suspend fun fetchText(url: String) = http.text(url)
 
@@ -301,7 +315,10 @@ class StreamSession internal constructor(
     private val refreshUrl: suspend () -> String,
 ) {
     internal val scope = cache.newSessionScope()
-    internal val job: Job get() = scope.coroutineContext[Job]!!
+    private val job: Job get() = scope.coroutineContext[Job]!!
+
+    /** Done once this session and every earlier one of the same video stopped writing to its folder. */
+    internal val stopped: CompletableJob = Job()
     private val directory = masterUrl.substringBefore('#').substringBefore('?').substringBeforeLast('/')
     private val refreshLock = Mutex()
 
@@ -330,9 +347,11 @@ class StreamSession internal constructor(
 
     /** Starts once [after], an earlier session of the same video, stopped writing to its folder. */
     internal fun start(after: StreamSession?) {
+        job.invokeOnCompletion {
+            if (after == null) stopped.complete() else after.stopped.invokeOnCompletion { stopped.complete() }
+        }
         cache.launchIn(this) {
-            // Not cancellable, so this session in turn stops only after [after] did.
-            after?.let { withContext(NonCancellable) { it.job.join() } }
+            after?.stopped?.join()
             ready.complete(runCatching { prepare() }.getOrElse { if (it is CancellationException) throw it else false })
         }
         cache.launchIn(this) { prefetch() }
@@ -376,7 +395,14 @@ class StreamSession internal constructor(
         pinned.update { it + (name to (it[name] ?: 0) + 1) }
         try {
             val path = Path(cache.dir(videoId), name)
-            return if (cache.has(videoId, name)) path else fetch(name)
+            if (cache.has(videoId, name)) return path
+            while (true) {
+                try {
+                    return fetch(name)
+                } catch (_: NoRoomException) {
+                    // It was being fetched ahead and stopped for room; now that the player waits for it, it gets it.
+                }
+            }
         } finally {
             val now = Clock.System.now().toEpochMilliseconds()
             recent.update { current -> current.filterValues { now - it < PROTECT_MS } + (name to now) }
@@ -434,6 +460,8 @@ class StreamSession internal constructor(
                 fetch(next.first)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: NoRoomException) {
+                withTimeoutOrNull(PROTECT_MS) { changes.first { it != seen } }
             } catch (_: Exception) {
                 delay(PREFETCH_RETRY_MS)
             }
@@ -502,8 +530,9 @@ class StreamSession internal constructor(
         val created = cache.asyncIn(this) { download(name) }
         var winner: Deferred<Path>? = null
         inflight.update { current ->
-            winner = current[name] ?: created
-            if (current.containsKey(name)) current else current + (name to created)
+            val running = current[name]?.takeIf { !it.isCompleted }
+            winner = running ?: created
+            if (running != null) current else current + (name to created)
         }
         val chosen = winner!!
         if (chosen !== created) {
@@ -530,6 +559,7 @@ class StreamSession internal constructor(
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
         var held = segmentBytesEstimate()
+        val start = segments.firstOrNull { it.name == name }?.start ?: INIT_START
         cache.reserve(held)
         var saved = false
         try {
@@ -540,7 +570,11 @@ class StreamSession internal constructor(
                     cache.fetchFile(resolveUrl(url, name), part) { bytes ->
                         written += bytes
                         if (written > held) {
-                            cache.grow(written - held)
+                            // Fetched ahead, it may only grow into room; what the player waits for always may.
+                            if (!cache.grow(written - held, start.takeIf { name !in pinned.value })) {
+                                if (written > largestSegment) largestSegment = written
+                                throw NoRoomException()
+                            }
                             held = written
                         }
                     }
@@ -556,6 +590,8 @@ class StreamSession internal constructor(
                 cache.release(held)
             }
         }
+        // A player may read further ahead than the cache holds; what it read already sits in its own buffer.
+        cache.trim()
         return dest
     }
 
@@ -574,6 +610,9 @@ class StreamSession internal constructor(
         if (baseUrl == seen) baseUrl = refreshUrl()
         baseUrl
     }
+
+    /** A file fetched ahead stopped because the cache has no room for it. */
+    private class NoRoomException : Exception("No room in the stream cache")
 
     private companion object {
         const val INIT_START = -1.0
