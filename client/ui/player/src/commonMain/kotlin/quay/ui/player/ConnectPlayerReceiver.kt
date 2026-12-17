@@ -46,11 +46,11 @@ class ConnectPlayerReceiver(private val open: (PlaybackRequest) -> Unit) : Conne
     override fun play(request: PlaybackRequest) = open(request)
 
     override fun pause() {
-        here?.player?.takeIf { it.isPlaying }?.pause()
+        here?.pause()
     }
 
     override fun resume() {
-        here?.let { if (!it.player.isPlaying) it.togglePlay() }
+        here?.play()
     }
 
     override fun seek(positionSeconds: Double) {
@@ -87,14 +87,8 @@ fun ConnectPlayerEffect(
     }
     LaunchedEffect(connect, session) {
         snapshotFlow {
-            val player = session.player
             if (currentAway()) return@snapshotFlow null
-            request.toConnectPlayback(
-                positionSeconds = session.positionMs / MILLIS_PER_SECOND,
-                durationSeconds = session.durationMs / MILLIS_PER_SECOND,
-                // Loading counts as paused, so other devices don't run the clock ahead of a stalled start.
-                paused = !player.isPlaying || session.loading,
-            )
+            request.toConnectPlayback(session.status)
         }.collect(connect::report)
     }
 }

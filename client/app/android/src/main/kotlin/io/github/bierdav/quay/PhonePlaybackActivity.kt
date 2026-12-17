@@ -1,8 +1,6 @@
 package io.github.bierdav.quay
 
 import android.annotation.SuppressLint
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.PictureInPictureUiState
@@ -10,11 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
@@ -25,6 +23,7 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -32,10 +31,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
-import androidx.media3.ui.PlayerNotificationManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -50,14 +50,10 @@ internal data class PlaybackSlot(
     val trailer: Boolean = false,
 )
 
-private const val PLAYBACK_CHANNEL_ID = "quay_playback"
-private const val PLAYBACK_NOTIFICATION_ID = 1001
-
 @OptIn(UnstableApi::class)
 class PhonePlaybackActivity : ComponentActivity() {
     private var playback: PhonePlayback? = null
     private var mediaSession: MediaSession? = null
-    private var notificationManager: PlayerNotificationManager? = null
     private var videoView: View? = null
     private var lastPipParams: PipParams? = null
     private var pip by mutableStateOf(false)
@@ -108,39 +104,36 @@ class PhonePlaybackActivity : ComponentActivity() {
                 delay(CONNECT_REPORT_MS)
             }
         }
-        val ms = MediaSession.Builder(this, session.player).build()
-        mediaSession = ms
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(PLAYBACK_CHANNEL_ID, "Playback", NotificationManager.IMPORTANCE_LOW),
-        )
-        notificationManager = PlayerNotificationManager.Builder(this, PLAYBACK_NOTIFICATION_ID, PLAYBACK_CHANNEL_ID)
-            .setMediaDescriptionAdapter(object : PlayerNotificationManager.MediaDescriptionAdapter {
-                override fun getCurrentContentTitle(player: Player): CharSequence = title.ifBlank { "Quay" }
-                override fun createCurrentContentIntent(player: Player): PendingIntent = PendingIntent.getActivity(
-                    this@PhonePlaybackActivity,
+        // The session drives the media notification (PlaybackService), the lock screen, media buttons and
+        // Bluetooth controls; it wraps the Cast-aware player, so they control a Cast device while casting.
+        val ms = MediaSession.Builder(this, session.player)
+            // Unique, so a player opened over another one doesn't clash with the session it hasn't released yet.
+            .setId("quay-playback-${SystemClock.elapsedRealtimeNanos()}")
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this,
                     0,
-                    Intent(this@PhonePlaybackActivity, PhonePlaybackActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    Intent(this, PhonePlaybackActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                override fun getCurrentContentText(player: Player): CharSequence? = episode
-                override fun getCurrentLargeIcon(
-                    player: Player,
-                    callback: PlayerNotificationManager.BitmapCallback,
-                ): Bitmap? = null
-            })
+                ),
+            )
+            .setMediaButtonPreferences(seekButtons())
+            .setCallback(PlaybackSessionCallback)
             .build()
-            .apply {
-                setMediaSessionToken(ms.platformToken)
-                setPlayer(session.player)
-            }
+        mediaSession = ms
         session.player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePip()
                 app.connect.report(session)
             }
         })
+        // Follows the shared status rather than player events: a stream that fails to open never reaches the player.
+        lifecycleScope.launch {
+            snapshotFlow { session.status.controllable }.distinctUntilChanged().collect { controllable ->
+                if (isFinishing) return@collect
+                if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
+            }
+        }
         setContent {
             QuayTheme {
                 PhonePlayerScreen(
@@ -170,6 +163,9 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         windowStarted = true
+        // The service may have been refused while the player was in the background; in front, it can start.
+        val ms = mediaSession
+        if (ms != null && playback?.status?.controllable == true) PlaybackService.show(this, ms)
     }
 
     override fun onResume() {
@@ -183,7 +179,8 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onStop() {
         windowStarted = false
         // A Cast device keeps playing while the phone's screen is off or another app is in front.
-        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.player?.pause()
+        // Through the playback, so a pause while the stream still opens sticks once it arrives.
+        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.pause()
         playback?.savePosition()
         super.onStop()
     }
@@ -192,9 +189,11 @@ class PhonePlaybackActivity : ComponentActivity() {
         // Leaving the player ends playback, on a Cast device too: progress is only saved while it is open.
         if (isFinishing && playback?.isCasting == true) PhoneCast.stop(this)
         setVideoView(null)
-        notificationManager?.setPlayer(null)
-        notificationManager = null
-        mediaSession?.release()
+        mediaSession?.let {
+            PlaybackService.hide(it)
+            it.release()
+        }
+        mediaSession = null
         playback?.let { (application as QuayApplication).connect.unbind(it) }
         playback?.close()
         super.onDestroy()
@@ -217,6 +216,20 @@ class PhonePlaybackActivity : ComponentActivity() {
         if (!pip && windowStarted) hideSystemBars()
         updatePip()
     }
+
+    /** Ten seconds back and forward beside play and pause, as in the player. */
+    private fun seekButtons(): List<CommandButton> = listOf(
+        CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
+            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .setDisplayName("Back 10 seconds")
+            .setSlots(CommandButton.SLOT_BACK)
+            .build(),
+        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
+            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setDisplayName("Forward 10 seconds")
+            .setSlots(CommandButton.SLOT_FORWARD)
+            .build(),
+    )
 
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {

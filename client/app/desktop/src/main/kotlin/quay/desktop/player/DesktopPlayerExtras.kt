@@ -65,9 +65,10 @@ internal fun rememberDesktopPlayerExtras(
     val pip = rememberMacPictureInPicture(
         player = player,
         nsWindow = window::nsWindow,
-        onPlay = { if (!player.isPlaying) session.togglePlay() },
-        onPause = { if (player.isPlaying) session.togglePlay() },
-        onStop = { if (player.isPlaying) session.togglePlay() },
+        playing = { session.status.playing },
+        onPlay = session::play,
+        onPause = session::pause,
+        onStop = session::pause,
         onSkip = { seconds -> session.seekBy((seconds * MILLIS_PER_SECOND).toLong()) },
     )
     val airPlay = rememberMacAirPlay(player, window::nsWindow)
