@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -195,8 +194,8 @@ private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, s
 }
 
 /**
- * The mobile seeker, adapted for a pointer: the thumb grows on hover, and a timestamp bubble follows
- * the cursor so a click target can be read before committing to it.
+ * The mobile seeker, adapted for a pointer: hovering only grows the line and thumb, smoothly. A drag grows them
+ * at once, as on touch, and shows the timestamp it would seek to above the thumb.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -210,7 +209,6 @@ internal fun PlayerSeeker(
     val scrubbing = rememberUpdatedState(onScrub)
     val seek = rememberUpdatedState(onSeek)
     var drag by remember { mutableStateOf<Float?>(null) }
-    var hoverX by remember { mutableStateOf<Float?>(null) }
     var width by remember { mutableIntStateOf(0) }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
@@ -218,6 +216,18 @@ internal fun PlayerSeeker(
     val shown = drag ?: position
     val inset = with(LocalDensity.current) { SeekInset.toPx() }
     val track = SeekTrack(inset, width)
+    // 0 for the resting line, 1 for the grown one. Hover eases between them without overshooting, so the thumb
+    // never outgrows its room at the ends; pressing and letting go still jump, as they always have on touch.
+    val growth = remember { Animatable(0f) }
+    val growSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val dragging = drag != null
+    var wasDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(dragging, hovered) {
+        val target = if (dragging || hovered) 1f else 0f
+        val pressChanged = dragging != wasDragging
+        wasDragging = dragging
+        if (pressChanged) growth.snapTo(target) else growth.animateTo(target, growSpec)
+    }
 
     // Laid out as just its line, edge to edge, so the HUD's margins measure to what shows; the touch area,
     // the thumb's room at the ends and the hover preview above spill out around it.
@@ -232,26 +242,15 @@ internal fun PlayerSeeker(
             layout(constraints.maxWidth, line) { content.place(-end, line / 2 - lineCenter) }
         },
     ) {
-        val previewX = drag?.let(track::xAt) ?: hoverX?.takeIf { hovered }
-        if (previewX != null && durationMs > 0) {
-            SeekPreview(durationMs, drag ?: track.fractionAt(previewX), previewX)
+        val dragged = drag
+        if (dragged != null && durationMs > 0) {
+            SeekPreview(durationMs, dragged, track.xAt(dragged))
         }
         Canvas(
             Modifier.fillMaxWidth().padding(top = SeekPreviewRoom).height(SeekTouchHeight)
                 .onSizeChanged { width = it.width }
                 .hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            when (event.type) {
-                                PointerEventType.Move -> hoverX = event.changes.first().position.x
-                                PointerEventType.Exit -> hoverX = null
-                            }
-                        }
-                    }
-                }
                 .semantics {
                     contentDescription = "Seek"
                     progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
@@ -273,7 +272,7 @@ internal fun PlayerSeeker(
                     }
                 },
         ) {
-            drawSeeker(shown, expanded = drag != null || hovered)
+            drawSeeker(shown, growth.value)
         }
     }
 }
@@ -327,15 +326,16 @@ private fun SeekPreview(durationMs: Long, fraction: Float, x: Float) {
     )
 }
 
-private fun DrawScope.drawSeeker(fraction: Float, expanded: Boolean) {
+/** Draws the line and thumb, [growth] of the way from their resting size to their hovered or dragged size. */
+private fun DrawScope.drawSeeker(fraction: Float, growth: Float) {
     val inset = SeekInset.toPx()
     val left = Offset(inset, center.y)
     val right = Offset(size.width - inset, center.y)
     val thumb = Offset(left.x + (right.x - left.x) * fraction, center.y)
-    val trackWidth = if (expanded) 6.dp.toPx() else SeekLineHeight.toPx()
+    val trackWidth = lerp(SeekLineHeight.toPx(), 6.dp.toPx(), growth)
     drawLine(playerInk.copy(alpha = .28f), left, right, trackWidth, StrokeCap.Round)
     if (thumb.x > left.x) drawLine(playerInk, left, thumb, trackWidth, StrokeCap.Round)
-    drawCircle(playerInk, if (expanded) inset else 7.dp.toPx(), thumb)
+    drawCircle(playerInk, lerp(7.dp.toPx(), inset, growth), thumb)
 }
 
 internal fun timestamp(ms: Long): String {
