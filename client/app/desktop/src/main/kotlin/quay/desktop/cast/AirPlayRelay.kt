@@ -36,14 +36,16 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Casts to the AirPlay TVs on this Mac's network for the profile's other devices, each by its name: Quay speaks AirPlay
- * itself here, since macOS names AirPlay receivers to no app of its own (see [quay.desktop.pip.MacAirPlayTargets]).
+ * Casts to the AirPlay TVs on this Mac's network, each by its name, for the Mac itself and for the profile's other
+ * devices: Quay speaks AirPlay itself here, since macOS names AirPlay receivers to no app of its own (see
+ * [quay.desktop.pip.MacAirPlayTargets]).
  *
- * The TVs it finds ([Watch], while the Connect bar is composed) are offered through Quay Connect ([shared]). A pick on
- * another device arrives as a cast ([cast]): the Mac connects to the TV and plays there what that device sent, or what
- * the Mac played itself, from where it stood; with nothing to play yet, what plays next on this Mac goes there. The TV
- * fetches the stream itself, so nothing plays on the Mac meanwhile; Connect's commands for the Mac act on the TV
- * ([receiver]), and the Mac reports what the TV plays ([report]).
+ * The TVs it finds ([Watch], while the Connect bar is composed) are listed in the Mac's own bar and offered through
+ * Quay Connect ([shared]). A pick, here or on another device, arrives as a cast ([cast]): the Mac connects to the TV
+ * and plays there what that device sent, or what the Mac played itself, from where it stood; with nothing to play
+ * yet, what plays next on this Mac goes there. The TV fetches the stream itself, so nothing plays on the Mac
+ * meanwhile; Connect's commands for the Mac act on the TV ([receiver]), and the Mac reports what the TV plays
+ * ([report]).
  *
  * The first time, a TV shows a code before it lets the Mac play: the device that picked it ([ConnectPairing.for])
  * asks its user for that code, which comes back here ([pair]). The TV keeps the Mac paired from then on.
@@ -138,10 +140,9 @@ internal class AirPlayRelay(
      */
     fun cast(receiverId: String, next: PlaybackRequest?, from: String?): CastOutcome {
         val receiver = receivers.firstOrNull { it.id == receiverId } ?: return CastOutcome.Refused
-        val request = next ?: takeOver()
         if (target?.id == receiverId) {
             // Connected already: only something new to play changes anything.
-            request?.let(::play)
+            (next ?: takeOver())?.let(::play)
             return CastOutcome.Handled
         }
         val previous = castJob
@@ -162,7 +163,9 @@ internal class AirPlayRelay(
                 // Stopped before it was the relay's to close: it closes here.
                 if (!handedOver) runCatching { connected.close() }
             }
-            request?.let { start(it) }
+            // The Mac's own player goes on until the TV is ready for it, so a TV that can't be reached or a code given
+            // up costs nothing of what it plays.
+            (next ?: takeOver())?.let { start(it) }
         }
         return CastOutcome.Handled
     }
