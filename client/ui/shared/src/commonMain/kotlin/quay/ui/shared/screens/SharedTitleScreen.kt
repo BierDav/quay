@@ -104,6 +104,7 @@ import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
 import quay.data.db.Title_preferences
+import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
 import quay.data.model.TitleDetail
@@ -267,7 +268,11 @@ private class TitleDownloads(
     /** Downloads the film, or deletes its download. */
     fun toggleMovie() {
         val videoId = movieVideoId ?: return
-        if (videoId in active) platform.removeDownload(videoId) else platform.enqueueDownload(videoId, name)
+        if (videoId in active) {
+            platform.removeDownload(videoId)
+        } else {
+            platform.enqueueDownload(videoId, name, DownloadOrder(titleId))
+        }
     }
 
     /**
@@ -286,7 +291,11 @@ private class TitleDownloads(
         sorted.drop(start)
             .filter { it.videoId != null && episodeProgress[it.episodeId]?.watched != true }
             .take(SMART_DOWNLOAD_WINDOW)
-            .forEach { ep -> ep.videoId?.let { platform.enqueueDownload(it, episodeDownloadLabel(name, ep)) } }
+            .forEach { ep ->
+                ep.videoId?.let {
+                    platform.enqueueDownload(it, episodeDownloadLabel(name, ep), episodeDownloadOrder(titleId, ep))
+                }
+            }
     }
 
     fun toggleEpisode(episodeId: String) {
@@ -295,7 +304,8 @@ private class TitleDownloads(
         if (downloads[videoId] != null) {
             platform.removeDownload(videoId)
         } else {
-            platform.enqueueDownload(videoId, episodeDownloadLabel(name, episode.ref()))
+            val ref = episode.ref()
+            platform.enqueueDownload(videoId, episodeDownloadLabel(name, ref), episodeDownloadOrder(titleId, ref))
         }
     }
 }

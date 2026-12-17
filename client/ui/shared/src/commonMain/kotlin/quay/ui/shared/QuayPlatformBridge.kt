@@ -3,6 +3,7 @@ package quay.ui.shared
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import quay.api.QuayApiClient
+import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
@@ -69,7 +70,9 @@ interface QuayPlatformBridge {
 
     /** Reads the downloads on disk, such as finished ones, or ones that stopped when the app quit. */
     suspend fun refreshDownloads() = Unit
-    fun enqueueDownload(videoId: String, label: String)
+
+    /** Queues [videoId]; [order] says where in the queue, see [DownloadOrder]. */
+    fun enqueueDownload(videoId: String, label: String, order: DownloadOrder)
     fun removeDownload(videoId: String)
 
     /** Starts a failed download again where it stopped. */

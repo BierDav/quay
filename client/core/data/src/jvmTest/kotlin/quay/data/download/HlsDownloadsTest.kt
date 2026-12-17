@@ -141,6 +141,21 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun reportsWhatItSavedAndAboutHowBigItGets() = runBlocking<Unit> {
+        val engine = downloads()
+        engine.enqueue("v1", "Show S1E1", DownloadOrder("show", 1, 1))
+        val running = withTimeout(10_000) {
+            engine.downloads.first { it["v1"]?.run { bytes > 0L || done } == true }
+        }.getValue("v1")
+        assertEquals(DownloadOrder("show", 1, 1), running.order)
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        val estimate = Path(root, "v1", HlsDownloads.ESTIMATE).readTextOrNull()?.toLongOrNull()
+        assertTrue((estimate ?: 0L) > 0L, "no estimate from the master playlist's bit rate")
+        // The fake server's files are far smaller than its bit rate says, so the estimate stands.
+        assertEquals(estimate, engine.downloads.value.getValue("v1").totalBytes)
+    }
+
+    @Test
     fun enqueueingRightAfterRemovingDownloadsAgain() = runBlocking<Unit> {
         val engine = downloads()
         engine.enqueue("v1")
@@ -171,6 +186,8 @@ class HlsDownloadsTest {
         Path(root, "stopped", HlsDownloads.SOURCE).writeText("x")
         Path(root, "stopped", HlsDownloads.TOTAL).writeText("4")
         Path(root, "stopped", "init-main.mp4").writeText("x")
+        Path(root, "stopped", HlsDownloads.ESTIMATE).writeText("100")
+        Path(root, "stopped", HlsDownloads.ORDER).writeText(DownloadOrder("show", 2, 3).encode())
         SystemFileSystem.createDirectories(Path(root, "legacy"))
         Path(root, "legacy", "source.m3u8").writeText("#EXTM3U")
 
@@ -180,6 +197,10 @@ class HlsDownloadsTest {
         assertEquals(DownloadStatus.DONE, states.getValue("done").status)
         assertEquals(DownloadStatus.FAILED, states.getValue("stopped").status)
         assertEquals(0.25f, states.getValue("stopped").progress)
+        assertEquals(1L, states.getValue("stopped").bytes)
+        assertEquals(100L, states.getValue("stopped").totalBytes)
+        // A retry after a restart keeps its place among the show's episodes.
+        assertEquals(DownloadOrder("show", 2, 3), states.getValue("stopped").order)
         assertEquals("Download again to play offline", states.getValue("legacy").error)
     }
 }

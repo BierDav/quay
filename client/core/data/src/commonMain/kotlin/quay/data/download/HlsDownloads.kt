@@ -49,6 +49,12 @@ data class DownloadState(
     val label: String = "",
     val error: String? = null,
     val bytesPerSecond: Long = 0L,
+    /** Where it waits in the queue; see [DownloadOrder]. */
+    val order: DownloadOrder? = null,
+    /** What it saved so far, while it is not done. */
+    val bytes: Long = 0L,
+    /** About how big it is once done, from the playlist's bit rate and duration; 0 while that is not known. */
+    val totalBytes: Long = 0L,
 ) {
     val done: Boolean get() = status == DownloadStatus.DONE
 }
@@ -58,9 +64,9 @@ data class DownloadState(
  * best video variant, every audio track and subtitle, and each playlist's init section and segments. A finished
  * download is a folder that plays from [localPlaylist] without the server.
  *
- * Downloads run one at a time through [gate], pause while a player streams or (if [pauseOnMetered]) on a
- * metered network, retry dropped connections, and resume where they stopped. A failure keeps the download
- * listed with its reason until it is retried or removed.
+ * Downloads run one at a time through [gate], in the order it picks (shows take turns, each with its next
+ * episode), pause while a player streams or (if [pauseOnMetered]) on a metered network, retry dropped connections,
+ * and resume where they stopped. A failure keeps the download listed with its reason until it is retried or removed.
  */
 @Suppress("TooManyFunctions")
 class HlsDownloads(
@@ -102,10 +108,14 @@ class HlsDownloads(
 
     fun sizeBytes(videoId: String): Long = dir(videoId).sizeRecursively()
 
-    /** Starts downloading [videoId], or continues where it stopped; [label] names it in notifications. */
-    fun enqueue(videoId: String, label: String? = null) {
+    /**
+     * Starts downloading [videoId], or continues where it stopped; [label] names it in notifications, and [order]
+     * places it in the queue (by default where it was queued before, or as a show of its own).
+     */
+    fun enqueue(videoId: String, label: String? = null, order: DownloadOrder? = null) {
         if (!isSafeFileName(videoId)) return
-        val job = scope.launch(io, start = CoroutineStart.LAZY) { run(videoId) }
+        lateinit var ticket: DownloadTicket
+        val job = scope.launch(io, start = CoroutineStart.LAZY) { run(videoId, ticket) }
         var added = false
         jobs.update { current ->
             added = current[videoId]?.isActive != true
@@ -115,8 +125,10 @@ class HlsDownloads(
             job.cancel()
             return
         }
+        var queuedOrder = DownloadOrder(videoId)
         states.update { current ->
             val known = current[videoId]
+            queuedOrder = order ?: known?.order ?: DownloadOrder(videoId)
             if (known?.done == true) return@update current
             current +
                 (
@@ -124,10 +136,17 @@ class HlsDownloads(
                         DownloadStatus.QUEUED,
                         known?.progress ?: 0f,
                         label ?: known?.label.orEmpty(),
+                        order = queuedOrder,
+                        bytes = known?.bytes ?: 0L,
+                        totalBytes = known?.totalBytes ?: 0L,
                     )
                     )
         }
-        job.invokeOnCompletion { jobs.forget(videoId, job) }
+        ticket = gate.join(queuedOrder)
+        job.invokeOnCompletion {
+            jobs.forget(videoId, job)
+            gate.leave(ticket)
+        }
         job.start()
     }
 
@@ -198,15 +217,24 @@ class HlsDownloads(
     private fun scanDisk(): List<Pair<String, DownloadState>> =
         root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
             val label = Path(dir, LABEL).readTextOrNull().orEmpty()
+            val order = Path(dir, ORDER).readTextOrNull()?.let(DownloadOrder::decode)
             when {
-                Path(dir, COMPLETE).exists() -> dir.name to DownloadState(DownloadStatus.DONE, 1f, label)
+                Path(dir, COMPLETE).exists() -> dir.name to DownloadState(DownloadStatus.DONE, 1f, label, order = order)
 
-                Path(dir, SOURCE).exists() -> dir.name to DownloadState(
-                    DownloadStatus.FAILED,
-                    savedFraction(dir),
-                    label,
-                    error = "Stopped before it finished",
-                )
+                Path(dir, SOURCE).exists() -> {
+                    val saved = savedFiles(dir)
+                    val bytes = saved.sumOf { it.sizeOrZero() }
+                    val estimate = Path(dir, ESTIMATE).readTextOrNull()?.trim()?.toLongOrNull() ?: 0L
+                    dir.name to DownloadState(
+                        DownloadStatus.FAILED,
+                        savedFraction(dir, saved.size),
+                        label,
+                        error = "Stopped before it finished",
+                        order = order,
+                        bytes = bytes,
+                        totalBytes = totalBytes(estimate, bytes),
+                    )
+                }
 
                 // Downloads from before Quay kept init sections and audio tracks cannot play; fetch them again.
                 Path(dir, "source.m3u8").exists() -> dir.name to DownloadState(
@@ -220,17 +248,22 @@ class HlsDownloads(
             }
         }
 
-    private fun savedFraction(dir: Path): Float {
+    /** The files of the package saved so far. */
+    private fun savedFiles(dir: Path) = dir.children().filter { !it.name.startsWith('.') && !it.name.endsWith(".part") }
+
+    private fun savedFraction(dir: Path, saved: Int): Float {
         val total = Path(dir, TOTAL).readTextOrNull()?.trim()?.toIntOrNull() ?: return 0f
-        val saved = dir.children().count { !it.name.startsWith('.') && !it.name.endsWith(".part") }
         return (saved.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, MAX_RUNNING_PROGRESS)
     }
 
+    /** The size to show: the estimate, but never less than what is already saved; 0 without an estimate. */
+    private fun totalBytes(estimate: Long, saved: Long) = if (estimate > 0L) maxOf(estimate, saved) else 0L
+
     @Suppress("TooGenericExceptionCaught") // Any failure stops the download and is shown on the Downloads page.
-    private suspend fun run(videoId: String) {
+    private suspend fun run(videoId: String, ticket: DownloadTicket) {
         removals.value[videoId]?.join()
         val error: String? = try {
-            gate.exclusive { download(videoId) }
+            gate.inTurn(ticket) { download(videoId) }
             null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -267,9 +300,13 @@ class HlsDownloads(
             Path(dir, SOURCE).writeText(pkg.signature)
         }
         Path(dir, LABEL).writeText(states.value[videoId]?.label.orEmpty())
+        states.value[videoId]?.order?.let { Path(dir, ORDER).writeText(it.encode()) }
         Path(dir, TOTAL).writeText(pkg.files.size.toString())
+        Path(dir, ESTIMATE).writeText(pkg.estimatedBytes.toString())
 
         var saved = pkg.files.count { Path(dir, it.name).exists() }
+        var bytes = pkg.files.sumOf { Path(dir, it.name).sizeOrZero() }
+        set(videoId) { it.copy(bytes = bytes, totalBytes = totalBytes(pkg.estimatedBytes, bytes)) }
         var windowStart = Clock.System.now().toEpochMilliseconds()
         var windowBytes = 0L
         for (file in pkg.files) {
@@ -288,9 +325,17 @@ class HlsDownloads(
             currentCoroutineContext().ensureActive()
             SystemFileSystem.atomicMove(part, dest)
             saved++
+            bytes += dest.sizeOrZero()
             val elapsed = (Clock.System.now().toEpochMilliseconds() - windowStart).coerceAtLeast(1L)
             val fraction = (saved.toFloat() / pkg.files.size.coerceAtLeast(1)).coerceAtMost(MAX_RUNNING_PROGRESS)
-            set(videoId) { it.copy(progress = fraction, bytesPerSecond = windowBytes * 1_000L / elapsed) }
+            set(videoId) {
+                it.copy(
+                    progress = fraction,
+                    bytesPerSecond = windowBytes * 1_000L / elapsed,
+                    bytes = bytes,
+                    totalBytes = totalBytes(pkg.estimatedBytes, bytes),
+                )
+            }
         }
         pkg.playlists.forEach { (name, text) -> Path(dir, name).writeTextAtomically(text) }
         Path(dir, COMPLETE).writeText("ok")
@@ -337,6 +382,8 @@ class HlsDownloads(
         const val SOURCE = ".source"
         const val LABEL = ".label"
         const val TOTAL = ".total"
+        const val ESTIMATE = ".estimate"
+        const val ORDER = ".order"
         const val METERED_RECHECK_MS = 5_000L
         const val MAX_RUNNING_PROGRESS = 0.99f
     }
@@ -353,8 +400,14 @@ internal class HlsFile(val name: String, private val playlistRef: String?, priva
 /**
  * Everything one video's offline copy needs: [files] to download in order, and [playlists] rewritten to their
  * local names, written last. [signature] tells whether an earlier, unfinished try fetched the same package.
+ * [estimatedBytes] is about how much it all weighs, from the variant's bit rate and duration; 0 if unknown.
  */
-internal class HlsPackage(val files: List<HlsFile>, val playlists: List<Pair<String, String>>, val signature: String) {
+internal class HlsPackage(
+    val files: List<HlsFile>,
+    val playlists: List<Pair<String, String>>,
+    val signature: String,
+    val estimatedBytes: Long = 0L,
+) {
     companion object {
         suspend fun fetch(http: HlsHttp, masterUrl: String): HlsPackage {
             val masterText = http.text(masterUrl)
@@ -383,10 +436,12 @@ internal class HlsPackage(val files: List<HlsFile>, val playlists: List<Pair<Str
             val files = mutableListOf<HlsFile>()
             val playlists = mutableListOf<Pair<String, String>>()
             val texts = StringBuilder(masterText)
+            var estimatedBytes = 0L
             for (ref in playlistRefs) {
                 val text = http.text(resolveUrl(masterUrl, ref))
                 texts.append('\n').append(text)
                 val media = Hls.parseMedia(text)
+                if (ref == variant.uri) estimatedBytes = estimateBytes(variant, media)
                 // Names within a playlist are relative to it; give each its own name in the flat folder.
                 val fileNames = mutableMapOf<String, String>()
                 for (uri in media.initUris + media.segments.map { it.uri }) {
@@ -398,7 +453,19 @@ internal class HlsPackage(val files: List<HlsFile>, val playlists: List<Pair<Str
             }
             val local = Hls.rewrite(masterText) { playlistNames[it] }
             playlists += HlsDownloads.ENTRY to local
-            return HlsPackage(files, playlists, texts.toString())
+            return HlsPackage(files, playlists, texts.toString(), estimatedBytes)
         }
+
+        /**
+         * The variant's average bit rate (its peak if the playlist has no average) over its duration. The bit rate
+         * of a variant with an audio group includes one audio track; other tracks are small next to the video.
+         */
+        fun estimateBytes(variant: HlsVariant, media: HlsMediaPlaylist): Long {
+            val bitsPerSecond = variant.averageBandwidth ?: variant.bandwidth
+            val seconds = media.segments.lastOrNull()?.endSeconds ?: 0.0
+            return (bitsPerSecond * seconds / BITS_PER_BYTE).toLong().coerceAtLeast(0L)
+        }
+
+        private const val BITS_PER_BYTE = 8
     }
 }
