@@ -34,11 +34,19 @@ UPDATE videos SET state = 'queued', s3_upload_id = NULL, received_bytes = size_b
 WHERE id = $1 AND state = 'uploading' RETURNING *;
 
 -- name: ClaimVideo :one
+-- Oldest first, except that a film, or an episode of a season, with nothing
+-- ready yet goes ahead: the first episode of a new season is playable while
+-- the batch before it is still being packaged.
 WITH job AS (
-    SELECT id, packaging_id AS old_packaging_id FROM videos
-    WHERE state = 'queued' OR (state = 'packaging' AND lease_until <= now())
-    ORDER BY created_at
-    LIMIT 1 FOR UPDATE SKIP LOCKED
+    SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
+    LEFT JOIN episodes qe ON qe.id = q.episode_id
+    WHERE q.state = 'queued' OR (q.state = 'packaging' AND q.lease_until <= now())
+    ORDER BY EXISTS (
+        SELECT 1 FROM videos r LEFT JOIN episodes re ON re.id = r.episode_id
+        WHERE r.title_id = q.title_id AND r.state = 'ready'
+          AND (q.episode_id IS NULL OR re.season_id = qe.season_id)
+    ), q.created_at
+    LIMIT 1 FOR UPDATE OF q SKIP LOCKED
 )
 UPDATE videos v
 SET state = 'packaging', attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid,

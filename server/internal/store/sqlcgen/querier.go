@@ -15,6 +15,9 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
+	// Oldest first, except that a film, or an episode of a season, with nothing
+	// ready yet goes ahead: the first episode of a new season is playable while
+	// the batch before it is still being packaged.
 	ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimVideoRow, error)
 	ClearRestoreRequest(ctx context.Context, arg ClearRestoreRequestParams) error
 	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
