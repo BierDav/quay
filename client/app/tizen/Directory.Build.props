@@ -60,4 +60,9 @@
     <!-- Unowned so far (see the doc): SQLDelight runtime, PowerSync façade, Nucleus media-player API. -->
     <QuayClrPackage Include="DotKtX.App.Cash.SqlDelight.Runtime" Condition="'$(QuayWithData)' == 'true'" />
   </ItemGroup>
+
+  <!-- CI writes the ids missing from every feed here; with -p:QuayOnlyAvailablePackages=true they are dropped, so
+       kotc still runs over Quay's sources and reports how far the compile gets with what exists. -->
+  <Import Project="artifacts/missing-packages.props"
+          Condition="'$(QuayOnlyAvailablePackages)' == 'true' and Exists('$(MSBuildThisFileDirectory)artifacts/missing-packages.props')" />
 </Project>
