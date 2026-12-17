@@ -37,7 +37,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -67,7 +66,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
-/** The Connect overlay over a stand-in server, and the gestures the overlay tests drive it with. */
+/**
+ * The Connect overlay over a stand-in server, and the gestures the overlay tests drive it with.
+ *
+ * The Connect tests use Compose's v2 test runner: the old one runs composition work at once on whichever thread asks,
+ * and Nucleus's Dispatchers.Main sends snapshot notifications from its own thread, so on a busy machine layout ran
+ * there and Compose failed with "Detected multithreaded access to SnapshotStateObserver".
+ */
 @OptIn(ExperimentalTestApi::class)
 internal open class ConnectOverlayHarness {
     protected val t0 = Instant.parse("2026-12-15T20:00:00Z")
