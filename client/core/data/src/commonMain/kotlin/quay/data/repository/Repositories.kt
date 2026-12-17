@@ -8,8 +8,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import quay.data.db.QuayDatabase
 import quay.data.model.EpisodeId
 import quay.data.model.ProfileId
@@ -143,43 +141,22 @@ class OfflineFirstProgressRepository(
         durationSeconds: Double?,
         watched: Boolean,
         now: Instant,
-    ): String = saveLock.withLock {
-        val existing = database.progressQueries
-            .selectSlot(
-                profileId = profileId.value,
-                titleId = titleId.value,
-                episodeId = episodeId?.value,
-            )
-            .awaitAsOneOrNull()
-        val rowId = existing?.id ?: idGenerator(profileId, titleId, episodeId)
-        val resolvedDuration = durationSeconds ?: existing?.duration_seconds
-        val resolvedDurationUpdatedAt = when {
-            durationSeconds != null -> now
-            existing?.duration_seconds != null -> existing.duration_updated_at ?: existing.updated_at
-            else -> null
-        }
-        database.progressQueries.upsertProgress(
+    ): String {
+        // The slot's row keeps its ID; the fields it carries over are read by the write itself, so nothing synced in
+        // between can be overwritten (a SQLDelight transaction can't do this on PowerSync; see `rejectTransactions`).
+        val rowId = database.progressQueries
+            .selectSlot(profileId = profileId.value, titleId = titleId.value, episodeId = episodeId?.value)
+            .awaitAsOneOrNull()?.id ?: idGenerator(profileId, titleId, episodeId)
+        database.progressQueries.saveSlot(
             id = rowId,
-            profile_id = profileId.value,
-            title_id = titleId.value,
-            episode_id = episodeId?.value,
-            position_seconds = positionSeconds,
-            duration_seconds = resolvedDuration,
-            duration_updated_at = resolvedDurationUpdatedAt,
+            profileId = profileId.value,
+            titleId = titleId.value,
+            episodeId = episodeId?.value,
+            positionSeconds = positionSeconds,
+            durationSeconds = durationSeconds,
+            now = now,
             watched = watched,
-            created_at = existing?.created_at ?: now,
-            updated_at = now,
         )
-        rowId
-    }
-
-    private companion object {
-        /**
-         * Keeps a save's read and write of a slot together. A lock and not a SQLDelight transaction: PowerSync's
-         * SQLDelight driver runs every other coroutine's statement inside an open transaction on its connection, so
-         * screens querying during a save shared one SQLite connection across threads (see `rejectTransactions`).
-         * It is shared by all instances because callers create a repository per save.
-         */
-        val saveLock = Mutex()
+        return rowId
     }
 }
