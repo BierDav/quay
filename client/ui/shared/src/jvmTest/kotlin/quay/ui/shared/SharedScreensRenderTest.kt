@@ -147,7 +147,7 @@ internal class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     private val client = api
     override val downloads = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     override val pauseOnMetered = MutableStateFlow(true)
-    val retried = mutableListOf<String>()
+    val retried = mutableListOf<Pair<String, DownloadOrder>>()
     val tracked = mutableSetOf<String>()
     val enqueued = mutableListOf<Pair<String, String>>()
     val played = mutableListOf<PlaybackRequest>()
@@ -180,8 +180,8 @@ internal class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
         downloads.update { it - videoId }
     }
 
-    override fun retryDownload(videoId: String) {
-        retried += videoId
+    override fun retryDownload(videoId: String, order: DownloadOrder) {
+        retried += videoId to order
         downloads.update { current ->
             current[videoId]?.let { current + (videoId to it.copy(status = DownloadStatus.QUEUED, error = null)) }
                 ?: current
@@ -778,7 +778,8 @@ class SharedScreensRenderTest {
             assertEquals(0, onAllNodesWithContentDescription("Cancel download").fetchSemanticsNodes().size)
             onNodeWithContentDescription("Retry download").performClick()
             waitForIdle()
-            assertEquals(listOf(episodeVideo(5)), platform.retried)
+            // With its place among the show's episodes, should it have kept none on disk.
+            assertEquals(listOf(episodeVideo(5) to DownloadOrder(SHOW, 1, 5)), platform.retried)
             onNodeWithContentDescription("Stop downloading this show").performClick()
             waitForIdle()
             expect("Test Movie")

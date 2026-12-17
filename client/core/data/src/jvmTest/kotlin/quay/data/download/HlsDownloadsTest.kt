@@ -156,6 +156,25 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun retryKeepsTheOrderOnDiskAndOtherwiseTakesTheOneGiven() = runBlocking<Unit> {
+        for (name in listOf("old", "kept")) {
+            SystemFileSystem.createDirectories(Path(root, name))
+            Path(root, name, HlsDownloads.SOURCE).writeText("x")
+        }
+        Path(root, "kept", HlsDownloads.ORDER).writeText(DownloadOrder("show", 1, 1).encode())
+        val engine = downloads()
+        engine.refresh()
+
+        engine.retry("old", DownloadOrder("show", 1, 2))
+        engine.retry("kept", DownloadOrder("other"))
+
+        assertEquals(DownloadOrder("show", 1, 2), engine.downloads.value.getValue("old").order)
+        assertEquals(DownloadOrder("show", 1, 1), engine.downloads.value.getValue("kept").order)
+        engine.awaitStatus("old", DownloadStatus.DONE)
+        engine.awaitStatus("kept", DownloadStatus.DONE)
+    }
+
+    @Test
     fun enqueueingRightAfterRemovingDownloadsAgain() = runBlocking<Unit> {
         val engine = downloads()
         engine.enqueue("v1")

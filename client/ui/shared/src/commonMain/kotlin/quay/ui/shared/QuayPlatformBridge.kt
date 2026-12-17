@@ -75,8 +75,8 @@ interface QuayPlatformBridge {
     fun enqueueDownload(videoId: String, label: String, order: DownloadOrder)
     fun removeDownload(videoId: String)
 
-    /** Starts a failed download again where it stopped. */
-    fun retryDownload(videoId: String) = Unit
+    /** Starts a failed download again where it stopped; [order] places it if it kept no order of its own. */
+    fun retryDownload(videoId: String, order: DownloadOrder) = Unit
     fun play(request: PlaybackRequest)
     fun openExternalUrl(url: String)
     suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T

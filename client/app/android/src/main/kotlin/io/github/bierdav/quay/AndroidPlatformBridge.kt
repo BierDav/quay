@@ -30,7 +30,7 @@ internal class AndroidPlatformBridge(
     override fun enqueueDownload(videoId: String, label: String, order: DownloadOrder) =
         PhoneDownloads.engine.enqueue(videoId, label, order)
     override fun removeDownload(videoId: String) = PhoneDownloads.engine.remove(videoId)
-    override fun retryDownload(videoId: String) = PhoneDownloads.engine.retry(videoId)
+    override fun retryDownload(videoId: String, order: DownloadOrder) = PhoneDownloads.engine.retry(videoId, order)
 
     override val playsTrailers = true
 
