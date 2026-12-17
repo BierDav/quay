@@ -59,9 +59,13 @@ internal sealed interface DesktopAuthState {
  * now. With several, it asks at every start which one to open; only the one open reaches the server, with its own
  * token, so one profile never sees another's data.
  */
-internal class DesktopAuth(private val host: ActiveProfileHost, private val driver: DatabaseDriverFactory) {
+internal class DesktopAuth(
+    private val host: ActiveProfileHost,
+    private val driver: DatabaseDriverFactory,
+    private val prefs: Preferences = Preferences.userRoot().node("io/github/bierdav/quay/desktop"),
+    private val dbDirectory: File = File(System.getProperty("user.home"), "Library/Application Support/Quay/db"),
+) {
     private val mutex = Mutex()
-    private val prefs = Preferences.userRoot().node("io/github/bierdav/quay/desktop")
     private val mutableState = MutableStateFlow<DesktopAuthState>(DesktopAuthState.Starting)
     val state = mutableState.asStateFlow()
     private var currentSession: SavedProfile? = null
@@ -293,9 +297,8 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
     }
 
     private fun storeOptions(): ProfileSyncStoreOptions {
-        val dir = File(System.getProperty("user.home"), "Library/Application Support/Quay/db")
-        dir.mkdirs()
-        return ProfileSyncStoreOptions(dbDirectory = dir.absolutePath)
+        dbDirectory.mkdirs()
+        return ProfileSyncStoreOptions(dbDirectory = dbDirectory.absolutePath)
     }
 
     private suspend fun exchange(server: String, code: String, verifier: String): SavedProfile =
