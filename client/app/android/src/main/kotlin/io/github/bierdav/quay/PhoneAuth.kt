@@ -157,7 +157,10 @@ internal class PhoneAuth(
             val server = prefs.getString(PENDING_SERVER, null) ?: return@withLock
             val canGoBack = loadProfiles().profiles.isNotEmpty()
             if (callback.getQueryParameter("error") == "access_denied") {
-                prefs.edit().remove(PENDING_SERVER).remove(VERIFIER).apply()
+                // The sign-in under way stays: a denial carries nothing that says which attempt it ends, and a late
+                // one from an earlier attempt must not keep the newer one from finishing. It shows only on the
+                // sign-in screen, never over a profile opened meanwhile.
+                if (mutableState.value !is PhoneAuthState.SignedOut) return@withLock
                 mutableState.value =
                     PhoneAuthState.SignedOut(server, "This account does not have access to Quay.", canGoBack)
                 return@withLock
