@@ -95,7 +95,7 @@ jobs:
           for id in $(grep -oE '<QuayClrPackage Include="[^"]+" />' "$TIZEN_DIR/Directory.Build.props" | cut -d'"' -f2); do
             lower=$(echo "$id" | tr 'A-Z' 'a-z')
             if ls "$FEED" | tr 'A-Z' 'a-z' | grep -q "^$lower\.[0-9]"; then continue; fi
-            if curl -sf "https://dotkt.utatane.dev/nuget/v3/flatcontainer/$lower/index.json" >/dev/null 2>&1; then continue; fi
+            if curl -sf "https://dotkt.utatane.dev/nuget/flat/$lower/index.json" >/dev/null 2>&1; then continue; fi
             echo "  <QuayClrPackage Remove=\"$id\" />" >> "$out"
           done
           echo '</ItemGroup></Project>' >> "$out"
@@ -205,12 +205,18 @@ jobs:
               grep -E 'error|NU1[0-9]{3}' restore.log | sort -u | head -40 || true; echo '```'
             fi
             if [ -f build.log ]; then
-              echo; echo "### Compile errors (first 60, by file)"; echo '```'
-              grep -E ': error' build.log | sort -u | head -60 || true; echo '```'
-              echo; echo "Errors per source module:"; echo '```'
-              grep -E ': error' build.log | grep -oE 'client/(core|ui|app)/[a-z]+' | sort | uniq -c || true; echo '```'
-              echo; echo "Most frequent error kinds:"; echo '```'
-              grep -oE ': error [A-Za-z_0-9]*:? ?[A-Za-z ]{0,40}' build.log | sort | uniq -c | sort -rn | head -15 || true; echo '```'
+              grep -E '\): error G' build.log | sed -E 's/ \[\/home.*//' | sort -u > errors.txt || true
+              echo; echo "### Compile: $(wc -l < errors.txt) distinct errors"
+              echo; echo "By source set:"; echo '```'
+              sed -E 's#^(\.\./)+##' errors.txt \
+                | grep -oE '^((core|ui)/[a-z]+|artifacts/generated/common/[A-Za-z]+|clrMain/(generated|kotlin/quay/[a-z]+))' \
+                | sort | uniq -c || true; echo '```'
+              echo; echo "By kind:"; echo '```'
+              sed -E "s/.*error G[0-9A-F]+: //; s/'[^']*'/X/g" errors.txt | cut -c1-90 | sort | uniq -c | sort -rn | head -20 || true
+              echo '```'
+              echo; echo "Errors other than unresolved references / inference fallout (first 40):"; echo '```'
+              grep -vE "unresolved reference|cannot infer type|property delegate must have" errors.txt | head -40 || true
+              echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -222,4 +228,5 @@ jobs:
           path: |
             *.log
             *.md
+            errors.txt
           if-no-files-found: ignore
