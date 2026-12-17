@@ -1,0 +1,192 @@
+name: Tizen .NET (DotKt)
+
+# Builds client/app/tizen (Quay's shared UI compiled to .NET by DotKt for Samsung TVs) against the CLR ports the
+# other workstreams publish as assets of rolling ci-* GitHub releases on their BierDav forks, and reports how far
+# it gets: which packages exist, Gradle source generation, NuGet restore, the Kotlin compile. See docs/tizen-dotnet.md.
+# Every stage runs even when an earlier one fails; the job summary has the table.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_framework:
+        description: "TargetFramework for the Kotlin assembly (net8.0 is the TV's; DotKt ships net10.0 today)"
+        default: net10.0
+      dotkt_sdk_version:
+        description: "DotKt.Sdk / DotKt.Sdk.Mpp version (empty: newest in the downloaded feed, else global.json)"
+        default: ""
+  push:
+    branches: [t3/tizen-dotnet]
+    paths:
+      - "client/app/tizen/**"
+      - "docs/tizen-dotnet.md"
+      - ".github/workflows/tizen-dotnet.yml"
+
+concurrency:
+  group: tizen-dotnet-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TIZEN_DIR: client/app/tizen
+  FEED: client/app/tizen/artifacts/feed
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  attempt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the CLR ports (ci-* releases of the BierDav forks)
+        id: ports
+        continue-on-error: true
+        run: |
+          mkdir -p "$FEED"
+          echo "| Repository | ci-* releases | .nupkg files |" > ports.md
+          echo "|---|---|---|" >> ports.md
+          for repo in dotkt dotktx.compose dotktx.compose.tizen skiko kotlinx.serialization kotlinx-datetime \
+                      ktor koin coil MaterialKolor; do
+            tags=$(gh release list -R "BierDav/$repo" -L 50 --json tagName -q '.[].tagName' 2>/dev/null | grep '^ci-' || true)
+            count=0
+            for tag in $tags; do
+              gh release download "$tag" -R "BierDav/$repo" -p '*.nupkg' -D "$FEED" --skip-existing || true
+            done
+            count=$(ls "$FEED" | wc -l)
+            echo "| BierDav/$repo | ${tags:-none} | $count (cumulative) |" >> ports.md
+          done
+          ls -1 "$FEED" | sed 's/^/  /'
+
+      - name: Check which of Quay's packages exist
+        id: packages
+        continue-on-error: true
+        run: |
+          python3 - "$TIZEN_DIR/Directory.Build.props" "$FEED" > packages.md <<'PY'
+          import os, re, sys
+          props, feed = sys.argv[1], sys.argv[2]
+          wanted = re.findall(r'<QuayClrPackage Include="([^"]+)"', open(props).read())
+          wanted = ["DotKt.Sdk", "DotKt.Sdk.Mpp", "DotKtX.Coroutines"] + wanted
+          have = {}
+          for f in os.listdir(feed):
+              m = re.match(r'(.+?)\.(\d+\.\d+\.\d+.*)\.nupkg$', f)
+              if m: have.setdefault(m.group(1).lower(), []).append(m.group(2))
+          print("| Package | In ci-* feed |")
+          print("|---|---|")
+          missing = 0
+          for p in wanted:
+              v = have.get(p.lower())
+              print(f"| {p} | {', '.join(sorted(v)) if v else 'missing'} |")
+              missing += 0 if v else 1
+          print(f"\n{missing} of {len(wanted)} packages missing from the ci-* feed "
+                "(DotKt.Sdk*/DotKtX.Coroutines may still come from dotkt.utatane.dev).")
+          PY
+          cat packages.md
+
+      - name: Pin the DotKt SDK
+        continue-on-error: true
+        run: |
+          v="${{ inputs.dotkt_sdk_version }}"
+          if [ -z "$v" ]; then
+            v=$(ls "$FEED" | sed -n 's/^DotKt\.Sdk\.Mpp\.\(.*\)\.nupkg$/\1/p' | sort -V | tail -1)
+          fi
+          if [ -n "$v" ]; then
+            sed -i -E "s/(\"DotKt\.Sdk(\.Mpp)?\": )\"[^\"]+\"/\1\"$v\"/" "$TIZEN_DIR/global.json"
+          fi
+          cat "$TIZEN_DIR/global.json"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate sources with Gradle (OpenAPI client, SQLDelight, Compose resources)
+        id: generate
+        continue-on-error: true
+        working-directory: client
+        run: |
+          ./gradlew --continue \
+            :core:api:openApiGenerate \
+            :core:data:generateCommonMainQuayDatabaseInterface \
+            :core:ui:generateComposeResClass \
+            :core:ui:generateResourceAccessorsForCommonMain \
+            :core:ui:generateExpectResourceCollectorsForCommonMain \
+            :core:ui:generateActualResourceCollectorsForJvmMain
+          gen=app/tizen/artifacts/generated
+          mkdir -p "$gen/common" app/tizen/clrMain/generated
+          cp -r core/api/build/generated/openapi/src/commonMain/kotlin "$gen/common/openapi"
+          find core/data/build/generated/sqldelight -type d -name commonMain -exec cp -r {} "$gen/common/sqldelight" \;
+          for d in core/ui/build/generated/compose/resourceGenerator/kotlin/*; do
+            case "$(basename "$d")" in
+              common*) cp -r "$d" "$gen/common/$(basename "$d")" ;;
+              # The JVM's resource collectors are plain Kotlin: they serve as the CLR actuals.
+              jvmMain*) cp -r "$d" app/tizen/clrMain/generated/ ;;
+            esac
+          done
+          find "$gen" app/tizen/clrMain/generated -name '*.kt' | wc -l
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Restore
+        id: restore
+        continue-on-error: true
+        working-directory: ${{ env.TIZEN_DIR }}
+        run: |
+          dotnet restore Quay.Tizen.ktproj -p:QuayTizenTargetFramework=${{ inputs.target_framework || 'net10.0' }} \
+            2>&1 | tee ../../../restore.log
+
+      - name: Build (Kotlin → CIL)
+        id: build
+        if: steps.restore.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ env.TIZEN_DIR }}
+        run: |
+          dotnet build Quay.Tizen.ktproj --no-restore -p:QuayTizenTargetFramework=${{ inputs.target_framework || 'net10.0' }} \
+            2>&1 | tee ../../../build.log
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Quay on Tizen .NET: how far it got"
+            echo
+            echo "| Stage | Outcome |"
+            echo "|---|---|"
+            echo "| Download ci-* ports | ${{ steps.ports.outcome }} |"
+            echo "| Package check | ${{ steps.packages.outcome }} |"
+            echo "| Gradle source generation | ${{ steps.generate.outcome }} |"
+            echo "| NuGet restore | ${{ steps.restore.outcome }} |"
+            echo "| Kotlin → CIL build | ${{ steps.build.outcome || 'skipped' }} |"
+            echo
+            echo "### Ports"; cat ports.md 2>/dev/null || true
+            echo; echo "### Packages"; cat packages.md 2>/dev/null || true
+            if [ -f restore.log ]; then
+              echo; echo "### Restore errors (first 40)"; echo '```'
+              grep -E 'error|NU1[0-9]{3}' restore.log | sort -u | head -40 || true; echo '```'
+            fi
+            if [ -f build.log ]; then
+              echo; echo "### Compile errors (first 60, by file)"; echo '```'
+              grep -E ': error' build.log | sort -u | head -60 || true; echo '```'
+              echo; echo "Errors per source module:"; echo '```'
+              grep -oE 'client/(core|ui)/[a-z]+' build.log | sort | uniq -c || true; echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tizen-dotnet-logs
+          path: |
+            *.log
+            *.md
+          if-no-files-found: ignore
