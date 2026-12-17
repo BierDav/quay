@@ -50,6 +50,9 @@ internal class MacAirPlayTargets : ConnectCastTargets {
 
     private val active: Boolean get() = player?.isActive == true
 
+    /** Whether AirPlay plays the open player's video, or is picked for the next one. */
+    val inUse: Boolean get() = active || armed != null
+
     /** Whether the row shows: there is something to pick, or AirPlay is picked. */
     private val shows: Boolean get() = supported && (routesAvailable || active || armed != null)
 

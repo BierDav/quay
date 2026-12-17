@@ -26,19 +26,20 @@ import java.util.prefs.Preferences
 
 /**
  * What the Mac casts to: each AirPlay TV on the network by name, which the Mac plays on itself ([relay]), for itself
- * as for the profile's other devices. Only while Quay finds no TV of its own does the Mac offer the system's AirPlay
- * menu for its player instead ([airPlay]), where macOS may know one Quay can't reach.
+ * as for the profile's other devices. While Quay finds no TV of its own, or the system's AirPlay plays the video, the
+ * Mac also offers the system's AirPlay menu for its player ([airPlay]), where macOS may know one Quay can't reach.
  */
 @Stable
 internal class MacCastTargets(val airPlay: MacAirPlayTargets, val relay: AirPlayRelay) : ConnectCastTargets {
     @Composable
     override fun targets(): List<CastTarget> {
         val tvs = relay.receivers
-        if (tvs.isEmpty()) return airPlay.targets()
+        // The system's menu while Quay finds no TV, and while it plays there: it is also where AirPlay switches back.
+        val system = if (tvs.isEmpty() || airPlay.inUse) airPlay.targets() else emptyList()
         val casting = relay.target?.id
         val airPlayName = quayString(Res.string.connect_airplay_kind)
         val playing = quayString(Res.string.connect_airplay_connected)
-        return tvs.map { tv ->
+        return system + tvs.map { tv ->
             CastTarget(
                 id = tv.id,
                 name = tv.name,

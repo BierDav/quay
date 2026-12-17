@@ -42,7 +42,11 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth, val profile:
     override fun removeDownload(videoId: String) = DesktopDownloads.engine.remove(videoId)
     override fun retryDownload(videoId: String, order: DownloadOrder) = DesktopDownloads.engine.retry(videoId, order)
 
+    /** Takes a video this Mac would open itself while it casts to a TV instead; true when it did. */
+    var castsInstead: (PlaybackRequest) -> Boolean = { false }
+
     override fun play(request: PlaybackRequest) {
+        if (castsInstead(request)) return
         _nowPlaying.value = request
     }
 

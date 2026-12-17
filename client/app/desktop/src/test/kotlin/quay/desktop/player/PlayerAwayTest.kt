@@ -41,7 +41,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import quay.api.generated.models.IntroInterval as IntroRequest
 
-/** The player while its video plays elsewhere (picture in picture, a TV): the window is the app's, the session goes on. */
+/** While the video plays elsewhere (picture in picture, a TV), the app has the window and the player plays on. */
 @OptIn(ExperimentalTestApi::class)
 class PlayerAwayTest {
     private lateinit var dbDir: File

@@ -64,6 +64,11 @@ internal fun rememberDesktopConnect(
             report = quayConnect::report,
             takeOver = receiver::takeOver,
         )
+        // A TV picked in the Mac's own bar plays what the Mac plays next, as Connect's play commands for the Mac do;
+        // a YouTube trailer, which the TV can't fetch, still plays here.
+        platform.castsInstead = { request ->
+            (relay.active && !request.trailer).also { casts -> if (casts) relay.play(request) }
+        }
         DesktopConnect(quayConnect, receiver, relay).also {
             it.connect.receiver = relay.receiver(receiver)
         }

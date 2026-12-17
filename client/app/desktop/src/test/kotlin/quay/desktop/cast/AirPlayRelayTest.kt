@@ -18,8 +18,8 @@ import quay.desktop.airplay.AirPlayStatus
 import quay.desktop.airplay.AirPlayWrongPin
 import quay.desktop.pip.MacAirPlayTargets
 import quay.ui.shared.PlaybackRequest
-import quay.ui.shared.connect.CastTarget
 import quay.ui.shared.connect.CastOutcome
+import quay.ui.shared.connect.CastTarget
 import quay.ui.shared.connect.ConnectReceiver
 import java.util.Collections
 import kotlin.test.AfterTest
@@ -81,7 +81,7 @@ class AirPlayRelayTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `the Mac's own bar lists each TV by name, casts what it plays there, asks its own user for the code and stops`() =
+    fun `the Mac's own bar lists each TV by name, casts there, asks the Mac's user for the code and stops`() =
         runDesktopComposeUiTest {
             tv.found = listOf(BEDROOM, SPEAKER, THIS_MAC)
             runBlocking { discover() }
@@ -110,6 +110,21 @@ class AirPlayRelayTest {
             waitUntil(timeoutMillis = 5_000) { relay.target == null }
             assertEquals("stop", tv.commands.last(), "picked again, the TV stops")
         }
+
+    @Test
+    fun `what the Mac plays stays on it until the TV is ready, and stays when the code is given up`() = runBlocking {
+        discover()
+        tv.paired = false
+        local = ARRIVAL.copy(startPositionSeconds = 600.0)
+        relay.cast(BEDROOM.id, next = null, from = null)
+        await { relay.pairing != null }
+        assertEquals(ARRIVAL.videoId, local?.videoId, "still playing on the Mac while the TV wants its code")
+
+        relay.pair(BEDROOM.id, null)
+        await { relay.pairing == null }
+        assertEquals(ARRIVAL.videoId, local?.videoId, "given up, the Mac plays on")
+        assertTrue(tv.played.isEmpty())
+    }
 
     @Test
     fun `the first time the TV wants its code, the device that picked it is asked, until the code is right`() =
