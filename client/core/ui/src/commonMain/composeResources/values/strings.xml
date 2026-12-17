@@ -144,8 +144,15 @@
     <string name="connect_cast_any">A TV or speaker with Chromecast</string>
     <string name="connect_cast_connecting">Connecting…</string>
     <string name="connect_cast_connected">Casting from this device</string>
-    <string name="connect_cast_through">Through %1$s</string>
     <string name="connect_cast_casting_from">Casting from %1$s</string>
+    <string name="connect_through_show">Show what %1$s can cast to</string>
+    <string name="connect_through_hide">Hide what %1$s can cast to</string>
+    <string name="connect_pair_title">Enter the code on %1$s</string>
+    <string name="connect_pair_body">%1$s shows a code so %2$s can play on it. It asks only the first time.</string>
+    <string name="connect_pair_wrong">That wasn’t the code. Enter the new one %1$s shows.</string>
+    <string name="connect_pair_label">Code</string>
+    <string name="connect_pair_confirm">Pair</string>
+    <string name="connect_pair_cancel">Cancel</string>
     <string name="connect_cast_find">Find Cast devices</string>
     <string name="connect_cast_find_allow">Allow Quay to see devices on your Wi-Fi</string>
     <string name="connect_airplay_kind">AirPlay</string>

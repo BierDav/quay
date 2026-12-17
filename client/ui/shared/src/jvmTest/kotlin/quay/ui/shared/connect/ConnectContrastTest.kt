@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
@@ -24,11 +25,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -152,7 +155,7 @@ class ConnectContrastTest {
                 text(name, "Casting from this device")
                 menuIcons(name, "Bedroom speaker", active = true)
                 text(name, "Den Apple TV")
-                text(name, "Through Living room")
+                text(name, "AirPlay")
                 menuIcons(name, "Den Apple TV", active = false)
             }
         }
@@ -368,6 +371,11 @@ class ConnectContrastTest {
                 }
             }
             waitUntil(timeoutMillis = 5_000) { connect.devices.value.size == 2 }
+            // What only the TV reaches, unfolded under its row.
+            onNode(hasTestTag(throughArrowTag("tv"))).performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Den Apple TV").fetchSemanticsNodes().isNotEmpty() }
+            // The pointer leaves, so no row shows hovered.
+            onRoot().performMouseInput { moveTo(Offset(1f, 1f)) }
             waitForIdle()
             capture(name)
             checks()
