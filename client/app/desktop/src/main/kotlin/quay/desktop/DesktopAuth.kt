@@ -141,23 +141,27 @@ internal class DesktopAuth(
 
     suspend fun signInWithBrowser(serverInput: String) = withContext(Dispatchers.IO) {
         val canGoBack = loadProfiles().profiles.isNotEmpty()
-        val server = httpsOrigin(serverInput)
-        if (server == null) {
-            mutableState.value =
-                DesktopAuthState.SignedOut(serverInput, "Enter a valid HTTPS server address.", canGoBack = canGoBack)
-            return@withContext
-        }
         val callbackResult = CompletableDeferred<Map<String, String>>()
-        val http = mutex.withLock {
+        val (server, http) = mutex.withLock {
             // Back went to the profiles while this sign-in was starting.
             if (mutableState.value !is DesktopAuthState.SignedOut) return@withLock null
+            val server = httpsOrigin(serverInput)
+            if (server == null) {
+                mutableState.value =
+                    DesktopAuthState.SignedOut(
+                        serverInput,
+                        "Enter a valid HTTPS server address.",
+                        canGoBack = canGoBack,
+                    )
+                return@withLock null
+            }
             activeCallbackServer?.stop(0)
             pendingCallback?.cancel()
             pendingCallback = callbackResult
-            callbackServer(callbackResult).also {
-                activeCallbackServer = it
-                mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true, canGoBack = canGoBack)
-            }
+            val http = callbackServer(callbackResult)
+            activeCallbackServer = http
+            mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true, canGoBack = canGoBack)
+            server to http
         } ?: return@withContext
         val redirectUri = "http://127.0.0.1:${http.address.port}/auth"
 
