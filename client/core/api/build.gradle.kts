@@ -77,3 +77,8 @@ kotlin {
 tasks.withType<KotlinCompilationTask<*>>().configureEach {
     dependsOn(tasks.named("openApiGenerate"))
 }
+
+// Release builds look for baseline profiles next to every source directory, the generated one included.
+tasks.matching { it.name.endsWith("ArtProfile") }.configureEach {
+    dependsOn(tasks.named("openApiGenerate"))
+}
