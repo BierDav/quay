@@ -584,6 +584,41 @@ func TestPairingShowsOnTheDeviceAndItsCodeGoesBack(t *testing.T) {
 	}
 }
 
+func TestPairingAndCommandsStayWithinTheirProfile(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile, other := uuid.New(), uuid.New()
+	mustConnect(t, h, profile, "mac", KindDesktop)
+	mustConnect(t, h, other, "phone", KindPhone)
+	tv := []CastReceiver{{ID: "02:00:00:10:86:56", Name: "bedroom-tv", Kind: ReceiverAirPlay}}
+
+	// The phone is online, but for another profile: the mac may not ask it, nor anyone offline.
+	for _, asker := range []string{"phone", "gone"} {
+		if err := h.Receivers(profile, "mac", tv, "", &Pairing{ReceiverID: tv[0].ID, For: asker}); !errors.Is(err, ErrUnknownDevice) {
+			t.Fatalf("pairing for %q: got %v, want ErrUnknownDevice", asker, err)
+		}
+	}
+	for _, d := range h.Devices(profile) {
+		if d.Pairing != nil || len(d.Receivers) != 0 {
+			t.Fatalf("a refused report changed %s: %+v", d.ID, d)
+		}
+	}
+	// Nor can a command claim to come from a device outside the profile.
+	if _, err := h.Send(profile, "mac", Command{From: "phone", Action: ActionPause}); !errors.Is(err, ErrUnknownDevice) {
+		t.Fatalf("command from another profile's device: got %v, want ErrUnknownDevice", err)
+	}
+	// The mac asking itself, or another of the profile's devices, is fine.
+	mustConnect(t, h, profile, "laptop", KindDesktop)
+	for _, asker := range []string{"", "mac", "laptop"} {
+		if err := h.Receivers(profile, "mac", tv, "", &Pairing{ReceiverID: tv[0].ID, For: asker}); err != nil {
+			t.Fatalf("pairing for %q: %v", asker, err)
+		}
+	}
+	if _, err := h.Send(profile, "mac", Command{From: "laptop", Action: ActionPause}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPairCommandsAreChecked(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHub()

@@ -48,7 +48,7 @@ type reportPlaybackInput struct {
 type sendConnectCommandInput struct {
 	DeviceID string `path:"deviceId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_-]+$"`
 	Body     struct {
-		From            string         `json:"from,omitempty" maxLength:"64" doc:"The sending device, so it can tell its own commands apart."`
+		From            string         `json:"from,omitempty" maxLength:"64" doc:"The sending device, one of the profile's online devices, so it can tell its own commands apart."`
 		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop,cast,pair"`
 		Media           *connect.Media `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 		PositionSeconds *float64       `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
