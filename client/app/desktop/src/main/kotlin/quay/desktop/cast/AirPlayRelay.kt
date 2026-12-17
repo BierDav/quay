@@ -36,11 +36,12 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Casts to the AirPlay TVs on this Mac's network for the profile's other devices, each by its name: Quay speaks AirPlay
- * itself here, since macOS names AirPlay receivers to no app of its own (see [quay.desktop.pip.MacAirPlayTargets]).
+ * Casts to the AirPlay TVs on this Mac's network, each by its name, for the Mac itself and for the profile's other
+ * devices: Quay speaks AirPlay itself here, since macOS names AirPlay receivers to no app of its own (see
+ * [quay.desktop.pip.MacAirPlayTargets]).
  *
- * The TVs it finds ([Watch], while the Connect bar is composed) are offered through Quay Connect ([shared]). A pick on
- * another device arrives as a cast ([cast]): the Mac connects to the TV and plays there what that device sent, or what
+ * The TVs it finds ([Watch], while the Connect bar is composed) are listed in the Mac's own bar and offered through
+ * Quay Connect ([shared]). A pick, here or on another device, arrives as a cast ([cast]): the Mac connects to the TV and plays there what that device sent, or what
  * the Mac played itself, from where it stood; with nothing to play yet, what plays next on this Mac goes there. The TV
  * fetches the stream itself, so nothing plays on the Mac meanwhile; Connect's commands for the Mac act on the TV
  * ([receiver]), and the Mac reports what the TV plays ([report]).

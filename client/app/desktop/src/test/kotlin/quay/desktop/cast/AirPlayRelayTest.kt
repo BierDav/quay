@@ -1,6 +1,8 @@
 package quay.desktop.cast
 
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,7 +16,9 @@ import quay.desktop.airplay.AirPlayPairingRequired
 import quay.desktop.airplay.AirPlayReceiver
 import quay.desktop.airplay.AirPlayStatus
 import quay.desktop.airplay.AirPlayWrongPin
+import quay.desktop.pip.MacAirPlayTargets
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.connect.CastTarget
 import quay.ui.shared.connect.CastOutcome
 import quay.ui.shared.connect.ConnectReceiver
 import java.util.Collections
@@ -74,6 +78,38 @@ class AirPlayRelayTest {
         assertEquals(BEDROOM.id, relay.shared().casting)
         assertNull(relay.shared().pairing)
     }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `the Mac's own bar lists each TV by name, casts what it plays there, asks its own user for the code and stops`() =
+        runDesktopComposeUiTest {
+            tv.found = listOf(BEDROOM, SPEAKER, THIS_MAC)
+            runBlocking { discover() }
+            local = ARRIVAL.copy(startPositionSeconds = 600.0)
+            val targets = MacCastTargets(MacAirPlayTargets(), relay)
+            var listed = emptyList<CastTarget>()
+            setContent { listed = targets.targets() }
+            waitForIdle()
+            assertEquals(listOf("bedroom-tv"), listed.map { it.name }, "each TV by its name, not one AirPlay row")
+            assertFalse(listed.single().selected)
+
+            tv.paired = false
+            targets.pick(listed.single())
+            waitUntil(timeoutMillis = 5_000) { relay.pairing != null }
+            assertEquals("mac", relay.pairing?.`for`, "the Mac itself is asked for the code the TV shows")
+            relay.pair(BEDROOM.id, tv.code)
+            waitUntil(timeoutMillis = 5_000) { tv.played.isNotEmpty() }
+            assertEquals(
+                "https://quay.example/stream/${ARRIVAL.videoId}/master.m3u8?token=t" to 600.0,
+                tv.played.single(),
+                "what the Mac played goes on on the TV from where it was",
+            )
+            waitUntil(timeoutMillis = 5_000) { listed.single().selected }
+
+            targets.pick(listed.single())
+            waitUntil(timeoutMillis = 5_000) { relay.target == null }
+            assertEquals("stop", tv.commands.last(), "picked again, the TV stops")
+        }
 
     @Test
     fun `the first time the TV wants its code, the device that picked it is asked, until the code is right`() =
