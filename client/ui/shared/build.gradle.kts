@@ -60,4 +60,7 @@ kotlin {
 // default minute. Linux CI renders on the CPU, where one tall Home frame with blur can take most of that minute.
 tasks.withType<Test>().configureEach {
     systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
+    // The render tests dominate and each mostly keeps one core busy, so spread the classes over separate test
+    // JVMs. CI runs this task in a job of its own on a 4-core runner.
+    maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
 }
