@@ -146,6 +146,8 @@
     <string name="connect_cast_connected">Casting from this device</string>
     <string name="connect_cast_through">Through %1$s</string>
     <string name="connect_cast_casting_from">Casting from %1$s</string>
+    <string name="connect_cast_find">Find Cast devices</string>
+    <string name="connect_cast_find_allow">Allow Quay to see devices on your Wi-Fi</string>
     <string name="connect_airplay_kind">AirPlay</string>
     <string name="connect_airplay_any">Apple TV or a TV with AirPlay</string>
     <string name="connect_airplay_next">Choose the TV when a video starts</string>
