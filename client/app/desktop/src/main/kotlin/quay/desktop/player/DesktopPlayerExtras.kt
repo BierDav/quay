@@ -16,6 +16,7 @@ import quay.desktop.pip.MacAirPlay
 import quay.desktop.pip.MacAirPlayTargets
 import quay.desktop.pip.MacPictureInPicture
 import quay.desktop.pip.PictureInPictureButton
+import quay.desktop.pip.PipPhase
 import quay.desktop.pip.rememberMacAirPlay
 import quay.desktop.pip.rememberMacPictureInPicture
 import quay.ui.player.ConnectPlayerPanel
@@ -36,6 +37,10 @@ private class DesktopPlayerExtras(
             else -> null
         }
 
+    // In the floating panel or on a TV the video needs nothing of the window, so the app has it back meanwhile; on its
+    // way back from the panel it is the player's again.
+    override val away: Boolean get() = pip.phase == PipPhase.ACTIVE || airPlay.isActive
+
     override val pinsControls: Boolean get() = airPlay.pickerOpen
 
     override val hasConnect: Boolean get() = true
@@ -52,12 +57,16 @@ private class DesktopPlayerExtras(
     }
 }
 
-/** Publishes [session] to Now Playing and gives it picture in picture and AirPlay in [window]. */
+/**
+ * Publishes [session] to Now Playing and gives it picture in picture and AirPlay in [window]. Closing the picture in
+ * picture panel [close]s the player: the app is what the window shows meanwhile, not the player to return to.
+ */
 @Composable
 internal fun rememberDesktopPlayerExtras(
     session: PlayerSession,
     window: TaoPlayerWindow,
     connect: DesktopConnect,
+    close: () -> Unit,
 ): PlayerExtras {
     NowPlayingEffect(session)
     val player = session.player
@@ -68,7 +77,7 @@ internal fun rememberDesktopPlayerExtras(
         playing = { session.status.playing },
         onPlay = session::play,
         onPause = session::pause,
-        onStop = session::pause,
+        onStop = close,
         onSkip = { seconds -> session.seekBy((seconds * MILLIS_PER_SECOND).toLong()) },
     )
     val airPlay = rememberMacAirPlay(player, window::nsWindow)

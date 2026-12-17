@@ -98,7 +98,7 @@ internal fun NowPlaying(
                 close = platform::closePlayer,
                 extras = { session ->
                     ConnectPlayerEffect(connect.connect, connect.receiver, current, session, platform::closePlayer)
-                    rememberDesktopPlayerExtras(session, window, connect)
+                    rememberDesktopPlayerExtras(session, window, connect, platform::closePlayer)
                 },
             )
         }

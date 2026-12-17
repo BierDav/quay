@@ -13,6 +13,12 @@ interface PlayerExtras {
     /** Where the video plays instead of this window, or null while it plays here. */
     val elsewhere: PlayerElsewhere? get() = null
 
+    /**
+     * Whether the video plays where the window needn't show it (picture in picture, a TV): the player then leaves the
+     * window to the app underneath and goes on playing, and comes back once the video does.
+     */
+    val away: Boolean get() = false
+
     /** Whether the controls stay up for now, e.g. while one of the host's menus is open. */
     val pinsControls: Boolean get() = false
 

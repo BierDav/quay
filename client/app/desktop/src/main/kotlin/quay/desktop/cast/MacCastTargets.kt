@@ -1,7 +1,10 @@
 package quay.desktop.cast
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Airplay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import quay.api.generated.models.ConnectCastReceiver
 import quay.desktop.airplay.AirPlayCredentialStore
 import quay.desktop.airplay.AirPlayDiscovery
 import quay.desktop.airplay.AirPlayPinPairing
@@ -9,6 +12,10 @@ import quay.desktop.airplay.AirPlayReceiver
 import quay.desktop.airplay.AirPlaySession
 import quay.desktop.airplay.AirPlayStatus
 import quay.desktop.pip.MacAirPlayTargets
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.connect_airplay_connected
+import quay.ui.resources.connect_airplay_kind
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.connect.CastOutcome
 import quay.ui.shared.connect.CastTarget
@@ -18,15 +25,42 @@ import java.net.NetworkInterface
 import java.util.prefs.Preferences
 
 /**
- * What the Mac casts to: on its own, the system's AirPlay menu for its own player ([airPlay]); for the profile's other
- * devices, each AirPlay TV on the network by name, which the Mac plays on itself ([relay]).
+ * What the Mac casts to: each AirPlay TV on the network by name, which the Mac plays on itself ([relay]), for itself
+ * as for the profile's other devices. Only while Quay finds no TV of its own does the Mac offer the system's AirPlay
+ * menu for its player instead ([airPlay]), where macOS may know one Quay can't reach.
  */
 @Stable
 internal class MacCastTargets(val airPlay: MacAirPlayTargets, val relay: AirPlayRelay) : ConnectCastTargets {
     @Composable
-    override fun targets(): List<CastTarget> = airPlay.targets()
+    override fun targets(): List<CastTarget> {
+        val tvs = relay.receivers
+        if (tvs.isEmpty()) return airPlay.targets()
+        val casting = relay.target?.id
+        val airPlayName = quayString(Res.string.connect_airplay_kind)
+        val playing = quayString(Res.string.connect_airplay_connected)
+        return tvs.map { tv ->
+            CastTarget(
+                id = tv.id,
+                name = tv.name,
+                detail = if (tv.id == casting && relay.playing != null) playing else airPlayName,
+                icon = Icons.Rounded.Airplay,
+                selected = tv.id == casting,
+                kind = ConnectCastReceiver.Kind.AIRPLAY,
+            )
+        }
+    }
 
-    override fun pick(target: CastTarget) = airPlay.pick(target)
+    /**
+     * A TV plays what the Mac plays, or what it plays next, from here; picked again, it stops. The Mac itself asks
+     * for the code a TV shows the first time, as any device that picks one through it does.
+     */
+    override fun pick(target: CastTarget) {
+        when {
+            relay.receivers.none { it.id == target.id } -> airPlay.pick(target)
+            relay.target?.id == target.id -> relay.stop()
+            else -> relay.cast(target.id, next = null, from = null)
+        }
+    }
 
     @Composable
     override fun casting(): Boolean = airPlay.casting() || relay.active

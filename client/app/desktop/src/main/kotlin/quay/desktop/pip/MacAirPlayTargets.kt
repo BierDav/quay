@@ -22,7 +22,8 @@ import quay.ui.shared.connect.ConnectCastTargets
 import quay.ui.shared.connect.SharedReceivers
 
 /**
- * AirPlay in the Connect list (the bar's and the player's card): one row while AVRouteDetector sees a receiver, as
+ * The system's AirPlay in the Connect list (the bar's and the player's card) while Quay itself finds no TV
+ * ([quay.desktop.cast.MacCastTargets]): one row while AVRouteDetector sees a receiver, as
  * macOS names no receivers to apps (AVRouteDetector only tells whether there are any; the private list behind the
  * system's own menu needs entitlements only Apple's apps have). Picking it opens the system's AirPlay menu with the
  * open player's AVPlayer attached, so the video itself plays on the receiver the menu picks; the row shows selected
