@@ -34,6 +34,11 @@ const (
 	archiveRetryDelay  = 10 * time.Minute
 	restoreConcurrency = 16
 	cachePollInterval  = 2 * time.Second
+	// A restore never evicts a package played (or archived) this recently:
+	// with room for only one of them, the episode someone plays and the next
+	// one restored for it evicted each other in turn, copying 1.7 GB from
+	// Drive every 90 seconds (2026-12-17). Without room, it plays from Drive.
+	restoreSparesPlayed = 2 * time.Hour
 )
 
 var packageContentTypes = map[string]string{
@@ -108,7 +113,7 @@ func (s *Service) runEvict(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(cachePollInterval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if _, err := s.evictFor(ctx, 0, uuid.Nil, logger); err != nil && ctx.Err() == nil {
+		if _, err := s.evictFor(ctx, 0, uuid.Nil, time.Time{}, logger); err != nil && ctx.Err() == nil {
 			logger.Warn("could not evict packages", "error", err)
 		}
 		select {
@@ -236,10 +241,15 @@ func (s *Service) writePack(ctx context.Context, prefix string, entries []packEn
 var evictMu sync.Mutex
 
 // evictFor removes archived packages from S3, least recently played first,
-// until need more bytes fit within the storage limit. keep is never evicted.
-func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logger *slog.Logger) (bool, error) {
+// until need more bytes fit within the storage limit. keep is never evicted,
+// nor, when spare is set, a package played (or archived) since then.
+func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spare time.Time, logger *slog.Logger) (bool, error) {
 	if s.Limit <= 0 {
 		return true, nil
+	}
+	playedBefore := spare
+	if playedBefore.IsZero() {
+		playedBefore = time.Now().Add(24 * time.Hour)
 	}
 	// The restore and eviction loops both evict; one at a time, so neither
 	// removes a package the other has just restored.
@@ -251,7 +261,9 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logg
 	}
 	if need > 0 && used+need > s.Limit {
 		// Evict nothing for a restore that cannot fit even then.
-		evictable, evictableErr := s.DB.Queries().EvictableMediaBytes(ctx, keep)
+		evictable, evictableErr := s.DB.Queries().EvictableMediaBytes(ctx, sqlcgen.EvictableMediaBytesParams{
+			Keep: keep, PlayedBefore: playedBefore,
+		})
 		if evictableErr != nil {
 			return false, evictableErr
 		}
@@ -264,7 +276,9 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, logg
 			return false, err
 		}
 		var candidate sqlcgen.FindEvictionCandidateRow
-		candidate, err = s.DB.Queries().FindEvictionCandidate(ctx, keep)
+		candidate, err = s.DB.Queries().FindEvictionCandidate(ctx, sqlcgen.FindEvictionCandidateParams{
+			Keep: keep, PlayedBefore: playedBefore,
+		})
 		if store.IsNotFound(err) {
 			return false, nil
 		}
@@ -319,7 +333,7 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 	if request.RestoreStartedAt != nil { // already counted as in S3
 		need = 0
 	}
-	fits, err := s.evictFor(ctx, need, request.VideoID, logger)
+	fits, err := s.evictFor(ctx, need, request.VideoID, time.Now().Add(-restoreSparesPlayed), logger)
 	if err != nil {
 		return true, err
 	}

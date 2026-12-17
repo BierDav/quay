@@ -51,6 +51,7 @@ func main() {
 
 func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|openapi> [flags]")
 		return 2
