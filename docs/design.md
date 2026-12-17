@@ -237,7 +237,10 @@ playback of an evicted package ── each file is a ranged read of the pack
   player's `Range` maps into it) and the worker restores the package to S3
   with 16 parallel reads, after evicting others if needed; without room it
   keeps playing from Drive. For an episode it restores the next episode as
-  well. A file evicted while a stream looks it up is read from Drive.
+  well. A restore never evicts a package played (or archived) in the last
+  two hours: with room for one, the episode being played and the next one
+  evicted each other in turn and copied 1.7 GB from Drive every 90 seconds.
+  A file evicted while a stream looks it up is read from Drive.
 - **Restore order:** the worker copies playlists, init segments and
   subtitles first, then the media segments by their place in the video,
   every rendition side by side. `/stream` serves each file from S3 as soon

@@ -41,10 +41,17 @@ const evictableMediaBytes = `-- name: EvictableMediaBytes :one
 SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
 JOIN videos v ON v.id = a.video_id
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
+  AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
 `
 
-func (q *Queries) EvictableMediaBytes(ctx context.Context, keep uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, evictableMediaBytes, keep)
+type EvictableMediaBytesParams struct {
+	Keep         uuid.UUID
+	PlayedBefore time.Time
+}
+
+// What FindEvictionCandidate could free with the same arguments.
+func (q *Queries) EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, evictableMediaBytes, arg.Keep, arg.PlayedBefore)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -54,9 +61,15 @@ const findEvictionCandidate = `-- name: FindEvictionCandidate :one
 SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
 JOIN videos v ON v.id = a.video_id
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
+  AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
 ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
 LIMIT 1
 `
+
+type FindEvictionCandidateParams struct {
+	Keep         uuid.UUID
+	PlayedBefore time.Time
+}
 
 type FindEvictionCandidateRow struct {
 	ID           uuid.UUID
@@ -64,9 +77,10 @@ type FindEvictionCandidateRow struct {
 	PackageBytes int64
 }
 
-// The archived package played longest ago, other than the one being restored.
-func (q *Queries) FindEvictionCandidate(ctx context.Context, keep uuid.UUID) (FindEvictionCandidateRow, error) {
-	row := q.db.QueryRow(ctx, findEvictionCandidate, keep)
+// The archived package played longest ago, other than the one being restored
+// and those played (or archived) since played_before.
+func (q *Queries) FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error) {
+	row := q.db.QueryRow(ctx, findEvictionCandidate, arg.Keep, arg.PlayedBefore)
 	var i FindEvictionCandidateRow
 	err := row.Scan(&i.ID, &i.S3Prefix, &i.PackageBytes)
 	return i, err

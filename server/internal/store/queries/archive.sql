@@ -26,10 +26,12 @@ SELECT sqlc.arg(video_id)::uuid, unnest(sqlc.arg(names)::text[]),
        unnest(sqlc.arg(offsets)::bigint[]), unnest(sqlc.arg(sizes)::bigint[]);
 
 -- name: FindEvictionCandidate :one
--- The archived package played longest ago, other than the one being restored.
+-- The archived package played longest ago, other than the one being restored
+-- and those played (or archived) since played_before.
 SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
 JOIN videos v ON v.id = a.video_id
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid
+  AND COALESCE(a.last_played_at, a.archived_at) < sqlc.arg(played_before)::timestamptz
 ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
 LIMIT 1;
 
@@ -96,6 +98,8 @@ SELECT * FROM archive_cleanup ORDER BY created_at, archive_file_id LIMIT 20;
 DELETE FROM archive_cleanup WHERE archive_file_id = $1;
 
 -- name: EvictableMediaBytes :one
+-- What FindEvictionCandidate could free with the same arguments.
 SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
 JOIN videos v ON v.id = a.video_id
-WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid;
+WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid
+  AND COALESCE(a.last_played_at, a.archived_at) < sqlc.arg(played_before)::timestamptz;
