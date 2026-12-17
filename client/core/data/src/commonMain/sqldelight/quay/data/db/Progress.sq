@@ -21,7 +21,21 @@ WHERE profile_id = :profileId
 ORDER BY CASE WHEN updated_at GLOB '*[+-][0-9][0-9]' THEN julianday(updated_at || ':00') ELSE julianday(updated_at) END DESC, id DESC
 LIMIT 1;
 
-upsertProgress:
+-- Writes a slot's row in one statement, reading the fields it keeps from the row as it is when it writes, so a
+-- duration synced in from another device can't be overwritten by an older copy read moments before.
+saveSlot:
 INSERT OR REPLACE INTO progress (
     id, profile_id, title_id, episode_id, position_seconds, duration_seconds, duration_updated_at, watched, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+)
+SELECT
+    :id, :profileId, :titleId, :episodeId, :positionSeconds,
+    coalesce(:durationSeconds, existing.duration_seconds),
+    CASE
+        WHEN :durationSeconds IS NOT NULL THEN :now
+        WHEN existing.duration_seconds IS NOT NULL THEN coalesce(existing.duration_updated_at, existing.updated_at)
+    END,
+    :watched,
+    coalesce(existing.created_at, :now),
+    :now
+FROM (SELECT 1) AS slot
+LEFT JOIN progress AS existing ON existing.id = :id;

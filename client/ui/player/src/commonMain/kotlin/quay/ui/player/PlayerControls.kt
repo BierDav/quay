@@ -230,7 +230,7 @@ internal fun PlayerSeeker(
     }
 
     // Laid out as just its line, edge to edge, so the HUD's margins measure to what shows; the touch area,
-    // the thumb's room at the ends and the hover preview above spill out around it.
+    // the thumb's room at the ends and the drag preview above spill out around it.
     Box(
         modifier.fillMaxWidth().layout { measurable, constraints ->
             val line = SeekLineHeight.roundToPx()
