@@ -154,7 +154,9 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
 - **Worker:** `quay worker`, the same image as a second Deployment, so
   packaging never slows the API and can run on the node with the most CPU.
   It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
-  and keeps a lease on it; a worker that dies leaves the lease to run out,
+  (oldest first, except that a film or a season with nothing ready yet goes
+  ahead, so a new season's first episode does not wait for a whole season
+  queued before it) and keeps a lease on it; a worker that dies leaves the lease to run out,
   and the job starts again from the upload (three attempts, then `failed`).
   `ffprobe` and `ffmpeg` read the upload through a short-lived internal S3
   URL with range requests, so the worker's scratch only holds the output.
