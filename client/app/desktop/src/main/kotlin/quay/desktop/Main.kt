@@ -317,7 +317,7 @@ private fun DesktopSignIn(auth: DesktopAuthState, desktopAuth: DesktopAuth, scop
             error = auth.error,
             waitingForBrowser = auth.waitingForBrowser,
             onSignIn = { server -> scope.launch { desktopAuth.signInWithBrowser(server) } },
-            onBack = desktopAuth::back.takeIf { auth.canGoBack },
+            onBack = if (auth.canGoBack) ({ scope.launch { desktopAuth.back() } }) else null,
         )
 
         else -> Unit
