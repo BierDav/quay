@@ -9,10 +9,12 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -52,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +81,8 @@ import quay.ui.resources.Res
 import quay.ui.resources.connect_pause
 import quay.ui.resources.connect_play
 import quay.ui.resources.connect_this_device
+import quay.ui.resources.connect_through_hide
+import quay.ui.resources.connect_through_show
 import quay.ui.resources.connect_watch_on
 
 /**
@@ -405,6 +412,10 @@ private fun AnimatedContentTransitionScope<*>.slideUp(motion: MotionScheme): Con
  * The devices to pick from, as the open bar lists them: every device that can play, its icon, name and what it
  * plays, the [selected] one with a check that springs in. Picking one is [QuayConnect.pick]. They arrive one after
  * another. The caller sets the width and may set the [colors] for the surface the items sit on.
+ *
+ * A device that reaches receivers this one can only cast to through it ([through], by device ID) has an arrow at its
+ * row's end; the arrow unfolds those receivers under the row, and picking one is [onPickThrough]. A device that casts
+ * to one of them now shows them unfolded.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -416,9 +427,13 @@ internal fun ConnectDeviceMenu(
     onPick: (ConnectDevice) -> Unit,
     modifier: Modifier = Modifier,
     colors: SelectableMenuItemColors = MenuDefaults.selectableItemColors(),
+    through: Map<String, List<CastTarget>> = emptyMap(),
+    onPickThrough: (CastTarget) -> Unit = {},
 ) {
     val motion = MaterialTheme.motionScheme
     val playable = devices.filter { it.canPlay }
+    // Which devices the list unfolded or folded by hand; the others follow whether they cast to one of theirs.
+    val unfolded = remember { mutableStateMapOf<String, Boolean>() }
     Column(modifier) {
         if (!online || playable.none { it.id != connect.identity.id }) {
             Text(
@@ -431,6 +446,8 @@ internal fun ConnectDeviceMenu(
         playable.forEachIndexed { index, device ->
             val appear = rememberArrival(index)
             val picked = device.id == selected
+            val receivers = through[device.id].orEmpty()
+            val open = unfolded[device.id] ?: receivers.any { it.selected }
             SelectableDropdownMenuItem(
                 selected = picked,
                 onClick = {
@@ -450,15 +467,52 @@ internal fun ConnectDeviceMenu(
                 leadingIcon = { Icon(device.kind.icon(), contentDescription = null) },
                 selectedLeadingIcon = { Icon(device.kind.icon(), contentDescription = null) },
                 trailingContent = {
-                    AnimatedVisibility(
-                        visible = picked,
-                        enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                        exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                    ) { Icon(Icons.Rounded.Check, contentDescription = null) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AnimatedVisibility(
+                            visible = picked,
+                            enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                            exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                        ) { Icon(Icons.Rounded.Check, contentDescription = null) }
+                        if (receivers.isNotEmpty()) {
+                            ThroughArrow(device, open, onToggle = { unfolded[device.id] = !open })
+                        }
+                    }
                 },
                 modifier = Modifier.staggered { appear.value },
             )
+            AnimatedVisibility(
+                visible = open && receivers.isNotEmpty(),
+                enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                Column(Modifier.padding(start = THROUGH_INDENT).testTag(throughListTag(device.id))) {
+                    receivers.forEachIndexed { i, target ->
+                        CastTargetItem(target, i, receivers.size, colors, pick = onPickThrough)
+                    }
+                }
+            }
         }
+    }
+}
+
+/** The arrow at the end of [device]'s row that unfolds ([open]) or folds what it casts to for this device. */
+@Composable
+private fun ThroughArrow(device: ConnectDevice, open: Boolean, onToggle: () -> Unit) {
+    val turn by animateFloatAsState(
+        if (open) QUARTER_TURN else 0f,
+        MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "through-arrow",
+    )
+    val label = quayString(
+        if (open) Res.string.connect_through_hide else Res.string.connect_through_show,
+        device.name,
+    )
+    IconButton(onClick = onToggle, modifier = Modifier.testTag(throughArrowTag(device.id))) {
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = label,
+            modifier = Modifier.graphicsLayer { rotationZ = turn },
+        )
     }
 }
 
@@ -528,6 +582,15 @@ internal fun Modifier.staggered(progress: () -> Float): Modifier = graphicsLayer
 internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 internal const val DEVICE_LINE_TAG = "connect-device-line"
+
+/** The arrow that unfolds what the device [deviceId] casts to for this one. */
+internal fun throughArrowTag(deviceId: String) = "connect-through-arrow-$deviceId"
+
+/** What the device [deviceId] casts to for this one, unfolded under its row. */
+internal fun throughListTag(deviceId: String) = "connect-through-$deviceId"
+
+private val THROUGH_INDENT = 24.dp
+private const val QUARTER_TURN = 90f
 internal const val HINT_TAG = "connect-collapse-hint"
 
 /** Enough dim that the white chevron keeps 3:1 even over a sunlit cover. */

@@ -16,6 +16,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -23,11 +25,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import kotlinx.coroutines.cancel
 import quay.api.connect.ConnectEvent
 import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectCommand
+import quay.api.generated.models.ConnectDevice
+import quay.api.generated.models.ConnectMedia
+import quay.api.generated.models.ConnectPairing
 import quay.api.generated.models.ReportReceiversInputBody
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.PlaybackRequest
@@ -144,9 +150,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
         val cast = FakeCast(KITCHEN, BEDROOM)
         val f = overlay(wide = true, cast = cast, tvReceivers = listOf(DEN, KITCHEN_ON_TV), panel = true)
         open(f)
-        val bar = rows(DEVICES_TAG)
-        val panel = rows(PANEL_TAG)
-        assertEquals(bar, panel)
+        assertEquals(rows(DEVICES_TAG), rows(PANEL_TAG))
         assertEquals(
             listOf(
                 Row("Living room | Arrival · S1 E2 · Pilot", selected = true),
@@ -154,13 +158,46 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
                 Row("Cast to", selected = null),
                 Row("Kitchen TV | Google Cast", selected = false),
                 Row("Bedroom speaker | Casting from this device", selected = true),
-                Row("Den Apple TV | Through Living room", selected = false),
             ),
-            panel,
-            "the Quay devices, then this device's receivers, then the TV's it does not reach itself",
+            rows(PANEL_TAG),
+            "the Quay devices, then this device's receivers; the TV's own fold under its row",
+        )
+        unfold(DEVICES_TAG, "tv")
+        unfold(PANEL_TAG, "tv")
+        assertEquals(rows(DEVICES_TAG), rows(PANEL_TAG))
+        assertEquals(
+            listOf(
+                Row("Living room | Arrival · S1 E2 · Pilot", selected = true),
+                Row("Den Apple TV | AirPlay", selected = false),
+                Row("Pixel | This device", selected = false),
+                Row("Cast to", selected = null),
+                Row("Kitchen TV | Google Cast", selected = false),
+                Row("Bedroom speaker | Casting from this device", selected = true),
+            ),
+            rows(PANEL_TAG),
+            "the receiver only the TV reaches unfolds under the TV's row",
         )
         f.scope.cancel()
     }
+
+    @Test
+    fun `only a device that reaches receivers this one does not has an arrow, which folds them again`() =
+        runDesktopComposeUiTest(420, 860) {
+            val f = overlay(wide = false, cast = FakeCast(KITCHEN), tvReceivers = listOf(KITCHEN_ON_TV, DEN))
+            open(f)
+            onNode(hasTestTag(throughArrowTag("tv"))).assertExists()
+            onNode(hasTestTag(throughArrowTag("phone"))).assertDoesNotExist()
+            onNodeWithText("Den Apple TV").assertDoesNotExist()
+            onNode(hasTestTag(throughArrowTag("tv"))).performClick()
+            onNodeWithText("Den Apple TV").assertExists()
+            assertTrue(f.host.expanded, "the arrow only unfolds; the list stays open")
+            assertTrue(f.server.sent.isEmpty(), "the arrow picks nothing: ${f.server.sent}")
+            // The Chromecast the phone reaches itself stays in its own section, once.
+            assertEquals(1, onAllNodesWithText("Kitchen TV").fetchSemanticsNodes().size)
+            onNode(hasTestTag(throughArrowTag("tv"))).performClick()
+            waitUntil(timeoutMillis = 3_000) { onAllNodesWithText("Den Apple TV").fetchSemanticsNodes().isEmpty() }
+            f.scope.cancel()
+        }
 
     @Test
     fun `picking in the player's Connect card does what picking in the bar does, then closes it`() =
@@ -183,6 +220,8 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
             waitUntil(timeoutMillis = 3_000) { f.closes.get() == 2 }
             assertEquals(listOf("kitchen"), cast.picked)
 
+            unfold(PANEL_TAG, "tv")
+            assertEquals(2, f.closes.get(), "unfolding closes nothing")
             inPanel("Den Apple TV").performClick()
             waitUntil(timeoutMillis = 3_000) { f.closes.get() == 3 && f.server.sent.isNotEmpty() }
             val (target, command) = f.server.sent.single()
@@ -199,6 +238,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
         runDesktopComposeUiTest(420, 860) {
             val f = overlay(wide = false, cast = null, tvReceivers = listOf(DEN), tvCasting = null)
             open(f)
+            onNode(hasTestTag(throughArrowTag("tv"))).performClick()
             onNodeWithText("Den Apple TV").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
             onNodeWithText("Den Apple TV").performClick()
             awaitClosed(f)
@@ -220,6 +260,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
                 tvCasting = "den",
             )
             open(f)
+            // Casting there now, the TV shows what it reaches unfolded.
             onNodeWithText("Den Apple TV").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
             onNodeWithText("Casting from Living room", useUnmergedTree = true).assertExists()
             assertEquals(1, onAllNodesWithText("Kitchen TV").fetchSemanticsNodes().size)
@@ -248,6 +289,113 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
             assertEquals(listOf("kitchen"), cast.castTo)
             f.scope.cancel()
         }
+
+    @Test
+    fun `a receiver that waits for its code asks the device that picked it, and the code goes back`() =
+        runDesktopComposeUiTest(420, 860) {
+            val pairing = ConnectPairing(receiverId = "den", `for` = "phone")
+            val f = overlay(wide = false, tvReceivers = listOf(DEN), tvPairing = pairing)
+            onNodeWithText("Enter the code on Den Apple TV").assertExists()
+            onNodeWithText("Pair").assertIsNotEnabled()
+            onNode(hasTestTag(PAIRING_CODE_TAG)).performTextInput("47a11")
+            onNodeWithText("Pair").assertIsEnabled().performClick()
+            waitUntil(timeoutMillis = 3_000) { f.server.sent.isNotEmpty() }
+            val (target, command) = f.server.sent.single()
+            assertEquals("tv", target)
+            assertEquals(SendConnectCommandInputBody.Action.PAIR, command.action)
+            assertEquals("den", command.receiverId)
+            assertEquals("4711", command.code, "only digits go")
+
+            // Wrong: the TV shows a new code, and the field waits for it.
+            f.server.events.trySend(
+                ConnectEvent.Devices(
+                    listOf(
+                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival)
+                            .copy(receivers = listOf(DEN), pairing = pairing.copy(failed = true)),
+                        device("phone", "Pixel", ConnectDevice.Kind.PHONE),
+                    ),
+                ),
+            )
+            waitUntil(timeoutMillis = 3_000) {
+                onAllNodesWithText("That wasn’t the code. Enter the new one Den Apple TV shows.")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Cancel").performClick()
+            waitUntil(timeoutMillis = 3_000) { f.server.sent.size == 2 }
+            assertEquals(SendConnectCommandInputBody.Action.PAIR, f.server.sent.last().second.action)
+            assertNull(f.server.sent.last().second.code, "cancel gives up")
+            onNode(hasTestTag(PAIRING_TAG)).assertDoesNotExist()
+            f.scope.cancel()
+        }
+
+    @Test
+    fun `another device's wait for a code asks nothing here`() = runDesktopComposeUiTest(420, 860) {
+        val f = overlay(wide = false, tvReceivers = listOf(DEN), tvPairing = ConnectPairing("den", `for` = "laptop"))
+        onNodeWithText("Living room").assertExists()
+        onNode(hasTestTag(PAIRING_TAG)).assertDoesNotExist()
+        f.scope.cancel()
+    }
+
+    @Test
+    fun `a pair command goes to the platform, and a cast it handles opens no player here`() =
+        runDesktopComposeUiTest(420, 860) {
+            val cast = FakeCast(KITCHEN)
+            cast.handles = true
+            val f = overlay(wide = false, cast = cast)
+            val receiver = RecordingReceiver()
+            f.host.connect.receiver = receiver
+            f.server.events.trySend(
+                ConnectEvent.Command(
+                    ConnectCommand(ConnectCommand.Action.PAIR, "1", receiverId = "kitchen", code = "1234"),
+                ),
+            )
+            waitUntil(timeoutMillis = 3_000) { cast.paired.isNotEmpty() }
+            assertEquals(listOf<Pair<String, String?>>("kitchen" to "1234"), cast.paired)
+            f.server.events.trySend(
+                ConnectEvent.Command(
+                    ConnectCommand(
+                        ConnectCommand.Action.CAST,
+                        "2",
+                        from = "laptop",
+                        receiverId = "kitchen",
+                        media = ConnectMedia(
+                            titleId = arrival.titleId,
+                            videoId = arrival.videoId,
+                            title = arrival.title,
+                        ),
+                        positionSeconds = 42.0,
+                    ),
+                ),
+            )
+            waitUntil(timeoutMillis = 3_000) { cast.casts.isNotEmpty() }
+            val (id, next, from) = cast.casts.single()
+            assertEquals("kitchen", id)
+            assertEquals(42.0, next?.startPositionSeconds)
+            assertEquals("laptop", from)
+            assertTrue(receiver.played.isEmpty(), "the platform plays it on the receiver itself")
+            f.scope.cancel()
+        }
+
+    private class RecordingReceiver : ConnectReceiver {
+        val played = mutableListOf<PlaybackRequest>()
+        override fun play(request: PlaybackRequest) {
+            played += request
+        }
+        override fun pause() = Unit
+        override fun resume() = Unit
+        override fun seek(positionSeconds: Double) = Unit
+        override fun stop() = Unit
+    }
+
+    /** Unfolds, in the list inside [within], what the device [deviceId] casts to for this one. */
+    private fun ComposeUiTest.unfold(within: String, deviceId: String) {
+        onNode(hasTestTag(throughArrowTag(deviceId)) and hasAnyAncestor(hasTestTag(within))).performClick()
+        waitUntil(timeoutMillis = 3_000) {
+            onAllNodes(hasTestTag(throughListTag(deviceId)) and hasAnyAncestor(hasTestTag(within)))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        waitForIdle()
+    }
 
     /** One row of a device list: its texts, joined, and whether it is selected (null for a header). */
     private data class Row(val text: String, val selected: Boolean?)
@@ -283,12 +431,27 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
         var sharing by mutableStateOf(SharedReceivers())
         val castTo = mutableListOf<String>()
 
+        /** Whether it plays a cast's video on the receiver itself, as the Mac's AirPlay does. */
+        var handles = false
+        val casts = mutableListOf<Triple<String, PlaybackRequest?, String?>>()
+        val paired = mutableListOf<Pair<String, String?>>()
+
         @Composable
         override fun shared() = sharing
 
         override fun castTo(receiverId: String, playsNext: Boolean): Boolean {
             castTo += receiverId
             return true
+        }
+
+        override fun cast(receiverId: String, next: PlaybackRequest?, from: String?): CastOutcome {
+            if (!handles) return super.cast(receiverId, next, from)
+            casts += Triple(receiverId, next, from)
+            return CastOutcome.Handled
+        }
+
+        override fun pair(receiverId: String, code: String?) {
+            paired += receiverId to code
         }
 
         @Composable

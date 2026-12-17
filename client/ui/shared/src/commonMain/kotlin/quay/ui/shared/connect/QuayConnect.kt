@@ -235,8 +235,10 @@ class QuayConnect(
             ConnectCommand.Action.CAST -> command.receiverId?.let { id ->
                 val next = command.media?.toRequest(command.positionSeconds)
                 // Connects first, so the player that opens for [next] goes on to the receiver.
-                if (cast?.castTo(id, playsNext = next != null) == true) next?.let(target::play)
+                if (cast?.cast(id, next, command.from) == CastOutcome.PlayHere) next?.let(target::play)
             }
+
+            ConnectCommand.Action.PAIR -> command.receiverId?.let { cast?.pair(it, command.code) }
         }
     }
 
@@ -347,9 +349,33 @@ class QuayConnect(
         }
     }
 
+    /**
+     * Sends [device] the [code] its receiver [receiverId] shows, which it waits for ([ConnectDevice.pairing]) before
+     * it casts there for this device; null gives up.
+     */
+    fun pair(device: ConnectDevice, receiverId: String, code: String?) {
+        scope.launch {
+            attempt {
+                server.send(
+                    device.id,
+                    SendConnectCommandInputBody(
+                        action = SendConnectCommandInputBody.Action.PAIR,
+                        from = identity.id,
+                        receiverId = receiverId,
+                        code = code,
+                    ),
+                )
+            }
+        }
+    }
+
     /** Offers the others what this device can cast to ([ConnectCastTargets.shared]); only changes are sent. */
     fun shareReceivers(shared: SharedReceivers) {
-        val body = ReportReceiversInputBody(receivers = shared.receivers, casting = shared.casting)
+        val body = ReportReceiversInputBody(
+            receivers = shared.receivers,
+            casting = shared.casting,
+            pairing = shared.pairing,
+        )
         if (body == sharedReceivers) return
         sharedReceivers = body
         receiverReports.trySend(body)
