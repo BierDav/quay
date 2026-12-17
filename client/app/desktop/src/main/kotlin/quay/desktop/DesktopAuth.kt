@@ -232,9 +232,7 @@ internal class DesktopAuth(
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         http.createContext("/auth") { exchange ->
             val params = parseQuery(exchange.requestURI.rawQuery.orEmpty())
-            val html = "<html><body style='font-family:system-ui;background:#111;color:#fff;padding:40px'>" +
-                "<h2>Signed in to Quay</h2><p>You can close this tab and return to Quay.</p></body></html>"
-            val bytes = html.toByteArray(Charsets.UTF_8)
+            val bytes = callbackPage(params).toByteArray(Charsets.UTF_8)
             exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
@@ -440,4 +438,18 @@ internal class DesktopAuth(
         const val KEY_TOKEN = "token"
         const val KEY_PROFILES = "profiles"
     }
+}
+
+/** The page the browser shows when it comes back to the Mac with [params]: what became of signing in. */
+internal fun callbackPage(params: Map<String, String>): String {
+    val (title, body) = when {
+        params["error"] == "access_denied" ->
+            "Quay couldn’t sign you in" to "This account does not have access to Quay. You can close this tab."
+
+        params["code"].isNullOrBlank() -> "Sign-in was cancelled" to "You can close this tab and return to Quay."
+
+        else -> "Signed in to Quay" to "You can close this tab and return to Quay."
+    }
+    return "<html><body style='font-family:system-ui;background:#111;color:#fff;padding:40px'>" +
+        "<h2>$title</h2><p>$body</p></body></html>"
 }
