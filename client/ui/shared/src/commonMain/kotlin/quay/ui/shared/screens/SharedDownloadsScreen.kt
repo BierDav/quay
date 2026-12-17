@@ -74,10 +74,13 @@ import quay.ui.resources.downloads_none_body
 import quay.ui.resources.downloads_retry
 import quay.ui.resources.downloads_show_delete
 import quay.ui.resources.downloads_show_stop
+import quay.ui.resources.downloads_size_of
 import quay.ui.resources.downloads_smart_reason
 import quay.ui.resources.downloads_status_paused_metered
 import quay.ui.resources.downloads_status_paused_stream
 import quay.ui.resources.downloads_status_queued
+import quay.ui.resources.downloads_total
+import quay.ui.resources.downloads_total_remaining
 import quay.ui.resources.downloads_untitled
 import quay.ui.resources.nav_downloads
 import quay.ui.shared.IoDispatcher
@@ -97,8 +100,11 @@ private data class DownloadItemUi(
     val seasonNumber: Long?,
     val episodeNumber: Long?,
     val state: DownloadState,
+    /** What is on this device: all of it once done, what it saved so far before. */
     val sizeBytes: Long,
 ) {
+    /** About how big it is once done; 0 while that is not known. */
+    val totalBytes get() = if (done) sizeBytes else state.totalBytes
     val done get() = state.done
     val failed get() = state.status == DownloadStatus.FAILED
 }
@@ -161,7 +167,7 @@ private suspend fun resolveDownloadItems(
             seasonNumber = row?.season_number,
             episodeNumber = row?.episode_number,
             state = state,
-            sizeBytes = if (state.done) platform.downloadedSizeBytes(videoId) else 0L,
+            sizeBytes = if (state.done) platform.downloadedSizeBytes(videoId) else state.bytes,
         )
     }
 }
@@ -179,6 +185,33 @@ private fun groupDownloads(items: List<DownloadItemUi>, platform: QuayPlatformBr
     }
     val others = singles.map { DownloadGroupUi(key = "video-${it.videoId}", show = false, tracked = false, listOf(it)) }
     return (shows + others).sortedWith(compareBy({ !it.active }, { it.first.titleName }))
+}
+
+/** How big a download is: its size once done, what it saved of about how much before, or null if nothing yet. */
+@Composable
+private fun sizeText(item: DownloadItemUi): String? {
+    val saved = formatFileBytes(item.sizeBytes)
+    val total = formatFileBytes(item.totalBytes)
+    return when {
+        item.done -> saved.ifEmpty { null }
+        total.isNotEmpty() -> quayString(Res.string.downloads_size_of, saved.ifEmpty { "0 MB" }, total)
+        else -> saved.ifEmpty { null }
+    }
+}
+
+/** What every download takes on this device, and about how much more the running ones still fetch. */
+@Composable
+private fun totalText(items: List<DownloadItemUi>): String? {
+    val onDevice = items.sumOf { it.sizeBytes }
+    val remaining = items.filter { !it.done }.sumOf { (it.totalBytes - it.sizeBytes).coerceAtLeast(0L) }
+    if (onDevice <= 0L && remaining <= 0L) return null
+    val total = formatFileBytes(onDevice).ifEmpty { "0 MB" }
+    val more = formatFileBytes(remaining)
+    return if (more.isEmpty()) {
+        quayString(Res.string.downloads_total, total)
+    } else {
+        quayString(Res.string.downloads_total_remaining, total, more)
+    }
 }
 
 /** What a download is doing now, in a few words; null once it is done. */
@@ -238,11 +271,20 @@ fun SharedDownloadsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                Text(
-                    text = quayString(Res.string.nav_downloads),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = quayString(Res.string.nav_downloads),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    totalText(items)?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             if (groups.isEmpty()) {
                 item { EmptyDownloadsState() }
@@ -334,6 +376,7 @@ private fun ShowDownloads(
     val activity = groupActivity(group.items)
     val status = listOfNotNull(
         quayString(Res.string.downloads_group_count, done, group.items.size),
+        formatFileBytes(group.items.sumOf { it.sizeBytes }).ifEmpty { null },
         activity,
         if (failed > 0) quayString(Res.string.downloads_failed_count, failed) else null,
     ).joinToString(" · ")
@@ -466,7 +509,7 @@ private fun Artwork(url: String?, description: String, width: Dp, showPlay: Bool
     }
 }
 
-/** One download: its progress and what it is doing while it runs, its size once done, or why it failed. */
+/** One download: its progress, size and what it is doing while it runs, its size once done, or why it failed. */
 @Composable
 private fun DownloadRow(
     item: DownloadItemUi,
@@ -497,8 +540,8 @@ private fun DownloadRow(
                 }
             }
             if (item.done) {
-                val size = formatFileBytes(item.sizeBytes)
-                if (size.isNotEmpty()) {
+                val size = sizeText(item)
+                if (size != null) {
                     Text(
                         size,
                         style = MaterialTheme.typography.labelSmall,
@@ -514,7 +557,7 @@ private fun DownloadRow(
                 )
                 val percent = "${(item.state.progress * 100).toInt()}%"
                 Text(
-                    listOfNotNull(percent, statusText(item.state)).joinToString(" • "),
+                    listOfNotNull(percent, sizeText(item), statusText(item.state)).joinToString(" • "),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (item.failed) color else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,

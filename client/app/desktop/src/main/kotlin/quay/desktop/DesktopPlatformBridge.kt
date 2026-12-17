@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import quay.api.QuayApiClient
+import quay.data.download.DownloadOrder
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import java.awt.Desktop
@@ -33,7 +34,8 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth) : QuayPlatfo
         DesktopDownloads.setSeriesTracked(titleId, tracked)
     override fun downloadedSizeBytes(videoId: String) = DesktopDownloads.engine.sizeBytes(videoId)
     override suspend fun refreshDownloads() = DesktopDownloads.engine.refresh()
-    override fun enqueueDownload(videoId: String, label: String) = DesktopDownloads.engine.enqueue(videoId, label)
+    override fun enqueueDownload(videoId: String, label: String, order: DownloadOrder) =
+        DesktopDownloads.engine.enqueue(videoId, label, order)
     override fun removeDownload(videoId: String) = DesktopDownloads.engine.remove(videoId)
     override fun retryDownload(videoId: String) = DesktopDownloads.engine.retry(videoId)
 
