@@ -153,9 +153,11 @@ internal class WebAuth(
         val verifier = randomVerifier()
         val challenge = pkceChallenge(verifier)
         sessionSet(KEY_VERIFIER, verifier)
+        // Adding a profile asks the identity provider to sign in afresh, not to reuse the account it remembers.
+        val fresh = if (loadProfiles().profiles.isNotEmpty()) "&prompt=login" else ""
         navigateTo(
             "$server/auth/login?redirect_uri=${encodeUriComponent("$server/")}" +
-                "&code_challenge=${encodeUriComponent(challenge)}",
+                "&code_challenge=${encodeUriComponent(challenge)}$fresh",
         )
     }
 

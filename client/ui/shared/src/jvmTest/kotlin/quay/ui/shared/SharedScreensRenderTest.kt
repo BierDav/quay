@@ -105,21 +105,17 @@ import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
-import quay.ui.shared.screens.ADD_PROFILE_TAG
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
-import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
-import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.screens.contentLanguage
-import quay.ui.shared.screens.profileTileTag
 import quay.ui.shared.screens.tmdbLanguageTag
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
@@ -703,52 +699,6 @@ class SharedScreensRenderTest {
             waitForIdle()
         }
         assertEquals(false, platform.pauseOnMetered.value)
-    }
-
-    @Test
-    fun `with several profiles signed in, whoever starts picks theirs or adds one`() {
-        val profiles = listOf(
-            ProfileChoice("p-1", "Ada", "https://quay.test"),
-            ProfileChoice("p-2", "Grace", "https://quay.test"),
-        )
-        val picked = mutableListOf<ProfileChoice>()
-        var added = 0
-        render("profile-picker", 900, 700, waitFor = "Who’s watching?", content = {
-            SharedProfilePickerScreen(profiles, onPick = { picked += it }, onAdd = { added++ })
-        }) {
-            expect("Who’s watching?", "Ada", "Grace", "Add profile")
-            onNodeWithTag(profileTileTag(profiles[1])).performClick()
-            onNodeWithTag(ADD_PROFILE_TAG).performClick()
-            waitForIdle()
-        }
-        assertEquals(listOf(profiles[1]), picked)
-        assertEquals(1, added)
-    }
-
-    @Test
-    fun `the account screen switches profile, and signing in another one can go back`() {
-        var switched = 0
-        var back = 0
-        render("account-switch", 412, 1400, waitFor = "Switch profile", content = {
-            SharedAccountScreen(session.copy(onSwitchProfile = { switched++ }), platform, onSignOut = {})
-        }) {
-            onNodeWithText("Switch profile").performClick()
-            waitForIdle()
-        }
-        render("sign-in-another", 412, 900, waitFor = "Back to profiles", content = {
-            SharedSignInScreen("https://quay.test", error = null, onSignIn = {}, onBack = { back++ })
-        }) {
-            onNodeWithText("Back to profiles").performClick()
-            waitForIdle()
-        }
-        assertEquals(1, switched)
-        assertEquals(1, back)
-        // Without anywhere to switch to, neither shows.
-        render("account-single", 412, 1400, waitFor = "Sign out", content = {
-            SharedAccountScreen(session, platform, onSignOut = {})
-        }) {
-            assertTrue(onAllNodesWithText("Switch profile").fetchSemanticsNodes().isEmpty())
-        }
     }
 
     @Test

@@ -71,6 +71,9 @@ internal class DesktopAuth(
     private var currentSession: SavedProfile? = null
     private var activeCallbackServer: HttpServer? = null
 
+    /** The browser sign-in waiting for its answer; [back] gives it up. */
+    private var pendingCallback: CompletableDeferred<Map<String, String>>? = null
+
     suspend fun start() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (mutableState.value != DesktopAuthState.Starting) return@withLock
@@ -123,10 +126,11 @@ internal class DesktopAuth(
         mutableState.value = DesktopAuthState.SignedOut(defaultServer(), canGoBack = true)
     }
 
-    /** Leaves signing in another profile for the profiles signed in here. */
+    /** Leaves signing in another profile for the profiles signed in here, giving up a browser sign-in under way. */
     fun back() {
         val signedOut = mutableState.value as? DesktopAuthState.SignedOut ?: return
-        if (!signedOut.canGoBack || signedOut.waitingForBrowser) return
+        if (!signedOut.canGoBack) return
+        pendingCallback?.cancel()
         activeCallbackServer?.stop(0)
         activeCallbackServer = null
         mutableState.value = choosing(loadProfiles())
@@ -142,6 +146,8 @@ internal class DesktopAuth(
         }
         activeCallbackServer?.stop(0)
         val callbackResult = CompletableDeferred<Map<String, String>>()
+        pendingCallback?.cancel()
+        pendingCallback = callbackResult
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = http.address.port
         val redirectUri = "http://127.0.0.1:$port/auth"
@@ -160,8 +166,10 @@ internal class DesktopAuth(
 
         val verifier = encode(ByteArray(32).also { SecureRandom().nextBytes(it) })
         val challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
+        // Adding a profile asks the identity provider to sign in afresh, not to reuse the account it remembers.
         val loginUrl = "$server/auth/login?redirect_uri=${URLEncoder.encode(redirectUri, Charsets.UTF_8)}" +
-            "&code_challenge=${URLEncoder.encode(challenge, Charsets.UTF_8)}"
+            "&code_challenge=${URLEncoder.encode(challenge, Charsets.UTF_8)}" +
+            if (canGoBack) "&prompt=login" else ""
 
         mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true, canGoBack = canGoBack)
         runCatching {
@@ -203,6 +211,7 @@ internal class DesktopAuth(
         } finally {
             http.stop(0)
             if (activeCallbackServer === http) activeCallbackServer = null
+            if (pendingCallback === callbackResult) pendingCallback = null
         }
     }
 
