@@ -60,6 +60,10 @@ jobs:
             count=$(ls "$FEED" | wc -l)
             echo "| BierDav/$repo | ${tags:-none} | $count (cumulative) |" >> ports.md
           done
+          # skiko's native library (libskiko.so for linux-x64/arm64; arm32 for the TV is still pending)
+          mkdir -p skiko-native
+          gh release download ci-clr-native-desktop -R BierDav/skiko -p 'skiko-native-linux-*.zip' -D skiko-native --skip-existing || true
+          echo "| BierDav/skiko (native) | ci-clr-native-desktop | $(ls skiko-native | wc -l) zips |" >> ports.md
           ls -1 "$FEED" | sed 's/^/  /'
 
       - name: Check which of Quay's packages exist
