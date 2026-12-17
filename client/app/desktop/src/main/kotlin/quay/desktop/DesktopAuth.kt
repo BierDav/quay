@@ -20,8 +20,11 @@ import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
 import quay.data.model.ProfileId
+import quay.data.profiles.SavedProfile
+import quay.data.profiles.SavedProfiles
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.shared.screens.ProfileChoice
 import java.awt.Desktop
 import java.io.File
 import java.io.IOException
@@ -36,42 +39,101 @@ import java.util.prefs.Preferences
 
 internal sealed interface DesktopAuthState {
     data object Starting : DesktopAuthState
-    data class SignedOut(val server: String, val error: String? = null, val waitingForBrowser: Boolean = false) :
-        DesktopAuthState
+
+    /** Several profiles are signed in on this Mac: whoever uses it picks theirs, or adds another. */
+    data class ChoosingProfile(val profiles: List<ProfileChoice>, val error: String? = null) : DesktopAuthState
+
+    /** [canGoBack]: other profiles are signed in here, so signing in adds one and may be left for them. */
+    data class SignedOut(
+        val server: String,
+        val error: String? = null,
+        val waitingForBrowser: Boolean = false,
+        val canGoBack: Boolean = false,
+    ) : DesktopAuthState
     data class SignedIn(val name: String, val server: String, val store: ProfileSyncStore, val error: String? = null) :
         DesktopAuthState
 }
 
-private data class DesktopSession(val server: String, val profile: String, val name: String, val token: String)
-
+/**
+ * The Mac's sign-in: the profiles signed in on it, each with the session its own sign-in gave it, and the one open
+ * now. With several, it asks at every start which one to open; only the one open reaches the server, with its own
+ * token, so one profile never sees another's data.
+ */
 internal class DesktopAuth(private val host: ActiveProfileHost, private val driver: DatabaseDriverFactory) {
     private val mutex = Mutex()
     private val prefs = Preferences.userRoot().node("io/github/bierdav/quay/desktop")
     private val mutableState = MutableStateFlow<DesktopAuthState>(DesktopAuthState.Starting)
     val state = mutableState.asStateFlow()
-    private var currentSession: DesktopSession? = null
+    private var currentSession: SavedProfile? = null
     private var activeCallbackServer: HttpServer? = null
 
     suspend fun start() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (mutableState.value != DesktopAuthState.Starting) return@withLock
-            val session = loadSession()
-            if (session == null) {
-                host.openLocal(driver, options = storeOptions())
-                mutableState.value = DesktopAuthState.SignedOut(defaultServer())
-            } else {
-                mutableState.value =
-                    recover(DesktopAuthState.SignedOut(session.server, "Could not open your profile.")) {
-                        connect(session)
-                    }
+            val profiles = loadProfiles()
+            val only = profiles.atStartup()
+            mutableState.value = when {
+                only != null -> recover(DesktopAuthState.SignedOut(only.server, "Could not open your profile.")) {
+                    connect(only)
+                }
+
+                profiles.profiles.isNotEmpty() -> {
+                    host.openLocal(driver, options = storeOptions())
+                    choosing(profiles)
+                }
+
+                else -> {
+                    host.openLocal(driver, options = storeOptions())
+                    DesktopAuthState.SignedOut(defaultServer())
+                }
             }
         }
     }
 
+    /** Opens [choice], one of the profiles signed in here, with its own session. */
+    suspend fun choose(choice: ProfileChoice) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (mutableState.value !is DesktopAuthState.ChoosingProfile) return@withLock
+            val profiles = loadProfiles()
+            val profile = profiles.find(choice.server, choice.id) ?: return@withLock
+            mutableState.value = DesktopAuthState.Starting
+            mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
+                connect(profile).also { saveProfiles(profiles.using(profile)) }
+            }
+        }
+    }
+
+    /** Closes the open profile, everything of it, and asks which profile to open. */
+    suspend fun switchProfile() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (mutableState.value !is DesktopAuthState.SignedIn) return@withLock
+            mutableState.value = DesktopAuthState.Starting
+            closeProfile()
+            mutableState.value = choosing(loadProfiles())
+        }
+    }
+
+    /** Signs in another profile, beside those signed in here. */
+    fun addProfile() {
+        if (mutableState.value !is DesktopAuthState.ChoosingProfile) return
+        mutableState.value = DesktopAuthState.SignedOut(defaultServer(), canGoBack = true)
+    }
+
+    /** Leaves signing in another profile for the profiles signed in here. */
+    fun back() {
+        val signedOut = mutableState.value as? DesktopAuthState.SignedOut ?: return
+        if (!signedOut.canGoBack || signedOut.waitingForBrowser) return
+        activeCallbackServer?.stop(0)
+        activeCallbackServer = null
+        mutableState.value = choosing(loadProfiles())
+    }
+
     suspend fun signInWithBrowser(serverInput: String) = withContext(Dispatchers.IO) {
+        val canGoBack = loadProfiles().profiles.isNotEmpty()
         val server = httpsOrigin(serverInput)
         if (server == null) {
-            mutableState.value = DesktopAuthState.SignedOut(serverInput, "Enter a valid HTTPS server address.")
+            mutableState.value =
+                DesktopAuthState.SignedOut(serverInput, "Enter a valid HTTPS server address.", canGoBack = canGoBack)
             return@withContext
         }
         activeCallbackServer?.stop(0)
@@ -97,7 +159,7 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         val loginUrl = "$server/auth/login?redirect_uri=${URLEncoder.encode(redirectUri, Charsets.UTF_8)}" +
             "&code_challenge=${URLEncoder.encode(challenge, Charsets.UTF_8)}"
 
-        mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true)
+        mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true, canGoBack = canGoBack)
         runCatching {
             if (Desktop.isDesktopSupported()) {
                 Desktop.getDesktop().browse(URI(loginUrl))
@@ -105,27 +167,33 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         }.onFailure {
             http.stop(0)
             activeCallbackServer = null
-            mutableState.value = DesktopAuthState.SignedOut(server, "Could not open browser.")
+            mutableState.value = DesktopAuthState.SignedOut(server, "Could not open browser.", canGoBack = canGoBack)
             return@withContext
         }
 
         try {
             val params = callbackResult.await()
             if (params["error"] == "access_denied") {
-                mutableState.value = DesktopAuthState.SignedOut(server, "This account does not have access to Quay.")
+                mutableState.value = DesktopAuthState.SignedOut(
+                    server,
+                    "This account does not have access to Quay.",
+                    canGoBack = canGoBack,
+                )
                 return@withContext
             }
             val code = params["code"]
             if (code.isNullOrBlank()) {
-                mutableState.value = DesktopAuthState.SignedOut(server, "Sign-in was cancelled.")
+                mutableState.value = DesktopAuthState.SignedOut(server, "Sign-in was cancelled.", canGoBack = canGoBack)
                 return@withContext
             }
             mutableState.value = DesktopAuthState.Starting
             mutex.withLock {
-                mutableState.value = recover(DesktopAuthState.SignedOut(server, "Sign-in failed. Try again.")) {
+                val failed = DesktopAuthState.SignedOut(server, "Sign-in failed. Try again.", canGoBack = canGoBack)
+                mutableState.value = recover(failed) {
                     val session = exchange(server, code, verifier)
-                    saveSession(session)
-                    connect(session)
+                    // Another profile open meanwhile closes first: only one profile is open at a time.
+                    closeProfile()
+                    connect(session).also { saveProfiles(loadProfiles().signedIn(session)) }
                 }
             }
         } finally {
@@ -134,6 +202,7 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         }
     }
 
+    /** Signs the open profile out of this Mac; the other profiles signed in here stay. */
     suspend fun signOut() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val active = mutableState.value as? DesktopAuthState.SignedIn ?: return@withLock
@@ -143,43 +212,70 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
                     val response = client.auth.revokeSession()
                     if (!response.success && response.status != 401) throw IOException("Session revocation failed")
                 }
-                prefs.remove(KEY_PROFILE)
-                prefs.remove(KEY_NAME)
-                prefs.remove(KEY_TOKEN)
-                prefs.flush()
-                host.signOut(driver, localOptions = storeOptions())
-                currentSession = null
-                DesktopAuthState.SignedOut(session.server)
+                val left = loadProfiles().signedOut(session)
+                saveProfiles(left)
+                closeProfile()
+                if (left.profiles.isEmpty()) DesktopAuthState.SignedOut(session.server) else choosing(left)
             }
         }
     }
 
-    suspend fun startPlayback(videoId: String): PlaybackOutputBody = withSignedInApi { client ->
-        val response = client.videos.startPlayback(videoId)
-        if (!response.success) throw IOException("Could not start playback.")
-        response.body()
-    }
-
-    suspend fun setIntro(videoId: String, interval: IntroInterval?) = withSignedInApi { client ->
-        val response = if (interval == null) {
-            client.videos.deleteVideoIntro(videoId)
-        } else {
-            client.videos.putVideoIntro(videoId, interval)
+    suspend fun startPlayback(videoId: String, profile: String): PlaybackOutputBody =
+        withSignedInApi(profile) { client ->
+            val response = client.videos.startPlayback(videoId)
+            if (!response.success) throw IOException("Could not start playback.")
+            response.body()
         }
-        if (!response.success) throw IOException("Could not save the intro marker.")
-    }
 
-    suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
+    suspend fun setIntro(videoId: String, interval: IntroInterval?, profile: String) =
+        withSignedInApi(profile) { client ->
+            val response = if (interval == null) {
+                client.videos.deleteVideoIntro(videoId)
+            } else {
+                client.videos.putVideoIntro(videoId, interval)
+            }
+            if (!response.success) throw IOException("Could not save the intro marker.")
+        }
+
+    /**
+     * The stream URL of [videoId] for this Mac's downloads, which belong to the Mac rather than a profile: as the
+     * profile open now asks for it.
+     */
+    suspend fun downloadStreamUrl(videoId: String): String = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Not signed in.")
-        withApi(session.server, session.token, block)
+        startPlayback(videoId, session.profileId).streamUrl
     }
 
-    private suspend fun connect(session: DesktopSession): DesktopAuthState.SignedIn {
+    /**
+     * Calls the server as [profile], which must be the profile open now: whatever another profile left running gets
+     * no answer with this one's session.
+     */
+    suspend fun <T> withSignedInApi(profile: String, block: suspend (QuayApiClient) -> T): T =
+        withContext(Dispatchers.IO) {
+            val session = mutex.withLock { currentSession } ?: throw IOException("Not signed in.")
+            if (session.profileId != profile) throw IOException("Another profile is open now.")
+            withApi(session.server, session.token, block)
+        }
+
+    /** The profiles signed in here, as the picker shows them, and [error] if opening one failed. */
+    private fun choosing(profiles: SavedProfiles, error: String? = null) = DesktopAuthState.ChoosingProfile(
+        profiles.profiles.map { ProfileChoice(it.profileId, it.name, it.server) },
+        error,
+    )
+
+    /** Closes the open profile's store and session, if any, for a local one that holds nothing of it. */
+    private suspend fun closeProfile() {
+        if (currentSession == null) return
+        currentSession = null
+        host.signOut(driver, localOptions = storeOptions(), clearPersistedSession = false)
+    }
+
+    private suspend fun connect(session: SavedProfile): DesktopAuthState.SignedIn {
         val store = host.connectSession(
             driver,
             QuaySessionConfig(
                 serverBaseUrl = session.server,
-                profileId = ProfileId(session.profile),
+                profileId = ProfileId(session.profileId),
                 accessTokenProvider = { session.token },
                 syncEndpointProvider = {
                     withApi(session.server, session.token) { client ->
@@ -202,14 +298,14 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         return ProfileSyncStoreOptions(dbDirectory = dir.absolutePath)
     }
 
-    private suspend fun exchange(server: String, code: String, verifier: String): DesktopSession =
+    private suspend fun exchange(server: String, code: String, verifier: String): SavedProfile =
         withApi(server, token = null) { client ->
             val response = client.auth.exchangeLoginCode(SessionInputBody(code = code, codeVerifier = verifier))
             if (!response.success) throw IOException("Sign-in exchange failed (${response.status})")
             val body = response.body()
-            DesktopSession(
+            SavedProfile(
                 server = server,
-                profile = body.profile.id,
+                profileId = body.profile.id,
                 name = body.profile.displayName ?: body.profile.username,
                 token = body.token,
             )
@@ -224,21 +320,28 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         }
     }
 
-    private fun loadSession(): DesktopSession? {
+    /** The profiles signed in here; the one session kept before there could be several becomes the first. */
+    private fun loadProfiles(): SavedProfiles {
+        prefs.get(KEY_PROFILES, null)?.let { return SavedProfiles.decode(it) }
         val parts = listOfNotNull(
             prefs.get(KEY_SERVER, null),
             prefs.get(KEY_PROFILE, null),
             prefs.get(KEY_NAME, null),
             prefs.get(KEY_TOKEN, null),
         )
-        return if (parts.size == 4) DesktopSession(parts[0], parts[1], parts[2], parts[3]) else null
+        if (parts.size != 4) return SavedProfiles()
+        val kept = SavedProfiles().signedIn(SavedProfile(parts[0], parts[1], parts[2], parts[3]))
+        saveProfiles(kept)
+        return kept
     }
 
-    private fun saveSession(session: DesktopSession) {
-        prefs.put(KEY_SERVER, session.server)
-        prefs.put(KEY_PROFILE, session.profile)
-        prefs.put(KEY_NAME, session.name)
-        prefs.put(KEY_TOKEN, session.token)
+    private fun saveProfiles(profiles: SavedProfiles) {
+        prefs.put(KEY_PROFILES, profiles.encode())
+        profiles.profiles.lastOrNull()?.let { prefs.put(KEY_SERVER, it.server) }
+        // The single session kept before goes: from now on the list is all there is.
+        prefs.remove(KEY_PROFILE)
+        prefs.remove(KEY_NAME)
+        prefs.remove(KEY_TOKEN)
         prefs.flush()
     }
 
@@ -281,5 +384,6 @@ internal class DesktopAuth(private val host: ActiveProfileHost, private val driv
         const val KEY_PROFILE = "profile"
         const val KEY_NAME = "name"
         const val KEY_TOKEN = "token"
+        const val KEY_PROFILES = "profiles"
     }
 }

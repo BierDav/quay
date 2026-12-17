@@ -67,7 +67,7 @@ internal object PhoneDownloads {
             root = Path(File(app.filesDir, "downloads").apply { mkdirs() }.path),
             scope = app.appScope,
             io = Dispatchers.IO,
-            streamUrl = { videoId -> app.phoneAuth.startPlayback(videoId).streamUrl },
+            streamUrl = { videoId -> app.phoneAuth.downloadStreamUrl(videoId) },
             pauseOnMetered = pauseOnMetered,
             isMetered = { isNetworkMetered(app) },
         )

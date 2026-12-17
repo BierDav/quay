@@ -42,6 +42,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.sign_in_back
 import quay.ui.resources.tv_pair_declined
 import quay.ui.resources.tv_pair_here
 import quay.ui.resources.tv_pair_qr
@@ -72,7 +73,13 @@ interface TvSignIn {
 }
 
 @Composable
-internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, modifier: Modifier = Modifier) {
+internal fun TvSignInScreen(
+    server: String,
+    error: String?,
+    signIn: TvSignIn,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+) {
     var address by rememberSaveable(server) { mutableStateOf(server.ifBlank { "https://" }) }
     val focus = remember(server) { TvFocusMemory(if (server.isBlank()) SERVER_FOCUS else SIGN_IN_FOCUS) }
     // The code shown is always for the server in use; asking again for the same server keeps the same pairing.
@@ -114,6 +121,7 @@ internal fun TvSignInScreen(server: String, error: String?, signIn: TvSignIn, mo
                 onClick = { signIn.start(address) },
                 modifier = Modifier.restorableFocus(focus, SIGN_IN_FOCUS),
             ) { Text(if (pairing != null) quayString(Res.string.tv_pair_here) else "Sign in") }
+            onBack?.let { Button(onClick = it) { Text(quayString(Res.string.sign_in_back)) } }
         }
     }
 }

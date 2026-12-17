@@ -82,7 +82,13 @@ internal fun TvAccountScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shared = QuaySession(session.name, session.server, session.store, session.library)
+    val shared = QuaySession(
+        session.name,
+        session.server,
+        session.store,
+        session.library,
+        onSwitchProfile = session.onSwitchProfile,
+    )
     TvSharedScreen(focus, modifier) {
         SharedAccountScreen(session = shared, platform = session.platform, onSignOut = onSignOut, signInTvs = false) {
             session.connectAccess?.let { TvConnectSection(it) }

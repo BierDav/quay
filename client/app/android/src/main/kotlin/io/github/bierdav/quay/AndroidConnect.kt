@@ -146,12 +146,14 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         hostState.value?.connect?.stop()
         store = next
         hostState.value = next?.let {
+            // Bound to this profile: once another one opens, nothing of this Connect reaches the server.
+            val profile = it.profileId.value
             val connect = QuayConnect(
                 identity(),
-                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(block) },
+                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(profile, block) },
                 app.appScope,
                 alwaysPlayHere = isTv,
-                store = watchOn,
+                store = watchOn(profile),
             )
             connect.receiver = receiver
             ConnectHost(connect)
@@ -231,13 +233,13 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         }
     }
 
-    /** The device this phone last watched on, kept beside its Connect ID. */
-    private val watchOn = object : ConnectDeviceStore {
+    /** The device [profile] last watched on from this phone, kept beside its Connect ID: each profile has its own. */
+    private fun watchOn(profile: String) = object : ConnectDeviceStore {
         private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-        override fun load(): String? = prefs.getString(KEY_WATCH_ON, null)
+        override fun load(): String? = prefs.getString("$KEY_WATCH_ON-$profile", null)
 
-        override fun save(deviceId: String) = prefs.edit().putString(KEY_WATCH_ON, deviceId).apply()
+        override fun save(deviceId: String) = prefs.edit().putString("$KEY_WATCH_ON-$profile", deviceId).apply()
     }
 
     private fun identity(): ConnectIdentity {

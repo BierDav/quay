@@ -32,6 +32,7 @@ import org.jetbrains.compose.resources.painterResource
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.quay_mark
+import quay.ui.resources.sign_in_back
 import quay.ui.resources.sign_in_title
 import quay.ui.resources.tv_pair_declined
 import quay.ui.resources.tv_pair_here
@@ -49,6 +50,7 @@ import quay.ui.resources.tv_pair_unreachable
  * the address that approves it. Where the host offers them: [onOpenPairPage] opens that address on the TV itself,
  * in a browser apart from the app, and [onSignInHere] signs in on the identity provider's page inside the app, which
  * only TVs that can use a web page there offer (not a Samsung TV). The remote lands on the first one shown.
+ * [onBack], when other profiles are signed in on the TV, goes back to pick one of them instead.
  */
 @Composable
 fun SharedTvSignInScreen(
@@ -57,6 +59,7 @@ fun SharedTvSignInScreen(
     modifier: Modifier = Modifier,
     onSignInHere: (() -> Unit)? = null,
     onOpenPairPage: ((String) -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxSize(), color = colors.surface) {
@@ -99,21 +102,7 @@ fun SharedTvSignInScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (error != null || state.unreachable) colors.error else colors.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val url = state.verificationUrl
-                    if (onOpenPairPage != null) {
-                        OutlinedButton(onClick = {
-                            url?.let(onOpenPairPage)
-                        }, enabled = url != null && !state.signingIn) {
-                            Text(quayString(Res.string.tv_pair_on_tv))
-                        }
-                    }
-                    if (onSignInHere != null) {
-                        TextButton(onClick = onSignInHere, enabled = !state.signingIn) {
-                            Text(quayString(Res.string.tv_pair_here))
-                        }
-                    }
-                }
+                TvSignInActions(state, onSignInHere, onOpenPairPage, onBack)
             }
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -130,6 +119,36 @@ fun SharedTvSignInScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** What the TV may do besides waiting for the code's approval: see [SharedTvSignInScreen]. */
+@Composable
+private fun TvSignInActions(
+    state: TvPairingState,
+    onSignInHere: (() -> Unit)?,
+    onOpenPairPage: ((String) -> Unit)?,
+    onBack: (() -> Unit)?,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val url = state.verificationUrl
+        if (onOpenPairPage != null) {
+            OutlinedButton(onClick = {
+                url?.let(onOpenPairPage)
+            }, enabled = url != null && !state.signingIn) {
+                Text(quayString(Res.string.tv_pair_on_tv))
+            }
+        }
+        if (onSignInHere != null) {
+            TextButton(onClick = onSignInHere, enabled = !state.signingIn) {
+                Text(quayString(Res.string.tv_pair_here))
+            }
+        }
+        if (onBack != null) {
+            TextButton(onClick = onBack, enabled = !state.signingIn) {
+                Text(quayString(Res.string.sign_in_back))
             }
         }
     }
