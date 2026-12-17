@@ -6,8 +6,18 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.CoroutineScope
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
+import quay.data.model.EpisodeId
+import quay.data.model.TitleId
+import quay.data.repository.OfflineFirstProgressRepository
+import quay.data.sync.ProfileSyncStore
+import quay.desktop.airplay.AirPlayStatus
+import quay.desktop.cast.AirPlayRelay
+import quay.desktop.cast.MacAirPlayConnector
+import quay.desktop.cast.MacCastTargets
+import quay.desktop.cast.RelayStream
 import quay.desktop.pip.MacAirPlayTargets
 import quay.ui.player.ConnectPlayerReceiver
+import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectDeviceStore
 import quay.ui.shared.connect.ConnectHost
@@ -16,35 +26,74 @@ import quay.ui.shared.connect.connectDeviceName
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.prefs.Preferences
+import kotlin.time.Clock
 
-/** The Mac's Quay Connect: online while signed in, its commands carried out by the shared player. */
-internal class DesktopConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver) {
+/**
+ * The Mac's Quay Connect: online while signed in, its commands carried out by the shared player, or by the AirPlay TV
+ * it casts to for another device ([relay]).
+ */
+internal class DesktopConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver, val relay: AirPlayRelay) {
     val host = ConnectHost(connect)
 
-    /** AirPlay, for the Connect bar and the player's Connect card alike. */
+    /** AirPlay in the system's menu, for the Mac's own player. */
     val cast = MacAirPlayTargets()
+
+    /** What the Connect bar and the player's Connect card list to cast to, and what the Mac casts to for others. */
+    val targets = MacCastTargets(cast, relay)
 }
 
 @Composable
-internal fun rememberDesktopConnect(platform: DesktopPlatformBridge, scope: CoroutineScope): DesktopConnect {
+internal fun rememberDesktopConnect(
+    platform: DesktopPlatformBridge,
+    store: ProfileSyncStore,
+    scope: CoroutineScope,
+): DesktopConnect {
     val connect = remember(platform) {
         val receiver = ConnectPlayerReceiver(open = platform::play)
-        val quayConnect = QuayConnect(
-            desktopConnectIdentity(),
-            ApiConnectServer(platform),
-            scope,
-            store = DesktopWatchOn,
+        val identity = desktopConnectIdentity()
+        val quayConnect = QuayConnect(identity, ApiConnectServer(platform), scope, store = DesktopWatchOn)
+        val relay = AirPlayRelay(
+            selfId = identity.id,
+            link = MacAirPlayConnector,
+            stream = { videoId ->
+                val playback = platform.withApi { it.videos.startPlayback(videoId).body() }
+                RelayStream(playback.streamUrl, playback.positionSeconds.takeIf { it > 0 })
+            },
+            saveProgress = { request, status -> saveProgress(store, request, status) },
+            report = quayConnect::report,
+            takeOver = receiver::takeOver,
         )
-        DesktopConnect(quayConnect, receiver).also {
-            it.connect.receiver = receiver
+        DesktopConnect(quayConnect, receiver, relay).also {
+            it.connect.receiver = relay.receiver(receiver)
         }
     }
     DisposableEffect(connect) {
         connect.connect.start()
-        onDispose { connect.connect.stop() }
+        onDispose {
+            connect.connect.stop()
+            // Signed out, say: what the Mac casts, or still connects to cast, stops with it.
+            connect.relay.close()
+        }
     }
     return connect
 }
+
+/** Saves how far an AirPlay TV got with [request], as the Mac's own player saves its position. */
+private suspend fun saveProgress(store: ProfileSyncStore, request: PlaybackRequest, status: AirPlayStatus) {
+    if (request.trailer) return
+    OfflineFirstProgressRepository(store.session.database).saveProgress(
+        store.profileId,
+        TitleId(request.titleId),
+        request.episodeId?.let(::EpisodeId),
+        status.positionSeconds,
+        status.durationSeconds,
+        watched = status.positionSeconds >= status.durationSeconds * WATCHED_SHARE,
+        now = Clock.System.now(),
+    )
+}
+
+/** How much of a video counts as watched, as the player counts it. */
+private const val WATCHED_SHARE = 0.9
 
 /** This Mac as a Connect device: an ID kept in the app's preferences, named after the computer. */
 private fun desktopConnectIdentity(): ConnectIdentity {

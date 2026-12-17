@@ -43,7 +43,7 @@ private class DesktopPlayerExtras(
     /** The Connect bar's list, AirPlay included: its row opens the system's AirPlay menu for this player. */
     @Composable
     override fun ColumnScope.ConnectPanel(close: () -> Unit) {
-        ConnectPlayerPanel(connect.connect, connect.cast, close)
+        ConnectPlayerPanel(connect.connect, connect.targets, close)
     }
 
     @Composable

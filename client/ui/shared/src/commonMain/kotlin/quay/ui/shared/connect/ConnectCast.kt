@@ -29,9 +29,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import quay.api.generated.models.ConnectCastReceiver
+import quay.api.generated.models.ConnectPairing
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.connect_cast_header
+import quay.ui.shared.PlaybackRequest
 
 /**
  * A receiver outside Quay Connect that this device can send its video to: a Chromecast, say. [detail] is the line
@@ -49,9 +51,28 @@ class CastTarget(
     val kind: ConnectCastReceiver.Kind? = null,
 )
 
-/** The receivers this device offers the profile's other devices ([receivers]), and the one it casts to now. */
+/**
+ * The receivers this device offers the profile's other devices ([receivers]), the one it casts to now, and the one
+ * that waits for the code it shows before it plays anything from here ([pairing]), for whoever picked it to enter.
+ */
 @Immutable
-data class SharedReceivers(val receivers: List<ConnectCastReceiver> = emptyList(), val casting: String? = null)
+data class SharedReceivers(
+    val receivers: List<ConnectCastReceiver> = emptyList(),
+    val casting: String? = null,
+    val pairing: ConnectPairing? = null,
+)
+
+/** What a platform did with another device's cast ([ConnectCastTargets.cast]). */
+enum class CastOutcome {
+    /** It cannot cast to that receiver. */
+    Refused,
+
+    /** It connected to the receiver; what follows plays in this device's own player, which goes on to it. */
+    PlayHere,
+
+    /** It plays what follows on the receiver itself, and carries out Connect's commands there. */
+    Handled,
+}
 
 /**
  * The receivers a platform can cast to besides the profile's Quay devices; the open bar lists them in a section of
@@ -85,6 +106,19 @@ interface ConnectCastTargets {
      * follows at once (it then opens here and goes on to the receiver). False when it cannot.
      */
     fun castTo(receiverId: String, playsNext: Boolean): Boolean = false
+
+    /**
+     * Casts to the [shared] receiver [receiverId] because the device [from] picked it, with [next] to play there, if
+     * anything yet. By default it connects ([castTo]) and leaves [next] to this device's own player.
+     */
+    fun cast(receiverId: String, next: PlaybackRequest?, from: String?): CastOutcome =
+        if (castTo(receiverId, playsNext = next != null)) CastOutcome.PlayHere else CastOutcome.Refused
+
+    /**
+     * The [code] the [shared] receiver [receiverId] shows, entered on the device that picked it while it waits
+     * ([SharedReceivers.pairing]); null when that device gave up. Arrives off the main thread.
+     */
+    fun pair(receiverId: String, code: String?) = Unit
 }
 
 /**
@@ -117,7 +151,6 @@ internal fun ConnectCastMenu(
     staggerFrom: Int = 0,
 ) {
     if (targets.isEmpty()) return
-    val motion = MaterialTheme.motionScheme
     Column(modifier.testTag(CAST_TAG)) {
         Text(
             quayString(Res.string.connect_cast_header),
@@ -128,26 +161,44 @@ internal fun ConnectCastMenu(
         )
         targets.forEachIndexed { index, target ->
             val appear = rememberArrival(staggerFrom + index)
-            SelectableDropdownMenuItem(
-                selected = target.selected,
-                onClick = { pick(target) },
-                text = { Text(target.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingText = { Text(target.detail, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                shapes = MenuDefaults.itemShape(index, targets.size),
-                colors = colors,
-                leadingIcon = { Icon(target.icon, contentDescription = null) },
-                selectedLeadingIcon = { Icon(target.icon, contentDescription = null) },
-                trailingContent = {
-                    AnimatedVisibility(
-                        visible = target.selected,
-                        enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                        exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                    ) { Icon(Icons.Rounded.Check, contentDescription = null) }
-                },
-                modifier = Modifier.staggered { appear.value },
-            )
+            CastTargetItem(target, index, targets.size, colors, pick, Modifier.staggered { appear.value })
         }
     }
+}
+
+/**
+ * One receiver in a list of [count], at [index]: its icon, name and [CastTarget.detail], with a check while this
+ * device casts there. Picking it is [pick].
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun CastTargetItem(
+    target: CastTarget,
+    index: Int,
+    count: Int,
+    colors: SelectableMenuItemColors,
+    pick: (CastTarget) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motion = MaterialTheme.motionScheme
+    SelectableDropdownMenuItem(
+        selected = target.selected,
+        onClick = { pick(target) },
+        text = { Text(target.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingText = { Text(target.detail, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        shapes = MenuDefaults.itemShape(index, count),
+        colors = colors,
+        leadingIcon = { Icon(target.icon, contentDescription = null) },
+        selectedLeadingIcon = { Icon(target.icon, contentDescription = null) },
+        trailingContent = {
+            AnimatedVisibility(
+                visible = target.selected,
+                enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) { Icon(Icons.Rounded.Check, contentDescription = null) }
+        },
+        modifier = modifier,
+    )
 }
 
 internal const val CAST_TAG = "connect-cast"
