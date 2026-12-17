@@ -170,9 +170,10 @@ func (s *SignIn) Callback(ctx context.Context, state, code string) (string, erro
 		return "", err
 	}
 	subject, claims, err := s.verifyAccount(ctx, code, pending.Nonce)
-	if errors.Is(err, api.ErrSignInAccess) && pending.RedirectUri == s.webRedirect {
-		// The browser app shows the denial itself; the apps get it from finishLogin's quay:// fallback.
-		return s.webRedirect + "?" + url.Values{"error": {"access_denied"}}.Encode(), err
+	if errors.Is(err, api.ErrSignInAccess) && pending.RedirectUri != "" {
+		// Each app hears of the denial where it waits for the sign-in: the phone at quay://auth, the browser app at
+		// the server root, and the Mac at its own page on 127.0.0.1.
+		return pending.RedirectUri + "?" + url.Values{"error": {"access_denied"}}.Encode(), err
 	}
 	if err != nil {
 		return "", err
