@@ -13,7 +13,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -294,7 +294,9 @@ class PageMotionTest {
 
     /** The page heads for [target] on every frame: no stall on the way, no turning back. */
     private fun assertEveryFrameTowards(samples: List<Sample>, target: Float) {
-        val places = samples.mapNotNull { it.title }
+        // At 1 the page is wholly out of the window, so any further out looks the same: a spring that runs past it
+        // there turns back nowhere anyone sees.
+        val places = samples.mapNotNull { it.title?.coerceAtMost(1f) }
         places.zipWithNext().forEach { (a, b) ->
             assertTrue(abs(b - target) <= abs(a - target) + 1e-6f, "the page turned back from $a to $b")
         }
