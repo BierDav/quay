@@ -69,7 +69,11 @@ internal fun rememberDesktopConnect(
     }
     DisposableEffect(connect) {
         connect.connect.start()
-        onDispose { connect.connect.stop() }
+        onDispose {
+            connect.connect.stop()
+            // Signed out, say: what the Mac casts stops with it.
+            if (connect.relay.active) connect.relay.stop()
+        }
     }
     return connect
 }

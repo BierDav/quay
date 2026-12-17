@@ -148,6 +148,8 @@ internal class AirPlayRelay(
             previous?.cancelAndJoinQuietly()
             val connected = connect(receiver, asker = from ?: selfId) ?: return@launch
             lock.withLock {
+                // The TV before lets go of what it played, as a stop would have it.
+                runCatching { connection?.stop() }
                 closeLocked()
                 connection = connected
                 target = receiver
@@ -165,10 +167,14 @@ internal class AirPlayRelay(
     /** Whether Connect's commands for this Mac go to the TV: it is connected to one. */
     val active: Boolean get() = target != null
 
-    /** Plays [request] on the TV the Mac is connected to, as a play command for this Mac does while it is. */
-    fun play(request: PlaybackRequest) {
-        scope.launch { start(request) }
-    }
+    /** Whether the Mac still connects to a TV it was asked to cast to, maybe waiting for its code. */
+    private val connecting: Boolean get() = castJob?.isActive == true && target == null
+
+    /**
+     * Plays [request] on the TV the Mac is connected to, as a play command for this Mac does while it is: in turn with
+     * the commands before and after it.
+     */
+    fun play(request: PlaybackRequest) = command { start(request) }
 
     fun pause() = command { it.pause() }
 
@@ -200,7 +206,8 @@ internal class AirPlayRelay(
         override fun seek(positionSeconds: Double) =
             if (active) this@AirPlayRelay.seek(positionSeconds) else local.seek(positionSeconds)
 
-        override fun stop() = if (active) this@AirPlayRelay.stop() else local.stop()
+        // A stop while the Mac still connects to a TV gives that up, rather than start it after.
+        override fun stop() = if (active || connecting) this@AirPlayRelay.stop() else local.stop()
     }
 
     /**
