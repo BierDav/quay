@@ -74,7 +74,9 @@ the current program. Package ids follow `DotKtX.<PascalCase root package>`, and
 | compose-material3-adaptive (+layout, +navigation), navigation-suite (1.3.0 / 1.13.0) | declared on ui/shared, but **no commonMain imports** | not needed | drop from the TV build |
 | compose-components-resources (1.13.0) | core/ui (`Res`, strings, fonts, drawables), ui/shared | **compose-adaptive-resources** | `DotKtX.JetBrains.Compose.Resources`. The generated `Res` comes from Gradle in CI, and the JVM resource collectors serve as the CLR actuals. Resource files must be readable from the TPK's `res/`. |
 | compose-ui-test, compose-ui-tooling-preview, compose-desktop-jvm | tests / JVM only | not needed | — |
-| navigation3-ui (1.2.0) | ui/shared | **androidx-navigation** | `DotKtX.AndroidX.Navigation3.Ui` |
+| navigation3-ui (1.2.0) (+ navigation3-runtime, transitive) | ui/shared (`androidx.navigation3.runtime`: 11 imports) | **androidx-navigation** | `DotKtX.AndroidX.Navigation3.Ui` (+ `.Runtime`) |
+| androidx.savedstate (transitive, through lifecycle/navigation3) | ui/shared (`androidx.savedstate.serialization`, 1 import) | **androidx-lifecycle** / **androidx-navigation** | `DotKtX.AndroidX.SavedState` |
+| kotlinx-io (transitive, through ktor) | core/data downloads (`kotlinx.io.files.SystemFileSystem`, `Path`, `buffered`: 8 imports) | **ktor-client** (ktor's I/O depends on it) | `DotKtX.KotlinX.IO` (`SystemFileSystem` on `System.IO`); not in DotKt's stdlib, as CI confirmed (`SystemFileSystem` unresolved) |
 | navigationevent-compose (1.1.1) | ui/shared, ui/player (6 files), TV Back | **androidx-navigation** | `DotKtX.AndroidX.NavigationEvent.Compose` |
 | lifecycle-viewmodel, -viewmodel-compose, -runtime-compose, -viewmodel-navigation3 (2.11.0) | ui/shared (14 files), ui/player | **androidx-lifecycle** (navigation3 glue possibly **androidx-navigation**) | `DotKtX.AndroidX.Lifecycle.*` |
 | kotlinx-serialization-json (1.13.0) + compiler plugin | core/api, core/data, ui/shared (routes: polymorphic `NavKey`) | **kotlinx-serialization** (BierDav/kotlinx.serialization, clr/dotkt); the plugin JAR runs in kotc | `DotKtX.KotlinX.Serialization.Json` |
@@ -146,10 +148,10 @@ Checked against `docs/user/supported-features.md` and `docs/user/kotlin-on-clr-d
 |---|---|---|---|
 | Kotlin **2.5** language/stdlib (Quay builds with 2.5.0) | everywhere | frontend is 2.4.21 | The compose and serialization compiler plugins must match kotc's Kotlin version (2.4.21 today, see `eng/CompilerPlugins.targets`). Quay's commonMain uses no 2.5-only syntax: no context parameters, `when` guards, `$$` strings or explicit backing fields were found. **dotkt-kotlin25** removes the mismatch. |
 | Kotlinx libraries other than coroutines/atomicfu | everywhere | ❌ "each needs its own CLR port" | the [matrix](#dependency-matrix) |
-| `kotlin.time.Instant`, `Clock`, `Duration`, `TimeSource`, `TestTimeSource` | 15 files (core/data, ui/*) | not listed in the matrix (stdlib area unverified) | Verify `Clock.System` and `Instant` parsing/formatting (ISO-8601 from the API) in the DotKt stdlib; otherwise a `kotlin.time` port is needed. |
-| `kotlin.uuid.Uuid` (`@OptIn(ExperimentalUuidApi)`) | core/data `ProgressSlotId.kt`, `ProfileSyncStore.kt` | not listed | Verify; `Uuid.random()` maps naturally to `System.Guid`. |
-| `@kotlin.concurrent.Volatile` | core/data `StreamCache.kt`, ui/shared `QuayConnect.kt` | not listed | Verify that it lowers to the CLR `volatile` modifier (`modreq IsVolatile`) or is at least accepted. |
-| `KClass.simpleName` (`failure::class.simpleName`) | core/data `HlsHttp.kt` (timeout detection by exception class name) | reflection not listed | On the CLR the names are ktor's Kotlin class names only if DotKt keeps them; the check should become `is HttpRequestTimeoutException`. |
+| `kotlin.time.Instant`, `Clock`, `Duration`, `TimeSource`, `TestTimeSource` | 15 files (core/data, ui/*) | not listed in the matrix | **Resolves** in DotKt 0.9.37's stdlib (CI run 3: no unresolved `kotlin.time` references). Runtime behaviour (ISO-8601 parsing of API timestamps) is still unverified. |
+| `kotlin.uuid.Uuid` (`@OptIn(ExperimentalUuidApi)`) | core/data `ProgressSlotId.kt`, `ProfileSyncStore.kt` | not listed | **Resolves** (CI run 3). |
+| `@kotlin.concurrent.Volatile` | core/data `StreamCache.kt`, ui/shared `QuayConnect.kt` | not listed | **Resolves** (CI run 3). Whether it emits the CLR volatile modifier is unverified. |
+| `KClass.simpleName` (`failure::class.simpleName`) | core/data `HlsHttp.kt` (timeout detection by exception class name) | reflection not listed | **Resolves** (CI run 3). It only matches if DotKt keeps ktor's Kotlin class names; switching the check to `is HttpRequestTimeoutException` is more robust. |
 | `::class` in kotlinx.serialization `polymorphic(NavKey::class) { subclass(...) }` | ui/shared `QuayApp.kt` | class literals ✅ (generics are reified) | Depends on the serialization port's `KClass` support. |
 | `@JvmInline value class` | core/data `model/Types.kt` (6 ids) | ✅ "value class is a real class", `@JvmInline` not required | Ids are boxed objects on the CLR. That costs allocation, not correctness, and `@JvmInline` must still resolve as an annotation. |
 | `Double`/`Float` → `String` (`toString()`, templates) | 17 files (durations, sizes, progress) | ⚠️ .NET formatting: `4.0` prints as `4` | Visible text such as sizes and progress may change; snapshot the strings in a CLR smoke test. |
@@ -158,6 +160,21 @@ Checked against `docs/user/supported-features.md` and `docs/user/kotlin-on-clr-d
 | User `CharSequence`/`Appendable` implementations | none | ❌ | No impact. |
 | `internal` across modules | 6 modules in one assembly | `internal` = assembly | No impact: everything compiles into one assembly. |
 | Flat MPP (no intermediate source sets) | Quay uses `commonMain` + per-platform sets only | ✅ flat split only | No impact (no `nonWebMain`-style intermediate sets in these modules). |
+
+## What CI shows today
+
+CI run 3 is the best-effort build (`-p:QuayOnlyAvailablePackages=true`, net10.0, DotKt 0.9.37). Its results:
+
+- Restore succeeds with DotKt.Sdk.Mpp, DotKtX.Coroutines/AtomicFU and the Compose runtime from
+  dotkt.utatane.dev. No `ci-*` release exists yet on any BierDav fork.
+- kotc runs over all six common source sets plus generated sources and clrMain (DotKt's MPP split, compiler
+  plugins and dll→klib projection of 169 BCL references all work). It reports about 10.6k errors.
+- Nearly all errors are fallout from the missing ports. 8.4k are `unresolved reference`; most of the rest are
+  inference failures and `@Composable` context errors that follow from unresolved Compose types.
+- By source set: ui/shared 6.1k, the Compose resource accessors 1.7k, ui/player 1.2k, core/data 0.6k,
+  SQLDelight 0.5k, OpenAPI 0.2k, core/ui 0.15k, core/api 69, clrMain under 100.
+- No error points at a Kotlin language feature DotKt lacks. The serialization plugin is active: it reports
+  "serializer was not found for `JsonElement`", which needs the kotlinx.serialization port.
 
 ## How the scaffold is laid out
 
