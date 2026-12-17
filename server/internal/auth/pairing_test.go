@@ -322,6 +322,7 @@ func TestTVPairingMissBudgetHoldsUnderConcurrentGuesses(t *testing.T) {
 func TestTVPairingAnswersRacingPollsAreNeverLost(t *testing.T) {
 	f := newPairingFixture(t)
 	_, session := f.profileToken("viewer", model.TokenKindSession)
+	polls := 0
 	for round := range 20 {
 		approve := round%2 == 0
 		status, raw := f.post("/v1/auth/pairings", fmt.Sprintf("203.0.113.%d:4000", round+1), "", `{}`)
@@ -342,14 +343,15 @@ func TestTVPairingAnswersRacingPollsAreNeverLost(t *testing.T) {
 			}
 		}()
 		var last api.PairingPollDTO
-		for done := false; !done; {
+		for done := false; !done; polls++ {
 			select {
 			case <-answered:
 				done = true
 			default:
 			}
-			// A fresh address per poll keeps this test clear of the per-client poll limit.
-			status, raw := f.post("/v1/auth/pairings/poll", fmt.Sprintf("192.0.2.%d:4000", round+1), "", string(body))
+			// A fresh address per poll keeps this test clear of the per-client poll limit, however long the answer takes.
+			address := fmt.Sprintf("10.%d.%d.%d:4000", byte(polls>>16), byte(polls>>8), byte(polls))
+			status, raw := f.post("/v1/auth/pairings/poll", address, "", string(body))
 			if status != http.StatusOK {
 				t.Fatalf("round %d: poll status %d", round, status)
 			}
