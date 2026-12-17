@@ -79,7 +79,7 @@ internal fun ConnectPairingPrompt(connect: QuayConnect, devices: List<ConnectDev
     var busy by remember(key) { mutableStateOf(false) }
     var gaveUp by remember(key) { mutableStateOf(false) }
     // A wrong code: the receiver shows a new one, to be typed afresh.
-    LaunchedEffect(key, failed) {
+    LaunchedEffect(key, failed, waiting.pairing.attempt) {
         if (failed) {
             busy = false
             code = ""

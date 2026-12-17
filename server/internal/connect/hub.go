@@ -93,6 +93,7 @@ type Pairing struct {
 	ReceiverID string `json:"receiverId" minLength:"1" maxLength:"256" doc:"The receiver that waits for its code, one of the device's receivers."`
 	For        string `json:"for,omitempty" maxLength:"64" doc:"The device whose pick needs the code, which asks its user for it; absent when the device asks itself."`
 	Failed     bool   `json:"failed,omitempty" doc:"Whether the last code sent was wrong; the receiver shows a new one."`
+	Attempt    int    `json:"attempt,omitempty" minimum:"0" maximum:"1000" doc:"Counts the codes the receiver showed for this pairing, so each new one is told apart even when two wrong codes come in a row."`
 }
 
 // Media names a film or an episode and the video of it to play.

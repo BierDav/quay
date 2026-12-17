@@ -307,21 +307,34 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
             assertEquals("4711", command.code, "only digits go")
 
             // Wrong: the TV shows a new code, and the field waits for it.
-            f.server.events.trySend(
+            fun wrong(attempt: Long) = f.server.events.trySend(
                 ConnectEvent.Devices(
                     listOf(
                         device("tv", "Living room", ConnectDevice.Kind.TV, arrival)
-                            .copy(receivers = listOf(DEN), pairing = pairing.copy(failed = true)),
+                            .copy(receivers = listOf(DEN), pairing = pairing.copy(failed = true, attempt = attempt)),
                         device("phone", "Pixel", ConnectDevice.Kind.PHONE),
                     ),
                 ),
             )
+            wrong(attempt = 2)
             waitUntil(timeoutMillis = 3_000) {
                 onAllNodesWithText("That wasn’t the code. Enter the new one Den Apple TV shows.")
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            onNodeWithText("Cancel").performClick()
+            // Wrong again, with no report between that clears it: the next code shown still opens the field.
+            onNode(hasTestTag(PAIRING_CODE_TAG)).performTextInput("1234")
+            onNodeWithText("Pair").performClick()
             waitUntil(timeoutMillis = 3_000) { f.server.sent.size == 2 }
+            onNodeWithText("Pair").assertIsNotEnabled()
+            wrong(attempt = 3)
+            waitUntil(timeoutMillis = 3_000) {
+                onAllNodesWithText("That wasn’t the code. Enter the new one Den Apple TV shows.")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            onNode(hasTestTag(PAIRING_CODE_TAG)).performTextInput("5678")
+            onNodeWithText("Pair").assertIsEnabled()
+            onNodeWithText("Cancel").performClick()
+            waitUntil(timeoutMillis = 3_000) { f.server.sent.size == 3 }
             assertEquals(SendConnectCommandInputBody.Action.PAIR, f.server.sent.last().second.action)
             assertNull(f.server.sent.last().second.code, "cancel gives up")
             onNode(hasTestTag(PAIRING_TAG)).assertDoesNotExist()
