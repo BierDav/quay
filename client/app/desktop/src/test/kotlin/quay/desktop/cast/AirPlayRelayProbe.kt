@@ -19,6 +19,8 @@ import kotlin.time.Duration.Companion.seconds
  *
  *     QUAY_AIRPLAY_PLAY=bedroom-tv ./gradlew :app:desktop:test --tests '*AirPlayRelayProbe' --rerun
  *
+ * `QUAY_AIRPLAY_URL` plays another HLS stream instead, such as one Quay's server gave for a video.
+ *
  * It plays on the TV for about half a minute: from 30 s in, then paused, moved to 120 s, resumed, moved to 300 s as it
  * plays and stopped, each as Connect's commands for the Mac would, checking what the relay reports to Connect after
  * each.
@@ -32,7 +34,7 @@ class AirPlayRelayProbe {
         val relay = AirPlayRelay(
             selfId = "probe",
             link = MacAirPlayConnector,
-            stream = { RelayStream(SAMPLE, resumeSeconds = null) },
+            stream = { RelayStream(System.getenv("QUAY_AIRPLAY_URL") ?: SAMPLE, resumeSeconds = null) },
             report = { playback ->
                 reports += playback
                 println(
