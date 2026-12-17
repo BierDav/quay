@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import quay.data.db.QuayDatabase
 import quay.data.model.EpisodeId
 import quay.data.model.ProfileId
@@ -141,7 +143,7 @@ class OfflineFirstProgressRepository(
         durationSeconds: Double?,
         watched: Boolean,
         now: Instant,
-    ): String = database.transactionWithResult {
+    ): String = saveLock.withLock {
         val existing = database.progressQueries
             .selectSlot(
                 profileId = profileId.value,
@@ -169,5 +171,15 @@ class OfflineFirstProgressRepository(
             updated_at = now,
         )
         rowId
+    }
+
+    private companion object {
+        /**
+         * Keeps a save's read and write of a slot together. A lock and not a SQLDelight transaction: PowerSync's
+         * SQLDelight driver runs every other coroutine's statement inside an open transaction on its connection, so
+         * screens querying during a save shared one SQLite connection across threads (see `rejectTransactions`).
+         * It is shared by all instances because callers create a repository per save.
+         */
+        val saveLock = Mutex()
     }
 }
