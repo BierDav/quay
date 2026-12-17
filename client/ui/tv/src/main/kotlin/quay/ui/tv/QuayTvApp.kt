@@ -15,6 +15,7 @@ import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.screens.ProfileChoice
 import quay.ui.theme.QuayPalette
 import quay.ui.theme.rememberQuayTypographyTokens
 
@@ -65,13 +66,29 @@ private fun rememberQuayTvTypography(): Typography {
     }
 }
 
-/** What the TV shows: a splash while the profile opens, sign-in, or the signed-in app. */
+/** What the TV shows: a splash while the profile opens, the profile picker, sign-in, or the signed-in app. */
 sealed interface TvAuthState {
     data object Loading : TvAuthState
 
-    data class SignedOut(val server: String, val error: String? = null) : TvAuthState
+    /** Several profiles are signed in on the TV: whoever watches picks theirs, or adds another. */
+    data class ChoosingProfile(val profiles: List<ProfileChoice>, val error: String? = null) : TvAuthState
+
+    /** [canGoBack]: other profiles are signed in here, so signing in adds one and may be left for them. */
+    data class SignedOut(val server: String, val error: String? = null, val canGoBack: Boolean = false) : TvAuthState
 
     data class SignedIn(val session: TvSession) : TvAuthState
+}
+
+/** The profiles signed in on the TV: [pick] opens one, [add] signs in another, [back] leaves that for the picker. */
+interface TvProfiles {
+    fun pick(profile: ProfileChoice)
+
+    fun add()
+
+    fun back()
+
+    /** Closes the open profile for the picker. */
+    fun switch()
 }
 
 /** The signed-in profile and the host platform the TV screens read from and play through. */
@@ -83,6 +100,8 @@ data class TvSession(
     val platform: QuayPlatformBridge,
     /** Whether phones may start playback here while Quay is in the background, or null where nothing stops them. */
     val connectAccess: TvConnectAccess? = null,
+    /** Leaves this profile for the profile picker; null where the TV has none. */
+    val onSwitchProfile: (() -> Unit)? = null,
 )
 
 /**
@@ -103,6 +122,7 @@ fun QuayTvApp(
     signIn: TvSignIn,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    profiles: TvProfiles? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     MaterialTheme(
@@ -113,7 +133,17 @@ fun QuayTvApp(
             when (auth) {
                 TvAuthState.Loading -> TvLoadingScreen()
 
-                is TvAuthState.SignedOut -> TvSignInScreen(auth.server, auth.error, signIn)
+                is TvAuthState.ChoosingProfile -> profiles?.let { TvProfilePicker(auth.profiles, auth.error, it) }
+
+                is TvAuthState.SignedOut ->
+                    TvSignInScreen(
+                        auth.server,
+                        auth.error,
+                        signIn,
+                        onBack = profiles?.takeIf {
+                            auth.canGoBack
+                        }?.let { it::back },
+                    )
 
                 is TvAuthState.SignedIn -> key(auth.session.store) {
                     TvSignedInApp(auth.session, homeState, onSignOut)

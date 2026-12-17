@@ -272,9 +272,9 @@ internal class PhonePlayback(
             return Source(localUri, MimeTypes.APPLICATION_M3U8, serverPosition = null, castable = false)
         }
         streamHold = PhoneDownloads.gate.holdForStream()
-        val playback = app.phoneAuth.startPlayback(slot.videoId)
+        val playback = app.phoneAuth.startPlayback(slot.videoId, slot.profileId)
         val session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl) {
-            app.phoneAuth.startPlayback(slot.videoId).streamUrl
+            app.phoneAuth.startPlayback(slot.videoId, slot.profileId).streamUrl
         }
         cacheSession = session
         // A package the cache cannot read plays straight from the server.
@@ -406,6 +406,7 @@ internal class PhonePlayback(
                             it.endMs / 1_000.0,
                         )
                     },
+                    slot.profileId,
                 )
                 introOverride = interval
                 ignoreSyncedManualIntro = interval == null

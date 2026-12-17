@@ -70,27 +70,31 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     /** Commands arrive on the stream's thread; the player and activities live on the main one. */
     private val main = Handler(Looper.getMainLooper())
 
-    private val receiver = object : ConnectReceiver {
-        override fun play(request: PlaybackRequest) {
-            main.post { open(request) }
+    /**
+     * The commands [bound]'s Connect hands this device. Each runs on the main thread only while [bound] is still the
+     * open profile, and acts only on a player of that profile: a command that waited through a switch does nothing.
+     */
+    private fun receiverFor(bound: ProfileSyncStore) = object : ConnectReceiver {
+        private fun onMain(action: () -> Unit) {
+            main.post { if (store === bound) action() }
         }
 
-        override fun pause() {
-            main.post { playing?.pause() }
-        }
+        private fun player() = playing?.takeIf { it.slot.profileId == bound.profileId.value }
 
-        override fun resume() {
-            main.post { playing?.play() }
-        }
+        override fun play(request: PlaybackRequest) = onMain { open(request) }
 
-        override fun seek(positionSeconds: Double) {
-            main.post { playing?.player?.seekTo((positionSeconds * MILLIS).toLong()) }
-        }
+        override fun pause() = onMain { player()?.pause() }
 
-        override fun stop() {
-            main.post { closePlayer() }
-        }
+        override fun resume() = onMain { player()?.play() }
+
+        override fun seek(positionSeconds: Double) =
+            onMain { player()?.player?.seekTo((positionSeconds * MILLIS).toLong()) }
+
+        override fun stop() = onMain { if (player() != null) closePlayer() }
     }
+
+    /** Whether [playback] belongs to the open profile, whose Connect may report it. */
+    private fun ofOpenProfile(playback: PhonePlayback) = playback.slot.profileId == store?.profileId?.value
 
     private fun open(request: PlaybackRequest) {
         val profile = store?.profileId?.value ?: return
@@ -146,14 +150,16 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         hostState.value?.connect?.stop()
         store = next
         hostState.value = next?.let {
+            // Bound to this profile: once another one opens, nothing of this Connect reaches the server.
+            val profile = it.profileId.value
             val connect = QuayConnect(
                 identity(),
-                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(block) },
+                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(profile, block) },
                 app.appScope,
                 alwaysPlayHere = isTv,
-                store = watchOn,
+                store = watchOn(profile),
             )
-            connect.receiver = receiver
+            connect.receiver = receiverFor(it)
             ConnectHost(connect)
         }
         updatePresence()
@@ -171,13 +177,13 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         if (playing !== playback) return
         playing = null
         closePlayer = {}
-        hostState.value?.connect?.report(null)
+        if (ofOpenProfile(playback)) hostState.value?.connect?.report(null)
         updateOnline()
     }
 
     /** Reports what [playback] plays; called on its player's events and every second. */
     fun report(playback: PhonePlayback) {
-        if (playing !== playback) return
+        if (playing !== playback || !ofOpenProfile(playback)) return
         hostState.value?.connect?.report(
             PlaybackRequest(
                 playback.slot.titleId,
@@ -231,13 +237,13 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         }
     }
 
-    /** The device this phone last watched on, kept beside its Connect ID. */
-    private val watchOn = object : ConnectDeviceStore {
+    /** The device [profile] last watched on from this phone, kept beside its Connect ID: each profile has its own. */
+    private fun watchOn(profile: String) = object : ConnectDeviceStore {
         private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-        override fun load(): String? = prefs.getString(KEY_WATCH_ON, null)
+        override fun load(): String? = prefs.getString("$KEY_WATCH_ON-$profile", null)
 
-        override fun save(deviceId: String) = prefs.edit().putString(KEY_WATCH_ON, deviceId).apply()
+        override fun save(deviceId: String) = prefs.edit().putString("$KEY_WATCH_ON-$profile", deviceId).apply()
     }
 
     private fun identity(): ConnectIdentity {

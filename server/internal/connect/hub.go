@@ -91,7 +91,7 @@ type CastReceiver struct {
 // with a pair command.
 type Pairing struct {
 	ReceiverID string `json:"receiverId" minLength:"1" maxLength:"256" doc:"The receiver that waits for its code, one of the device's receivers."`
-	For        string `json:"for,omitempty" maxLength:"64" doc:"The device whose pick needs the code, which asks its user for it; absent when the device asks itself."`
+	For        string `json:"for,omitempty" maxLength:"64" doc:"The device whose pick needs the code, which asks its user for it: one of the profile's online devices; absent when the device asks itself."`
 	Failed     bool   `json:"failed,omitempty" doc:"Whether the last code sent was wrong; the receiver shows a new one."`
 	Attempt    int    `json:"attempt,omitempty" minimum:"0" maximum:"1000" doc:"Counts the codes the receiver showed for this pairing, so each new one is told apart even when two wrong codes come in a row."`
 }
@@ -379,6 +379,10 @@ func (h *Hub) Send(profile uuid.UUID, target string, cmd Command) (Command, erro
 	if s == nil {
 		return Command{}, ErrUnknownDevice
 	}
+	// A sender names one of the profile's own online devices, never one elsewhere.
+	if cmd.From != "" && h.sessionLocked(profile, cmd.From) == nil {
+		return Command{}, ErrUnknownDevice
+	}
 	if (cmd.Action == ActionCast || cmd.Action == ActionPair) && !s.reaches(cmd.ReceiverID) {
 		return Command{}, ErrUnknownCast
 	}
@@ -438,6 +442,10 @@ func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastRece
 	defer h.mu.Unlock()
 	s := h.sessionLocked(profile, deviceID)
 	if s == nil {
+		return ErrUnknownDevice
+	}
+	// Only one of the profile's own online devices may be asked for a code, never one of another profile.
+	if pairing != nil && pairing.For != "" && h.sessionLocked(profile, pairing.For) == nil {
 		return ErrUnknownDevice
 	}
 	if casting == s.device.Casting && slices.Equal(receivers, s.device.Receivers) &&

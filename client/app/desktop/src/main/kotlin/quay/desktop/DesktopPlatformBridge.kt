@@ -10,8 +10,11 @@ import quay.ui.shared.QuayPlatformBridge
 import java.awt.Desktop
 import java.net.URI
 
-/** macOS implementation of the shared screens' platform contract: in-app playback, Application Support storage. */
-internal class DesktopPlatformBridge(private val auth: DesktopAuth) : QuayPlatformBridge {
+/**
+ * macOS implementation of the shared screens' platform contract: in-app playback, Application Support storage. It
+ * belongs to the open [profile]: its server calls go out as that profile only.
+ */
+internal class DesktopPlatformBridge(private val auth: DesktopAuth, val profile: String) : QuayPlatformBridge {
     init {
         DesktopDownloads.attach(auth)
     }
@@ -51,5 +54,5 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth) : QuayPlatfo
         runCatching { if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI(url)) }
     }
 
-    override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = auth.withSignedInApi(block)
+    override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = auth.withSignedInApi(profile, block)
 }

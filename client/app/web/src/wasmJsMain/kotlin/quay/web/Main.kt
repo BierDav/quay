@@ -39,6 +39,7 @@ import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.SharedTvSignInScreen
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -98,8 +99,15 @@ private fun WebApp(
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
+            is WebAuthState.ChoosingProfile -> SharedProfilePickerScreen(
+                profiles = state.profiles,
+                error = state.error,
+                onPick = { profile -> scope.launch { auth.choose(profile) } },
+                onAdd = { scope.launch { auth.addProfile() } },
+            )
+
             is WebAuthState.SignedOut -> if (tv && tvPairing != null) {
-                WebTvSignIn(auth, state.error, tvPairing, openExternal)
+                WebTvSignIn(auth, state, tvPairing, openExternal)
             } else {
                 // Opened from a TV's QR code while signed out: the code waits in the tab through the sign-in
                 // redirect, and the approval question follows once signed in.
@@ -112,12 +120,13 @@ private fun WebApp(
                     notice = pairCode?.takeIf {
                         it.isNotBlank()
                     }?.let { quayString(Res.string.pair_sign_in_first, it) },
+                    onBack = if (state.canGoBack) ({ scope.launch { auth.back() } }) else null,
                 )
             }
 
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
-                val platform = remember(state.store) { WebPlatformBridge(auth) }
+                val platform = remember(state.store) { WebPlatformBridge(auth, state.store.profileId.value) }
                 val connect = rememberWebConnect(platform, hostScope)
                 val playing by platform.nowPlaying.collectAsStateWithLifecycle()
                 val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -129,6 +138,7 @@ private fun WebApp(
                         store = state.store,
                         library = profileHost.libraryRepository,
                         error = state.error,
+                        onSwitchProfile = { scope.launch { auth.switchProfile() } },
                     ),
                     platform = platform,
                     onSignOut = { scope.launch { auth.signOut() } },
@@ -157,7 +167,12 @@ private fun WebApp(
  * going away as the TV signs in can't lose an approval the server already handed out.
  */
 @Composable
-private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunner, openExternal: ((String) -> Unit)?) {
+private fun WebTvSignIn(
+    auth: WebAuth,
+    signedOut: WebAuthState.SignedOut,
+    tvPairing: TvPairingRunner,
+    openExternal: ((String) -> Unit)?,
+) {
     val pairing = remember(auth, tvPairing) {
         tvPairing.pair(auth.server, { QuayTvPairingApi(auth.server, tvDeviceName()) }) { _, session ->
             auth.signInPaired(session)
@@ -168,8 +183,9 @@ private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunne
     val inAppSignIn = remember { tvInAppSignIn() }
     SharedTvSignInScreen(
         state,
-        error,
+        signedOut.error,
         onSignInHere = if (inAppSignIn) ({ scope.launch { auth.signIn() } }) else null,
         onOpenPairPage = openExternal,
+        onBack = if (signedOut.canGoBack) ({ scope.launch { auth.back() } }) else null,
     )
 }
