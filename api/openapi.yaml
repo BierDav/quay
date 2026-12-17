@@ -1823,6 +1823,15 @@ paths:
             maxLength: 43
             minLength: 43
             type: string
+        - description: login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile.
+          explode: false
+          in: query
+          name: prompt
+          schema:
+            description: login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile.
+            enum:
+              - login
+            type: string
       responses:
         "302":
           description: Found

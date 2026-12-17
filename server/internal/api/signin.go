@@ -18,7 +18,7 @@ var (
 
 // SignInService implements the browser flow and session and sync token lifecycle.
 type SignInService interface {
-	Begin(context.Context, string, string) (string, error)
+	Begin(context.Context, string, string, string) (string, error)
 	Callback(context.Context, string, string) (string, error)
 	Exchange(context.Context, string, string) (SessionDTO, error)
 	Revoke(context.Context, uuid.UUID) error
@@ -56,6 +56,7 @@ type JWK struct {
 type loginInput struct {
 	RedirectURI   string `query:"redirect_uri"`
 	CodeChallenge string `query:"code_challenge" minLength:"43" maxLength:"43"`
+	Prompt        string `query:"prompt" enum:"login" doc:"login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile."`
 }
 
 type callbackInput struct {
@@ -110,7 +111,7 @@ func registerSignInRoutes(api huma.API, service SignInService) {
 		if service == nil {
 			return nil, signInError(nil)
 		}
-		target, err := service.Begin(ctx, in.RedirectURI, in.CodeChallenge)
+		target, err := service.Begin(ctx, in.RedirectURI, in.CodeChallenge, in.Prompt)
 		if err != nil {
 			return nil, signInError(err)
 		}

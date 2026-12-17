@@ -114,10 +114,15 @@ internal class PhoneAuth(
         mutableState.value = PhoneAuthState.SignedOut(server(), canGoBack = true)
     }
 
-    /** Leaves signing in another profile for the profiles signed in here. */
+    /**
+     * Leaves signing in another profile for the profiles signed in here. A browser sign-in under way is given up: its
+     * answer, should it still come, finds nothing waiting for it.
+     */
     suspend fun back() = mutex.withLock {
         val signedOut = mutableState.value as? PhoneAuthState.SignedOut ?: return@withLock
-        if (signedOut.canGoBack) mutableState.value = choosing(loadProfiles())
+        if (!signedOut.canGoBack) return@withLock
+        prefs.edit().remove(PENDING_SERVER).remove(VERIFIER).commit()
+        mutableState.value = choosing(loadProfiles())
     }
 
     suspend fun startSignIn(serverInput: String): Uri? = withContext(Dispatchers.IO) {
@@ -137,6 +142,8 @@ internal class PhoneAuth(
                 .appendPath("auth").appendPath("login")
                 .appendQueryParameter("redirect_uri", "quay://auth")
                 .appendQueryParameter("code_challenge", challenge)
+                // Adding a profile asks the identity provider to sign in afresh, not to reuse the account it remembers.
+                .apply { if (canGoBack) appendQueryParameter("prompt", "login") }
                 .build()
         }
     }
