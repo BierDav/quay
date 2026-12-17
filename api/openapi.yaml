@@ -314,6 +314,12 @@ components:
     ConnectPairing:
       additionalProperties: false
       properties:
+        attempt:
+          description: Counts the codes the receiver showed for this pairing, so each new one is told apart even when two wrong codes come in a row.
+          format: int64
+          maximum: 1000
+          minimum: 0
+          type: integer
         failed:
           description: Whether the last code sent was wrong; the receiver shows a new one.
           type: boolean

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -182,6 +183,18 @@ internal class AirPlayRelay(
 
     fun seek(positionSeconds: Double) = command { it.seek(positionSeconds.coerceAtLeast(0.0)) }
 
+    /** Gives up what the Mac casts, or is about to, for good: it stops on the TV, and the relay does nothing more. */
+    fun close() {
+        castJob?.cancel()
+        scope.launch {
+            castJob?.cancelAndJoinQuietly()
+            lock.withLock {
+                runCatching { connection?.stop() }
+                closeLocked()
+            }
+        }.invokeOnCompletion { scope.cancel() }
+    }
+
     /** Stops what plays on the TV and lets it go: what plays next plays on the Mac again. */
     fun stop() {
         castJob?.cancel()
@@ -235,7 +248,7 @@ internal class AirPlayRelay(
         val pin = link.pin(receiver)
         try {
             pin.start()
-            var waiting = ConnectPairing(receiverId = receiver.id, `for` = asker)
+            var waiting = ConnectPairing(receiverId = receiver.id, `for` = asker, attempt = 1L)
             pairing = waiting
             while (true) {
                 val code = withTimeoutOrNull(pairingTimeout) { codes.receive() } ?: return false
@@ -247,7 +260,7 @@ internal class AirPlayRelay(
                 } catch (_: AirPlayWrongPin) {
                     // The TV shows a new code for the next try.
                     pin.start()
-                    waiting = waiting.copy(failed = true)
+                    waiting = waiting.copy(failed = true, attempt = (waiting.attempt ?: 1L) + 1)
                     pairing = waiting
                 }
             }

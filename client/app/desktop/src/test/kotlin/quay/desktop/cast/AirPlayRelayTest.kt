@@ -82,12 +82,13 @@ class AirPlayRelayTest {
             tv.paired = false
             relay.cast(BEDROOM.id, ARRIVAL, "phone")
             await { relay.shared().pairing != null }
-            assertEquals(ConnectPairing(receiverId = BEDROOM.id, `for` = "phone"), relay.shared().pairing)
+            assertEquals(ConnectPairing(receiverId = BEDROOM.id, `for` = "phone", attempt = 1L), relay.shared().pairing)
             assertEquals(1, tv.codesShown)
 
             relay.pair(BEDROOM.id, "0000")
             await { relay.shared().pairing?.failed == true }
             assertEquals(2, tv.codesShown, "a wrong code: the TV shows a new one")
+            assertEquals(2L, relay.shared().pairing?.attempt)
             assertTrue(tv.played.isEmpty())
 
             relay.pair(BEDROOM.id, tv.code)
@@ -257,8 +258,8 @@ class AirPlayRelayTest {
                 override suspend fun status() = status
 
                 override suspend fun pause() {
-                    commands += "pause"
                     pausedAfter = played.lastOrNull()?.first?.substringAfter("/stream/")?.substringBefore("/")
+                    commands += "pause"
                 }
 
                 override suspend fun resume() {

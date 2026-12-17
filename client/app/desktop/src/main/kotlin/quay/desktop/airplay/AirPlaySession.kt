@@ -138,8 +138,10 @@ class AirPlaySession private constructor(
         val item = queueItem(url, startSeconds)
         val before = queued
         ended = false
-        held = null
-        revision.incrementAndGet()
+        synchronized(revision) {
+            held = null
+            revision.incrementAndGet()
+        }
         command(connection, streamId, mapOf("type" to "insertPlayQueueItem", "item" to item))
         queued = item.getValue("uuid") as String to url
         before?.let { (uuid, _) ->
@@ -167,15 +169,22 @@ class AirPlaySession private constructor(
             request { command(it, id, mapOf("type" to "playbackInfo", "kind" to "request", "messageID" to messageId)) }
             // It says nothing while it moves on to another queue item: nothing loaded, for now.
             val answer = withTimeoutOrNull(REPLY_TIMEOUT) { reply.await() } ?: return held
-            // A seek or new video since it was asked: the answer is about what played before.
-            if (ended || revision.get() != asked) return held.takeUnless { ended }
+            if (ended) return null
             @Suppress("UNCHECKED_CAST")
             val status = parseQueuedStatus(answer["info"] as? Map<String, Any?>)
-            if (status != null) {
-                held = null
-                known = status
+            return synchronized(revision) {
+                when {
+                    // A seek or new video since it was asked: the answer is about what played before.
+                    revision.get() != asked -> held
+
+                    status == null -> held
+
+                    else -> status.also {
+                        held = null
+                        known = it
+                    }
+                }
             }
-            return status ?: held
         } finally {
             replies.remove(messageId)
         }
