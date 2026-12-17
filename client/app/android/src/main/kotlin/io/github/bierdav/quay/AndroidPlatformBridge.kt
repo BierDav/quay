@@ -57,7 +57,8 @@ internal class AndroidPlatformBridge(
         runCatching { context.startActivity(view) }
     }
 
-    override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = phoneAuth.withSignedInApi(block)
+    override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T =
+        phoneAuth.withSignedInApi(profileId, block)
 
     private companion object {
         const val YOUTUBE_PACKAGE = "com.google.android.youtube"

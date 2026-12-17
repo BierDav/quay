@@ -10,7 +10,7 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 
 /** The browser's side of the shared screens: streaming in the shared player, no offline downloads. */
-internal class WebPlatformBridge(private val auth: WebAuth) : QuayPlatformBridge {
+internal class WebPlatformBridge(private val auth: WebAuth, val profile: String) : QuayPlatformBridge {
     override val downloads: StateFlow<Map<String, DownloadState>> = MutableStateFlow(emptyMap())
     private val pauseOnMeteredState = MutableStateFlow(false)
     override val pauseOnMetered: StateFlow<Boolean> = pauseOnMeteredState.asStateFlow()
@@ -41,5 +41,5 @@ internal class WebPlatformBridge(private val auth: WebAuth) : QuayPlatformBridge
 
     override fun openExternalUrl(url: String) = openLink(url)
 
-    override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = auth.withSignedInApi(block)
+    override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = auth.withSignedInApi(profile, block)
 }

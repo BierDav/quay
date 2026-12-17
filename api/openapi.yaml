@@ -324,7 +324,7 @@ components:
           description: Whether the last code sent was wrong; the receiver shows a new one.
           type: boolean
         for:
-          description: The device whose pick needs the code, which asks its user for it; absent when the device asks itself.
+          description: "The device whose pick needs the code, which asks its user for it: one of the profile's online devices; absent when the device asks itself."
           maxLength: 64
           type: string
         receiverId:
@@ -1265,7 +1265,7 @@ components:
           maxLength: 16
           type: string
         from:
-          description: The sending device, so it can tell its own commands apart.
+          description: The sending device, one of the profile's online devices, so it can tell its own commands apart.
           maxLength: 64
           type: string
         media:
@@ -1822,6 +1822,15 @@ paths:
           schema:
             maxLength: 43
             minLength: 43
+            type: string
+        - description: login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile.
+          explode: false
+          in: query
+          name: prompt
+          schema:
+            description: login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile.
+            enum:
+              - login
             type: string
       responses:
         "302":

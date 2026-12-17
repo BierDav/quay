@@ -15,9 +15,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
+import quay.ui.shared.screens.ProfileChoice
 import quay.ui.tv.QuayTvApp
 import quay.ui.tv.TvAuthState
 import quay.ui.tv.TvConnectAccess
+import quay.ui.tv.TvProfiles
 import quay.ui.tv.TvSession
 import quay.ui.tv.TvSignIn
 
@@ -37,7 +39,9 @@ class TvActivity : ComponentActivity() {
             val auth = when (val current = state) {
                 PhoneAuthState.Starting -> TvAuthState.Loading
 
-                is PhoneAuthState.SignedOut -> TvAuthState.SignedOut(current.server, current.error)
+                is PhoneAuthState.ChoosingProfile -> TvAuthState.ChoosingProfile(current.profiles, current.error)
+
+                is PhoneAuthState.SignedOut -> TvAuthState.SignedOut(current.server, current.error, current.canGoBack)
 
                 is PhoneAuthState.SignedIn -> {
                     val session = remember(current.store, current.name) {
@@ -47,7 +51,15 @@ class TvActivity : ComponentActivity() {
                             profileId = current.store.profileId.value,
                             supportsDownloads = false,
                         )
-                        TvSession(current.name, current.server, current.store, library, platform, connectAccess())
+                        TvSession(
+                            current.name,
+                            current.server,
+                            current.store,
+                            library,
+                            platform,
+                            connectAccess(),
+                            onSwitchProfile = { scope.launch { app.phoneAuth.switchProfile() } },
+                        )
                     }
                     TvAuthState.SignedIn(session)
                 }
@@ -78,6 +90,25 @@ class TvActivity : ComponentActivity() {
                 homeViewModel = homeViewModel,
                 signIn = signIn,
                 onSignOut = { scope.launch { app.phoneAuth.signOut() } },
+                profiles = remember(scope) {
+                    object : TvProfiles {
+                        override fun pick(profile: ProfileChoice) {
+                            scope.launch { app.phoneAuth.choose(profile) }
+                        }
+
+                        override fun add() {
+                            scope.launch { app.phoneAuth.addProfile() }
+                        }
+
+                        override fun back() {
+                            scope.launch { app.phoneAuth.back() }
+                        }
+
+                        override fun switch() {
+                            scope.launch { app.phoneAuth.switchProfile() }
+                        }
+                    }
+                },
             )
         }
     }

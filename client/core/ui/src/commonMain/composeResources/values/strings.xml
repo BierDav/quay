@@ -16,6 +16,11 @@
     <string name="account_stream_cache">Stream cache</string>
     <string name="account_stream_cache_body">Keeps what you stream on disk: a minute behind where you are, and as much ahead as fits, so playback does not stall. Using %1$s.</string>
     <string name="account_sign_out">Sign out</string>
+    <string name="account_switch_profile">Switch profile</string>
+    <string name="profiles_title">Who’s watching?</string>
+    <string name="profiles_body">Each profile keeps its own library, progress and devices.</string>
+    <string name="profiles_add">Add profile</string>
+    <string name="sign_in_back">Back to profiles</string>
     <string name="action_retry">Retry</string>
     <string name="watch_sync_status_failed">Could not load watch sync status.</string>
     <string name="watch_sync_rejected">SerienStream did not accept the email or password.</string>

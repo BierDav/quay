@@ -124,8 +124,9 @@ func (s *SignIn) allowedRedirectURI(raw string) bool {
 	return u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" && u.Path == "/auth" && u.RawQuery == "" && u.Fragment == ""
 }
 
-// Begin persists a PKCE challenge and returns the browser authorization URL.
-func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge string) (string, error) {
+// Begin persists a PKCE challenge and returns the browser authorization URL. A prompt of "login" asks the identity
+// provider to sign in afresh rather than reuse the account it remembers, so another one can be added as a profile.
+func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge, prompt string) (string, error) {
 	if !s.allowedRedirectURI(redirectURI) {
 		return "", api.ErrSignInState
 	}
@@ -141,6 +142,9 @@ func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge string) (stri
 		RedirectUri: redirectURI, ExpiresAt: time.Now().Add(oidcStateTTL),
 	}); err != nil {
 		return "", err
+	}
+	if prompt == "login" {
+		return s.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.SetAuthURLParam("prompt", "login")), nil
 	}
 	return s.oauth.AuthCodeURL(state, oidc.Nonce(nonce)), nil
 }

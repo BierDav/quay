@@ -18,14 +18,14 @@ internal fun webConnectIdentity(): ConnectIdentity =
     ConnectIdentity("web-" + randomDeviceId(), connectDeviceName(browserDeviceName()), ConnectDevice.Kind.WEB)
 
 /**
- * The device this browser last watched on, in `localStorage`: unlike the tab's own ID it is the browser's choice,
- * shared by its tabs and kept across visits.
+ * The device [profile] last watched on in this browser, in `localStorage`: unlike the tab's own ID it is the browser's
+ * choice, shared by its tabs and kept across visits. Each profile has its own.
  */
-internal object WebWatchOn : ConnectDeviceStore {
-    override fun load(): String? = runCatching { storageGet(KEY_WATCH_ON) }.getOrNull()
+internal class WebWatchOn(private val profile: String) : ConnectDeviceStore {
+    override fun load(): String? = runCatching { storageGet("$KEY_WATCH_ON.$profile") }.getOrNull()
 
     override fun save(deviceId: String) {
-        runCatching { storageSet(KEY_WATCH_ON, deviceId) }
+        runCatching { storageSet("$KEY_WATCH_ON.$profile", deviceId) }
     }
 }
 
