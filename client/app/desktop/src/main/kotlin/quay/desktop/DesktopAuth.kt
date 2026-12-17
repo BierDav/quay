@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -146,25 +147,19 @@ internal class DesktopAuth(
                 DesktopAuthState.SignedOut(serverInput, "Enter a valid HTTPS server address.", canGoBack = canGoBack)
             return@withContext
         }
-        activeCallbackServer?.stop(0)
         val callbackResult = CompletableDeferred<Map<String, String>>()
-        pendingCallback?.cancel()
-        pendingCallback = callbackResult
-        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val port = http.address.port
-        val redirectUri = "http://127.0.0.1:$port/auth"
-        http.createContext("/auth") { exchange ->
-            val params = parseQuery(exchange.requestURI.rawQuery.orEmpty())
-            val html = "<html><body style='font-family:system-ui;background:#111;color:#fff;padding:40px'>" +
-                "<h2>Signed in to Quay</h2><p>You can close this tab and return to Quay.</p></body></html>"
-            val bytes = html.toByteArray(Charsets.UTF_8)
-            exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
-            exchange.sendResponseHeaders(200, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-            callbackResult.complete(params)
-        }
-        http.start()
-        activeCallbackServer = http
+        val http = mutex.withLock {
+            // Back went to the profiles while this sign-in was starting.
+            if (mutableState.value !is DesktopAuthState.SignedOut) return@withLock null
+            activeCallbackServer?.stop(0)
+            pendingCallback?.cancel()
+            pendingCallback = callbackResult
+            callbackServer(callbackResult).also {
+                activeCallbackServer = it
+                mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true, canGoBack = canGoBack)
+            }
+        } ?: return@withContext
+        val redirectUri = "http://127.0.0.1:${http.address.port}/auth"
 
         val verifier = encode(ByteArray(32).also { SecureRandom().nextBytes(it) })
         val challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
@@ -173,55 +168,76 @@ internal class DesktopAuth(
             "&code_challenge=${URLEncoder.encode(challenge, Charsets.UTF_8)}" +
             if (canGoBack) "&prompt=login" else ""
 
-        mutableState.value = DesktopAuthState.SignedOut(server, waitingForBrowser = true, canGoBack = canGoBack)
-        runCatching {
-            if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().browse(URI(loginUrl))
-            }
-        }.onFailure {
-            http.stop(0)
-            activeCallbackServer = null
-            mutableState.value = DesktopAuthState.SignedOut(server, "Could not open browser.", canGoBack = canGoBack)
-            return@withContext
-        }
-
         try {
-            val params = callbackResult.await()
+            val opened = runCatching {
+                if (Desktop.isDesktopSupported()) {
+                    Desktop.getDesktop().browse(URI(loginUrl))
+                }
+            }.isSuccess
+            val params = if (opened) callbackResult.await() else null
             mutex.withLock {
                 // Back, or a newer sign-in, gave this one up while its callback was on the way.
                 if (pendingCallback !== callbackResult) return@withLock
-                val code = params["code"]
-                mutableState.value = when {
-                    params["error"] == "access_denied" -> DesktopAuthState.SignedOut(
-                        server,
-                        "This account does not have access to Quay.",
-                        canGoBack = canGoBack,
-                    )
-
-                    code.isNullOrBlank() ->
-                        DesktopAuthState.SignedOut(server, "Sign-in was cancelled.", canGoBack = canGoBack)
-
-                    else -> {
-                        mutableState.value = DesktopAuthState.Starting
-                        val failed = DesktopAuthState.SignedOut(
-                            server,
-                            "Sign-in failed. Try again.",
-                            canGoBack = canGoBack,
-                        )
-                        recover(failed) {
-                            val session = exchange(server, code, verifier)
-                            // Another profile open meanwhile closes first: only one profile is open at a time.
-                            closeProfile()
-                            connect(session).also { saveProfiles(loadProfiles().signedIn(session)) }
-                        }
-                    }
-                }
+                mutableState.value = finishSignIn(server, canGoBack, params, verifier)
             }
         } finally {
-            http.stop(0)
-            if (activeCallbackServer === http) activeCallbackServer = null
-            if (pendingCallback === callbackResult) pendingCallback = null
+            // Under the lock too, so this attempt never clears a newer one's server or callback.
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    http.stop(0)
+                    if (activeCallbackServer === http) activeCallbackServer = null
+                    if (pendingCallback === callbackResult) pendingCallback = null
+                }
+            }
         }
+    }
+
+    /** What signing in comes to once the browser has come back with [params], or null when it never opened. */
+    private suspend fun finishSignIn(
+        server: String,
+        canGoBack: Boolean,
+        params: Map<String, String>?,
+        verifier: String,
+    ): DesktopAuthState {
+        val code = params?.get("code")
+        return when {
+            params == null -> DesktopAuthState.SignedOut(server, "Could not open browser.", canGoBack = canGoBack)
+
+            params["error"] == "access_denied" -> DesktopAuthState.SignedOut(
+                server,
+                "This account does not have access to Quay.",
+                canGoBack = canGoBack,
+            )
+
+            code.isNullOrBlank() -> DesktopAuthState.SignedOut(server, "Sign-in was cancelled.", canGoBack = canGoBack)
+
+            else -> {
+                mutableState.value = DesktopAuthState.Starting
+                recover(DesktopAuthState.SignedOut(server, "Sign-in failed. Try again.", canGoBack = canGoBack)) {
+                    val session = exchange(server, code, verifier)
+                    // Another profile open meanwhile closes first: only one profile is open at a time.
+                    closeProfile()
+                    connect(session).also { saveProfiles(loadProfiles().signedIn(session)) }
+                }
+            }
+        }
+    }
+
+    /** The local page the browser comes back to, handing its query to [result]. */
+    private fun callbackServer(result: CompletableDeferred<Map<String, String>>): HttpServer {
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        http.createContext("/auth") { exchange ->
+            val params = parseQuery(exchange.requestURI.rawQuery.orEmpty())
+            val html = "<html><body style='font-family:system-ui;background:#111;color:#fff;padding:40px'>" +
+                "<h2>Signed in to Quay</h2><p>You can close this tab and return to Quay.</p></body></html>"
+            val bytes = html.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+            result.complete(params)
+        }
+        http.start()
+        return http
     }
 
     /** Signs the open profile out of this Mac; the other profiles signed in here stay. */
