@@ -50,11 +50,11 @@ class ConnectPlayerReceiver(private val open: (PlaybackRequest) -> Unit) : Conne
 
     /**
      * What the player plays, from where it stands, for a receiver to go on with; it closes the player. Null while
-     * none plays here.
+     * none plays here, and for a YouTube trailer, which plays on here: no receiver can fetch it.
      */
     fun takeOver(): PlaybackRequest? {
         val current = here ?: return null
-        val playing = request ?: return null
+        val playing = request?.takeUnless { it.trailer } ?: return null
         val position = current.positionMs / MILLIS_PER_SECOND
         close()
         return playing.copy(startPositionSeconds = position)
