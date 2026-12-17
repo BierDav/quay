@@ -1,5 +1,6 @@
 package quay.desktop.airplay
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,11 +12,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -25,6 +29,13 @@ import kotlin.time.Duration.Companion.seconds
  * channel, RECORD, and a /feedback every 2 seconds, as pyatv does) and then hands the receiver the URL with POST /play.
  * The other calls are single requests. Every call waits for the one before; each read times out after 10 seconds, and
  * an [IOException] means the receiver is gone or dropped the connection: [close] this one and [open] another.
+ *
+ * A receiver that only plays AirPlay video v2 ([AirPlayReceiver.queuesVideo], TVs such as Samsung's and LG's) has no
+ * /play: the URL goes into its play queue through commands on a remote control stream (stream type 130, `POST
+ * /command`), as macOS sends them from Safari, and it answers and reports playback with commands on the event
+ * channel. Such a receiver takes no seek command (Samsung's ignore all there are): to go elsewhere in the video, or on
+ * to another one, the session queues it from there and takes what played out of the queue, which moves the receiver
+ * on to it.
  *
  * Closing only drops the connections; call [stop] first to end playback on the receiver.
  */
@@ -41,6 +52,37 @@ class AirPlaySession private constructor(
     @Volatile
     private var stream: Stream? = null
 
+    /** The remote control stream that takes commands, on a receiver that queues video; null until [play] sets it up. */
+    @Volatile
+    private var commandStream: Int? = null
+
+    /** The receiver's answers to `playbackInfo` requests, by message ID, until they come. */
+    private val replies = ConcurrentHashMap<Long, CompletableDeferred<Map<String, Any?>>>()
+    private val messageIds = AtomicLong()
+
+    /** Whether what the receiver queued ended there (played out, failed, or stopped). */
+    @Volatile
+    private var ended = false
+
+    /** What a receiver that queues video plays: the queue item's UUID and its URL, to queue it again elsewhere. */
+    @Volatile
+    private var queued: Pair<String, String>? = null
+
+    /** Whether [pause] paused it, so a seek on a receiver that queues video keeps it paused. */
+    @Volatile
+    private var paused = false
+
+    /** What a receiver that queues video last said it plays. */
+    @Volatile
+    private var known: AirPlayStatus? = null
+
+    /**
+     * Where a seek left a paused receiver that queues video. It loads the item it queued only once it plays, and says
+     * nothing until then: so this stands in for what it plays.
+     */
+    @Volatile
+    private var held: AirPlayStatus? = null
+
     /** What [play] set up on the receiver: helpers to drop when it ends. */
     private class Stream(val timing: TimingResponder, val events: EventChannel?, val feedback: Job) : Closeable {
         override fun close() {
@@ -52,6 +94,7 @@ class AirPlaySession private constructor(
 
     /** Plays the video at [url] (an HLS playlist the receiver can reach) from [startSeconds] on. */
     suspend fun play(url: String, startSeconds: Double) {
+        if (receiver.queuesVideo) return queue(url, startSeconds)
         request { connection ->
             if (stream == null) stream = setUpStream(connection)
             val body = BinaryPlist.encode(playBody(url, startSeconds))
@@ -71,8 +114,82 @@ class AirPlaySession private constructor(
         }
     }
 
+    /** Queues [url] at [startSeconds] on a receiver that only plays AirPlay video v2, and plays it. */
+    private suspend fun queue(url: String, startSeconds: Double) {
+        request { connection ->
+            if (stream == null) stream = setUpStream(connection)
+            val id = commandStream ?: setUpCommandStream(connection).also { commandStream = it }
+            replace(connection, id, url, startSeconds)
+            // Pause at its end rather than go on to whatever else is queued, as macOS does.
+            command(connection, id, mapOf("type" to "setProperty", "property" to "actionAtItemEnd", "value" to 1))
+            command(connection, id, mapOf("type" to "setRate", "rate" to 1.0))
+            paused = false
+        }
+    }
+
+    /**
+     * Queues [url] from [startSeconds] and takes what played before out of the queue, which moves the receiver on to
+     * it: how a receiver that queues video goes elsewhere.
+     */
+    private fun replace(connection: AirPlayConnection, streamId: Int, url: String, startSeconds: Double) {
+        val item = queueItem(url, startSeconds)
+        val before = queued
+        ended = false
+        held = null
+        command(connection, streamId, mapOf("type" to "insertPlayQueueItem", "item" to item))
+        queued = item.getValue("uuid") as String to url
+        before?.let { (uuid, _) ->
+            command(connection, streamId, mapOf("type" to "removePlayQueueItem", "item" to mapOf("uuid" to uuid)))
+        }
+    }
+
     /** What the receiver plays now; null when nothing is loaded or it ended. */
-    suspend fun status(): AirPlayStatus? = request { connection ->
+    suspend fun status(): AirPlayStatus? {
+        if (receiver.queuesVideo) return queuedStatus()
+        return playbackInfo()
+    }
+
+    /**
+     * Asks a receiver that queues video what it plays; its answer comes on the event channel. A connection that broke
+     * throws, while an unanswered question is null.
+     */
+    private suspend fun queuedStatus(): AirPlayStatus? {
+        val id = commandStream?.takeUnless { ended } ?: return null
+        val messageId = messageIds.incrementAndGet()
+        val reply = CompletableDeferred<Map<String, Any?>>()
+        replies[messageId] = reply
+        try {
+            request { command(it, id, mapOf("type" to "playbackInfo", "kind" to "request", "messageID" to messageId)) }
+            // It says nothing while it moves on to another queue item: nothing loaded, for now.
+            val answer = withTimeoutOrNull(REPLY_TIMEOUT) { reply.await() } ?: return held
+            if (ended) return null
+            @Suppress("UNCHECKED_CAST")
+            val status = parseQueuedStatus(answer["info"] as? Map<String, Any?>)
+            if (status != null) {
+                held = null
+                known = status
+            }
+            return status ?: held
+        } finally {
+            replies.remove(messageId)
+        }
+    }
+
+    /** What a receiver that queues video says on the event channel: answers, and how playback goes. */
+    private fun onReceiverCommand(command: Map<String, Any?>) {
+        val type = command["type"]
+        val name = command["name"]
+        when {
+            type == "playbackInfo" && command["kind"] == "response" ->
+                (command["messageID"] as? Number)?.toLong()?.let { replies[it]?.complete(command) }
+
+            type == "notification" && (name == "itemPlayedToEnd" || name == "itemFailedToPlayToEnd") -> ended = true
+
+            type == "playbackState" && name == "stopped" -> ended = true
+        }
+    }
+
+    private suspend fun playbackInfo(): AirPlayStatus? = request { connection ->
         val response = connection.http("GET", "/playback-info")
         if (response.status !in 200..299) return@request null
         parseStatus(response.plist())
@@ -80,28 +197,76 @@ class AirPlaySession private constructor(
 
     /** Pauses playback. */
     suspend fun pause() {
-        request { control(it, "/rate?value=0.000000") }
+        request { connection ->
+            val id = commandStream
+            if (id != null) {
+                command(connection, id, mapOf("type" to "setRate", "rate" to 0.0))
+            } else {
+                control(connection, "/rate?value=0.000000")
+            }
+            paused = true
+        }
     }
 
     /** Resumes playback. */
     suspend fun resume() {
-        request { control(it, "/rate?value=1.000000") }
+        request { connection ->
+            val id = commandStream
+            if (id != null) {
+                command(connection, id, mapOf("type" to "setRate", "rate" to 1.0))
+            } else {
+                control(connection, "/rate?value=1.000000")
+            }
+            paused = false
+        }
     }
 
-    /** Jumps to [seconds] from the start. */
+    /** Jumps to [seconds] from the start; a receiver that queues video plays it again from there (see above). */
     suspend fun seek(seconds: Double) {
-        request { control(it, "/scrub?position=" + String.format(Locale.ROOT, "%.6f", seconds)) }
+        request { connection ->
+            val id = commandStream
+            val playing = queued
+            if (id != null && playing != null) {
+                replace(connection, id, playing.second, seconds)
+                if (paused) {
+                    command(connection, id, mapOf("type" to "setRate", "rate" to 0.0))
+                    held = AirPlayStatus(seconds, known?.durationSeconds ?: 0.0, playing = false)
+                }
+            } else {
+                control(connection, "/scrub?position=" + String.format(Locale.ROOT, "%.6f", seconds))
+            }
+        }
     }
 
     /** Ends playback on the receiver (best effort) and the AirPlay session [play] set up. */
     suspend fun stop() {
         request { connection ->
-            bestEffortHttp(connection, "POST", "/stop")
-            stream?.let { current ->
+            val id = commandStream
+            val item = queued
+            if (id == null || item == null) {
+                bestEffortHttp(connection, "POST", "/stop")
+            } else {
+                // A receiver that queues video leaves /stop unanswered; taking what it plays out of the queue ends it.
                 try {
-                    connection.rtsp("TEARDOWN")
+                    command(
+                        connection,
+                        id,
+                        mapOf("type" to "removePlayQueueItem", "item" to mapOf("uuid" to item.first)),
+                    )
                 } catch (_: IOException) {
-                    // Best effort: the helpers go either way.
+                    // Best effort: closing the session ends it too.
+                }
+                queued = null
+                ended = true
+            }
+            stream?.let { current ->
+                // Samsung's answer no TEARDOWN once the queue is empty; [close] then ends the session all the same.
+                if (id == null) {
+                    try {
+                        connection.rtsp("TEARDOWN")
+                    } catch (_: IOException) {
+                        // Best effort: the helpers go either way.
+                    }
                 }
                 current.close()
                 stream = null
@@ -136,7 +301,9 @@ class AirPlaySession private constructor(
                 headers = listOf("Content-Type" to PLIST_TYPE),
             ).requireOk("SETUP")
             val eventPort = (setup.plist()?.get("eventPort") as? Number)?.toInt() ?: 0
-            if (eventPort > 0) events = EventChannel.connect(scope, connection.remoteAddress, eventPort, secret)
+            if (eventPort > 0) {
+                events = EventChannel.connect(scope, connection.remoteAddress, eventPort, secret, ::onReceiverCommand)
+            }
             connection.rtsp("RECORD").requireOk("RECORD")
         } catch (e: IOException) {
             events?.close()
@@ -154,6 +321,41 @@ class AirPlaySession private constructor(
             }
         }
         return Stream(timing, events, feedback)
+    }
+
+    /** Sets up the remote control stream a receiver that queues video takes its commands on; its stream ID. */
+    private fun setUpCommandStream(connection: AirPlayConnection): Int {
+        val body = mapOf(
+            "streams" to listOf(
+                linkedMapOf(
+                    "type" to REMOTE_CONTROL_STREAM,
+                    "controlType" to 1,
+                    "channelID" to "${receiver.id}-RCS-2",
+                    "clientUUID" to UUID.randomUUID().toString().uppercase(),
+                    "clientTypeUUID" to VIDEO_CLIENT_TYPE,
+                ),
+            ),
+        )
+        val answer = connection.rtsp(
+            "SETUP",
+            body = BinaryPlist.encode(body),
+            headers = listOf("Content-Type" to PLIST_TYPE),
+        )
+            .requireOk("SETUP of its remote control stream")
+        val streams = answer.plist()?.get("streams") as? List<*>
+        return ((streams?.firstOrNull() as? Map<*, *>)?.get("streamID") as? Number)?.toInt()
+            ?: throw IOException("${receiver.name} gave no remote control stream")
+    }
+
+    /** Sends [command] on the remote control stream [streamId]: a binary property list inside `params.data`. */
+    private fun command(connection: AirPlayConnection, streamId: Int, command: Map<String, Any?>) {
+        val body = BinaryPlist.encode(mapOf("params" to mapOf("data" to BinaryPlist.encode(command))))
+        connection.rtsp(
+            "POST",
+            "/command",
+            body,
+            listOf("Content-Type" to PLIST_TYPE, "X-Apple-StreamID" to streamId.toString()),
+        ).requireOk("${command["type"]}")
     }
 
     private fun AirPlayMessage.requireOk(what: String): AirPlayMessage {
@@ -225,6 +427,65 @@ class AirPlaySession private constructor(
 
     companion object {
         private const val PLIST_TYPE = "application/x-apple-binary-plist"
+
+        /** The stream type of a remote control stream, which takes a video v2 receiver's commands. */
+        private const val REMOTE_CONTROL_STREAM = 130
+
+        /** The client type macOS names for video it sends this way. */
+        private const val VIDEO_CLIENT_TYPE = "A6B27562-B43A-4F2D-B75F-82391E250194"
+
+        /** How long a receiver that queues video may take to say what it plays. */
+        private val REPLY_TIMEOUT = 3.seconds
+
+        /** A time a receiver takes as "none". */
+        private val INVALID_TIME = mapOf("flags" to 0, "value" to 0, "epoch" to 0, "timescale" to 0)
+
+        /** The play queue item for [url] from [startSeconds], as macOS sends one for HLS. */
+        internal fun queueItem(url: String, startSeconds: Double): Map<String, Any?> = buildMap {
+            put("uuid", UUID.randomUUID().toString().uppercase())
+            put("Content-Location", url)
+            // HLS must be "streaming" here; as "file" a playlist may never start.
+            put("mediaType", "streaming")
+            put("timeToPausePlayback", INVALID_TIME)
+            put("timeToPauseBuffering", INVALID_TIME)
+            if (startSeconds > 0) {
+                put(
+                    "Start-Position",
+                    mapOf("flags" to 1, "value" to (startSeconds * NANOS).toLong(), "epoch" to 0, "timescale" to NANOS),
+                )
+            }
+            put("playbackRestrictions", 0)
+            put("referenceRestrictions", 3)
+            put("supportsIntegratedTimeline", false)
+            put("allowedCommonMediaClientDataKeys", 0)
+            put("snapTimeToPausePlayback", false)
+            put("clientBundleID", "io.github.bierdav.quay")
+        }
+
+        private const val NANOS = 1_000_000_000
+
+        /**
+         * Reads what a receiver that queues video answered to `playbackInfo` ([info]); null when nothing is loaded.
+         * Its times are dictionaries of `value` over `timescale`.
+         */
+        internal fun parseQueuedStatus(info: Map<String, Any?>?): AirPlayStatus? {
+            if (info == null || info["playbackState"] == "stopped") return null
+            val duration = seconds(info["duration"]) ?: return null
+            return AirPlayStatus(
+                positionSeconds = seconds(info["position"]) ?: 0.0,
+                durationSeconds = duration,
+                playing = ((info["rate"] as? Number)?.toDouble() ?: 0.0) > 0.0,
+            )
+        }
+
+        /** A receiver's time, in seconds; null for one it marks as not valid. */
+        private fun seconds(time: Any?): Double? {
+            val map = time as? Map<*, *> ?: return null
+            val flags = (map["flags"] as? Number)?.toLong() ?: 0
+            val timescale = (map["timescale"] as? Number)?.toDouble() ?: 0.0
+            val value = (map["value"] as? Number)?.toDouble() ?: return null
+            return if (flags and 1L == 0L || timescale <= 0.0) null else value / timescale
+        }
         private const val SENDER_ID = "AA:BB:CC:DD:EE:FF"
         private val FEEDBACK_INTERVAL = 2.seconds
         private val RETRY_AS_HTTP = setOf(404, 405, 501)

@@ -98,6 +98,10 @@ class AirPlayCodecTest {
         assertTrue(tv.playsVideo)
         assertFalse(airportExpress.playsVideo)
         assertTrue(receiver(1L).playsVideo)
+        // bedroom-tv plays video only through AirPlay video v2's play queue.
+        assertTrue(tv.queuesVideo)
+        assertFalse(receiver(1L).queuesVideo)
+        assertFalse(receiver(1L or (1L shl 49)).queuesVideo)
     }
 
     @Test
@@ -198,6 +202,54 @@ class AirPlayCodecTest {
         assertFailsWith<AirPlayPlaybackError> {
             AirPlaySession.parseStatus(mapOf("error" to mapOf("code" to -12938L, "domain" to "CoreMediaErrorDomain")))
         }
+    }
+
+    @Test
+    fun `a queue item starts where it is asked to, in nanoseconds`() {
+        val item = AirPlaySession.queueItem("https://tv.example/master.m3u8", 30.5)
+        assertEquals("https://tv.example/master.m3u8", item["Content-Location"])
+        assertEquals("streaming", item["mediaType"])
+        assertEquals<Map<*, Long>>(
+            mapOf("flags" to 1L, "value" to 30_500_000_000L, "epoch" to 0L, "timescale" to 1_000_000_000L),
+            (item["Start-Position"] as Map<*, *>).mapValues { (it.value as Number).toLong() },
+        )
+        assertTrue(item.getValue("uuid") != AirPlaySession.queueItem("https://tv.example/master.m3u8", 0.0)["uuid"])
+        assertFalse("Start-Position" in AirPlaySession.queueItem("https://tv.example/master.m3u8", 0.0))
+    }
+
+    @Test
+    fun `queued playback info maps to a status`() {
+        fun time(value: Long, flags: Int = 1) = mapOf("value" to value, "timescale" to 1000L, "flags" to flags)
+        assertEquals(
+            AirPlayStatus(positionSeconds = 31.527, durationSeconds = 600.0, playing = true),
+            AirPlaySession.parseQueuedStatus(
+                mapOf(
+                    "rate" to 1L,
+                    "position" to time(31_527),
+                    "duration" to time(600_000),
+                    "playbackState" to "playing",
+                ),
+            ),
+        )
+        assertEquals(
+            false,
+            AirPlaySession.parseQueuedStatus(mapOf("rate" to 0L, "duration" to time(600_000)))?.playing,
+        )
+        // Nothing loaded yet: its duration is not valid.
+        assertNull(AirPlaySession.parseQueuedStatus(mapOf("rate" to 0L, "duration" to time(0, flags = 0))))
+        assertNull(
+            AirPlaySession.parseQueuedStatus(mapOf("duration" to time(600_000), "playbackState" to "stopped")),
+        )
+        assertNull(AirPlaySession.parseQueuedStatus(null))
+    }
+
+    @Test
+    fun `a receiver's command on the event channel is read from its nested plist`() {
+        val command = mapOf("type" to "playbackState", "name" to "paused")
+        val body = BinaryPlist.encode(mapOf("params" to mapOf("data" to BinaryPlist.encode(command))))
+        assertEquals(command, EventChannel.decodeCommand(body))
+        assertNull(EventChannel.decodeCommand(BinaryPlist.encode(mapOf("params" to mapOf<String, Any?>()))))
+        assertNull(EventChannel.decodeCommand("not a plist".toByteArray()))
     }
 
     @Test

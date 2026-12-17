@@ -75,9 +75,14 @@ internal class TimingResponder(scope: CoroutineScope, address: InetAddress) : Cl
 
 /**
  * The event channel a receiver opens a port for in its SETUP answer. It has to be connected (encrypted with keys from
- * the session's secret) for playback to go ahead; the receiver's messages on it are only acknowledged.
+ * the session's secret) for playback to go ahead. The receiver's messages on it are acknowledged; the commands among
+ * them (`POST /command`, as a TV that only speaks AirPlay video v2 reports playback) go to [onCommand], decoded.
  */
-internal class EventChannel private constructor(private val socket: Socket, cipher: HapFrameCipher) : Closeable {
+internal class EventChannel private constructor(
+    private val socket: Socket,
+    cipher: HapFrameCipher,
+    private val onCommand: ((Map<String, Any?>) -> Unit)?,
+) : Closeable {
     init {
         socket.soTimeout = 0
     }
@@ -95,6 +100,7 @@ internal class EventChannel private constructor(private val socket: Socket, ciph
     /** Reads the next request and answers 200; false once the connection is gone. */
     private fun acknowledgeNext(): Boolean = try {
         val request = AirPlayMessage.read(input)
+        if (request.start.startsWith("POST /command ")) decodeCommand(request.body)?.let { onCommand?.invoke(it) }
         val protocol = request.start.substringAfterLast(' ').ifBlank { "RTSP/1.0" }
         val headers = buildList {
             add("Content-Length" to "0")
@@ -119,8 +125,28 @@ internal class EventChannel private constructor(private val socket: Socket, ciph
     companion object {
         private const val CONNECT_TRIES = 5
 
-        /** Connects to the event [port] and keeps acknowledging what comes in on [scope]. */
-        suspend fun connect(scope: CoroutineScope, host: InetAddress, port: Int, secret: ByteArray): EventChannel {
+        /**
+         * The command in a `POST /command` [body]: a binary property list whose `params.data` is the command, itself a
+         * binary property list. Null when it is not one.
+         */
+        fun decodeCommand(body: ByteArray): Map<String, Any?>? = runCatching {
+            val outer = BinaryPlist.decode(body) as? Map<*, *>
+            val data = (outer?.get("params") as? Map<*, *>)?.get("data") as? ByteArray
+            @Suppress("UNCHECKED_CAST")
+            data?.let { BinaryPlist.decode(it) as? Map<String, Any?> }
+        }.getOrNull()
+
+        /**
+         * Connects to the event [port] and keeps acknowledging what comes in on [scope], handing the commands among it
+         * to [onCommand].
+         */
+        suspend fun connect(
+            scope: CoroutineScope,
+            host: InetAddress,
+            port: Int,
+            secret: ByteArray,
+            onCommand: ((Map<String, Any?>) -> Unit)? = null,
+        ): EventChannel {
             // The keys are named from the receiver's side: it writes with the "write" key, so this end reads with it.
             val cipher = HapFrameCipher(
                 writeKey = HapCrypto.hkdf("Events-Salt", "Events-Read-Encryption-Key", secret),
@@ -131,7 +157,7 @@ internal class EventChannel private constructor(private val socket: Socket, ciph
                 val socket = Socket()
                 try {
                     socket.connect(InetSocketAddress(host, port), AirPlayConnection.TIMEOUT.inWholeMilliseconds.toInt())
-                    return EventChannel(socket, cipher).also { it.serve(scope) }
+                    return EventChannel(socket, cipher, onCommand).also { it.serve(scope) }
                 } catch (e: IOException) {
                     runCatching { socket.close() }
                     // Some receivers open the port a little after answering SETUP.
