@@ -244,13 +244,12 @@ fun PlayerScreen(
     )
     val preview by produceState(PlayerPreview(), playback) { value = playback.preview() }
     val syncedIntro by playback.intro.collectAsStateWithLifecycle(null)
-    val intro = playback.introOverride ?: syncedIntro?.takeUnless { it.manual && playback.ignoreSyncedManualIntro }
+    val intro = playback.shownIntro(syncedIntro)
     val overlay = remember(playback) { PlayerOverlay(playback) }
     var zoom by remember { mutableStateOf(VideoZoom.FIT) }
     var showRemaining by remember { mutableStateOf(false) }
     val haze = rememberHazeState()
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     val tv = LocalTvMode.current
     // On a TV, whether the remote has moved focus from the video onto one of the HUD's controls.
     var onControls by remember { mutableStateOf(false) }
@@ -263,6 +262,11 @@ fun PlayerScreen(
     val pointerInside = rememberPointerInside(overlay, window, fullscreen)
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hostExtras = extras(playback)
+    // Away, the session plays on with nothing of the player in the window: the app underneath has it, its back and its
+    // keys, and the window its own shape again.
+    if (hostExtras.away) return
+    // Each time the player shows, so its keys work at once again after it was away.
+    LaunchedEffect(Unit) { focus.requestFocus() }
     // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
     // while the host asks, e.g. with its AirPlay menu open.
     val hudPinned = hostExtras.elsewhere != null || hostExtras.pinsControls || overlay.pinnedBy(onControls)
@@ -334,6 +338,10 @@ fun PlayerScreen(
         }
     }
 }
+
+/** The intro to skip: one set here, else the synced one, unless that is a manual one this session ignores. */
+private fun PlayerSession.shownIntro(synced: IntroInterval?): IntroInterval? =
+    introOverride ?: synced?.takeUnless { it.manual && ignoreSyncedManualIntro }
 
 /** Whether the pointer is over the window; the HUD shows while it moves and hides once it leaves. */
 @Composable
