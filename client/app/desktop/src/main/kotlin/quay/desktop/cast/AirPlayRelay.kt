@@ -148,12 +148,19 @@ internal class AirPlayRelay(
         castJob = scope.launch {
             previous?.cancelAndJoinQuietly()
             val connected = connect(receiver, asker = from ?: selfId) ?: return@launch
-            lock.withLock {
-                // The TV before lets go of what it played, as a stop would have it.
-                runCatching { connection?.stop() }
-                closeLocked()
-                connection = connected
-                target = receiver
+            var handedOver = false
+            try {
+                lock.withLock {
+                    // The TV before lets go of what it played, as a stop would have it.
+                    runCatching { connection?.stop() }
+                    closeLocked()
+                    connection = connected
+                    target = receiver
+                    handedOver = true
+                }
+            } finally {
+                // Stopped before it was the relay's to close: it closes here.
+                if (!handedOver) runCatching { connected.close() }
             }
             request?.let { start(it) }
         }
