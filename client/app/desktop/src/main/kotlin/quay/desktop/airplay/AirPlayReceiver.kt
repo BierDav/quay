@@ -19,12 +19,19 @@ data class AirPlayReceiver(
     /** Its TXT `model`, e.g. "Q60DD" or "AppleTV14,1". */
     val model: String?,
 ) {
-    /** Whether it plays video from a URL (feature bit 0 Video or bit 4 HTTP Live Streams). */
-    val playsVideo: Boolean get() = features and (FEATURE_VIDEO or FEATURE_HLS) != 0L
+    /** Whether it plays video from a URL (feature bit 0 Video, bit 4 HTTP Live Streams or bit 49 Video v2). */
+    val playsVideo: Boolean get() = features and (FEATURE_VIDEO or FEATURE_HLS or FEATURE_VIDEO_V2) != 0L
+
+    /**
+     * Whether it only plays video as AirPlay video v2 (bit 49 without bit 0), as third-party TVs do: it has no /play
+     * and takes a URL into its play queue instead ([AirPlaySession]).
+     */
+    val queuesVideo: Boolean get() = features and FEATURE_VIDEO_V2 != 0L && features and FEATURE_VIDEO == 0L
 
     companion object {
         private const val FEATURE_VIDEO = 1L shl 0
         private const val FEATURE_HLS = 1L shl 4
+        private const val FEATURE_VIDEO_V2 = 1L shl 49
 
         /**
          * Reads a TXT `features` value: "0xLOW" or "0xLOW,0xHIGH", each half 32 bits, to `(HIGH shl 32) or LOW`.
