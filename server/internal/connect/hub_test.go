@@ -439,3 +439,178 @@ func TestCloseEndsEverySession(t *testing.T) {
 		t.Fatalf("connect after close: %v", err)
 	}
 }
+
+func TestReceiversShowOnTheirDeviceAndLastOnlyAsLongAsItsSession(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	mac := mustConnect(t, h, profile, "mac", KindDesktop)
+	phone := mustConnect(t, h, profile, "phone", KindPhone)
+	<-phone.Changed()
+
+	tv := CastReceiver{ID: "airplay", Name: "  Living room TV ", Kind: ReceiverAirPlay}
+	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "airplay"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-phone.Changed():
+	default:
+		t.Fatal("the phone did not hear of the mac's receivers")
+	}
+	byID := map[string]Device{}
+	for _, d := range h.Devices(profile) {
+		byID[d.ID] = d
+	}
+	got := byID["mac"]
+	if len(got.Receivers) != 1 || got.Receivers[0].Name != "Living room TV" || got.Casting != "airplay" {
+		t.Fatalf("mac shows %+v casting %q", got.Receivers, got.Casting)
+	}
+	if len(byID["phone"].Receivers) != 0 {
+		t.Fatalf("the phone shows %+v", byID["phone"].Receivers)
+	}
+
+	// The same list again changes nothing, so nobody hears of it.
+	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "airplay"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-phone.Changed():
+		t.Fatal("an unchanged list was announced")
+	default:
+	}
+
+	// A device that connects again starts with none: they were its old session's.
+	mac.Close()
+	mustConnect(t, h, profile, "mac", KindDesktop)
+	for _, d := range h.Devices(profile) {
+		if d.ID == "mac" && (len(d.Receivers) != 0 || d.Casting != "") {
+			t.Fatalf("the new session kept %+v casting %q", d.Receivers, d.Casting)
+		}
+	}
+}
+
+func TestReceiversAreChecked(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	mustConnect(t, h, profile, "mac", KindDesktop)
+	tv := CastReceiver{ID: "tv", Name: "TV", Kind: ReceiverChromecast}
+	many := make([]CastReceiver, maxReceivers+1)
+	for i := range many {
+		many[i] = CastReceiver{ID: uuid.NewString(), Name: "TV", Kind: ReceiverChromecast}
+	}
+	cases := map[string]struct {
+		receivers []CastReceiver
+		casting   string
+	}{
+		"no id":             {[]CastReceiver{{Name: "TV", Kind: ReceiverChromecast}}, ""},
+		"blank name":        {[]CastReceiver{{ID: "tv", Name: "  ", Kind: ReceiverChromecast}}, ""},
+		"unknown kind":      {[]CastReceiver{{ID: "tv", Name: "TV", Kind: "miracast"}}, ""},
+		"the same id":       {[]CastReceiver{tv, tv}, ""},
+		"casting elsewhere": {[]CastReceiver{tv}, "other"},
+		"too many":          {many, ""},
+	}
+	for name, c := range cases {
+		if err := h.Receivers(profile, "mac", c.receivers, c.casting); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+	if err := h.Receivers(profile, "gone", []CastReceiver{tv}, ""); !errors.Is(err, ErrUnknownDevice) {
+		t.Fatalf("offline device: %v", err)
+	}
+}
+
+func TestCastGoesToTheDeviceThatReachesTheReceiver(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	mac := mustConnect(t, h, profile, "mac", KindDesktop)
+	tv := mustConnect(t, h, profile, "tv", KindTV)
+	mustConnect(t, h, profile, "phone", KindPhone)
+	if err := h.Receivers(profile, "mac", []CastReceiver{{ID: "airplay", Name: "Apple TV", Kind: ReceiverAirPlay}}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Nothing to play yet: the mac only connects to the receiver, and nothing becomes active.
+	if _, err := h.Send(profile, "mac", Command{From: "phone", Action: ActionCast, ReceiverID: "airplay"}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := nextCommand(t, mac); cmd.Action != ActionCast || cmd.ReceiverID != "airplay" || cmd.Media != nil {
+		t.Fatalf("mac got %+v", cmd)
+	}
+	if active := activeID(h.Devices(profile)); active != "" {
+		t.Fatalf("%q became active", active)
+	}
+
+	// The TV plays; casting it moves playback to the mac, and the TV stops at once.
+	m := media()
+	if err := h.Report(profile, "tv", &Playback{Media: m, PositionSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+	position := 60.0
+	if _, err := h.Send(profile, "mac", Command{
+		From: "phone", Action: ActionCast, ReceiverID: "airplay", Media: &m, PositionSeconds: &position,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := nextCommand(t, mac); cmd.Action != ActionCast || cmd.Media == nil || cmd.Media.VideoID != m.VideoID {
+		t.Fatalf("mac got %+v", cmd)
+	}
+	if cmd := nextCommand(t, tv); cmd.Action != ActionStop || cmd.From != "mac" {
+		t.Fatalf("tv got %+v", cmd)
+	}
+	if active := activeID(h.Devices(profile)); active != "mac" {
+		t.Fatalf("active is %q, want mac", active)
+	}
+	// What the TV still reports was on its way before the stop.
+	if err := h.Report(profile, "tv", &Playback{Media: m, PositionSeconds: 61}); err != nil {
+		t.Fatal(err)
+	}
+	if active := activeID(h.Devices(profile)); active != "mac" {
+		t.Fatalf("a late report took playback back to %q", active)
+	}
+}
+
+func TestCastIsRefusedWhereItCannotGo(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	mac := mustConnect(t, h, profile, "mac", KindDesktop)
+	remote, err := h.Connect(profile, Info{ID: "remote", Name: "Remote", Kind: KindPhone, CanPlay: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remote.Close)
+	airplay := []CastReceiver{{ID: "airplay", Name: "Apple TV", Kind: ReceiverAirPlay}}
+	if err := h.Receivers(profile, "mac", airplay, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Receivers(profile, "remote", airplay, ""); err != nil {
+		t.Fatal(err)
+	}
+	m := media()
+	if _, err := h.Send(profile, "mac", Command{Action: ActionCast, ReceiverID: "other"}); !errors.Is(err, ErrUnknownCast) {
+		t.Fatalf("unknown receiver: %v", err)
+	}
+	if _, err := h.Send(profile, "mac", Command{Action: ActionCast}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no receiver: %v", err)
+	}
+	if _, err := h.Send(profile, "mac", Command{Action: ActionPause, ReceiverID: "airplay"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a receiver on a pause: %v", err)
+	}
+	if _, err := h.Send(profile, "mac", Command{
+		Action: ActionCast, ReceiverID: "airplay", Media: &Media{Title: "x"},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad media: %v", err)
+	}
+	if _, err := h.Send(profile, "remote", Command{
+		Action: ActionCast, ReceiverID: "airplay", Media: &m,
+	}); !errors.Is(err, ErrCannotPlay) {
+		t.Fatalf("a device that cannot play: %v", err)
+	}
+	// Without media there is nothing for it to play: it may still connect.
+	if _, err := h.Send(profile, "remote", Command{Action: ActionCast, ReceiverID: "airplay"}); err != nil {
+		t.Fatalf("connect only: %v", err)
+	}
+	noCommand(t, mac)
+}

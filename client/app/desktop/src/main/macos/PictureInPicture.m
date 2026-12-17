@@ -591,6 +591,22 @@ BOOL QuayAirPlayShowPicker(NSWindow *window, AVPlayer *player, NSRect anchor) {
     return YES;
 }
 
+/**
+ * Opens the AirPlay menu for [player] at the cursor, kept inside the window's content: for a pick that has no button
+ * of its own under it (a row of the Connect bar's list, or a video that starts after AirPlay was picked). Main thread.
+ */
+BOOL QuayAirPlayShowPickerAtMouse(NSWindow *window, AVPlayer *player) {
+    NSView *content = window.contentView;
+    if (!content) return NO;
+    NSRect bounds = content.bounds;
+    NSPoint point = [content convertPoint:[window mouseLocationOutsideOfEventStream] fromView:nil];
+    CGFloat x = MIN(MAX(point.x, NSMinX(bounds)), NSMaxX(bounds));
+    CGFloat y = MIN(MAX(point.y, NSMinY(bounds)), NSMaxY(bounds));
+    // QuayAirPlayShowPicker takes the anchor from the content view's top left.
+    CGFloat top = content.isFlipped ? y : NSHeight(bounds) - y;
+    return QuayAirPlayShowPicker(window, player, NSMakeRect(x - 1, top - 1, 2, 2));
+}
+
 /** Drops the window's picker, e.g. when the player closes. */
 void QuayAirPlayRelease(NSWindow *window) {
     AVRoutePickerView *picker = [pickers objectForKey:window];
@@ -684,6 +700,13 @@ JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_showAirPlayPicker(
 ) {
     if (![NSThread isMainThread]) return JNI_FALSE;
     return QuayAirPlayShowPicker(windowFrom(handle), QuayPipPlayer(sid), NSMakeRect(x, y, width, height));
+}
+
+JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_showAirPlayPickerAtMouse(
+    JNIEnv *env, jobject self, jlong handle, jlong sid
+) {
+    if (![NSThread isMainThread]) return JNI_FALSE;
+    return QuayAirPlayShowPickerAtMouse(windowFrom(handle), QuayPipPlayer(sid));
 }
 
 JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_airPlayPickerOpen(JNIEnv *env, jobject self) {

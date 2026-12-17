@@ -23,7 +23,8 @@ interface PlayerExtras {
 
     /**
      * Whether the player shows the Connect button, whose side card ([ConnectPanel]) lists where else the video
-     * can play: the profile's other Quay devices and the platform's receivers (AirPlay, Cast).
+     * can play, as the Connect bar does ([ConnectPlayerPanel]): the profile's Quay devices and the receivers to cast
+     * to (AirPlay, Cast).
      */
     val hasConnect: Boolean get() = false
 

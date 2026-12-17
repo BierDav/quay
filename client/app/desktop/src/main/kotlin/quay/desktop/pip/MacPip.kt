@@ -70,6 +70,9 @@ internal object MacPip {
         height: Double,
     ): Boolean
 
+    /** Opens the AirPlay menu at the cursor, kept inside [window]'s content. */
+    external fun showAirPlayPickerAtMouse(window: Long, sessionId: Long): Boolean
+
     external fun releaseAirPlay(window: Long)
 }
 

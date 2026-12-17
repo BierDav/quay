@@ -145,6 +145,29 @@ components:
         - page
         - totalPages
       type: object
+    ConnectCastReceiver:
+      additionalProperties: false
+      properties:
+        id:
+          description: Stable for the device that reaches it, e.g. its route.
+          maxLength: 256
+          minLength: 1
+          type: string
+        kind:
+          enum:
+            - chromecast
+            - airplay
+          type: string
+        name:
+          description: What people call it, e.g. 'Living room TV'.
+          maxLength: 80
+          minLength: 1
+          type: string
+      required:
+        - id
+        - name
+        - kind
+      type: object
     ConnectCommand:
       additionalProperties: false
       properties:
@@ -162,6 +185,7 @@ components:
             - resume
             - seek
             - stop
+            - cast
           type: string
         from:
           description: The device that sent it, if it said.
@@ -171,12 +195,15 @@ components:
           type: string
         media:
           $ref: "#/components/schemas/ConnectMedia"
-          description: "For play: what to play."
+          description: "For play: what to play. For cast: what to play on the receiver, if anything yet."
         positionSeconds:
-          description: "For play: where to start; for seek: where to go."
+          description: "For play and cast: where to start; for seek: where to go."
           format: double
           minimum: 0
           type: number
+        receiverId:
+          description: "For cast: the receiver, one of the device's receivers."
+          type: string
       required:
         - id
         - action
@@ -190,6 +217,9 @@ components:
         canPlay:
           description: Whether the device can play videos itself.
           type: boolean
+        casting:
+          description: The receiver (one of receivers) the device casts to now.
+          type: string
         connectedAt:
           format: date-time
           type: string
@@ -209,6 +239,13 @@ components:
         playback:
           $ref: "#/components/schemas/ConnectPlayback"
           description: What it plays; absent while it plays nothing.
+        receivers:
+          description: The cast receivers the device reaches, which other devices can cast to through it.
+          items:
+            $ref: "#/components/schemas/ConnectCastReceiver"
+          type:
+            - array
+            - "null"
         updatedAt:
           description: When the playback was last reported; positions advance from here while not paused.
           format: date-time
@@ -1100,6 +1137,29 @@ components:
           $ref: "#/components/schemas/ConnectPlayback"
           description: What the device plays now; absent when it plays nothing.
       type: object
+    ReportReceiversInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ReportReceiversInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        casting:
+          description: The receiver it casts to now; absent while it casts to none.
+          maxLength: 256
+          type: string
+        receivers:
+          description: Every cast receiver the device reaches now.
+          items:
+            $ref: "#/components/schemas/ConnectCastReceiver"
+          maxItems: 32
+          type: array
+      required:
+        - receivers
+      type: object
     ResolveEpisodeInputBody:
       additionalProperties: false
       properties:
@@ -1163,6 +1223,7 @@ components:
             - resume
             - seek
             - stop
+            - cast
           type: string
         from:
           description: The sending device, so it can tell its own commands apart.
@@ -1170,12 +1231,16 @@ components:
           type: string
         media:
           $ref: "#/components/schemas/ConnectMedia"
-          description: "For play: what to play."
+          description: "For play: what to play. For cast: what to play on the receiver, if anything yet."
         positionSeconds:
-          description: "For play: where to start; for seek: where to go."
+          description: "For play and cast: where to start; for seek: where to go."
           format: double
           minimum: 0
           type: number
+        receiverId:
+          description: "For cast: the receiver, one of the device's receivers."
+          maxLength: 256
+          type: string
       required:
         - action
       type: object
@@ -2986,6 +3051,69 @@ paths:
       security:
         - bearer: []
       summary: Report what this device plays
+      tags:
+        - connect
+  /v1/connect/devices/{deviceId}/receivers:
+    put:
+      description: The profile's other devices list them, and cast to one by sending this device a `cast` command. Like presence, they last only as long as the device's event stream.
+      operationId: reportConnectReceivers
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema:
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9_-]+$
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportReceiversInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: Report the cast receivers this device reaches
       tags:
         - connect
   /v1/connect/transfer:

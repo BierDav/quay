@@ -49,9 +49,18 @@ type sendConnectCommandInput struct {
 	DeviceID string `path:"deviceId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_-]+$"`
 	Body     struct {
 		From            string         `json:"from,omitempty" maxLength:"64" doc:"The sending device, so it can tell its own commands apart."`
-		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop"`
-		Media           *connect.Media `json:"media,omitempty" doc:"For play: what to play."`
-		PositionSeconds *float64       `json:"positionSeconds,omitempty" minimum:"0" doc:"For play: where to start; for seek: where to go."`
+		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop,cast"`
+		Media           *connect.Media `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
+		PositionSeconds *float64       `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
+		ReceiverID      string         `json:"receiverId,omitempty" maxLength:"256" doc:"For cast: the receiver, one of the device's receivers."`
+	}
+}
+
+type reportReceiversInput struct {
+	DeviceID string `path:"deviceId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_-]+$"`
+	Body     struct {
+		Receivers []connect.CastReceiver `json:"receivers" maxItems:"32" nullable:"false" doc:"Every cast receiver the device reaches now."`
+		Casting   string                 `json:"casting,omitempty" maxLength:"256" doc:"The receiver it casts to now; absent while it casts to none."`
 	}
 }
 
@@ -89,6 +98,8 @@ func connectError(err error) error {
 	switch {
 	case errors.Is(err, connect.ErrUnknownDevice):
 		return huma.Error404NotFound("no such device is online")
+	case errors.Is(err, connect.ErrUnknownCast):
+		return huma.Error404NotFound("that device does not reach that receiver")
 	case errors.Is(err, connect.ErrCannotPlay):
 		return huma.Error422UnprocessableEntity("that device cannot play videos")
 	case errors.Is(err, connect.ErrNothingPlays):
@@ -142,6 +153,28 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "reportConnectReceivers", Method: http.MethodPut, Path: "/v1/connect/devices/{deviceId}/receivers",
+		Summary: "Report the cast receivers this device reaches", Tags: []string{"connect"},
+		Description: "The profile's other devices list them, and cast to one by sending this device a `cast` command. " +
+			"Like presence, they last only as long as the device's event stream.",
+		DefaultStatus: http.StatusNoContent, MaxBodyBytes: 32768,
+		Security: bearerSecurity, Errors: []int{400, 401, 404, 503},
+	}, func(ctx context.Context, input *reportReceiversInput) (*struct{}, error) {
+		p, ok := PrincipalFromContext(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		h, err := connectHub(hub)
+		if err != nil {
+			return nil, err
+		}
+		if err := h.Receivers(p.ProfileID, input.DeviceID, input.Body.Receivers, input.Body.Casting); err != nil {
+			return nil, connectError(err)
+		}
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
 		OperationID: "sendConnectCommand", Method: http.MethodPost, Path: "/v1/connect/devices/{deviceId}/commands",
 		Summary: "Send a playback command to one of the profile's devices", Tags: []string{"connect"},
 		DefaultStatus: http.StatusAccepted, MaxBodyBytes: 8192,
@@ -157,6 +190,7 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 		}
 		cmd, err := h.Send(p.ProfileID, input.DeviceID, connect.Command{
 			From: input.Body.From, Action: input.Body.Action, Media: input.Body.Media, PositionSeconds: input.Body.PositionSeconds,
+			ReceiverID: input.Body.ReceiverID,
 		})
 		if err != nil {
 			return nil, connectError(err)

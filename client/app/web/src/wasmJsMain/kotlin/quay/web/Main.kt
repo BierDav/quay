@@ -139,6 +139,7 @@ private fun WebApp(
                     railTopPadding = 19.5.dp,
                     windowInsets = insets,
                     connect = connect.host,
+                    cast = connect.cast,
                 )
                 NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
                 val pairCode by auth.pairCode.collectAsStateWithLifecycle()
