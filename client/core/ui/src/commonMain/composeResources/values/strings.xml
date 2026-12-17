@@ -56,6 +56,9 @@
     <string name="downloads_status_paused_metered">Paused until you are on an unmetered network</string>
     <string name="downloads_show_stop">Stop downloading this show</string>
     <string name="downloads_show_delete">Delete the downloads of this show</string>
+    <string name="downloads_size_of">%1$s of %2$s</string>
+    <string name="downloads_total">%1$s on this device</string>
+    <string name="downloads_total_remaining">%1$s on this device, about %2$s still to download</string>
     <string name="catalog_see_all">See all %1$s</string>
     <string name="action_back">Back</string>
     <string name="category_watchlist_empty">Titles you add to your watchlist appear here.</string>

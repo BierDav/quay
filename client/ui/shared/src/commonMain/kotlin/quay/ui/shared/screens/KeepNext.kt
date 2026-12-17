@@ -3,6 +3,7 @@ package quay.ui.shared.screens
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import kotlinx.coroutines.withContext
 import quay.data.db.SelectShowEpisodes
+import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeRef
 import quay.data.model.smartDownloadPlan
 import quay.data.sync.ProfileSyncStore
@@ -14,6 +15,10 @@ internal fun SelectShowEpisodes.ref() = EpisodeRef(id, season_number.toInt(), ep
 /** How notifications name an episode's download. */
 internal fun episodeDownloadLabel(showName: String, episode: EpisodeRef) =
     "$showName S${episode.seasonNumber}E${episode.episodeNumber}"
+
+/** Where an episode of the show [titleId] waits in the download queue: after the show's earlier episodes. */
+internal fun episodeDownloadOrder(titleId: String, episode: EpisodeRef) =
+    DownloadOrder(titleId, episode.seasonNumber, episode.episodeNumber)
 
 /**
  * Keep next, run whenever an episode starts playing, from the title page or the Downloads page: for a show with keep
@@ -35,6 +40,12 @@ internal suspend fun keepNextFrom(
     val plan = smartDownloadPlan(episodes, episodeId, platform.downloads.value.keys, SMART_DOWNLOAD_WINDOW)
     plan.toDeleteVideoIds.forEach(platform::removeDownload)
     plan.toDownload.forEach { episode ->
-        episode.videoId?.let { platform.enqueueDownload(it, episodeDownloadLabel(showName, episode)) }
+        episode.videoId?.let {
+            platform.enqueueDownload(
+                it,
+                episodeDownloadLabel(showName, episode),
+                episodeDownloadOrder(titleId, episode),
+            )
+        }
     }
 }

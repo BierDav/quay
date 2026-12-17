@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import quay.api.QuayApiClient
+import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -22,7 +23,7 @@ internal class WebPlatformBridge(private val auth: WebAuth) : QuayPlatformBridge
     override fun isSeriesTracked(titleId: String): Boolean = false
     override fun setSeriesTracked(titleId: String, tracked: Boolean) = Unit
     override fun downloadedSizeBytes(videoId: String): Long = 0L
-    override fun enqueueDownload(videoId: String, label: String) = Unit
+    override fun enqueueDownload(videoId: String, label: String, order: DownloadOrder) = Unit
     override fun removeDownload(videoId: String) = Unit
 
     private val nowPlayingState = MutableStateFlow<PlaybackRequest?>(null)

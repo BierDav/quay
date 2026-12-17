@@ -92,6 +92,7 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import quay.api.QuayApiClient
+import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.data.download.DownloadStatus
 import quay.data.model.ProfileId
@@ -146,7 +147,7 @@ internal class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     private val client = api
     override val downloads = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     override val pauseOnMetered = MutableStateFlow(true)
-    val retried = mutableListOf<String>()
+    val retried = mutableListOf<Pair<String, DownloadOrder>>()
     val tracked = mutableSetOf<String>()
     val enqueued = mutableListOf<Pair<String, String>>()
     val played = mutableListOf<PlaybackRequest>()
@@ -170,7 +171,7 @@ internal class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
     }
 
     override fun downloadedSizeBytes(videoId: String) = 1_610_612_736L
-    override fun enqueueDownload(videoId: String, label: String) {
+    override fun enqueueDownload(videoId: String, label: String, order: DownloadOrder) {
         enqueued += videoId to label
         downloads.update { it + (videoId to DownloadState(DownloadStatus.QUEUED, 0f, label)) }
     }
@@ -179,8 +180,8 @@ internal class FakePlatform(api: QuayApiClient) : QuayPlatformBridge {
         downloads.update { it - videoId }
     }
 
-    override fun retryDownload(videoId: String) {
-        retried += videoId
+    override fun retryDownload(videoId: String, order: DownloadOrder) {
+        retried += videoId to order
         downloads.update { current ->
             current[videoId]?.let { current + (videoId to it.copy(status = DownloadStatus.QUEUED, error = null)) }
                 ?: current
@@ -738,21 +739,35 @@ class SharedScreensRenderTest {
         platform.tracked += SHOW
         platform.downloads.value = mapOf(
             MOVIE_VIDEO to DownloadState(DownloadStatus.DONE, 1f),
-            episodeVideo(3) to DownloadState(DownloadStatus.DOWNLOADING, 0.5f, bytesPerSecond = 3_145_728L),
+            episodeVideo(3) to DownloadState(
+                DownloadStatus.DOWNLOADING,
+                0.5f,
+                bytesPerSecond = 3_145_728L,
+                bytes = 512L * MIB,
+                totalBytes = 1_024L * MIB,
+            ),
             episodeVideo(4) to DownloadState(DownloadStatus.DONE, 1f),
-            episodeVideo(5) to DownloadState(DownloadStatus.FAILED, 0.25f, error = "No connection to the server"),
+            episodeVideo(5) to DownloadState(
+                DownloadStatus.FAILED,
+                0.25f,
+                error = "No connection to the server",
+                bytes = 256L * MIB,
+                totalBytes = 1_024L * MIB,
+            ),
             episodeVideo(6) to DownloadState(DownloadStatus.WAITING_FOR_STREAM, 0.1f),
         )
         render("downloads", 412, 1100, waitFor = "Test Movie", content = {
             SharedDownloadsScreen(store, platform, onOpenTitle = {})
         }) {
             expect(
+                // Two finished downloads of 1.5 GB each, plus what the running and failed ones saved.
+                "3.7 GB on this device, about 1.2 GB still to download",
                 "Test Show",
                 "Keeps the next 5 episodes",
-                "1 of 4 downloaded · Downloading · 3.0 MB/s · 1 failed",
+                "1 of 4 downloaded · 2.2 GB · Downloading · 3.0 MB/s · 1 failed",
                 "S1 E3 · Third",
-                "50% • 3.0 MB/s",
-                "25% • No connection to the server",
+                "50% • 512 MB of 1.0 GB • 3.0 MB/s",
+                "25% • 256 MB of 1.0 GB • No connection to the server",
                 "10% • Paused while you stream",
                 "1.5 GB",
             )
@@ -763,7 +778,8 @@ class SharedScreensRenderTest {
             assertEquals(0, onAllNodesWithContentDescription("Cancel download").fetchSemanticsNodes().size)
             onNodeWithContentDescription("Retry download").performClick()
             waitForIdle()
-            assertEquals(listOf(episodeVideo(5)), platform.retried)
+            // With its place among the show's episodes, should it have kept none on disk.
+            assertEquals(listOf(episodeVideo(5) to DownloadOrder(SHOW, 1, 5)), platform.retried)
             onNodeWithContentDescription("Stop downloading this show").performClick()
             waitForIdle()
             expect("Test Movie")
@@ -1277,6 +1293,7 @@ private fun fakeArtwork(color: Color, width: Int = 1280, height: Int = 720): Coi
 private val TEAL = Color(0xFF0F7C7A)
 
 private const val FRAME_MS = 16L
+private const val MIB = 1_048_576L
 private const val SETTLE_MS = 2_000L
 private val EMBER = Color(0xFFC4471A)
 
