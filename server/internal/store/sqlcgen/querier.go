@@ -33,11 +33,13 @@ type Querier interface {
 	// Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
 	DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) error
 	DenyPairing(ctx context.Context, userCode string) (int64, error)
-	EvictableMediaBytes(ctx context.Context, keep uuid.UUID) (int64, error)
+	// What FindEvictionCandidate could free with the same arguments.
+	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
-	// The archived package played longest ago, other than the one being restored.
-	FindEvictionCandidate(ctx context.Context, keep uuid.UUID) (FindEvictionCandidateRow, error)
+	// The archived package played longest ago, other than the one being restored
+	// and those played (or archived) since played_before.
+	FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
