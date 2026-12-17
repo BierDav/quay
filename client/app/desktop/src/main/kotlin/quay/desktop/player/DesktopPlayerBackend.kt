@@ -28,15 +28,17 @@ import quay.api.generated.models.IntroInterval as IntroRequest
  */
 internal class DesktopPlayerBackend(
     private val auth: DesktopAuth,
+    /** The profile that plays: the player streams as it, and only while it is open. */
+    private val profile: String,
     private val youtube: YouTubeStreamResolver = YouTubeStreamResolver(),
 ) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
         val local = withContext(Dispatchers.IO) { LocalHlsServer.playlistUrl(videoId) }
         if (local != null) return PlayerStream(local)
         val hold = DesktopDownloads.gate.holdForStream()
-        val remote = runCatching { auth.startPlayback(videoId) }.onFailure { hold.release() }.getOrThrow()
+        val remote = runCatching { auth.startPlayback(videoId, profile) }.onFailure { hold.release() }.getOrThrow()
         val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl) {
-            auth.startPlayback(videoId).streamUrl
+            auth.startPlayback(videoId, profile).streamUrl
         }
         val cached = try {
             session.awaitReady()
@@ -69,7 +71,7 @@ internal class DesktopPlayerBackend(
     }
 
     override suspend fun setIntro(videoId: String, interval: IntroRequest?) {
-        auth.setIntro(videoId, interval)
+        auth.setIntro(videoId, interval, profile)
     }
 }
 
@@ -84,7 +86,7 @@ internal fun NowPlaying(
     connect: DesktopConnect,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
-    val backend = remember(auth) { DesktopPlayerBackend(auth) }
+    val backend = remember(auth, platform.profile) { DesktopPlayerBackend(auth, platform.profile) }
     request?.let { current ->
         key(current) {
             PlayerScreen(

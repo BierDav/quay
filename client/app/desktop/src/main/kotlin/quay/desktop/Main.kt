@@ -72,6 +72,7 @@ import quay.ui.shared.QuayRail
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import java.awt.Taskbar
 import java.util.concurrent.atomic.AtomicBoolean
@@ -190,14 +191,8 @@ fun main(args: Array<String>) {
                         when (auth) {
                             DesktopAuthState.Starting -> SharedLoadingScreen()
 
-                            is DesktopAuthState.SignedOut -> {
-                                SharedSignInScreen(
-                                    server = auth.server,
-                                    error = auth.error,
-                                    waitingForBrowser = auth.waitingForBrowser,
-                                    onSignIn = { server -> scope.launch { desktopAuth.signInWithBrowser(server) } },
-                                )
-                            }
+                            is DesktopAuthState.ChoosingProfile, is DesktopAuthState.SignedOut ->
+                                DesktopSignIn(auth, desktopAuth, scope)
 
                             is DesktopAuthState.SignedIn -> {
                                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
@@ -207,9 +202,10 @@ fun main(args: Array<String>) {
                                     store = auth.store,
                                     library = profileHost.libraryRepository,
                                     error = auth.error,
+                                    onSwitchProfile = { scope.launch { desktopAuth.switchProfile() } },
                                 )
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
-                                    DesktopPlatformBridge(desktopAuth)
+                                    DesktopPlatformBridge(desktopAuth, auth.store.profileId.value)
                                 }
                                 DisposableEffect(platform) {
                                     signedInPlatform.set(platform)
@@ -304,3 +300,26 @@ private val RAIL_TOP_PADDING = 40.dp
  * 12dp bottom spacer plus the 7.5dp an item leaves under its label but not above its indicator.
  */
 private val RAIL_FULLSCREEN_TOP_PADDING = 19.5.dp
+
+/** The profile picker, or signing in a profile, on the Mac: whichever [auth] asks for. */
+@Composable
+private fun DesktopSignIn(auth: DesktopAuthState, desktopAuth: DesktopAuth, scope: CoroutineScope) {
+    when (auth) {
+        is DesktopAuthState.ChoosingProfile -> SharedProfilePickerScreen(
+            profiles = auth.profiles,
+            error = auth.error,
+            onPick = { profile -> scope.launch { desktopAuth.choose(profile) } },
+            onAdd = desktopAuth::addProfile,
+        )
+
+        is DesktopAuthState.SignedOut -> SharedSignInScreen(
+            server = auth.server,
+            error = auth.error,
+            waitingForBrowser = auth.waitingForBrowser,
+            onSignIn = { server -> scope.launch { desktopAuth.signInWithBrowser(server) } },
+            onBack = desktopAuth::back.takeIf { auth.canGoBack },
+        )
+
+        else -> Unit
+    }
+}

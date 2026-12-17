@@ -25,13 +25,17 @@ data class PlaybackRequest(
 
 private val NO_BYTES: StateFlow<Long> = MutableStateFlow(0L)
 
-/** The signed-in profile that every shared screen reads from. */
+/**
+ * The signed-in profile that every shared screen reads from. [onSwitchProfile] leaves it for the profile picker,
+ * where another profile signed in on this device, or a new one, can be picked; null where the platform has none.
+ */
 data class QuaySession(
     val name: String,
     val server: String,
     val store: ProfileSyncStore,
     val library: LibraryRepository,
     val error: String? = null,
+    val onSwitchProfile: (() -> Unit)? = null,
 )
 
 /**

@@ -32,13 +32,13 @@ import kotlin.js.js
 import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** Streams for the browser player: always the server's HLS stream, played through hls.js (MSE). */
-internal class WebPlayerBackend(private val auth: WebAuth) : PlayerBackend {
+internal class WebPlayerBackend(private val auth: WebAuth, private val profile: String) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
-        val playback = auth.startPlayback(videoId)
+        val playback = auth.startPlayback(videoId, profile)
         return PlayerStream(playback.streamUrl, playback.positionSeconds)
     }
 
-    override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi { client ->
+    override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi(profile) { client ->
         val response = if (interval == null) {
             client.videos.deleteVideoIntro(videoId)
         } else {
@@ -94,7 +94,7 @@ internal fun NowPlaying(
     connect: WebConnect,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
-    val backend = remember(auth) { WebPlayerBackend(auth) }
+    val backend = remember(auth, platform.profile) { WebPlayerBackend(auth, platform.profile) }
     request?.let { current ->
         key(current) {
             PlayerScreen(
@@ -134,7 +134,8 @@ internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerR
 internal fun rememberWebConnect(platform: WebPlatformBridge, scope: CoroutineScope): WebConnect {
     val connect = remember(platform) {
         val receiver = ConnectPlayerReceiver(open = platform::play)
-        val quayConnect = QuayConnect(webConnectIdentity(), ApiConnectServer(platform), scope, store = WebWatchOn)
+        val quayConnect =
+            QuayConnect(webConnectIdentity(), ApiConnectServer(platform), scope, store = WebWatchOn(platform.profile))
         WebConnect(quayConnect, receiver).also {
             it.connect.receiver = receiver
         }

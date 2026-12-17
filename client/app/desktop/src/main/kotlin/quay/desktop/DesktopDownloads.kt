@@ -38,7 +38,7 @@ internal object DesktopDownloads {
         io = Dispatchers.IO,
         streamUrl = { videoId ->
             val signedIn = auth.get() ?: error("Not signed in")
-            signedIn.startPlayback(videoId).streamUrl
+            signedIn.downloadStreamUrl(videoId)
         },
         pauseOnMetered = pauseOnMetered,
         isMetered = ::isMacNetworkMetered,

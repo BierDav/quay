@@ -21,9 +21,12 @@ import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
 import quay.data.model.ProfileId
+import quay.data.profiles.SavedProfile
+import quay.data.profiles.SavedProfiles
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.data.sync.profileDatabaseFilename
+import quay.ui.shared.screens.ProfileChoice
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -32,13 +35,22 @@ import java.security.SecureRandom
 
 internal sealed interface PhoneAuthState {
     data object Starting : PhoneAuthState
-    data class SignedOut(val server: String, val error: String? = null) : PhoneAuthState
+
+    /** Several profiles are signed in on this device: whoever uses it picks theirs, or adds another. */
+    data class ChoosingProfile(val profiles: List<ProfileChoice>, val error: String? = null) : PhoneAuthState
+
+    /** [canGoBack]: other profiles are signed in here, so signing in adds one and may be left for them. */
+    data class SignedOut(val server: String, val error: String? = null, val canGoBack: Boolean = false) :
+        PhoneAuthState
     data class SignedIn(val name: String, val server: String, val store: ProfileSyncStore, val error: String? = null) :
         PhoneAuthState
 }
 
-private data class PhoneSession(val server: String, val profile: String, val name: String, val token: String)
-
+/**
+ * The phone's or TV's sign-in: the profiles signed in on it, each with the session its own sign-in gave it, and the
+ * one open now. With several, it asks at every start which one to open; only the one open reaches the server, with its
+ * own token, so one profile never sees another's data.
+ */
 internal class PhoneAuth(
     private val app: Application,
     private val host: ActiveProfileHost,
@@ -48,34 +60,79 @@ internal class PhoneAuth(
     private val prefs = app.getSharedPreferences("quay_phone", Application.MODE_PRIVATE)
     private val mutableState = MutableStateFlow<PhoneAuthState>(PhoneAuthState.Starting)
     val state = mutableState.asStateFlow()
-    private var currentSession: PhoneSession? = null
+    private var currentSession: SavedProfile? = null
 
     suspend fun start() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (mutableState.value != PhoneAuthState.Starting) return@withLock
-            val session = loadSession()
-            if (session == null) {
-                host.openLocal(driver)
-                mutableState.value = PhoneAuthState.SignedOut(server())
-            } else {
-                mutableState.value = recover(PhoneAuthState.SignedOut(session.server, "Could not open your profile.")) {
-                    connect(session)
+            val profiles = loadProfiles()
+            val only = profiles.atStartup()
+            mutableState.value = when {
+                only != null -> recover(PhoneAuthState.SignedOut(only.server, "Could not open your profile.")) {
+                    connect(only)
+                }
+
+                profiles.profiles.isNotEmpty() -> {
+                    host.openLocal(driver)
+                    choosing(profiles)
+                }
+
+                else -> {
+                    host.openLocal(driver)
+                    PhoneAuthState.SignedOut(server())
                 }
             }
         }
     }
 
+    /** Opens [choice], one of the profiles signed in here, with its own session. */
+    suspend fun choose(choice: ProfileChoice) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (mutableState.value !is PhoneAuthState.ChoosingProfile) return@withLock
+            val profiles = loadProfiles()
+            val profile = profiles.find(choice.server, choice.id) ?: return@withLock
+            mutableState.value = PhoneAuthState.Starting
+            mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
+                connect(profile).also { saveProfiles(profiles.using(profile)) }
+            }
+        }
+    }
+
+    /** Closes the open profile, everything of it, and asks which profile to open. */
+    suspend fun switchProfile() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (mutableState.value !is PhoneAuthState.SignedIn) return@withLock
+            mutableState.value = PhoneAuthState.Starting
+            closeProfile()
+            mutableState.value = choosing(loadProfiles())
+        }
+    }
+
+    /** Signs in another profile, beside those signed in here. */
+    suspend fun addProfile() = mutex.withLock {
+        if (mutableState.value !is PhoneAuthState.ChoosingProfile) return@withLock
+        mutableState.value = PhoneAuthState.SignedOut(server(), canGoBack = true)
+    }
+
+    /** Leaves signing in another profile for the profiles signed in here. */
+    suspend fun back() = mutex.withLock {
+        val signedOut = mutableState.value as? PhoneAuthState.SignedOut ?: return@withLock
+        if (signedOut.canGoBack) mutableState.value = choosing(loadProfiles())
+    }
+
     suspend fun startSignIn(serverInput: String): Uri? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val server = httpsOrigin(serverInput)
+            val canGoBack = loadProfiles().profiles.isNotEmpty()
             if (server == null) {
-                mutableState.value = PhoneAuthState.SignedOut(serverInput, "Enter a valid HTTPS server address.")
+                mutableState.value =
+                    PhoneAuthState.SignedOut(serverInput, "Enter a valid HTTPS server address.", canGoBack)
                 return@withLock null
             }
             val verifier = encode(ByteArray(32).also { SecureRandom().nextBytes(it) })
             val challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
             checkSaved(prefs.edit().putString(PENDING_SERVER, server).putString(VERIFIER, verifier).commit())
-            mutableState.value = PhoneAuthState.SignedOut(server)
+            mutableState.value = PhoneAuthState.SignedOut(server, canGoBack = canGoBack)
             Uri.parse(server).buildUpon()
                 .appendPath("auth").appendPath("login")
                 .appendQueryParameter("redirect_uri", "quay://auth")
@@ -91,23 +148,24 @@ internal class PhoneAuth(
         mutex.withLock {
             val verifier = prefs.getString(VERIFIER, null) ?: return@withLock
             val server = prefs.getString(PENDING_SERVER, null) ?: return@withLock
+            val canGoBack = loadProfiles().profiles.isNotEmpty()
             if (callback.getQueryParameter("error") == "access_denied") {
                 prefs.edit().remove(PENDING_SERVER).remove(VERIFIER).apply()
-                mutableState.value = PhoneAuthState.SignedOut(server, "This account does not have access to Quay.")
+                mutableState.value =
+                    PhoneAuthState.SignedOut(server, "This account does not have access to Quay.", canGoBack)
                 return@withLock
             }
             val code = callback.getQueryParameters("code").singleOrNull() ?: return@withLock
             mutableState.value = PhoneAuthState.Starting
-            mutableState.value = recover(PhoneAuthState.SignedOut(server, "Sign-in failed. Try signing in again.")) {
+            val failed = PhoneAuthState.SignedOut(server, "Sign-in failed. Try signing in again.", canGoBack)
+            mutableState.value = recover(failed) {
                 val session = exchange(server, code, verifier)
                 checkSaved(
-                    prefs.edit().putString(
-                        SERVER,
-                        session.server,
-                    ).putString(PROFILE, session.profile).putString(NAME, session.name)
-                        .putString(TOKEN, session.token).putString(SESSION_SERVER, session.server)
-                        .remove(PENDING_SERVER).remove(VERIFIER).commit(),
+                    prefs.edit().putString(SERVER, session.server).remove(PENDING_SERVER).remove(VERIFIER).commit(),
                 )
+                saveProfiles(loadProfiles().signedIn(session))
+                // Another profile open meanwhile closes first: only one profile is open at a time.
+                closeProfile()
                 connect(session)
             }
         }
@@ -121,19 +179,14 @@ internal class PhoneAuth(
         mutex.withLock {
             if (mutableState.value !is PhoneAuthState.SignedOut) return@withLock
             val server = httpsOrigin(input)
+            val canGoBack = loadProfiles().profiles.isNotEmpty()
+            // Each kept session keeps its own server, so none is ever sent to another one.
             mutableState.value = if (server == null) {
-                PhoneAuthState.SignedOut(input, "Enter a valid HTTPS server address.")
+                PhoneAuthState.SignedOut(input, "Enter a valid HTTPS server address.", canGoBack)
+            } else if (prefs.edit().putString(SERVER, server).commit()) {
+                PhoneAuthState.SignedOut(server, canGoBack = canGoBack)
             } else {
-                val edit = prefs.edit().putString(SERVER, server)
-                // A session kept for another server must never be sent to this one: it goes with the switch.
-                if (keptSessionServer()?.let(::httpsOrigin) != server) {
-                    edit.remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER)
-                }
-                if (edit.commit()) {
-                    PhoneAuthState.SignedOut(server)
-                } else {
-                    PhoneAuthState.SignedOut(server, "Could not save the server address.")
-                }
+                PhoneAuthState.SignedOut(server, "Could not save the server address.", canGoBack)
             }
         }
     }
@@ -148,24 +201,24 @@ internal class PhoneAuth(
             // Only an approval for the server the TV uses now counts: the user may have switched meanwhile.
             val selected = mutableState.value as? PhoneAuthState.SignedOut ?: return@withLock false
             if (httpsOrigin(selected.server) != server) return@withLock false
-            val paired = PhoneSession(
+            val paired = SavedProfile(
                 server,
                 session.profile.id,
                 session.profile.displayName ?: session.profile.username,
                 session.token,
             )
             mutableState.value = PhoneAuthState.Starting
-            mutableState.value = recover(PhoneAuthState.SignedOut(server, "Sign-in failed. Try signing in again.")) {
+            val failed = PhoneAuthState.SignedOut(server, "Sign-in failed. Try signing in again.", selected.canGoBack)
+            mutableState.value = recover(failed) {
                 // The session is kept, with its own server, only once its profile opened; if keeping it fails,
                 // the profile closes again, so no state is left that a restart would resume with.
                 val signedIn = connect(paired)
-                val saved = prefs.edit().putString(SERVER, paired.server).putString(SESSION_SERVER, paired.server)
-                    .putString(PROFILE, paired.profile).putString(NAME, paired.name).putString(TOKEN, paired.token)
-                    .commit()
-                if (!saved) {
-                    currentSession = null
-                    host.signOut(driver)
-                    throw IOException("Could not save credentials")
+                try {
+                    saveProfiles(loadProfiles().signedIn(paired))
+                    checkSaved(prefs.edit().putString(SERVER, paired.server).commit())
+                } catch (e: IOException) {
+                    closeProfile()
+                    throw e
                 }
                 signedIn
             }
@@ -173,6 +226,7 @@ internal class PhoneAuth(
         }
     }
 
+    /** Signs the open profile out of this device, and deletes its data here; the other profiles signed in stay. */
     suspend fun signOut() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val active = mutableState.value as? PhoneAuthState.SignedIn ?: return@withLock
@@ -182,46 +236,76 @@ internal class PhoneAuth(
                     val response = client.auth.revokeSession()
                     if (!response.success && response.status != 401) throw IOException("Session revocation failed")
                 }
+                val left = loadProfiles().signedOut(session)
+                saveProfiles(left)
                 checkSaved(
-                    prefs.edit().remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER).remove(VERIFIER)
-                        .putLong(CLEAR_EPOCH, prefs.getLong(CLEAR_EPOCH, 0) + 1).commit(),
+                    prefs.edit().remove(VERIFIER).putLong(CLEAR_EPOCH, prefs.getLong(CLEAR_EPOCH, 0) + 1).commit(),
                 )
-                host.signOut(driver)
+                closeProfile()
                 SQLiteDatabase.deleteDatabase(
-                    File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profile))),
+                    File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
                 )
-                currentSession = null
-                PhoneAuthState.SignedOut(session.server)
+                if (left.profiles.isEmpty()) PhoneAuthState.SignedOut(session.server) else choosing(left)
             }
         }
     }
 
-    suspend fun startPlayback(videoId: String): PlaybackOutputBody = withSignedInApi { client ->
-        val response = client.videos.startPlayback(videoId)
-        if (!response.success) throw IOException("Could not start playback.")
-        response.body()
-    }
-
-    suspend fun setIntro(videoId: String, interval: IntroInterval?) = withSignedInApi { client ->
-        val response = if (interval == null) {
-            client.videos.deleteVideoIntro(videoId)
-        } else {
-            client.videos.putVideoIntro(videoId, interval)
-        }
-        if (!response.success) throw IOException("Could not save the intro marker.")
-    }
-
-    internal suspend fun <T> withSignedInApi(block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
+    /**
+     * The stream URL of [videoId] for this device's downloads, which belong to the device rather than a profile: as
+     * the profile open now asks for it.
+     */
+    suspend fun downloadStreamUrl(videoId: String): String = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
-        withApi(session.server, session.token, block)
+        startPlayback(videoId, session.profileId).streamUrl
     }
 
-    private suspend fun exchange(server: String, code: String, verifier: String): PhoneSession =
+    suspend fun startPlayback(videoId: String, profile: String): PlaybackOutputBody =
+        withSignedInApi(profile) { client ->
+            val response = client.videos.startPlayback(videoId)
+            if (!response.success) throw IOException("Could not start playback.")
+            response.body()
+        }
+
+    suspend fun setIntro(videoId: String, interval: IntroInterval?, profile: String) =
+        withSignedInApi(profile) { client ->
+            val response = if (interval == null) {
+                client.videos.deleteVideoIntro(videoId)
+            } else {
+                client.videos.putVideoIntro(videoId, interval)
+            }
+            if (!response.success) throw IOException("Could not save the intro marker.")
+        }
+
+    /**
+     * Calls the server as [profile], which must be the profile open now: whatever another profile left running gets
+     * no answer with this one's session.
+     */
+    internal suspend fun <T> withSignedInApi(profile: String, block: suspend (QuayApiClient) -> T): T =
+        withContext(Dispatchers.IO) {
+            val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
+            if (session.profileId != profile) throw IOException("Another profile is open now.")
+            withApi(session.server, session.token, block)
+        }
+
+    /** The profiles signed in here, as the picker shows them, and [error] if opening one failed. */
+    private fun choosing(profiles: SavedProfiles, error: String? = null) = PhoneAuthState.ChoosingProfile(
+        profiles.profiles.map { ProfileChoice(it.profileId, it.name, it.server) },
+        error,
+    )
+
+    /** Closes the open profile's store and session, if any, for a local one that holds nothing of it. */
+    private suspend fun closeProfile() {
+        if (currentSession == null) return
+        currentSession = null
+        host.signOut(driver, clearPersistedSession = false)
+    }
+
+    private suspend fun exchange(server: String, code: String, verifier: String): SavedProfile =
         withApi(server, null) { client ->
             val response = client.auth.exchangeLoginCode(SessionInputBody(code = code, codeVerifier = verifier))
             if (!response.success) throw IOException("Login-code exchange failed")
             val result = response.body()
-            PhoneSession(
+            SavedProfile(
                 server,
                 result.profile.id,
                 result.profile.displayName ?: result.profile.username,
@@ -229,12 +313,12 @@ internal class PhoneAuth(
             )
         }
 
-    private suspend fun connect(session: PhoneSession): PhoneAuthState.SignedIn {
+    private suspend fun connect(session: SavedProfile): PhoneAuthState.SignedIn {
         val store = host.connectSession(
             driver,
             QuaySessionConfig(
                 serverBaseUrl = session.server,
-                profileId = ProfileId(session.profile),
+                profileId = ProfileId(session.profileId),
                 accessTokenProvider = { session.token },
                 syncEndpointProvider = {
                     withApi(session.server, session.token) { client ->
@@ -251,12 +335,28 @@ internal class PhoneAuth(
         return PhoneAuthState.SignedIn(session.name, session.server, store)
     }
 
-    private fun loadSession(): PhoneSession? {
-        val profile = prefs.getString(PROFILE, null) ?: return null
-        val token = prefs.getString(TOKEN, null) ?: return null
-        val server = keptSessionServer()?.let(::httpsOrigin) ?: return null
-        return PhoneSession(server, profile, prefs.getString(NAME, null) ?: "Quay user", token)
+    /** The profiles signed in here; the one session kept before there could be several becomes the first. */
+    private fun loadProfiles(): SavedProfiles {
+        prefs.getString(PROFILES, null)?.let { return SavedProfiles.decode(it) }
+        val kept = keptBefore()?.let { SavedProfiles().signedIn(it) } ?: return SavedProfiles()
+        saveProfiles(kept)
+        return kept
     }
+
+    /** The one session this device kept before there could be several, if any. */
+    private fun keptBefore(): SavedProfile? {
+        val profile = prefs.getString(PROFILE, null)
+        val token = prefs.getString(TOKEN, null)
+        val server = keptSessionServer()?.let(::httpsOrigin)
+        if (profile == null || token == null || server == null) return null
+        return SavedProfile(server, profile, prefs.getString(NAME, null) ?: "Quay user", token)
+    }
+
+    /** Keeps [profiles], durably; the single session kept before goes, as the list is all there is now. */
+    private fun saveProfiles(profiles: SavedProfiles) = checkSaved(
+        prefs.edit().putString(PROFILES, profiles.encode())
+            .remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER).commit(),
+    )
 
     /**
      * The server the kept session belongs to. Installs from before it was stored kept the session's server as the
@@ -296,6 +396,7 @@ internal class PhoneAuth(
         const val NAME = "name"
         const val TOKEN = "token"
         const val CLEAR_EPOCH = "clear_epoch"
+        const val PROFILES = "profiles"
 
         fun encode(bytes: ByteArray): String = Base64.encodeToString(
             bytes,

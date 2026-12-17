@@ -59,6 +59,7 @@ import quay.ui.resources.account_pause_metered_body
 import quay.ui.resources.account_sign_out
 import quay.ui.resources.account_stream_cache
 import quay.ui.resources.account_stream_cache_body
+import quay.ui.resources.account_switch_profile
 import quay.ui.resources.account_title
 import quay.ui.resources.action_retry
 import quay.ui.resources.attribution_data
@@ -159,7 +160,12 @@ fun SharedAccountScreen(
             LanguageSection()
             WatchSyncSection(platform)
             session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            OutlinedButton(onClick = onSignOut) { Text(quayString(Res.string.account_sign_out)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                session.onSwitchProfile?.let { switch ->
+                    OutlinedButton(onClick = switch) { Text(quayString(Res.string.account_switch_profile)) }
+                }
+                OutlinedButton(onClick = onSignOut) { Text(quayString(Res.string.account_sign_out)) }
+            }
             Text(
                 text = quayString(Res.string.attribution_data),
                 style = MaterialTheme.typography.bodySmall,
