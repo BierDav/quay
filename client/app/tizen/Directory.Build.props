@@ -43,20 +43,33 @@
     <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Ui" />
     <QuayClrPackage Include="DotKtX.AndroidX.NavigationEvent.Compose" />
     <!-- kotlinx-serialization, small-libs (datetime, materialkolor, haze) -->
-    <QuayClrPackage Include="DotKtX.KotlinX.Serialization.Json" />
+    <!-- Published (wave 1): BierDav/kotlinx.serialization ci-clr-dotkt, 1.13.0-bierdav.4; plugin 2.4.21-bierdav.4 -->
+    <QuayClrPackage Include="DotKtX.Kotlinx.Serialization.Core" />
+    <QuayClrPackage Include="DotKtX.Kotlinx.Serialization.Json" />
+    <QuayClrPackage Include="DotKtX.Kotlinx.Serialization.Compiler" />
     <QuayClrPackage Include="DotKtX.KotlinX.DateTime" />
-    <QuayClrPackage Include="DotKtX.MaterialKolor" />
+    <!-- Published (wave 1): BierDav/MaterialKolor ci-clr-dotkt, 6.0.0-bierdav.5 -->
+    <QuayClrPackage Include="DotKtX.MaterialKolor.Utilities" />
     <QuayClrPackage Include="DotKtX.ChrisBanes.Haze" />
     <!-- ktor-client, koin, coil -->
-    <QuayClrPackage Include="DotKtX.Ktor.Client.Core" />
-    <QuayClrPackage Include="DotKtX.Ktor.Client.ContentNegotiation" />
-    <QuayClrPackage Include="DotKtX.Ktor.Client.Auth" />
-    <QuayClrPackage Include="DotKtX.Ktor.Client.Logging" />
-    <QuayClrPackage Include="DotKtX.Ktor.Serialization.KotlinX.Json" />
+    <!-- Published (wave 1): BierDav/ktor ci-clr-dotkt has only the I/O layer (3.6.2-clr.0.1.0-bierdav.6 /
+         0.9.3-clr.0.1.0-bierdav.6). The client ids follow its "DotKtX.Io.Ktor.*" naming but are not published yet. -->
+    <QuayClrPackage Include="DotKtX.Kotlinx.Io.Bytestring" />
+    <QuayClrPackage Include="DotKtX.Kotlinx.Io" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Utils.Io" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Core" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.ContentNegotiation" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Auth" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Logging" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Serialization.Kotlinx.Json" />
     <QuayClrPackage Include="DotKtX.Koin.Core" />
     <QuayClrPackage Include="DotKtX.Koin.Compose.ViewModel" />
+    <!-- Published (wave 1, compile only): BierDav/coil ci-clr-dotkt, 0.1.0-bierdav.6. Coil3.Compose is not published yet. -->
+    <QuayClrPackage Include="DotKtX.Okio" />
+    <QuayClrPackage Include="DotKtX.Coil3" />
+    <QuayClrPackage Include="DotKtX.Coil3.Network" />
+    <QuayClrPackage Include="DotKtX.Coil3.Singleton" />
     <QuayClrPackage Include="DotKtX.Coil3.Compose" />
-    <QuayClrPackage Include="DotKtX.Coil3.Network.Ktor3" />
     <!-- Unowned so far (see the doc): SQLDelight runtime, PowerSync façade, Nucleus media-player API. -->
     <QuayClrPackage Include="DotKtX.App.Cash.SqlDelight.Runtime" Condition="'$(QuayWithData)' == 'true'" />
   </ItemGroup>
