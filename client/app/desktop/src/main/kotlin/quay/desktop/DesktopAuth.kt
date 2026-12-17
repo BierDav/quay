@@ -127,10 +127,12 @@ internal class DesktopAuth(
     }
 
     /** Leaves signing in another profile for the profiles signed in here, giving up a browser sign-in under way. */
-    fun back() {
-        val signedOut = mutableState.value as? DesktopAuthState.SignedOut ?: return
-        if (!signedOut.canGoBack) return
+    suspend fun back() = mutex.withLock {
+        val signedOut = mutableState.value as? DesktopAuthState.SignedOut ?: return@withLock
+        if (!signedOut.canGoBack) return@withLock
+        // Under the lock, so a browser callback that arrived just before is either taken whole or dropped.
         pendingCallback?.cancel()
+        pendingCallback = null
         activeCallbackServer?.stop(0)
         activeCallbackServer = null
         mutableState.value = choosing(loadProfiles())
@@ -185,27 +187,34 @@ internal class DesktopAuth(
 
         try {
             val params = callbackResult.await()
-            if (params["error"] == "access_denied") {
-                mutableState.value = DesktopAuthState.SignedOut(
-                    server,
-                    "This account does not have access to Quay.",
-                    canGoBack = canGoBack,
-                )
-                return@withContext
-            }
-            val code = params["code"]
-            if (code.isNullOrBlank()) {
-                mutableState.value = DesktopAuthState.SignedOut(server, "Sign-in was cancelled.", canGoBack = canGoBack)
-                return@withContext
-            }
-            mutableState.value = DesktopAuthState.Starting
             mutex.withLock {
-                val failed = DesktopAuthState.SignedOut(server, "Sign-in failed. Try again.", canGoBack = canGoBack)
-                mutableState.value = recover(failed) {
-                    val session = exchange(server, code, verifier)
-                    // Another profile open meanwhile closes first: only one profile is open at a time.
-                    closeProfile()
-                    connect(session).also { saveProfiles(loadProfiles().signedIn(session)) }
+                // Back, or a newer sign-in, gave this one up while its callback was on the way.
+                if (pendingCallback !== callbackResult) return@withLock
+                val code = params["code"]
+                mutableState.value = when {
+                    params["error"] == "access_denied" -> DesktopAuthState.SignedOut(
+                        server,
+                        "This account does not have access to Quay.",
+                        canGoBack = canGoBack,
+                    )
+
+                    code.isNullOrBlank() ->
+                        DesktopAuthState.SignedOut(server, "Sign-in was cancelled.", canGoBack = canGoBack)
+
+                    else -> {
+                        mutableState.value = DesktopAuthState.Starting
+                        val failed = DesktopAuthState.SignedOut(
+                            server,
+                            "Sign-in failed. Try again.",
+                            canGoBack = canGoBack,
+                        )
+                        recover(failed) {
+                            val session = exchange(server, code, verifier)
+                            // Another profile open meanwhile closes first: only one profile is open at a time.
+                            closeProfile()
+                            connect(session).also { saveProfiles(loadProfiles().signedIn(session)) }
+                        }
+                    }
                 }
             }
         } finally {
