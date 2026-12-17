@@ -93,6 +93,8 @@ jobs:
           name: quay-android-release
           path: ${{ runner.temp }}/quay-${{ env.QUAY_VERSION }}-android.apk
           if-no-files-found: error
+          # A rerun builds again and replaces the artifact from the attempt before.
+          overwrite: true
 
   release-macos:
     needs: verify
@@ -121,6 +123,8 @@ jobs:
           name: quay-macos-release
           path: client/app/desktop/build/compose/binaries/main/dmg/quay-${{ env.QUAY_VERSION }}-mac-arm64.dmg
           if-no-files-found: error
+          # A rerun builds again and replaces the artifact from the attempt before.
+          overwrite: true
 
   # The DMG and the APK build side by side; this publishes both once each is ready.
   release:
