@@ -36,11 +36,15 @@ internal fun NowPlayingEffect(playback: PlayerSession) {
         val artwork = playback.artworkUrl()
         var published: Published? = null
         // macOS advances the clock itself from the rate, so only a pause, a new duration or a jump (a
-        // seek, or a stall while buffering) needs publishing; checked once per second of playback.
-        snapshotFlow { NowPlayingSnapshot(playback.player.isPlaying, playback.durationMs, playback.positionMs / 1_000) }
+        // seek) needs publishing; checked once per second of playback. A stall for media publishes as paused
+        // (the shared status does not count loading as playing), so the clock waits with the picture.
+        snapshotFlow {
+            val status = playback.status
+            NowPlayingSnapshot(status.playing, status.durationMs, status.positionMs / 1_000)
+        }
             .distinctUntilChanged()
             .collect { snapshot ->
-                val position = playback.positionMs
+                val position = playback.status.positionMs
                 val now = System.nanoTime()
                 val last = published
                 val unchanged = last != null && last.playing == snapshot.playing &&
@@ -73,8 +77,8 @@ private class RemoteCommand(val code: Int, val value: Double)
 
 private fun PlayerSession.perform(command: RemoteCommand) {
     when (command.code) {
-        MacNowPlaying.PLAY -> if (!player.isPlaying) togglePlay()
-        MacNowPlaying.PAUSE -> if (player.isPlaying) togglePlay()
+        MacNowPlaying.PLAY -> play()
+        MacNowPlaying.PAUSE -> pause()
         MacNowPlaying.TOGGLE -> togglePlay()
         MacNowPlaying.SKIP_FORWARD -> seekBy(SKIP_MS)
         MacNowPlaying.SKIP_BACKWARD -> seekBy(-SKIP_MS)

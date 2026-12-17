@@ -27,6 +27,9 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.player.PlayAction
+import quay.player.PlaybackStatus
+import quay.player.playbackStatus
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.tmdbArtworkUrl
@@ -98,7 +101,33 @@ class PlayerSession(
 
     /** Whether playback stands where it resumes: the resume seek landed, gave up, or wasn't needed. */
     private var settled by mutableStateOf(false)
-    val loading: Boolean get() = error == null && (preparing || player.isLoading)
+
+    /** Whether play is wanted while the stream opens; once it is open, Nucleus's [VideoPlayerState.isPlaying] is. */
+    private var wantsPlay by mutableStateOf(true)
+
+    /** Whether it played to the end; Nucleus only says so through [VideoPlayerState.onPlaybackEnded]. */
+    private var ended by mutableStateOf(false)
+
+    /**
+     * What playback does, from the shared model every platform uses. Nucleus's [VideoPlayerState.isPlaying] is
+     * only whether play is wanted (it stays true while AVPlayer or the browser stalls for media) and
+     * [VideoPlayerState.isLoading] says it waits; read this rather than either, so a stall shows as loading.
+     */
+    val status: PlaybackStatus
+        get() {
+            val opening = preparing || !player.hasMedia
+            return playbackStatus(
+                opening = opening,
+                failed = error != null,
+                ended = ended,
+                buffering = player.isLoading,
+                playWhenReady = if (opening) wantsPlay else player.isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+            )
+        }
+
+    val loading: Boolean get() = status.loading
     var introStart by mutableStateOf<Long?>(null)
         private set
     var introOverride by mutableStateOf<IntroInterval?>(null)
@@ -150,21 +179,24 @@ class PlayerSession(
         scope.launch {
             while (isActive) {
                 delay(10_000)
-                if (player.isPlaying) savePosition()
+                if (status.playing) savePosition()
             }
         }
         scope.launch {
             snapshotFlow { positionMs / 1_000 }.collect { seconds -> stream?.onPosition?.invoke(seconds.toDouble()) }
         }
         scope.launch {
-            snapshotFlow { player.isPlaying }.drop(1).collect { playing -> if (!playing) savePosition() }
+            snapshotFlow { status.playing }.drop(1).collect { playing -> if (!playing) savePosition() }
         }
         scope.launch {
             snapshotFlow { player.error }.collect { failure ->
                 if (failure != null && loaded) error = "Playback stopped."
             }
         }
-        player.onPlaybackEnded = { savePosition() }
+        player.onPlaybackEnded = {
+            ended = true
+            savePosition()
+        }
     }
 
     fun load() {
@@ -173,6 +205,7 @@ class PlayerSession(
         loaded = false
         settled = false
         preparing = true
+        ended = false
         error = null
         player.clearError()
         loadJob = scope.launch {
@@ -196,7 +229,7 @@ class PlayerSession(
                     saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis(),
                     saved?.duration_seconds?.millis(),
                 )
-                player.openUri(opened.url, InitialPlayerState.PLAY)
+                player.openUri(opened.url, if (wantsPlay) InitialPlayerState.PLAY else InitialPlayerState.PAUSE)
                 loaded = true
                 if (startingPosition > 0) {
                     // AVPlayer drops seeks issued before the item knows its duration.
@@ -252,18 +285,30 @@ class PlayerSession(
         tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
     }
 
+    /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
     fun togglePlay() {
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            if (durationMs > 0 && positionMs >= durationMs - 250) seekTo(0)
-            player.play()
-        }
+        if (status.showsPause) pause() else play()
+    }
+
+    /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
+    fun play() {
+        val action = status.onPlay
+        if (action == PlayAction.NONE) return
+        wantsPlay = true
+        if (action == PlayAction.RESTART) seekTo(0)
+        ended = false
+        player.play()
+    }
+
+    fun pause() {
+        wantsPlay = false
+        player.pause()
     }
 
     fun seekTo(positionMs: Long) {
         val duration = durationMs
         if (duration <= 0) return
+        ended = false
         player.playback.seekToMillis(positionMs.coerceIn(0, duration))
     }
 

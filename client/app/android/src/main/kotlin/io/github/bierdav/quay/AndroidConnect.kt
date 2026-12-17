@@ -76,11 +76,11 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         }
 
         override fun pause() {
-            main.post { playing?.player?.pause() }
+            main.post { playing?.pause() }
         }
 
         override fun resume() {
-            main.post { playing?.player?.play() }
+            main.post { playing?.play() }
         }
 
         override fun seek(positionSeconds: Double) {
@@ -178,7 +178,6 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     /** Reports what [playback] plays; called on its player's events and every second. */
     fun report(playback: PhonePlayback) {
         if (playing !== playback) return
-        val player = playback.player
         hostState.value?.connect?.report(
             PlaybackRequest(
                 playback.slot.titleId,
@@ -187,12 +186,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
                 playback.title,
                 playback.episode,
                 trailer = playback.trailer,
-            ).toConnectPlayback(
-                positionSeconds = player.currentPosition / MILLIS,
-                durationSeconds = player.duration.takeIf { it > 0 }?.let { it / MILLIS } ?: 0.0,
-                paused = !player.isPlaying,
-                volume = player.volume.toDouble(),
-            ),
+            ).toConnectPlayback(playback.status, volume = playback.player.volume.toDouble()),
         )
     }
 
