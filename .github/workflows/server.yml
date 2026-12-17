@@ -12,6 +12,7 @@ on:
       - "client/**"
       - "Makefile"
       - ".squawk.toml"
+      - ".github/scripts/install-postgres.sh"
       - ".github/workflows/server.yml"
   pull_request:
     paths:
@@ -22,6 +23,7 @@ on:
       - "client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq"
       - "Makefile"
       - ".squawk.toml"
+      - ".github/scripts/install-postgres.sh"
       - ".github/workflows/server.yml"
 
 concurrency:
@@ -32,7 +34,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,23 +45,47 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
-      - name: Install PostgreSQL 18 binaries for ephemeral store tests and schemagen
+      # apt spends most of its time waiting on downloads and dpkg, so the compiler gets the cores meanwhile.
+      - name: Install PostgreSQL 18 and ffmpeg while compiling the race-enabled test binaries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg
-          sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
-            https://www.postgresql.org/media/keys/ACCC4CF8.asc
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-18 ffmpeg
-          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+          log="$RUNNER_TEMP/install-postgres.log"
+          .github/scripts/install-postgres.sh ffmpeg > "$log" 2>&1 &
+          install=$!
+          # With -exec true, go test builds and vets every test binary without running it, and caches no result.
+          (cd server && go test -race -exec true ./... > /dev/null)
+          status=0
+          wait "$install" || status=$?
+          cat "$log"
+          exit "$status"
+
+      - name: Run Go tests with race detector
+        working-directory: server
+        run: go test -race -v ./...
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A cache of its own: these builds are not race-enabled, and sharing the test job's key would let whichever
+      # job saves first decide what the other restores.
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            server/.golangci.yml
+
+      - name: Install PostgreSQL 18 for schemagen
+        run: .github/scripts/install-postgres.sh
 
       - name: Install sqlc and squawk
         run: |
           set -euo pipefail
-          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+          curl -fsSL "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz" -o /tmp/sqlc.tar.gz
+          echo "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354  /tmp/sqlc.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/sqlc.tar.gz -C /usr/local/bin sqlc
           curl -fsSL "https://github.com/sbdchd/squawk/releases/download/v2.70.0/squawk-linux-x64" -o /tmp/squawk
           echo "836ba2ab0c0ec30ae02c9f2cec065b341ff853765ceaa3965c22109c2f53eb1c  /tmp/squawk" | sha256sum -c -
           chmod +x /tmp/squawk
@@ -99,12 +125,64 @@ jobs:
           version: v2.16.0
           working-directory: server
 
-      - name: Run Go tests with race detector
-        working-directory: server
-        run: go test -race -v ./...
+  # Branch protection and the container job look for `verify`. A job whose needs failed is skipped, and GitHub counts
+  # a skipped required check as passed, so this one always runs and fails itself.
+  verify:
+    needs: [test, checks]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every server check to pass
+        env:
+          TEST: ${{ needs.test.result }}
+          CHECKS: ${{ needs.checks.result }}
+        run: |
+          echo "test: $TEST, checks: $CHECKS"
+          test "$TEST" = success
+          test "$CHECKS" = success
+
+  # The browser app takes longer to build than the server checks take to run, so it builds alongside them.
+  web:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The production wasm optimisation is not cacheable in Gradle and takes minutes, so a push that leaves the
+      # client sources alone reuses the bundle built from the same sources.
+      - name: Restore the browser app built from these client sources
+        id: dist
+        uses: actions/cache@v4
+        with:
+          path: client/app/web/build/dist/wasmJs/productionExecutable
+          key: web-dist-${{ hashFiles('client/**', 'api/openapi.yaml', 'Makefile', '.github/workflows/server.yml') }}
+
+      - name: Set up JDK 25
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the browser app the image serves
+        if: steps.dist.outputs.cache-hit != 'true'
+        run: make build-web
+
+      - name: Hand the browser app to the container job
+        uses: actions/upload-artifact@v4
+        with:
+          name: quay-web
+          path: client/app/web/build/dist/wasmJs/productionExecutable/
+          if-no-files-found: error
+          # A rerun builds again and replaces the artifact from the attempt before.
+          overwrite: true
 
   container:
-    needs: verify
+    needs: [verify, web]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
@@ -113,20 +191,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up JDK 25
-        uses: actions/setup-java@v4
+      - name: Fetch the browser app
+        uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: "25"
+          name: quay-web
+          path: client/app/web/build/dist/wasmJs/productionExecutable
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build the browser app the image serves
-        run: make build-web
-
+      # mirror.gcr.io serves the same Docker Hub images (same digests) without Docker Hub's anonymous pull limit,
+      # which used to fail this job with 429s while pulling moby/buildkit.
       - uses: docker/setup-qemu-action@v3
+        with:
+          image: mirror.gcr.io/tonistiigi/binfmt:latest
+
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          # Base images and the Dockerfile frontend come through the mirror too; BuildKit falls back to Docker Hub
+          # if the mirror fails.
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
