@@ -58,12 +58,48 @@ jobs:
           path: client/app/android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+  # A signed release APK with the server baked in, published next to the DMG so Obtainium can install and update it.
+  android-release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      QUAY_VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the signed release APK
+        working-directory: client
+        env:
+          QUAY_ANDROID_KEYSTORE_BASE64: ${{ secrets.QUAY_ANDROID_KEYSTORE_BASE64 }}
+          QUAY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.QUAY_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export QUAY_ANDROID_KEYSTORE="$RUNNER_TEMP/quay-release.jks"
+          base64 -d <<< "$QUAY_ANDROID_KEYSTORE_BASE64" > "$QUAY_ANDROID_KEYSTORE"
+          ./gradlew :app:android:assembleRelease -Pquay.version="$QUAY_VERSION" -PquayServerUrl=https://quay.quickme.at
+          mv app/android/build/outputs/apk/release/android-release.apk "$RUNNER_TEMP/quay-$QUAY_VERSION-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quay-android-release
+          path: ${{ runner.temp }}/quay-${{ env.QUAY_VERSION }}-android.apk
+          if-no-files-found: error
+          # A rerun builds again and replaces the artifact from the attempt before.
+          overwrite: true
+
   release-macos:
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-15
-    permissions:
-      contents: write
     env:
       QUAY_VERSION: 0.1.${{ github.run_number }}
     steps:
@@ -82,14 +118,41 @@ jobs:
         working-directory: client
         run: ./gradlew :app:desktop:packageDmg -Pquay.version="$QUAY_VERSION"
 
-      # A release asset has a stable public URL, which the fleet's mac-apps pins.
-      - name: Publish the DMG as a release asset
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quay-macos-release
+          path: client/app/desktop/build/compose/binaries/main/dmg/quay-${{ env.QUAY_VERSION }}-mac-arm64.dmg
+          if-no-files-found: error
+          # A rerun builds again and replaces the artifact from the attempt before.
+          overwrite: true
+
+  # The DMG and the APK build side by side; this publishes both once each is ready.
+  release:
+    needs: [release-macos, android-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      QUAY_VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: quay-*-release
+          path: release
+          merge-multiple: true
+
+      # A release asset has a stable public URL, which the fleet's mac-apps pins and Obtainium follows.
+      - name: Publish the DMG and the APK as release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$QUAY_VERSION"
-          dmg="client/app/desktop/build/compose/binaries/main/dmg/quay-$QUAY_VERSION-mac-arm64.dmg"
+          dmg="release/quay-$QUAY_VERSION-mac-arm64.dmg"
+          apk="release/quay-$QUAY_VERSION-android.apk"
           test -f "$dmg"
+          test -f "$apk"
           # A rerun may already have the tag. A regular push refuses to move it to a different commit.
           git push origin "$GITHUB_SHA:refs/tags/$tag"
           if ! release=$(gh release view "$tag" --json databaseId,isDraft,assets); then
@@ -97,11 +160,13 @@ jobs:
             release=$(gh release view "$tag" --json databaseId,isDraft,assets)
           fi
           if [[ $(jq -r .isDraft <<< "$release") == true ]]; then
-            gh release upload "$tag" "$dmg" --clobber
+            gh release upload "$tag" "$dmg" "$apk" --clobber
             id=$(jq -er .databaseId <<< "$release")
             # Let GitHub rank versions if main builds finish out of order.
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
               -F draft=false -f make_latest=legacy --jq .html_url
           else
-            jq -e --arg name "${dmg##*/}" '.assets | any(.name == $name and .state == "uploaded")' <<< "$release"
+            for asset in "$dmg" "$apk"; do
+              jq -e --arg name "${asset##*/}" '.assets | any(.name == $name and .state == "uploaded")' <<< "$release"
+            done
           fi

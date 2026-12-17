@@ -4,6 +4,14 @@ plugins {
 
 val quayServerUrl = providers.gradleProperty("quayServerUrl").orElse("")
 
+// CI release builds pass -Pquay.version=0.1.<run number>; its last part is the version code, so every release
+// updates the one before it.
+val quayVersion = providers.gradleProperty("quay.version")
+
+// The release key lives in CI secrets (and the owner's keychain). Without it a release build stays unsigned.
+val releaseKeystore = providers.environmentVariable("QUAY_ANDROID_KEYSTORE")
+val releaseKeystorePassword = providers.environmentVariable("QUAY_ANDROID_KEYSTORE_PASSWORD")
+
 android {
     namespace = "io.github.bierdav.quay"
 
@@ -11,14 +19,26 @@ android {
 
     defaultConfig {
         applicationId = "io.github.bierdav.quay"
-        versionCode = 2
-        versionName = "0.1.0-dev"
+        versionCode = quayVersion.map { it.substringAfterLast('.').toInt() }.getOrElse(2)
+        versionName = quayVersion.getOrElse("0.1.0-dev")
         val escapedServerUrl = quayServerUrl.get().replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "QUAY_SERVER_URL", "\"$escapedServerUrl\"")
     }
 
+    signingConfigs {
+        if (releaseKeystore.isPresent) {
+            create("release") {
+                storeFile = file(releaseKeystore.get())
+                storePassword = releaseKeystorePassword.get()
+                keyAlias = "quay"
+                keyPassword = releaseKeystorePassword.get()
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
