@@ -128,7 +128,7 @@ internal fun ConnectPairingPrompt(connect: QuayConnect, devices: List<ConnectDev
                 )
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { typed -> code = typed.filter(Char::isDigit).take(MAX_CODE) },
+                    onValueChange = { typed -> code = typed.filter(::isCodeDigit).take(MAX_CODE) },
                     label = { Text(quayString(Res.string.connect_pair_label)) },
                     singleLine = true,
                     enabled = !busy,
@@ -164,7 +164,10 @@ internal fun ConnectPairingPrompt(connect: QuayConnect, devices: List<ConnectDev
 }
 
 /** Whether [code] could be what a receiver shows: AirPlay shows four digits. */
-internal fun isPairingCode(code: String): Boolean = code.length in MIN_CODE..MAX_CODE && code.all(Char::isDigit)
+internal fun isPairingCode(code: String): Boolean = code.length in MIN_CODE..MAX_CODE && code.all(::isCodeDigit)
+
+/** A digit as a receiver shows it, and as the server takes it: 0 to 9, not another script's digits. */
+private fun isCodeDigit(c: Char): Boolean = c in '0'..'9'
 
 private const val MIN_CODE = 4
 private const val MAX_CODE = 8

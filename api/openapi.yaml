@@ -189,7 +189,7 @@ components:
             - pair
           type: string
         code:
-          description: "For pair: the code the receiver shows; absent to give up pairing."
+          description: "For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."
           type: string
         from:
           description: The device that sent it, if it said.
@@ -1261,8 +1261,8 @@ components:
             - pair
           type: string
         code:
-          description: "For pair: the code the receiver shows; absent to give up pairing."
-          maxLength: 16
+          description: "For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."
+          pattern: ^[0-9]{4,8}$
           type: string
         from:
           description: The sending device, one of the profile's online devices, so it can tell its own commands apart.

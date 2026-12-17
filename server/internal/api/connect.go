@@ -53,7 +53,7 @@ type sendConnectCommandInput struct {
 		Media           *connect.Media `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 		PositionSeconds *float64       `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
 		ReceiverID      string         `json:"receiverId,omitempty" maxLength:"256" doc:"For cast and pair: the receiver, one of the device's receivers."`
-		Code            string         `json:"code,omitempty" maxLength:"16" doc:"For pair: the code the receiver shows; absent to give up pairing."`
+		Code            string         `json:"code,omitempty" pattern:"^[0-9]{4,8}$" doc:"For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."`
 	}
 }
 

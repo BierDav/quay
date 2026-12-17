@@ -106,7 +106,7 @@ internal class DesktopAuth(
             val profile = profiles.find(choice.server, choice.id) ?: return@withLock
             mutableState.value = DesktopAuthState.Starting
             mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
-                connect(profile).also { saveProfiles(profiles.using(profile)) }
+                openKept(profile, profiles.using(profile))
             }
         }
     }
@@ -221,7 +221,7 @@ internal class DesktopAuth(
                     val session = exchange(server, code, verifier)
                     // Another profile open meanwhile closes first: only one profile is open at a time.
                     closeProfile()
-                    connect(session).also { saveProfiles(loadProfiles().signedIn(session)) }
+                    openKept(session, loadProfiles().signedIn(session))
                 }
             }
         }
@@ -310,6 +310,19 @@ internal class DesktopAuth(
         if (currentSession == null) return
         currentSession = null
         host.signOut(driver, localOptions = storeOptions(), clearPersistedSession = false)
+    }
+
+    /**
+     * Opens [session] and keeps [profiles]; when keeping them fails, the profile closes again, so what shows as
+     * failed is not open behind it.
+     */
+    private suspend fun openKept(session: SavedProfile, profiles: SavedProfiles): DesktopAuthState.SignedIn {
+        val signedIn = connect(session)
+        runCatching { saveProfiles(profiles) }.onFailure {
+            closeProfile()
+            throw it
+        }
+        return signedIn
     }
 
     private suspend fun connect(session: SavedProfile): DesktopAuthState.SignedIn {
