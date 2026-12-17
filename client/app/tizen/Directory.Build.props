@@ -1,0 +1,63 @@
+<Project>
+  <!-- Quay on Samsung TVs through DotKt: see docs/tizen-dotnet.md. Not part of the Gradle build. -->
+  <PropertyGroup>
+    <!-- Tizen 9 TVs run TizenFX 12 on .NET 8. DotKt targets net10.0 until the dotkt-net8 workstream lands;
+         CI passes -p:QuayTizenTargetFramework=net10.0 to see how far the Kotlin side compiles meanwhile. -->
+    <QuayTizenTargetFramework Condition="'$(QuayTizenTargetFramework)' == ''">net8.0</QuayTizenTargetFramework>
+    <TargetFramework>$(QuayTizenTargetFramework)</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)artifacts/bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)artifacts/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+
+    <!-- client/ -->
+    <QuayClientDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))</QuayClientDir>
+    <!-- Sources Gradle generates (OpenAPI client, SQLDelight database, Compose resources); the workflow fills it. -->
+    <QuayGeneratedDir>$(MSBuildThisFileDirectory)artifacts/generated/</QuayGeneratedDir>
+
+    <!-- Package ids follow the dotktx.compose convention: "DotKtX." + the PascalCase Kotlin root package.
+         Versions float to the newest -bierdav.<run> prerelease in the local feed. -->
+    <QuayCiVersion Condition="'$(QuayCiVersion)' == ''">*-*</QuayCiVersion>
+    <DotKtXCoroutinesVersion>[0.9.16,)</DotKtXCoroutinesVersion>
+  </PropertyGroup>
+
+  <!-- Every CLR library Quay's shared code needs, by workstream (docs/tizen-dotnet.md#dependency-matrix). -->
+  <ItemGroup>
+    <!-- compose-runtime-bump (BierDav/dotktx.compose, clr/compose-ui) -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Runtime" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Collection" />
+    <!-- compose-ui, compose-ui-graphics, skiko-kotlin -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Ui" />
+    <QuayClrPackage Include="DotKtX.JetBrains.Skiko" />
+    <!-- compose-foundation, compose-foundation-layout -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Animation" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Foundation" />
+    <!-- compose-material3 -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Material3" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Material.Icons.Extended" />
+    <!-- compose-adaptive-resources -->
+    <QuayClrPackage Include="DotKtX.JetBrains.Compose.Resources" />
+    <!-- androidx-lifecycle, androidx-navigation -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.ViewModel.Compose" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.Runtime.Compose" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Ui" />
+    <QuayClrPackage Include="DotKtX.AndroidX.NavigationEvent.Compose" />
+    <!-- kotlinx-serialization, small-libs (datetime, materialkolor, haze) -->
+    <QuayClrPackage Include="DotKtX.KotlinX.Serialization.Json" />
+    <QuayClrPackage Include="DotKtX.KotlinX.DateTime" />
+    <QuayClrPackage Include="DotKtX.MaterialKolor" />
+    <QuayClrPackage Include="DotKtX.ChrisBanes.Haze" />
+    <!-- ktor-client, koin, coil -->
+    <QuayClrPackage Include="DotKtX.Ktor.Client.Core" />
+    <QuayClrPackage Include="DotKtX.Ktor.Client.ContentNegotiation" />
+    <QuayClrPackage Include="DotKtX.Ktor.Client.Auth" />
+    <QuayClrPackage Include="DotKtX.Ktor.Client.Logging" />
+    <QuayClrPackage Include="DotKtX.Ktor.Serialization.KotlinX.Json" />
+    <QuayClrPackage Include="DotKtX.Koin.Core" />
+    <QuayClrPackage Include="DotKtX.Koin.Compose.ViewModel" />
+    <QuayClrPackage Include="DotKtX.Coil3.Compose" />
+    <QuayClrPackage Include="DotKtX.Coil3.Network.Ktor3" />
+    <!-- Unowned so far (see the doc): SQLDelight runtime, PowerSync façade, Nucleus media-player API. -->
+    <QuayClrPackage Include="DotKtX.App.Cash.SqlDelight.Runtime" Condition="'$(QuayWithData)' == 'true'" />
+  </ItemGroup>
+</Project>
