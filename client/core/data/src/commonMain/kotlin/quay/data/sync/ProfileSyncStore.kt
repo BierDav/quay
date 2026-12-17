@@ -197,7 +197,7 @@ class ProfileSyncStore private constructor(
                     }
                 }
             }
-            val driver = powerSyncSqlDriver(db = powerSync, scope = scope)
+            val driver = powerSyncSqlDriver(db = powerSync, scope = scope).rejectTransactions()
             val database = createQuayDatabase(driver)
             val session = ProfileSession(profileId = profileId, database = database)
             val connector = connectorFactory?.invoke(queueId)
