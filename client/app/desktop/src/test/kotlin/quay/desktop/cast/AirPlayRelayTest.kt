@@ -113,6 +113,22 @@ class AirPlayRelayTest {
     }
 
     @Test
+    fun `a stop while the TV waits for its code gives the cast up, and leaves the Mac's player alone`() = runBlocking {
+        discover()
+        tv.paired = false
+        val mac = RecordingReceiver()
+        relay.cast(BEDROOM.id, ARRIVAL, "phone")
+        await { relay.shared().pairing != null }
+        relay.receiver(mac).stop()
+        await { relay.shared().pairing == null }
+        relay.pair(BEDROOM.id, tv.code)
+        delay(100)
+        assertFalse(relay.active)
+        assertTrue(tv.played.isEmpty())
+        assertTrue(mac.calls.isEmpty(), "the stop was for the cast")
+    }
+
+    @Test
     fun `while it casts, Connect's commands for the Mac go to the TV, and stop lets the TV go`() = runBlocking {
         discover()
         val mac = RecordingReceiver()
@@ -127,8 +143,10 @@ class AirPlayRelayTest {
         assertTrue(mac.calls.isEmpty(), "the Mac's own player is left alone")
 
         receiver.play(ARRIVAL.copy(videoId = OTHER_VIDEO))
-        await { tv.played.size == 2 }
+        receiver.pause()
+        await { tv.played.size == 2 && tv.commands.size == 4 }
         assertTrue(tv.played.last().first.contains(OTHER_VIDEO), "a play for the Mac plays on the TV")
+        assertEquals(OTHER_VIDEO, tv.pausedAfter, "a pause right after a play pauses what it plays")
 
         receiver.stop()
         await { !relay.active }
@@ -220,6 +238,8 @@ class AirPlayRelayTest {
         @Volatile var codesShown = 0
 
         @Volatile var pinsClosed = 0
+
+        @Volatile var pausedAfter: String? = null
         val played = Collections.synchronizedList(mutableListOf<Pair<String, Double>>())
         val commands = Collections.synchronizedList(mutableListOf<String>())
 
@@ -238,6 +258,7 @@ class AirPlayRelayTest {
 
                 override suspend fun pause() {
                     commands += "pause"
+                    pausedAfter = played.lastOrNull()?.first?.substringAfter("/stream/")?.substringBefore("/")
                 }
 
                 override suspend fun resume() {

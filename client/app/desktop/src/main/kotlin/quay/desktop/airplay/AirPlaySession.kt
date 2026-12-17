@@ -72,6 +72,9 @@ class AirPlaySession private constructor(
     @Volatile
     private var paused = false
 
+    /** Counts what a receiver that queues video was given to play, telling apart answers about what played before. */
+    private val revision = AtomicLong()
+
     /** What a receiver that queues video last said it plays. */
     @Volatile
     private var known: AirPlayStatus? = null
@@ -136,6 +139,7 @@ class AirPlaySession private constructor(
         val before = queued
         ended = false
         held = null
+        revision.incrementAndGet()
         command(connection, streamId, mapOf("type" to "insertPlayQueueItem", "item" to item))
         queued = item.getValue("uuid") as String to url
         before?.let { (uuid, _) ->
@@ -158,11 +162,13 @@ class AirPlaySession private constructor(
         val messageId = messageIds.incrementAndGet()
         val reply = CompletableDeferred<Map<String, Any?>>()
         replies[messageId] = reply
+        val asked = revision.get()
         try {
             request { command(it, id, mapOf("type" to "playbackInfo", "kind" to "request", "messageID" to messageId)) }
             // It says nothing while it moves on to another queue item: nothing loaded, for now.
             val answer = withTimeoutOrNull(REPLY_TIMEOUT) { reply.await() } ?: return held
-            if (ended) return null
+            // A seek or new video since it was asked: the answer is about what played before.
+            if (ended || revision.get() != asked) return held.takeUnless { ended }
             @Suppress("UNCHECKED_CAST")
             val status = parseQueuedStatus(answer["info"] as? Map<String, Any?>)
             if (status != null) {
