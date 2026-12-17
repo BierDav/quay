@@ -128,11 +128,11 @@ class ConnectHost(val connect: QuayConnect) {
  * a fill that grows with playback (drag it sideways to seek) and play/pause. Otherwise it is a quiet device select
  * in Quay's own colours: "Watch on" and the device.
  *
- * A tap on the bar grows it in place into a list of every device, the bar's row staying on top as its header; a tap
- * on the header, outside it or back folds it again. Dragged up or down, with a finger or a touchpad, it follows along
- * ([OpenDrag]), giving way less and less past open or closed, and so does a drag on the list past its top or end.
- * The bar sits above the navigation bar on a phone and at the bottom right on a wide window; [connectBarClearance]
- * keeps pages clear of it.
+ * A tap on the bar grows it in place into a list of every device, the bar's row staying on top as its header, and
+ * below them, in a section of their own, whatever else this device can [cast] to; a tap on the header, outside it or
+ * back folds it again. Dragged up or down, with a finger or a touchpad, it follows along ([OpenDrag]), giving way less
+ * and less past open or closed, and so does a drag on the list past its top or end. The bar sits above the navigation
+ * bar on a phone and at the bottom right on a wide window; [connectBarClearance] keeps pages clear of it.
  */
 @Composable
 fun ConnectOverlay(
@@ -141,6 +141,7 @@ fun ConnectOverlay(
     wide: Boolean,
     modifier: Modifier = Modifier,
     barBottom: Dp = 0.dp,
+    cast: ConnectCastTargets? = null,
     cover: @Composable (videoId: String) -> Any? = { rememberConnectArtwork(store, it) },
 ) {
     val connect = host.connect
@@ -157,7 +158,8 @@ fun ConnectOverlay(
     }
     // Read so positions advance and optimistic commands show.
     val nowPlaying = remember(devices, optimistic, tick) { connect.nowPlaying() }
-    val selected = remember(devices, optimistic, tick, remembered) { connect.selected() }
+    val castingHere by connect.castingHere.collectAsStateWithLifecycle()
+    val selected = remember(devices, optimistic, tick, remembered, castingHere) { connect.selected() }
     // The device it last showed keeps showing while the bar slides away.
     val last = remember { mutableStateOf<ConnectDevice?>(null) }
     SideEffect { if (selected != null) last.value = selected }
@@ -172,7 +174,8 @@ fun ConnectOverlay(
     val state = OverlayState(nowPlaying, selected ?: last.value, visible)
     val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
     val fillState = rememberBarFill(nowPlaying, seek)
-    val bar = BarState(devices, online, seek, selected?.id, touchpad)
+    val bar = BarState(devices, online, seek, selected?.id, touchpad, cast)
+    cast?.let { CastWatch(connect, it) }
 
     // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -225,13 +228,17 @@ fun Modifier.connectTouchpad(host: ConnectHost?): Modifier = if (host == null) t
  */
 internal class OverlayState(val nowPlaying: RemotePlayback?, val device: ConnectDevice?, val visible: Boolean)
 
-/** The devices the open bar lists with the [selected] one, the drag that seeks, and the touchpad's drag. */
+/**
+ * The devices the open bar lists with the [selected] one and what else it can [cast] to, the drag that seeks, and the
+ * touchpad's drag.
+ */
 internal class BarState(
     val devices: List<ConnectDevice>,
     val online: Boolean,
     val seek: SeekDrag,
     val selected: String?,
     val touchpad: TouchpadDrag,
+    val cast: ConnectCastTargets? = null,
 )
 
 /** How the bar is laid out: its [sizes], its [width] and the tallest it grows to, its list included. */
@@ -419,9 +426,12 @@ private fun GrowingColumn(
 }
 
 /**
- * The open bar's devices on the bar's own fill, the selected one on the show's lighter tint with its check in the
- * accent. They fade in as it grows; picking one selects it (moving playback there, if any) and folds the bar. A drag
- * on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
+ * The open bar's list ([ConnectPickList], which the player's Connect card shows too) on the bar's own fill, the
+ * selected device on the show's lighter tint with its check in the accent, and under them, the same way, the
+ * receivers this device can cast to, itself or through another device. They fade in as it grows; picking a device
+ * selects it (moving playback there, if any) and folds the bar, and so does picking a receiver; while this device
+ * casts to it, this device is the one to watch on ([QuayConnect.castingHere]).
+ * A drag on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -449,12 +459,13 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, flin
             .padding(top = 4.dp, bottom = 8.dp)
             .testTag(DEVICES_TAG),
     ) {
-        ConnectDeviceMenu(
+        ConnectPickList(
             host.connect,
             bar.devices,
             bar.online,
             bar.selected,
-            onPick = { host.collapse() },
+            bar.cast,
+            onPick = host::collapse,
             Modifier.fillMaxWidth(),
             colors = colors,
         )

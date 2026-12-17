@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -50,12 +52,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
+import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.QuayRail
 import quay.ui.shared.ShellConnectOverlay
 import quay.ui.theme.QuayTheme
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,9 +93,16 @@ internal open class ConnectOverlayHarness {
         videoId = "0195a000-0000-7000-8000-000000000002",
     )
 
-    protected class Fixture(val host: ConnectHost, val server: FakeConnectServer, val scope: CoroutineScope)
+    protected class Fixture(val host: ConnectHost, val server: FakeConnectServer, val scope: CoroutineScope) {
+        /** How often the player's Connect card ([panel]) closed after a pick. */
+        val closes = AtomicInteger()
+    }
 
-    /** The overlay on a phone ([wide] false) or a wide window, the TV playing [playback] unless it is null. */
+    /**
+     * The overlay on a phone ([wide] false) or a wide window, the TV playing [playback] unless it is null, with
+     * [cast] for what else the bar lists to cast to. The TV reaches [tvReceivers], casting to [tvCasting]. With
+     * [panel], the player's Connect card is there too, at the top left, over the same Connect.
+     */
     protected fun ComposeUiTest.overlay(
         wide: Boolean,
         playback: ConnectPlayback? = arrival,
@@ -101,6 +112,10 @@ internal open class ConnectOverlayHarness {
         shellInsets: WindowInsets? = null,
         back: NavigationEventInput? = null,
         remembered: String? = null,
+        cast: ConnectCastTargets? = null,
+        tvReceivers: List<ConnectCastReceiver>? = null,
+        tvCasting: String? = null,
+        panel: Boolean = false,
     ): Fixture {
         val server = FakeConnectServer()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -117,11 +132,13 @@ internal open class ConnectOverlayHarness {
         server.events.trySend(
             ConnectEvent.Devices(
                 listOf(
-                    device("tv", "Living room", ConnectDevice.Kind.TV, playback),
+                    device("tv", "Living room", ConnectDevice.Kind.TV, playback)
+                        .copy(receivers = tvReceivers, casting = tvCasting),
                     device("phone", "Pixel", ConnectDevice.Kind.PHONE),
                 ) + others,
             ),
         )
+        val fixture = Fixture(host, server, scope)
         setContent {
             WithBackInput(back) {
                 QuayTheme {
@@ -130,9 +147,16 @@ internal open class ConnectOverlayHarness {
                             .connectTouchpad(host),
                     ) {
                         if (shellInsets != null) {
-                            ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets)
+                            ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets, cast = cast)
                         } else {
-                            ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp)
+                            ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cast = cast)
+                        }
+                        if (panel) {
+                            Box(Modifier.width(PANEL_WIDTH.dp).background(PANEL_GLASS).testTag(PANEL_TAG)) {
+                                ConnectPlayerList(connect, cast, close = {
+                                    fixture.closes.incrementAndGet()
+                                }, PANEL_INK)
+                            }
                         }
                     }
                 }
@@ -140,7 +164,7 @@ internal open class ConnectOverlayHarness {
         }
         waitUntil(timeoutMillis = 3_000) { connect.devices.value.size == 2 + extra }
         waitForIdle()
-        return Fixture(host, server, scope)
+        return fixture
     }
 
     protected fun Fixture.sent(action: SendConnectCommandInputBody.Action) = server.sent.filter {
@@ -205,6 +229,10 @@ internal open class ConnectOverlayHarness {
 }
 
 internal const val DRAG_STEPS = 4
+internal const val PANEL_TAG = "player-connect-panel"
+private const val PANEL_WIDTH = 380
+private val PANEL_GLASS = Color(0xFF282828)
+private val PANEL_INK = Color(0xFFF7F7F7)
 internal const val WATCH_ON = "Watch on"
 
 /** Between the moves of a slow drag: long enough apart that letting go reads as no fling. */

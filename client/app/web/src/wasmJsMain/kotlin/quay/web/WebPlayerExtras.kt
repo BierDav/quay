@@ -3,18 +3,18 @@ package quay.web
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import quay.ui.player.ConnectPlayerPanel
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
-import quay.ui.player.PlayerReceiverRow
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
-import quay.ui.shared.connect.QuayConnect
 import quay.web.cast.BrowserCast
 import quay.web.cast.BrowserPictureInPicture
 import quay.web.cast.CastMedia
@@ -27,11 +27,11 @@ import kotlin.js.ExperimentalWasmJsInterop
 internal class WebPlayerExtras(
     private val pip: BrowserPictureInPicture,
     private val cast: BrowserCast,
-    private val connect: QuayConnect,
+    private val connect: WebConnect,
 ) : PlayerExtras {
     override val elsewhere: PlayerElsewhere?
         get() = when {
-            cast.isConnected -> PlayerElsewhere(
+            casting -> PlayerElsewhere(
                 label = cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
                 icon = Icons.Rounded.CastConnected,
                 playing = !cast.remotePaused,
@@ -45,37 +45,31 @@ internal class WebPlayerExtras(
 
     override val hasConnect: Boolean get() = true
 
-    /** Whether Google Cast plays the video, while the page's own player waits paused. */
-    val casting: Boolean get() = cast.isConnected
+    /**
+     * Whether Google Cast plays the video, while the page's own player waits paused. Only a session picked in this
+     * tab: one the SDK joined from another Quay tab plays that tab's video.
+     */
+    val casting: Boolean get() = cast.isConnected && cast.pickedHere
 
+    /** The Connect bar's list; its Google Cast row opens the same picker, whose session this player then takes. */
     @Composable
     override fun ColumnScope.ConnectPanel(close: () -> Unit) {
-        ConnectPlayerPanel(connect, close) {
-            if (cast.isAvailable) {
-                PlayerReceiverRow(
-                    icon = if (cast.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
-                    label = "Google Cast",
-                    detail = if (cast.isConnected) cast.deviceName ?: "Casting" else "A TV or speaker with Chromecast",
-                    onClick = {
-                        close()
-                        cast.requestSession()
-                    },
-                    active = cast.isConnected,
-                )
-            }
-        }
+        ConnectPlayerPanel(connect.connect, connect.cast, close)
     }
 
     @Composable
     override fun RowScope.Actions() {
-        if (!cast.isConnected) PictureInPictureButton(pip)
+        if (!casting) PictureInPictureButton(pip)
     }
 }
 
-/** Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. */
+/**
+ * Gives [session] picture in picture and Cast: casting pauses the page and resumes where the receiver left off. With
+ * a Cast session already running, the video goes there as soon as it plays.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 @Composable
-internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnect): WebPlayerExtras {
+internal fun rememberWebPlayerExtras(session: PlayerSession, connect: WebConnect): WebPlayerExtras {
     // The <video> exists once the stream has opened; look again when it shows frames.
     val video = remember(session, session.showsVideo) { session.videoElement() }
     val pip = rememberBrowserPictureInPicture(video)
@@ -91,6 +85,11 @@ internal fun rememberWebPlayerExtras(session: PlayerSession, connect: QuayConnec
         },
         onEnd = { seconds -> session.seekTo((seconds * MILLIS_PER_SECOND).toLong()) },
     )
+    // A session that ran before this player opened (started from the Connect bar, say) takes the video once it plays.
+    LaunchedEffect(cast, session) {
+        snapshotFlow { cast.isConnected && cast.pickedHere && session.showsVideo }.first { it }
+        cast.join()
+    }
     return remember(pip, cast, connect) { WebPlayerExtras(pip, cast, connect) }
 }
 

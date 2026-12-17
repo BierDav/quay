@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
                             AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
                         }
                         val connect by quayApp.connect.host.collectAsStateWithLifecycle()
+                        val cast = remember { PhoneCastTargets(this) }
                         QuayApp(
                             homeViewModel = home,
                             session = session,
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
                             onSignOut = { scope.launch { quayApp.phoneAuth.signOut() } },
                             applyTheme = false,
                             connect = connect,
+                            cast = cast,
                         )
                     }
                 }

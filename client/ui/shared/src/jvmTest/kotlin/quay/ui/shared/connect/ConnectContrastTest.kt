@@ -6,13 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -40,6 +41,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
+import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectPlayback
 import quay.ui.theme.QuayPalette
@@ -96,6 +98,16 @@ class ConnectContrastTest {
         for ((name, cover) in listOf("phone-open-bright" to BRIGHT, "phone-open-dark" to DARK)) {
             render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { open(name) }
         }
+        // The open bar with its cast section below the Quay devices: its header, each receiver and the one it casts to.
+        for ((name, cover) in listOf("phone-open-cast-bright" to BRIGHT, "phone-open-cast-dark" to DARK)) {
+            render(name, 420, 860, wide = false, playing = true, open = true, cover = cover, cast = CAST) {
+                open(name)
+                castSection(name)
+            }
+        }
+        render("wide-open-cast-idle", 1100, 800, wide = true, playing = false, open = true, cast = CAST) {
+            castSection("wide-open-cast-idle")
+        }
         // Wide windows (web, desktop): the bar, tinted both ways, hovered and open.
         render("wide-bar-bright", 1100, 800, wide = true, playing = true, cover = BRIGHT) { bar("wide-bar-bright") }
         render("wide-bar-dark", 1100, 800, wide = true, playing = true, cover = DARK) { bar("wide-bar-dark") }
@@ -129,10 +141,19 @@ class ConnectContrastTest {
                 text(name, "Play on")
                 text(name, "Living room")
                 text(name, "Arrival · S1 E2 · Pilot · Paused")
-                rowIcons(name, "Living room", active = true)
+                menuIcons(name, "Living room", active = true)
                 text(name, "Pixel")
                 text(name, "This device")
-                rowIcons(name, "Pixel", active = false)
+                menuIcons(name, "Pixel", active = false)
+                text(name, "Cast to")
+                text(name, "Kitchen TV")
+                text(name, "Google Cast")
+                text(name, "Bedroom speaker")
+                text(name, "Casting from this device")
+                menuIcons(name, "Bedroom speaker", active = true)
+                text(name, "Den Apple TV")
+                text(name, "Through Living room")
+                menuIcons(name, "Den Apple TV", active = false)
             }
         }
 
@@ -248,6 +269,17 @@ class ConnectContrastTest {
         menuIcons(surface, "Pixel", active = false)
     }
 
+    /** The cast section: its header, then each receiver's name, line and icon, and the check of the one it casts to. */
+    private fun ComposeUiTest.castSection(surface: String) {
+        text(surface, "Cast to")
+        text(surface, "Kitchen TV")
+        text(surface, "Google Cast")
+        menuIcons(surface, "Kitchen TV", active = false)
+        text(surface, "Bedroom speaker")
+        text(surface, "Casting from this device")
+        menuIcons(surface, "Bedroom speaker", active = true)
+    }
+
     private fun render(
         name: String,
         width: Int,
@@ -258,6 +290,7 @@ class ConnectContrastTest {
         cover: ByteArray? = null,
         hover: String? = null,
         remembered: String? = null,
+        cast: ConnectCastTargets? = null,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 3.minutes) {
         val server = FakeConnectServer()
@@ -283,7 +316,7 @@ class ConnectContrastTest {
             Scaled {
                 // The app's content behind the overlay.
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cover = { cover })
+                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cast = cast, cover = { cover })
                 }
             }
         }
@@ -304,7 +337,7 @@ class ConnectContrastTest {
     }
 
     private fun renderPanel(name: String, frame: Color, checks: ComposeUiTest.() -> Unit) =
-        runDesktopComposeUiTest(420 * SCALE, 500 * SCALE, testTimeout = 3.minutes) {
+        runDesktopComposeUiTest(420 * SCALE, 640 * SCALE, testTimeout = 3.minutes) {
             val server = FakeConnectServer()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, scope)
@@ -313,7 +346,7 @@ class ConnectContrastTest {
             server.events.trySend(
                 ConnectEvent.Devices(
                     listOf(
-                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival),
+                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival).copy(receivers = listOf(DEN)),
                         device("phone", "Pixel", ConnectDevice.Kind.PHONE),
                     ),
                 ),
@@ -328,8 +361,7 @@ class ConnectContrastTest {
                                     .padding(start = 24.dp, end = 20.dp, top = 24.dp),
                             ) {
                                 Text("Play on", style = MaterialTheme.typography.titleLarge)
-                                val devices by connect.devices.collectAsState()
-                                ConnectDeviceList(connect, devices, online = true, contentColor = PLAYER_INK)
+                                ConnectPlayerList(connect, CAST, close = {}, ink = PLAYER_INK)
                             }
                         }
                     }
@@ -379,19 +411,6 @@ class ConnectContrastTest {
         measure(surface, "text \"$text\"", nodes[nth].boundsInRoot, TEXT)
     }
 
-    /** The device icon (and, on the active row, the check) of the row that names [name]. */
-    private fun ComposeUiTest.rowIcons(surface: String, name: String, active: Boolean) {
-        val row = onAllNodesWithText(name).fetchSemanticsNodes().first().boundsInRoot
-        val glyph = 24f * SCALE
-        val iconLeft = row.left + (12f + 8f) * SCALE
-        val top = row.center.y - glyph / 2
-        measure(surface, "icon of \"$name\"", Rect(iconLeft, top, iconLeft + glyph, top + glyph), ICON)
-        if (active) {
-            val checkRight = row.right - 12f * SCALE
-            measure(surface, "check of \"$name\"", Rect(checkRight - glyph, top, checkRight, top + glyph), ICON)
-        }
-    }
-
     private fun measure(surface: String, element: String, bounds: Rect, needs: Double) {
         val bg = background(bounds)
         measured += Measurement(surface, element, strongest(bounds, bg), bg, needs)
@@ -428,6 +447,31 @@ class ConnectContrastTest {
         const val TEXT = 4.5
         const val ICON = 3.0
         val PLAYER_INK = Color(0xFFF7F7F7)
+
+        /** An Apple TV the living room TV reaches, which this device can cast to through it. */
+        val DEN = ConnectCastReceiver(id = "den", kind = ConnectCastReceiver.Kind.AIRPLAY, name = "Den Apple TV")
+
+        /** A Chromecast to pick and a speaker this device already casts to. */
+        val CAST = object : ConnectCastTargets {
+            private val targets = listOf(
+                CastTarget("kitchen", "Kitchen TV", "Google Cast", Icons.Rounded.Cast),
+                CastTarget(
+                    "bedroom",
+                    "Bedroom speaker",
+                    "Casting from this device",
+                    Icons.Rounded.CastConnected,
+                    selected = true,
+                ),
+            )
+
+            @Composable
+            override fun targets(): List<CastTarget> = targets
+
+            override fun pick(target: CastTarget) = Unit
+
+            @Composable
+            override fun casting() = true
+        }
 
         /** A sunlit cover: pale sky, a yellow sun and orange sand. */
         val BRIGHT: ByteArray = cover(java.awt.Color(0xF4F1E6), java.awt.Color(0xFFD23F), java.awt.Color(0xF08A24))

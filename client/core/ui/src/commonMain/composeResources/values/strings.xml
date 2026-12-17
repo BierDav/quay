@@ -136,6 +136,17 @@
     <string name="connect_play">Play</string>
     <string name="connect_pause">Pause</string>
     <string name="connect_collapse">Collapse</string>
+    <string name="connect_cast_header">Cast to</string>
+    <string name="connect_cast_kind">Google Cast</string>
+    <string name="connect_cast_any">A TV or speaker with Chromecast</string>
+    <string name="connect_cast_connecting">Connecting…</string>
+    <string name="connect_cast_connected">Casting from this device</string>
+    <string name="connect_cast_through">Through %1$s</string>
+    <string name="connect_cast_casting_from">Casting from %1$s</string>
+    <string name="connect_airplay_kind">AirPlay</string>
+    <string name="connect_airplay_any">Apple TV or a TV with AirPlay</string>
+    <string name="connect_airplay_next">Choose the TV when a video starts</string>
+    <string name="connect_airplay_connected">Playing over AirPlay</string>
     <string name="connect_other_device">1 device available</string>
     <string name="connect_other_devices">%1$d devices available</string>
     <string name="connect_tv_ready">Ready to play from your phone or computer</string>
