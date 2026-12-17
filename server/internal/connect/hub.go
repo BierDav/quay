@@ -145,7 +145,7 @@ type Command struct {
 	Media           *Media   `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 	PositionSeconds *float64 `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
 	ReceiverID      string   `json:"receiverId,omitempty" doc:"For cast and pair: the receiver, one of the device's receivers."`
-	Code            string   `json:"code,omitempty" doc:"For pair: the code the receiver shows; absent to give up pairing."`
+	Code            string   `json:"code,omitempty" doc:"For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."`
 }
 
 // Errors the hub returns.
@@ -576,7 +576,8 @@ const (
 	maxIDLength         = 64
 	maxNameLength       = 80
 	maxReceiverIDLength = 256
-	maxCodeLength       = 16
+	minCodeLength       = 4
+	maxCodeLength       = 8
 )
 
 func validateInfo(info Info) error {
@@ -640,6 +641,22 @@ func validatePlayback(p *Playback) error {
 	return nil
 }
 
+// pairingCode reports whether code is one a receiver shows: 4 to 8 digits, as the apps ask for, or none to give up.
+func pairingCode(code string) bool {
+	if code == "" {
+		return true
+	}
+	if len(code) < minCodeLength || len(code) > maxCodeLength {
+		return false
+	}
+	for _, c := range code {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func validateCommand(cmd Command) error {
 	if !cmd.Action.Valid() {
 		return ErrInvalid
@@ -662,7 +679,7 @@ func validateCommand(cmd Command) error {
 			return ErrInvalid
 		}
 	case ActionPair:
-		if cmd.ReceiverID == "" || len(cmd.ReceiverID) > maxReceiverIDLength || len(cmd.Code) > maxCodeLength ||
+		if cmd.ReceiverID == "" || len(cmd.ReceiverID) > maxReceiverIDLength || !pairingCode(cmd.Code) ||
 			cmd.Media != nil || cmd.PositionSeconds != nil {
 			return ErrInvalid
 		}

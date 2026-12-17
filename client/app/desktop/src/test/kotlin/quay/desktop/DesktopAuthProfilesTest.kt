@@ -13,6 +13,8 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.Collections
 import java.util.UUID
+import java.util.prefs.AbstractPreferences
+import java.util.prefs.BackingStoreException
 import java.util.prefs.Preferences
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -115,5 +117,51 @@ class DesktopAuthProfilesTest {
         assertEquals(ada.profileId, assertIs<DesktopAuthState.SignedIn>(auth.state.value).store.profileId.value)
         assertEquals(listOf(ada), SavedProfiles.decode(prefs.get("profiles", null)).profiles)
         assertNull(prefs.get("token", null), "the old single session is not kept twice")
+    }
+
+    @Test
+    fun `a profile whose choice cannot be kept closes again instead of staying open behind the error`() =
+        runBlocking<Unit> {
+            val memory = MemoryPreferences()
+            memory.put("profiles", SavedProfiles().signedIn(ada).signedIn(grace).encode())
+            val auth = DesktopAuth(host, DatabaseDriverFactory(), memory, dbDir)
+            auth.start()
+
+            memory.failing = true
+            auth.choose(ProfileChoice(grace.profileId, grace.name, origin))
+
+            val picker = assertIs<DesktopAuthState.ChoosingProfile>(auth.state.value)
+            assertEquals("Could not open Grace's profile.", picker.error)
+            assertFailsWith<IOException> { auth.withSignedInApi(grace.profileId) { } }
+        }
+}
+
+/** Preferences held in memory, whose flush fails while [failing], as a full disk would make it. */
+private class MemoryPreferences : AbstractPreferences(null, "") {
+    var failing = false
+    private val values = mutableMapOf<String, String>()
+
+    override fun putSpi(key: String, value: String) {
+        values[key] = value
+    }
+
+    override fun getSpi(key: String): String? = values[key]
+
+    override fun removeSpi(key: String) {
+        values.remove(key)
+    }
+
+    override fun removeNodeSpi() = Unit
+
+    override fun keysSpi(): Array<String> = values.keys.toTypedArray()
+
+    override fun childrenNamesSpi(): Array<String> = emptyArray()
+
+    override fun childSpi(name: String): AbstractPreferences = throw UnsupportedOperationException(name)
+
+    override fun syncSpi() = Unit
+
+    override fun flushSpi() {
+        if (failing) throw BackingStoreException("The disk is full.")
     }
 }
