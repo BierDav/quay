@@ -633,7 +633,9 @@ func TestPairCommandsAreChecked(t *testing.T) {
 	position := 3.0
 	for name, cmd := range map[string]Command{
 		"no receiver":     {Action: ActionPair, Code: "1234"},
-		"a long code":     {Action: ActionPair, ReceiverID: "tv", Code: "12345678901234567"},
+		"a long code":     {Action: ActionPair, ReceiverID: "tv", Code: "123456789"},
+		"a short code":    {Action: ActionPair, ReceiverID: "tv", Code: "123"},
+		"letters":         {Action: ActionPair, ReceiverID: "tv", Code: "12ab"},
 		"with a position": {Action: ActionPair, ReceiverID: "tv", Code: "1234", PositionSeconds: &position},
 		"code on a pause": {Action: ActionPause, Code: "1234"},
 	} {
