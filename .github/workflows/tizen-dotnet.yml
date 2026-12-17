@@ -28,6 +28,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
 env:
   TIZEN_DIR: client/app/tizen
   FEED: client/app/tizen/artifacts/feed
@@ -65,7 +69,7 @@ jobs:
           python3 - "$TIZEN_DIR/Directory.Build.props" "$FEED" > packages.md <<'PY'
           import os, re, sys
           props, feed = sys.argv[1], sys.argv[2]
-          wanted = re.findall(r'<QuayClrPackage Include="([^"]+)"', open(props).read())
+          wanted = re.findall(r'<QuayClrPackage Include="([^"]+)" />', open(props).read())
           wanted = ["DotKt.Sdk", "DotKt.Sdk.Mpp", "DotKtX.Coroutines"] + wanted
           have = {}
           for f in os.listdir(feed):
@@ -79,9 +83,23 @@ jobs:
               print(f"| {p} | {', '.join(sorted(v)) if v else 'missing'} |")
               missing += 0 if v else 1
           print(f"\n{missing} of {len(wanted)} packages missing from the ci-* feed "
-                "(DotKt.Sdk*/DotKtX.Coroutines may still come from dotkt.utatane.dev).")
+                "(DotKt.Sdk*, DotKtX.Coroutines and the Compose runtime may still come from dotkt.utatane.dev).")
           PY
           cat packages.md
+
+      - name: Find packages missing from every feed (dotkt.utatane.dev included)
+        continue-on-error: true
+        run: |
+          out="$TIZEN_DIR/artifacts/missing-packages.props"
+          echo '<Project><ItemGroup>' > "$out"
+          for id in $(grep -oE '<QuayClrPackage Include="[^"]+" />' "$TIZEN_DIR/Directory.Build.props" | cut -d'"' -f2); do
+            lower=$(echo "$id" | tr 'A-Z' 'a-z')
+            if ls "$FEED" | tr 'A-Z' 'a-z' | grep -q "^$lower\.[0-9]"; then continue; fi
+            if curl -sf "https://dotkt.utatane.dev/nuget/v3/flatcontainer/$lower/index.json" >/dev/null 2>&1; then continue; fi
+            echo "  <QuayClrPackage Remove=\"$id\" />" >> "$out"
+          done
+          echo '</ItemGroup></Project>' >> "$out"
+          cat "$out"
 
       - name: Pin the DotKt SDK
         continue-on-error: true
@@ -153,6 +171,18 @@ jobs:
           dotnet build Quay.Tizen.ktproj --no-restore -p:QuayTizenTargetFramework=${{ inputs.target_framework || 'net10.0' }} \
             2>&1 | tee ../../../build.log
 
+      # Without the ports that are still missing: proves the DotKt side (SDK, MPP split, compiler plugins, generated
+      # sources) and shows which errors are left besides "unresolved reference" to the missing libraries.
+      - name: Best-effort build with only the packages that exist
+        id: partial
+        if: steps.restore.outcome != 'success'
+        continue-on-error: true
+        working-directory: ${{ env.TIZEN_DIR }}
+        run: |
+          args="-p:QuayTizenTargetFramework=${{ inputs.target_framework || 'net10.0' }} -p:QuayOnlyAvailablePackages=true"
+          dotnet restore Quay.Tizen.ktproj $args 2>&1 | tee ../../../partial-restore.log
+          dotnet build Quay.Tizen.ktproj --no-restore $args 2>&1 | tee ../../../build.log
+
       - name: Report
         if: always()
         run: |
@@ -166,6 +196,7 @@ jobs:
             echo "| Gradle source generation | ${{ steps.generate.outcome }} |"
             echo "| NuGet restore | ${{ steps.restore.outcome }} |"
             echo "| Kotlin → CIL build | ${{ steps.build.outcome || 'skipped' }} |"
+            echo "| Best-effort build (missing ports dropped) | ${{ steps.partial.outcome || 'skipped' }} |"
             echo
             echo "### Ports"; cat ports.md 2>/dev/null || true
             echo; echo "### Packages"; cat packages.md 2>/dev/null || true
@@ -177,7 +208,9 @@ jobs:
               echo; echo "### Compile errors (first 60, by file)"; echo '```'
               grep -E ': error' build.log | sort -u | head -60 || true; echo '```'
               echo; echo "Errors per source module:"; echo '```'
-              grep -oE 'client/(core|ui)/[a-z]+' build.log | sort | uniq -c || true; echo '```'
+              grep -E ': error' build.log | grep -oE 'client/(core|ui|app)/[a-z]+' | sort | uniq -c || true; echo '```'
+              echo; echo "Most frequent error kinds:"; echo '```'
+              grep -oE ': error [A-Za-z_0-9]*:? ?[A-Za-z ]{0,40}' build.log | sort | uniq -c | sort -rn | head -15 || true; echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
