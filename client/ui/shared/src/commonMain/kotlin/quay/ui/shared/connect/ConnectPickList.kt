@@ -20,15 +20,16 @@ import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectDevice
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.connect_airplay_kind
 import quay.ui.resources.connect_cast_casting_from
-import quay.ui.resources.connect_cast_through
+import quay.ui.resources.connect_cast_kind
 
 /**
  * Where this device can play, as the open bar and the player's Connect card both list it, each on its own surface
- * ([colors]): the profile's Quay devices, the [selected] one marked, then a section of what it can cast to, its own
- * receivers ([cast]) first and then those only another device reaches, through that device. Picking a device selects
- * it (moving playback there, if any, [QuayConnect.pick]); picking one of its own receivers is
- * [ConnectCastTargets.pick]; picking one through another device casts there through it ([QuayConnect.castVia]).
+ * ([colors]): the profile's Quay devices, the [selected] one marked, then a section of what it can cast to itself
+ * ([cast]). The receivers only another device reaches fold under that device's row, behind an arrow at its end.
+ * Picking a device selects it (moving playback there, if any, [QuayConnect.pick]); picking one of its own receivers is
+ * [ConnectCastTargets.pick]; picking one under another device casts there through it ([QuayConnect.castVia]).
  * [onPick] follows each pick, to fold the bar or close the card.
  */
 @Composable
@@ -44,14 +45,26 @@ internal fun ConnectPickList(
 ) {
     val own = if (cast != null) cast.targets() else emptyList()
     val through = remember(devices, own) { castThrough(connect.identity.id, devices, own) }
-    val throughTargets = through.map { it.target() }
+    val throughTargets = through.groupBy { it.device.id }.mapValues { (_, all) -> all.map { it.target() } }
     Column(modifier.testTag(PICK_LIST_TAG)) {
-        ConnectDeviceMenu(connect, devices, online, selected, onPick = { onPick() }, Modifier.fillMaxWidth(), colors)
+        ConnectDeviceMenu(
+            connect,
+            devices,
+            online,
+            selected,
+            onPick = { onPick() },
+            Modifier.fillMaxWidth(),
+            colors,
+            through = throughTargets,
+            onPickThrough = { target ->
+                through.firstOrNull { it.id == target.id }?.let { connect.castVia(it.device, it.receiver.id) }
+                onPick()
+            },
+        )
         ConnectCastMenu(
-            own + throughTargets,
+            own,
             pick = { target ->
-                val via = through.firstOrNull { it.id == target.id }
-                if (via != null) connect.castVia(via.device, via.receiver.id) else cast?.pick(target)
+                cast?.pick(target)
                 onPick()
             },
             Modifier.fillMaxWidth(),
@@ -108,10 +121,12 @@ internal class CastThrough(val device: ConnectDevice, val receiver: ConnectCastR
     fun target() = CastTarget(
         id = id,
         name = receiver.name,
-        detail = quayString(
-            if (casting) Res.string.connect_cast_casting_from else Res.string.connect_cast_through,
-            device.name,
-        ),
+        // Under its device's row, which says whom it goes through: what kind it is, or that it plays there now.
+        detail = when {
+            casting -> quayString(Res.string.connect_cast_casting_from, device.name)
+            receiver.kind == ConnectCastReceiver.Kind.AIRPLAY -> quayString(Res.string.connect_airplay_kind)
+            else -> quayString(Res.string.connect_cast_kind)
+        },
         icon = when {
             receiver.kind == ConnectCastReceiver.Kind.AIRPLAY -> Icons.Rounded.Airplay
             casting -> Icons.Rounded.CastConnected

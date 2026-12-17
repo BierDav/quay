@@ -186,6 +186,10 @@ components:
             - seek
             - stop
             - cast
+            - pair
+          type: string
+        code:
+          description: "For pair: the code the receiver shows; absent to give up pairing."
           type: string
         from:
           description: The device that sent it, if it said.
@@ -202,7 +206,7 @@ components:
           minimum: 0
           type: number
         receiverId:
-          description: "For cast: the receiver, one of the device's receivers."
+          description: "For cast and pair: the receiver, one of the device's receivers."
           type: string
       required:
         - id
@@ -236,6 +240,9 @@ components:
         name:
           description: A name people recognise, e.g. 'Living room TV' or 'Chrome on Mac'.
           type: string
+        pairing:
+          $ref: "#/components/schemas/ConnectPairing"
+          description: A receiver (one of receivers) that waits for the code it shows.
         playback:
           $ref: "#/components/schemas/ConnectPlayback"
           description: What it plays; absent while it plays nothing.
@@ -303,6 +310,30 @@ components:
         - titleId
         - videoId
         - title
+      type: object
+    ConnectPairing:
+      additionalProperties: false
+      properties:
+        attempt:
+          description: Counts the codes the receiver showed for this pairing, so each new one is told apart even when two wrong codes come in a row.
+          format: int64
+          maximum: 1000
+          minimum: 0
+          type: integer
+        failed:
+          description: Whether the last code sent was wrong; the receiver shows a new one.
+          type: boolean
+        for:
+          description: The device whose pick needs the code, which asks its user for it; absent when the device asks itself.
+          maxLength: 64
+          type: string
+        receiverId:
+          description: The receiver that waits for its code, one of the device's receivers.
+          maxLength: 256
+          minLength: 1
+          type: string
+      required:
+        - receiverId
       type: object
     ConnectPlayback:
       additionalProperties: false
@@ -1151,6 +1182,9 @@ components:
           description: The receiver it casts to now; absent while it casts to none.
           maxLength: 256
           type: string
+        pairing:
+          $ref: "#/components/schemas/ConnectPairing"
+          description: The receiver that waits for the code it shows; absent while none does.
         receivers:
           description: Every cast receiver the device reaches now.
           items:
@@ -1224,6 +1258,11 @@ components:
             - seek
             - stop
             - cast
+            - pair
+          type: string
+        code:
+          description: "For pair: the code the receiver shows; absent to give up pairing."
+          maxLength: 16
           type: string
         from:
           description: The sending device, so it can tell its own commands apart.
@@ -1238,7 +1277,7 @@ components:
           minimum: 0
           type: number
         receiverId:
-          description: "For cast: the receiver, one of the device's receivers."
+          description: "For cast and pair: the receiver, one of the device's receivers."
           maxLength: 256
           type: string
       required:

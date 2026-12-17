@@ -176,6 +176,7 @@ fun ConnectOverlay(
     val fillState = rememberBarFill(nowPlaying, seek)
     val bar = BarState(devices, online, seek, selected?.id, touchpad, cast)
     cast?.let { CastWatch(connect, it) }
+    ConnectPairingPrompt(connect, devices)
 
     // The layers paint their own fill rather than sitting in a Surface, so they set the matching content color.
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {

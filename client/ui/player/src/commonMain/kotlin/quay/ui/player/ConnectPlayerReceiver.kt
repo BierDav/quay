@@ -19,15 +19,22 @@ import quay.ui.shared.connect.toConnectPlayback
  */
 class ConnectPlayerReceiver(private val open: (PlaybackRequest) -> Unit) : ConnectReceiver {
     private var session: PlayerSession? = null
+    private var request: PlaybackRequest? = null
     private var close: () -> Unit = {}
     private var away: () -> Boolean = { false }
 
     /**
-     * Makes [session] the one commands act on until [unbind]; [close] closes its player. While [away] is true the
-     * session plays somewhere Connect cannot follow (e.g. Google Cast), and commands leave it alone.
+     * Makes [session], which plays [request], the one commands act on until [unbind]; [close] closes its player. While
+     * [away] is true the session plays somewhere Connect cannot follow (e.g. Google Cast), and commands leave it alone.
      */
-    fun bind(session: PlayerSession, close: () -> Unit, away: () -> Boolean = { false }) {
+    fun bind(
+        session: PlayerSession,
+        close: () -> Unit,
+        away: () -> Boolean = { false },
+        request: PlaybackRequest? = null,
+    ) {
         this.session = session
+        this.request = request
         this.close = close
         this.away = away
     }
@@ -35,9 +42,22 @@ class ConnectPlayerReceiver(private val open: (PlaybackRequest) -> Unit) : Conne
     fun unbind(session: PlayerSession) {
         if (this.session === session) {
             this.session = null
+            request = null
             close = {}
             away = { false }
         }
+    }
+
+    /**
+     * What the player plays, from where it stands, for a receiver to go on with; it closes the player. Null while
+     * none plays here.
+     */
+    fun takeOver(): PlaybackRequest? {
+        val current = here ?: return null
+        val playing = request ?: return null
+        val position = current.positionMs / MILLIS_PER_SECOND
+        close()
+        return playing.copy(startPositionSeconds = position)
     }
 
     /** The session commands act on, unless it plays elsewhere. */
@@ -79,7 +99,7 @@ fun ConnectPlayerEffect(
 ) {
     val currentAway by rememberUpdatedState(away)
     DisposableEffect(receiver, session) {
-        receiver.bind(session, close) { currentAway() }
+        receiver.bind(session, close, away = { currentAway() }, request = request)
         onDispose {
             receiver.unbind(session)
             connect.report(null)

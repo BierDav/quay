@@ -53,12 +53,13 @@ const (
 	ActionSeek   Action = "seek"
 	ActionStop   Action = "stop"
 	ActionCast   Action = "cast"
+	ActionPair   Action = "pair"
 )
 
 // Valid reports whether a is one of the known actions.
 func (a Action) Valid() bool {
 	switch a {
-	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast:
+	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast, ActionPair:
 		return true
 	}
 	return false
@@ -83,6 +84,16 @@ type CastReceiver struct {
 	ID   string       `json:"id" minLength:"1" maxLength:"256" doc:"Stable for the device that reaches it, e.g. its route."`
 	Name string       `json:"name" minLength:"1" maxLength:"80" doc:"What people call it, e.g. 'Living room TV'."`
 	Kind ReceiverKind `json:"kind" enum:"chromecast,airplay"`
+}
+
+// Pairing is a receiver that shows a code on its screen and waits for it before the device can cast there, as an
+// AirPlay TV does the first time. The device that picked the receiver asks its user for the code and sends it back
+// with a pair command.
+type Pairing struct {
+	ReceiverID string `json:"receiverId" minLength:"1" maxLength:"256" doc:"The receiver that waits for its code, one of the device's receivers."`
+	For        string `json:"for,omitempty" maxLength:"64" doc:"The device whose pick needs the code, which asks its user for it; absent when the device asks itself."`
+	Failed     bool   `json:"failed,omitempty" doc:"Whether the last code sent was wrong; the receiver shows a new one."`
+	Attempt    int    `json:"attempt,omitempty" minimum:"0" maximum:"1000" doc:"Counts the codes the receiver showed for this pairing, so each new one is told apart even when two wrong codes come in a row."`
 }
 
 // Media names a film or an episode and the video of it to play.
@@ -121,6 +132,7 @@ type Device struct {
 	Active      bool           `json:"active" doc:"Whether this is the profile's active device, where playback starts."`
 	Receivers   []CastReceiver `json:"receivers,omitempty" doc:"The cast receivers the device reaches, which other devices can cast to through it."`
 	Casting     string         `json:"casting,omitempty" doc:"The receiver (one of receivers) the device casts to now."`
+	Pairing     *Pairing       `json:"pairing,omitempty" doc:"A receiver (one of receivers) that waits for the code it shows."`
 	ConnectedAt time.Time      `json:"connectedAt"`
 	UpdatedAt   time.Time      `json:"updatedAt" doc:"When the playback was last reported; positions advance from here while not paused."`
 }
@@ -129,10 +141,11 @@ type Device struct {
 type Command struct {
 	ID              string   `json:"id" doc:"Unique per command."`
 	From            string   `json:"from,omitempty" doc:"The device that sent it, if it said."`
-	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast"`
+	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast,pair"`
 	Media           *Media   `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 	PositionSeconds *float64 `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
-	ReceiverID      string   `json:"receiverId,omitempty" doc:"For cast: the receiver, one of the device's receivers."`
+	ReceiverID      string   `json:"receiverId,omitempty" doc:"For cast and pair: the receiver, one of the device's receivers."`
+	Code            string   `json:"code,omitempty" doc:"For pair: the code the receiver shows; absent to give up pairing."`
 }
 
 // Errors the hub returns.
@@ -366,7 +379,7 @@ func (h *Hub) Send(profile uuid.UUID, target string, cmd Command) (Command, erro
 	if s == nil {
 		return Command{}, ErrUnknownDevice
 	}
-	if cmd.Action == ActionCast && !s.reaches(cmd.ReceiverID) {
+	if (cmd.Action == ActionCast || cmd.Action == ActionPair) && !s.reaches(cmd.ReceiverID) {
 		return Command{}, ErrUnknownCast
 	}
 	// A play, or a cast with something to play, starts playback on the device.
@@ -409,12 +422,17 @@ func (s *Session) reaches(id string) bool {
 // maxReceivers is how many cast receivers one device may list.
 const maxReceivers = 32
 
-// Receivers records the cast receivers device reaches and the one it casts to now ("" for none), for the profile's
-// other devices to cast through it. Other devices hear of it only when something changed.
-func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastReceiver, casting string) error {
+// Receivers records the cast receivers device reaches, the one it casts to now ("" for none) and the one that waits
+// for its code (nil for none), for the profile's other devices to cast through it. Other devices hear of it only when
+// something changed.
+func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastReceiver, casting string, pairing *Pairing) error {
 	receivers = slices.Clone(receivers)
-	if err := validateReceivers(receivers, casting); err != nil {
+	if err := validateReceivers(receivers, casting, pairing); err != nil {
 		return err
+	}
+	if pairing != nil {
+		p := *pairing
+		pairing = &p
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -422,7 +440,8 @@ func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastRece
 	if s == nil {
 		return ErrUnknownDevice
 	}
-	if casting == s.device.Casting && slices.Equal(receivers, s.device.Receivers) {
+	if casting == s.device.Casting && slices.Equal(receivers, s.device.Receivers) &&
+		equalPairing(pairing, s.device.Pairing) {
 		return nil
 	}
 	if len(receivers) == 0 {
@@ -430,8 +449,16 @@ func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastRece
 	}
 	s.device.Receivers = receivers
 	s.device.Casting = casting
+	s.device.Pairing = pairing
 	h.notifyLocked(profile)
 	return nil
+}
+
+func equalPairing(a, b *Pairing) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Activate makes device the profile's active one, where playback starts from now on. If another device
@@ -541,6 +568,7 @@ const (
 	maxIDLength         = 64
 	maxNameLength       = 80
 	maxReceiverIDLength = 256
+	maxCodeLength       = 16
 )
 
 func validateInfo(info Info) error {
@@ -562,8 +590,9 @@ func validateInfo(info Info) error {
 	return nil
 }
 
-// validateReceivers checks a device's receivers and trims their names in place.
-func validateReceivers(receivers []CastReceiver, casting string) error {
+// validateReceivers checks a device's receivers, the one it casts to and the one that waits for its code, and trims
+// the receivers' names in place.
+func validateReceivers(receivers []CastReceiver, casting string, pairing *Pairing) error {
 	if len(receivers) > maxReceivers {
 		return ErrInvalid
 	}
@@ -580,6 +609,9 @@ func validateReceivers(receivers []CastReceiver, casting string) error {
 		receivers[i].Name = name
 	}
 	if casting != "" && !seen[casting] {
+		return ErrInvalid
+	}
+	if pairing != nil && (!seen[pairing.ReceiverID] || len(pairing.For) > maxIDLength) {
 		return ErrInvalid
 	}
 	return nil
@@ -621,13 +653,21 @@ func validateCommand(cmd Command) error {
 			strings.TrimSpace(cmd.Media.Title) == "") {
 			return ErrInvalid
 		}
+	case ActionPair:
+		if cmd.ReceiverID == "" || len(cmd.ReceiverID) > maxReceiverIDLength || len(cmd.Code) > maxCodeLength ||
+			cmd.Media != nil || cmd.PositionSeconds != nil {
+			return ErrInvalid
+		}
 	case ActionSeek:
 		if cmd.PositionSeconds == nil {
 			return ErrInvalid
 		}
 	case ActionPause, ActionResume, ActionStop:
 	}
-	if cmd.Action != ActionCast && cmd.ReceiverID != "" {
+	if cmd.Action != ActionCast && cmd.Action != ActionPair && cmd.ReceiverID != "" {
+		return ErrInvalid
+	}
+	if cmd.Action != ActionPair && cmd.Code != "" {
 		return ErrInvalid
 	}
 	return nil

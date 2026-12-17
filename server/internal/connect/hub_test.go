@@ -449,7 +449,7 @@ func TestReceiversShowOnTheirDeviceAndLastOnlyAsLongAsItsSession(t *testing.T) {
 	<-phone.Changed()
 
 	tv := CastReceiver{ID: "airplay", Name: "  Living room TV ", Kind: ReceiverAirPlay}
-	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "airplay"); err != nil {
+	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "airplay", nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -470,7 +470,7 @@ func TestReceiversShowOnTheirDeviceAndLastOnlyAsLongAsItsSession(t *testing.T) {
 	}
 
 	// The same list again changes nothing, so nobody hears of it.
-	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "airplay"); err != nil {
+	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "airplay", nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -511,12 +511,100 @@ func TestReceiversAreChecked(t *testing.T) {
 		"too many":          {many, ""},
 	}
 	for name, c := range cases {
-		if err := h.Receivers(profile, "mac", c.receivers, c.casting); !errors.Is(err, ErrInvalid) {
+		if err := h.Receivers(profile, "mac", c.receivers, c.casting, nil); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
 	}
-	if err := h.Receivers(profile, "gone", []CastReceiver{tv}, ""); !errors.Is(err, ErrUnknownDevice) {
+	if err := h.Receivers(profile, "gone", []CastReceiver{tv}, "", nil); !errors.Is(err, ErrUnknownDevice) {
 		t.Fatalf("offline device: %v", err)
+	}
+	if err := h.Receivers(profile, "mac", []CastReceiver{tv}, "", &Pairing{ReceiverID: "other"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("pairing a receiver it does not reach: %v", err)
+	}
+}
+
+func TestPairingShowsOnTheDeviceAndItsCodeGoesBack(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	mac := mustConnect(t, h, profile, "mac", KindDesktop)
+	phone := mustConnect(t, h, profile, "phone", KindPhone)
+	<-phone.Changed()
+	tv := []CastReceiver{{ID: "02:00:00:10:86:56", Name: "bedroom-tv", Kind: ReceiverAirPlay}}
+
+	// The phone picked the TV through the mac, which now waits for the code the TV shows.
+	pairing := &Pairing{ReceiverID: tv[0].ID, For: "phone"}
+	if err := h.Receivers(profile, "mac", tv, "", pairing); err != nil {
+		t.Fatal(err)
+	}
+	<-phone.Changed()
+	pairing.Failed = true // The hub keeps its own copy.
+	var got *Pairing
+	for _, d := range h.Devices(profile) {
+		if d.ID == "mac" {
+			got = d.Pairing
+		}
+	}
+	if got == nil || *got != (Pairing{ReceiverID: tv[0].ID, For: "phone"}) {
+		t.Fatalf("mac shows pairing %+v", got)
+	}
+
+	// A wrong code is news too.
+	if err := h.Receivers(profile, "mac", tv, "", &Pairing{ReceiverID: tv[0].ID, For: "phone", Failed: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-phone.Changed():
+	default:
+		t.Fatal("the phone did not hear that the code was wrong")
+	}
+
+	if _, err := h.Send(profile, "mac", Command{From: "phone", Action: ActionPair, ReceiverID: tv[0].ID, Code: "4711"}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := nextCommand(t, mac); cmd.Action != ActionPair || cmd.ReceiverID != tv[0].ID || cmd.Code != "4711" {
+		t.Fatalf("mac got %+v", cmd)
+	}
+	// Giving up sends no code.
+	if _, err := h.Send(profile, "mac", Command{From: "phone", Action: ActionPair, ReceiverID: tv[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := nextCommand(t, mac); cmd.Action != ActionPair || cmd.Code != "" {
+		t.Fatalf("mac got %+v", cmd)
+	}
+
+	// Paired: the mac reports no pairing any more.
+	if err := h.Receivers(profile, "mac", tv, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range h.Devices(profile) {
+		if d.Pairing != nil {
+			t.Fatalf("%s still pairs %+v", d.ID, d.Pairing)
+		}
+	}
+}
+
+func TestPairCommandsAreChecked(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	mustConnect(t, h, profile, "mac", KindDesktop)
+	if err := h.Receivers(profile, "mac", []CastReceiver{{ID: "tv", Name: "TV", Kind: ReceiverAirPlay}}, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Send(profile, "mac", Command{Action: ActionPair, ReceiverID: "other", Code: "1234"}); !errors.Is(err, ErrUnknownCast) {
+		t.Fatalf("pair with a receiver it does not reach: %v", err)
+	}
+	position := 3.0
+	for name, cmd := range map[string]Command{
+		"no receiver":     {Action: ActionPair, Code: "1234"},
+		"a long code":     {Action: ActionPair, ReceiverID: "tv", Code: "12345678901234567"},
+		"with a position": {Action: ActionPair, ReceiverID: "tv", Code: "1234", PositionSeconds: &position},
+		"code on a pause": {Action: ActionPause, Code: "1234"},
+	} {
+		if _, err := h.Send(profile, "mac", cmd); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
 	}
 }
 
@@ -527,7 +615,7 @@ func TestCastGoesToTheDeviceThatReachesTheReceiver(t *testing.T) {
 	mac := mustConnect(t, h, profile, "mac", KindDesktop)
 	tv := mustConnect(t, h, profile, "tv", KindTV)
 	mustConnect(t, h, profile, "phone", KindPhone)
-	if err := h.Receivers(profile, "mac", []CastReceiver{{ID: "airplay", Name: "Apple TV", Kind: ReceiverAirPlay}}, ""); err != nil {
+	if err := h.Receivers(profile, "mac", []CastReceiver{{ID: "airplay", Name: "Apple TV", Kind: ReceiverAirPlay}}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -582,10 +670,10 @@ func TestCastIsRefusedWhereItCannotGo(t *testing.T) {
 	}
 	t.Cleanup(remote.Close)
 	airplay := []CastReceiver{{ID: "airplay", Name: "Apple TV", Kind: ReceiverAirPlay}}
-	if err := h.Receivers(profile, "mac", airplay, ""); err != nil {
+	if err := h.Receivers(profile, "mac", airplay, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Receivers(profile, "remote", airplay, ""); err != nil {
+	if err := h.Receivers(profile, "remote", airplay, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	m := media()

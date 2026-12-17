@@ -54,6 +54,7 @@ import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectCastReceiver
 import quay.api.generated.models.ConnectDevice
+import quay.api.generated.models.ConnectPairing
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
 import quay.ui.shared.QuayRail
@@ -100,7 +101,8 @@ internal open class ConnectOverlayHarness {
 
     /**
      * The overlay on a phone ([wide] false) or a wide window, the TV playing [playback] unless it is null, with
-     * [cast] for what else the bar lists to cast to. The TV reaches [tvReceivers], casting to [tvCasting]. With
+     * [cast] for what else the bar lists to cast to. The TV reaches [tvReceivers], casting to [tvCasting] and waiting
+     * for the code of [tvPairing]. With
      * [panel], the player's Connect card is there too, at the top left, over the same Connect.
      */
     protected fun ComposeUiTest.overlay(
@@ -115,6 +117,7 @@ internal open class ConnectOverlayHarness {
         cast: ConnectCastTargets? = null,
         tvReceivers: List<ConnectCastReceiver>? = null,
         tvCasting: String? = null,
+        tvPairing: ConnectPairing? = null,
         panel: Boolean = false,
     ): Fixture {
         val server = FakeConnectServer()
@@ -133,7 +136,7 @@ internal open class ConnectOverlayHarness {
             ConnectEvent.Devices(
                 listOf(
                     device("tv", "Living room", ConnectDevice.Kind.TV, playback)
-                        .copy(receivers = tvReceivers, casting = tvCasting),
+                        .copy(receivers = tvReceivers, casting = tvCasting, pairing = tvPairing),
                     device("phone", "Pixel", ConnectDevice.Kind.PHONE),
                 ) + others,
             ),

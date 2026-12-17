@@ -117,6 +117,18 @@ nucleus.application {
         macOS {
             bundleID = "io.github.bierdav.quay"
             iconFile.set(project.file("src/main/resources/icon.icns"))
+            // Quay finds AirPlay TVs on the local network and plays on them for the profile's other devices.
+            infoPlist {
+                extraKeysRawXml =
+                    """
+                    <key>NSLocalNetworkUsageDescription</key>
+                    <string>Quay finds the AirPlay TVs on your network so your other devices can play on them through this Mac.</string>
+                    <key>NSBonjourServices</key>
+                    <array>
+                        <string>_airplay._tcp</string>
+                    </array>
+                    """.trimIndent()
+            }
         }
     }
 }
