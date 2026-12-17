@@ -37,7 +37,7 @@ internal class DesktopPlatformBridge(private val auth: DesktopAuth) : QuayPlatfo
     override fun enqueueDownload(videoId: String, label: String, order: DownloadOrder) =
         DesktopDownloads.engine.enqueue(videoId, label, order)
     override fun removeDownload(videoId: String) = DesktopDownloads.engine.remove(videoId)
-    override fun retryDownload(videoId: String) = DesktopDownloads.engine.retry(videoId)
+    override fun retryDownload(videoId: String, order: DownloadOrder) = DesktopDownloads.engine.retry(videoId, order)
 
     override fun play(request: PlaybackRequest) {
         _nowPlaying.value = request

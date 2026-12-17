@@ -118,7 +118,8 @@ class HlsDownloads(
         val job = scope.launch(io, start = CoroutineStart.LAZY) { run(videoId, ticket) }
         var added = false
         jobs.update { current ->
-            added = current[videoId]?.isActive != true
+            // Not finished rather than active: a job another enqueue registered stays inactive until it starts.
+            added = current[videoId]?.isCompleted != false
             if (added) current + (videoId to job) else current
         }
         if (!added) {
@@ -150,8 +151,12 @@ class HlsDownloads(
         job.start()
     }
 
-    /** Starts a failed download again where it stopped. */
-    fun retry(videoId: String) = enqueue(videoId)
+    /**
+     * Starts a failed download again where it stopped, in the place in the queue it had, or at [order] if it has
+     * none (such as one that stopped before Quay kept its order).
+     */
+    fun retry(videoId: String, order: DownloadOrder? = null) =
+        enqueue(videoId, order = downloads.value[videoId]?.order ?: order)
 
     /**
      * Stops [videoId] and deletes what it downloaded. A download enqueued again meanwhile starts once the deletion

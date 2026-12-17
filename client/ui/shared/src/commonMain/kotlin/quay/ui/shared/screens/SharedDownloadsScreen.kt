@@ -57,6 +57,7 @@ import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.data.download.DownloadStatus
 import quay.data.model.formatDownloadSpeed
@@ -107,6 +108,17 @@ private data class DownloadItemUi(
     val totalBytes get() = if (done) sizeBytes else state.totalBytes
     val done get() = state.done
     val failed get() = state.status == DownloadStatus.FAILED
+
+    /** Where a retry waits in the queue if the download kept no order, such as one from before Quay kept it. */
+    val order: DownloadOrder
+        get() = when {
+            titleId == null -> DownloadOrder(videoId)
+
+            seasonNumber != null && episodeNumber != null ->
+                DownloadOrder(titleId, seasonNumber.toInt(), episodeNumber.toInt())
+
+            else -> DownloadOrder(titleId)
+        }
 }
 
 /**
@@ -296,7 +308,9 @@ fun SharedDownloadsScreen(
                         thumbWidth = thumbWidth,
                         onOpenTitle = { group.first.titleId?.let(onOpenTitle) },
                         onPlay = play,
-                        onRetry = { group.items.filter { it.failed }.forEach { platform.retryDownload(it.videoId) } },
+                        onRetry = {
+                            group.items.filter { it.failed }.forEach { platform.retryDownload(it.videoId, it.order) }
+                        },
                         onRemove = {
                             group.first.titleId?.let { platform.setSeriesTracked(it, false) }
                             group.items.forEach { platform.removeDownload(it.videoId) }
@@ -311,7 +325,7 @@ fun SharedDownloadsScreen(
                         onClick = { if (item.done) play(item) else item.titleId?.let(onOpenTitle) },
                         actions = {
                             if (item.failed) {
-                                IconButton(onClick = { platform.retryDownload(item.videoId) }) {
+                                IconButton(onClick = { platform.retryDownload(item.videoId, item.order) }) {
                                     Icon(
                                         Icons.Rounded.Refresh,
                                         contentDescription = quayString(Res.string.downloads_retry),
