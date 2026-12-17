@@ -14,6 +14,8 @@ internal data class HlsVariant(
     val bandwidth: Long,
     val audioGroup: String?,
     val subtitlesGroup: String?,
+    /** The variant's average bits per second over the whole video, if the playlist says. */
+    val averageBandwidth: Long? = null,
 )
 
 /** An alternative rendition of a master playlist (`#EXT-X-MEDIA`): an audio track or subtitles. */
@@ -41,6 +43,7 @@ internal object Hls {
                             bandwidth = attribute(line, "BANDWIDTH")?.toLongOrNull() ?: 0L,
                             audioGroup = attribute(line, "AUDIO"),
                             subtitlesGroup = attribute(line, "SUBTITLES"),
+                            averageBandwidth = attribute(line, "AVERAGE-BANDWIDTH")?.toLongOrNull(),
                         )
                     }
                 }

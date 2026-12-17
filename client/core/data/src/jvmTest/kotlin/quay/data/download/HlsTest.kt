@@ -17,6 +17,18 @@ class HlsTest {
     }
 
     @Test
+    fun estimatesThePackageFromTheAverageBitRateOverTheDuration() {
+        val media = Hls.parseMedia("#EXTM3U\n#EXTINF:6.0,\na.m4s\n#EXTINF:4.0,\nb.m4s\n#EXT-X-ENDLIST\n")
+        val line = "#EXT-X-STREAM-INF:BANDWIDTH=3000000,AVERAGE-BANDWIDTH=2000000,AUDIO=\"audio\""
+        val variant = Hls.parseMaster("#EXTM3U\n$line\nmain.m3u8\n").variants.single()
+        assertEquals(2_000_000L, variant.averageBandwidth)
+        // 2 Mbit/s for 10 s.
+        assertEquals(2_500_000L, HlsPackage.estimateBytes(variant, media))
+        // Without an average, the peak.
+        assertEquals(3_750_000L, HlsPackage.estimateBytes(variant.copy(averageBandwidth = null), media))
+    }
+
+    @Test
     fun parsesInitSectionsAndTheTimeline() {
         val media = Hls.parseMedia(
             "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\na.m4s\n#EXTINF:4.5,\nb.m4s\n#EXT-X-ENDLIST\n",

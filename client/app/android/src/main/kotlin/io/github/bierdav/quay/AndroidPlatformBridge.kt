@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import quay.api.QuayApiClient
+import quay.data.download.DownloadOrder
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 
@@ -26,9 +27,10 @@ internal class AndroidPlatformBridge(
     override fun setSeriesTracked(titleId: String, tracked: Boolean) = PhoneDownloads.setSeriesTracked(titleId, tracked)
     override fun downloadedSizeBytes(videoId: String) = PhoneDownloads.engine.sizeBytes(videoId)
     override suspend fun refreshDownloads() = PhoneDownloads.engine.refresh()
-    override fun enqueueDownload(videoId: String, label: String) = PhoneDownloads.engine.enqueue(videoId, label)
+    override fun enqueueDownload(videoId: String, label: String, order: DownloadOrder) =
+        PhoneDownloads.engine.enqueue(videoId, label, order)
     override fun removeDownload(videoId: String) = PhoneDownloads.engine.remove(videoId)
-    override fun retryDownload(videoId: String) = PhoneDownloads.engine.retry(videoId)
+    override fun retryDownload(videoId: String, order: DownloadOrder) = PhoneDownloads.engine.retry(videoId, order)
 
     override val playsTrailers = true
 
