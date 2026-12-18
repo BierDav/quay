@@ -2,8 +2,10 @@ package quay.ui.shared.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +45,8 @@ import kotlin.test.assertTrue
 
 /**
  * Title logos as TMDB hands them out, transparent with lettering in the studio's colour, drawn on Quay's dark page: a
- * black logo ("The Other Woman") and a dark red one read once inked, and a white one is drawn as it is.
+ * black logo ("The Other Woman") and a dark red one read once inked, and a white one is drawn as it is. Over bright
+ * artwork an inked logo stands on a ground of the page it was judged against.
  */
 @OptIn(ExperimentalTestApi::class)
 class LogoInkRenderTest {
@@ -98,6 +101,36 @@ class LogoInkRenderTest {
             }
         }
 
+    @Test
+    fun `an inked logo brings its page with it over bright artwork`() = runDesktopComposeUiTest(800, 200) {
+        var page = Color.Unspecified
+        setContent {
+            QuayTheme {
+                page = MaterialTheme.colorScheme.background
+                // Snow in the artwork behind a hero's logo, where its scrim has worn thin.
+                Box(Modifier.fillMaxSize().background(Color(0xFFE8EEF2)).padding(40.dp)) {
+                    for (logo in listOf("red", "white")) {
+                        TitleLogoImage(
+                            url = "https://image.tmdb.org/t/p/w500/$logo.png",
+                            contentDescription = logo,
+                            background = page,
+                            modifier = Modifier.offset(x = if (logo == "white") 420.dp else 0.dp)
+                                .size(LOGO_WIDTH.dp, LOGO_HEIGHT.dp).testTag(logo),
+                        )
+                    }
+                }
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { lettering("red", page) != null }
+        waitForIdle()
+        // Between the first two letters, where the artwork would show through the logo.
+        val gap = { logo: String -> onNodeWithTag(logo).captureToImage().toPixelMap()[GAP_X, GAP_Y] }
+        val red = gap("red")
+        assertTrue(contrastOf(red, page) < 1.5, "the inked logo stands on the page: $red, not the snow")
+        val white = gap("white")
+        assertTrue(contrastOf(white, Color(0xFFE8EEF2)) < 1.1, "a logo that reads keeps the artwork behind it: $white")
+    }
+
     /** The colour of [logo]'s lettering as drawn: its most common colour that is not the page; null before it shows. */
     private fun androidx.compose.ui.test.ComposeUiTest.lettering(logo: String, background: Color): Color? {
         val pixels = onNodeWithTag(logo).captureToImage().toPixelMap()
@@ -149,5 +182,9 @@ class LogoInkRenderTest {
         const val LOGO_WIDTH = 300
         const val LOGO_HEIGHT = 80
         const val MIN_LETTERING = 200
+
+        /** A point in the gap between the logo's first two letters, as drawn at half the bitmap's size. */
+        const val GAP_X = 34
+        const val GAP_Y = 22
     }
 }
