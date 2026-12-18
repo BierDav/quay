@@ -2,7 +2,10 @@ package quay.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -11,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -22,10 +27,16 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -37,8 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,24 +65,32 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import dev.nucleusframework.mediaplayer.MediaTrack
-import dev.nucleusframework.mediaplayer.TrackType
+import kotlinx.coroutines.Job
 import quay.ui.shared.tv.tvSnapScroll
+import kotlin.math.exp
 
-internal enum class PlayerPanel(val title: String) {
+/** The player's side cards. */
+enum class PlayerPanel(val title: String) {
     TRACKS("Audio and subtitles"),
     SETTINGS("Playback settings"),
     CONNECT("Play on"),
 }
 
-internal enum class VideoZoom(val label: String, val contentScale: ContentScale) {
+/** How the video fills the screen; a platform that scales the video itself (Android) reads the mode alone. */
+enum class VideoZoom(val label: String, val contentScale: ContentScale) {
     FIT("Fit", ContentScale.Fit),
     WIDTH("Fill width", ContentScale.FillWidth),
     HEIGHT("Fill height", ContentScale.FillHeight),
@@ -79,7 +100,7 @@ internal enum class VideoZoom(val label: String, val contentScale: ContentScale)
 @Composable
 internal fun PlayerOptionsDrawer(
     panel: PlayerPanel?,
-    playback: PlayerSession,
+    playback: PlayerPlayback,
     intro: IntroInterval?,
     zoom: VideoZoom,
     onZoom: (VideoZoom) -> Unit,
@@ -87,6 +108,7 @@ internal fun PlayerOptionsDrawer(
     dismissProgress: Float,
     modifier: Modifier = Modifier,
     extras: PlayerExtras = PlayerExtras.None,
+    insets: WindowInsets = WindowInsets(0),
     focus: FocusRequester? = null,
 ) {
     var previousPanel by remember { mutableStateOf(PlayerPanel.TRACKS) }
@@ -94,6 +116,7 @@ internal fun PlayerOptionsDrawer(
     val shown = panel ?: previousPanel
     val visible = panel != null
     val motion = MaterialTheme.motionScheme
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     Box(modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible,
@@ -104,6 +127,8 @@ internal fun PlayerOptionsDrawer(
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = 1f - dismissProgress }
                     .background(Color.Black.copy(alpha = .48f))
+                    // A tap outside dismisses; a remote's focus stays in the card, never on the scrim.
+                    .focusProperties { canFocus = false }
                     .clickable(interactionSource = null, indication = null, onClick = onDismiss)
                     .semantics { contentDescription = "Dismiss player panel" },
             )
@@ -112,11 +137,11 @@ internal fun PlayerOptionsDrawer(
             visible = visible,
             // A back swipe pulls the card out the way it came, as far as the swipe has gone.
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                .graphicsLayer { translationX = size.width * dismissProgress },
-            enter = slideInHorizontally(motion.defaultSpatialSpec()) { it },
-            exit = slideOutHorizontally(motion.fastSpatialSpec()) { it },
+                .graphicsLayer { translationX = direction * size.width * dismissProgress },
+            enter = slideInHorizontally(motion.defaultSpatialSpec()) { direction * it },
+            exit = slideOutHorizontally(motion.fastSpatialSpec()) { direction * it },
         ) {
-            PlayerPanelSurface(shown, focus) {
+            PlayerPanelSurface(shown, visible, direction, onDismiss, insets, focus) {
                 when (shown) {
                     PlayerPanel.TRACKS -> MediaOptions(playback, onDismiss)
 
@@ -133,19 +158,80 @@ internal fun PlayerOptionsDrawer(
     }
 }
 
+/**
+ * The side card. A swipe towards the edge it came from pulls it along and, past a good part of its width or flung,
+ * dismisses it with a tick as it passes the point of no return; a swipe the other way meets resistance.
+ */
+@Suppress("LongParameterList") // The card, where it sits, and how it leaves.
 @Composable
 private fun PlayerPanelSurface(
     panel: PlayerPanel,
+    visible: Boolean,
+    direction: Int,
+    onDismiss: () -> Unit,
+    insets: WindowInsets,
     focus: FocusRequester?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(28.dp)
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    var width by remember { mutableFloatStateOf(1f) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            settling?.cancel()
+            drag = 0f
+        }
+    }
+    val flingVelocity = with(density) { DismissVelocity.toPx() }
+    val resistance = with(density) { DragResistance.toPx() }
+    val threshold = width * DISMISS_SHARE
     Surface(
         modifier = Modifier
             .then(if (focus != null) Modifier.focusTrap(focus) else Modifier)
             .fillMaxHeight()
+            .windowInsetsPadding(insets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
             .padding(12.dp)
-            .width(380.dp)
+            .widthIn(max = 380.dp)
+            .fillMaxWidth(CARD_MAX_SHARE)
+            .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
+            .graphicsLayer { translationX = direction * resisted(drag, resistance) }
+            .draggable(
+                state = rememberDraggableState { delta ->
+                    val before = drag
+                    drag += direction * delta
+                    if ((before < threshold) != (drag < threshold)) {
+                        haptics.performHapticFeedback(
+                            if (drag >= threshold) {
+                                HapticFeedbackType.GestureThresholdActivate
+                            } else {
+                                HapticFeedbackType.SegmentTick
+                            },
+                        )
+                    }
+                },
+                orientation = Orientation.Horizontal,
+                onDragStarted = { settling?.cancel() },
+                onDragStopped = { velocity ->
+                    settling = coroutineContext[Job]
+                    if (drag > threshold || (velocity * direction > flingVelocity && drag > 0f)) {
+                        onDismiss()
+                    } else {
+                        animate(
+                            drag,
+                            0f,
+                            animationSpec = spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow),
+                        ) {
+                                value,
+                                _,
+                            ->
+                            drag = value
+                        }
+                    }
+                },
+            )
             .shadow(8.dp, shape, clip = false)
             .playerBackdrop(shape, Color(0xCC282828)),
         color = Color.Transparent,
@@ -168,6 +254,15 @@ private fun PlayerPanelSurface(
     }
 }
 
+/** How far a drag moved the card: as far as the finger towards the edge, ever less the other way. */
+private fun resisted(drag: Float, resistance: Float): Float =
+    if (drag >= 0f) drag else -resistance * (1f - exp(drag / resistance))
+
+private val DismissVelocity = 650.dp
+private val DragResistance = 24.dp
+private const val DISMISS_SHARE = .28f
+private const val CARD_MAX_SHARE = .9f
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionGroup(label: String, content: @Composable () -> Unit) {
@@ -188,25 +283,32 @@ private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
 }
 
 @Composable
-private fun MediaOptions(playback: PlayerSession, onClose: () -> Unit) {
-    val player = playback.player
-    val tracks = player.tracks
-    val subtitles = tracks.filter { it.type == TrackType.TEXT }
-    val audio = tracks.filter { it.type == TrackType.AUDIO }
+private fun MediaOptions(playback: PlayerPlayback, onClose: () -> Unit) {
+    val tracks = playback.tracks
+    val subtitles = tracks.filter { it.kind == PlayerTrackKind.TEXT }
+    val audio = tracks.filter { it.kind == PlayerTrackKind.AUDIO }
     if (subtitles.isEmpty() && audio.size <= 1) {
         NoTrackChoices(onClose)
         return
     }
     if (subtitles.isNotEmpty()) {
+        val automatic = playback.automaticTrack(PlayerTrackKind.TEXT)
         OptionGroup("Subtitles") {
-            ChoiceChip("Off", subtitles.none { it.selected }, onClick = {
-                player.clearTrackSelection(TrackType.TEXT)
-            })
-            TrackChips(subtitles) { player.selectTrack(it) }
+            if (automatic != null) {
+                ChoiceChip("Automatic", automatic, onClick = { playback.selectAutomaticTrack(PlayerTrackKind.TEXT) })
+            }
+            ChoiceChip("Off", automatic != true && subtitles.none { it.selected }, onClick = playback::turnOffSubtitles)
+            TrackChips(subtitles, playback::selectTrack)
         }
     }
     if (audio.size > 1) {
-        OptionGroup("Audio") { TrackChips(audio) { player.selectTrack(it) } }
+        val automatic = playback.automaticTrack(PlayerTrackKind.AUDIO)
+        OptionGroup("Audio") {
+            if (automatic != null) {
+                ChoiceChip("Automatic", automatic, onClick = { playback.selectAutomaticTrack(PlayerTrackKind.AUDIO) })
+            }
+            TrackChips(audio, playback::selectTrack)
+        }
     }
 }
 
@@ -226,7 +328,7 @@ private fun NoTrackChoices(onClose: () -> Unit) {
 }
 
 @Composable
-private fun TrackChips(tracks: List<MediaTrack>, onSelect: (MediaTrack) -> Unit) {
+private fun TrackChips(tracks: List<PlayerTrack>, onSelect: (PlayerTrack) -> Unit) {
     tracks.forEachIndexed { index, track ->
         val label = track.displayLabel()
         val duplicates = tracks.count { it.displayLabel() == label }
@@ -239,7 +341,7 @@ private fun TrackChips(tracks: List<MediaTrack>, onSelect: (MediaTrack) -> Unit)
     }
 }
 
-private fun MediaTrack.displayLabel(): String {
+private fun PlayerTrack.displayLabel(): String {
     val languageName = language?.takeUnless { it.isBlank() || it == "und" }
         ?.let(::displayLanguage).orEmpty()
     val trackName = label?.takeUnless { it.matches(Regex("audio_\\d+")) }.orEmpty()
@@ -247,19 +349,18 @@ private fun MediaTrack.displayLabel(): String {
 }
 
 @Composable
-private fun SpeedOptions(playback: PlayerSession) {
-    val player = playback.player
+private fun SpeedOptions(playback: PlayerPlayback) {
     OptionGroup("Speed") {
         for (rate in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
-            ChoiceChip(if (rate == 1f) "Normal" else "$rate×", player.playbackSpeed == rate, onClick = {
-                player.playbackSpeed = rate
+            ChoiceChip(if (rate == 1f) "Normal" else "$rate×", playback.speed == rate, onClick = {
+                playback.speed = rate
             })
         }
     }
 }
 
 @Composable
-private fun IntroOptions(playback: PlayerSession, intro: IntroInterval?) {
+private fun IntroOptions(playback: PlayerPlayback, intro: IntroInterval?) {
     Column(Modifier.padding(top = 8.dp)) {
         val colors = ButtonDefaults.textButtonColors(
             contentColor = playerInk,
@@ -292,6 +393,7 @@ private fun IntroOptions(playback: PlayerSession, intro: IntroInterval?) {
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val motion = MaterialTheme.motionScheme
+    val haptics = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val hovered by interactionSource.collectIsHoveredAsState()
@@ -339,7 +441,10 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, mo
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                    onClick()
+                },
             )
             .padding(horizontal = horizontalPad, vertical = 10.dp),
         contentAlignment = Alignment.Center,
