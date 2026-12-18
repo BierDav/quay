@@ -49,26 +49,55 @@ class LogoInkTest {
         assertTrue(lifted.red > lifted.green + 0.1f, "still red: $lifted")
     }
 
+    /** A logo sampled as the client samples one, [WIDTH] by [HEIGHT], with [at] the colour at each point. */
+    private fun sampled(at: (x: Int, y: Int) -> Color?): IntArray =
+        IntArray(WIDTH * HEIGHT) { (at(it % WIDTH, it / WIDTH) ?: Color.Transparent).toArgb() }
+
     @Test
     fun `a dark coloured word beside lettering that reads is lifted too`() {
-        // "Your Christmas or Mine 2" as TMDB has it, sampled as the client does: "Your Christmas" in red (3.0:1 on the
-        // page) is 62% of the logo, "Or Mine 2" in dark green (1.8:1) the rest.
+        // "Your Christmas or Mine 2" as TMDB has it: "Your Christmas" in red (3.0:1 on the page) is 62% of the logo,
+        // "Or Mine 2" in dark green (1.8:1) the rest, a few pixels to its right.
         val red = Color(0xFFC5042F)
         val green = Color(0xFF064A0D)
-        val pixels = IntArray(1_000) { i ->
+        val pixels = sampled { x, y ->
             when {
-                i < 310 -> red.toArgb()
-                i < 500 -> green.toArgb()
-                else -> Color.Transparent.toArgb()
+                y !in 10..19 -> null
+                x <= 58 -> red
+                x >= 63 -> green
+                else -> null
             }
         }
-        val found = logoInk(pixels, background, ink)
+        val found = logoInk(pixels, background, ink, WIDTH)
         assertIs<LogoInk.Lift>(found)
         val green2 = lerp(green, ink, found.amount)
         val red2 = lerp(red, ink, found.amount)
         assertTrue(contrastOf(green2, background) >= 3.0, "the green reads once lifted: $green2")
         assertTrue(green2.green > green2.red + 0.1f, "still green: $green2")
         assertTrue(red2.red > red2.green + 0.3f, "still red: $red2")
+    }
+
+    @Test
+    fun `a white wordmark that reads keeps its dark coloured outline as it is`() {
+        // White letters in a navy outline one or two pixels thick, which is more than a quarter of the logo: the face
+        // reads, and the outline is part of it, not a word of its own.
+        val navy = Color(0xFF0A1E5A)
+        for ((face, thickness) in listOf(6 to 1, 12 to 2)) {
+            val pitch = face + 2 * thickness + 2
+            val pixels = sampled { x, y ->
+                val inLetter = x % pitch
+                val top = 4
+                val bottom = top + 2 * face + 2 * thickness - 1
+                val inFace = inLetter in thickness until face + thickness && y in top + thickness..bottom - thickness
+                when {
+                    inLetter >= face + 2 * thickness || y !in top..bottom || x / pitch * pitch + pitch > WIDTH -> null
+                    inFace -> Color.White
+                    else -> navy
+                }
+            }
+            val outlined = pixels.count { it == navy.toArgb() }.toFloat() / pixels.count { it != 0 }
+            assertTrue(outlined >= 0.25f, "a substantial outline: $outlined")
+            assertEquals(LogoInk.Original, logoInk(pixels, background, ink, WIDTH), "outline $thickness px")
+        }
     }
 
     @Test
@@ -86,5 +115,10 @@ class LogoInkTest {
     @Test
     fun `a transparent image is left alone`() {
         assertEquals(LogoInk.Original, logoInk(IntArray(100), background, ink))
+    }
+
+    private companion object {
+        const val WIDTH = 96
+        const val HEIGHT = 32
     }
 }

@@ -79,15 +79,15 @@ internal sealed interface LogoInk {
 /**
  * The [LogoInk] for a logo of [pixels] (ARGB) on [background], with [ink] the page's text colour. Only pixels at least
  * half opaque count. It reads when [READABLE_SHARE] of them keep [MIN_CONTRAST] against the background, as large
- * text must, and so does each of its coloured parts: its pixels of one hue that make up [PART_SHARE] of it or more.
- * "Your Christmas or Mine 2" is red lettering beside a dark green "Or Mine 2"; the red alone is most of the logo, but
- * the green is lost on the dark page unless it is lifted too. A logo with no such pixels at all is left alone.
+ * text must, and so does each of its coloured parts ([colouredParts]). "Your Christmas or Mine 2" is red lettering
+ * beside a dark green "Or Mine 2"; the red alone is most of the logo, but the green is lost on the dark page unless it
+ * is lifted too. A logo with no such pixels at all is left alone. The pixels are rows [width] wide.
  */
-internal fun logoInk(pixels: IntArray, background: Color, ink: Color): LogoInk {
-    val shown = pixels.map(::Color).filter { it.alpha >= HALF }
+internal fun logoInk(pixels: IntArray, background: Color, ink: Color, width: Int = SAMPLE_WIDTH): LogoInk {
+    val colours = pixels.map(::Color)
+    val shown = colours.filter { it.alpha >= HALF }
     if (shown.isEmpty()) return LogoInk.Original
-    val parts = shown.filter { it.saturation() >= COLOURFUL }.groupBy { it.hueSector() }.values
-        .filter { it.size >= shown.size * PART_SHARE }
+    val parts = colouredParts(colours, width).filter { it.size >= shown.size * PART_SHARE }
     fun List<Color>.reads(lift: Float, contrast: Double): Boolean {
         val readable = count { contrastOf(lerp(it.copy(alpha = 1f), ink, lift), background) >= contrast }
         return readable >= size * READABLE_SHARE
@@ -113,6 +113,32 @@ private fun Color.saturation(): Float {
     val hi = max(red, max(green, blue))
     val lo = min(red, min(green, blue))
     return if (hi <= 0f) 0f else (hi - lo) / hi
+}
+
+/**
+ * The logo's [colours] (rows [width] wide) of each hue that stand apart as a part of their own, like a word set in a
+ * colour of its own: solid pixels with no pixel of another colour within [NEAR] of them. An outline or a shadow hugs
+ * the lettering it belongs to, so it is not a part, and half-opaque edges do not count.
+ */
+private fun colouredParts(colours: List<Color>, width: Int): Collection<List<Color>> {
+    val hues = IntArray(colours.size) { colours[it].hueKey() }
+    fun apart(index: Int): Boolean {
+        val x = index % width
+        val y = index / width
+        val around = (-NEAR..NEAR).flatMap { dy -> (-NEAR..NEAR).map { dx -> dx to dy } }
+            .filter { (dx, _) -> x + dx in 0 until width }
+            .mapNotNull { (dx, dy) -> hues.getOrNull((y + dy) * width + x + dx) }
+        return around.all { it == NONE || it == hues[index] }
+    }
+    return colours.indices.filter { hues[it] >= 0 && colours[it].alpha >= SOLID && apart(it) }
+        .groupBy { hues[it] }.values.map { part -> part.map { colours[it] } }
+}
+
+/** This pixel's [hueSector]; [GREY] when it is shown without a colour of its own, [NONE] when it is not shown. */
+private fun Color.hueKey(): Int = when {
+    alpha < HALF -> NONE
+    saturation() < COLOURFUL -> GREY
+    else -> hueSector()
 }
 
 /** Which of twelve 30° sectors of the colour wheel this colour's hue is in, red around 0°; for a colour, not a grey. */
@@ -186,34 +212,43 @@ fun TitleLogoImage(
         },
         onError = { onError() },
         modifier = if (grounded) {
-            modifier.dropShadow(
-                FittedShape(logoSize, alignment),
-                Shadow(radius = GROUND_RADIUS, color = background, spread = GROUND_SPREAD, alpha = GROUND_ALPHA),
-            )
+            modifier
+                .dropShadow(
+                    FittedShape(logoSize, alignment, rounded = true),
+                    Shadow(radius = GROUND_RADIUS, color = background, spread = GROUND_SPREAD, alpha = GROUND_ALPHA),
+                )
+                .dropShadow(
+                    FittedShape(logoSize, alignment, rounded = false),
+                    Shadow(radius = CORE_RADIUS, color = background, spread = CORE_SPREAD),
+                )
         } else {
             modifier
         },
     )
 }
 
-/** Where a picture of [picture]'s size is drawn, fitted ([ContentScale.Fit]) into a box at [alignment]; round-ended. */
-private data class FittedShape(val picture: Size, val alignment: Alignment) : Shape {
+/** Where a [picture]-sized image is drawn, fitted ([ContentScale.Fit]) into a box at [alignment]; [rounded]-ended. */
+private data class FittedShape(val picture: Size, val alignment: Alignment, val rounded: Boolean) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val fitted = picture * ContentScale.Fit.computeScaleFactor(picture, size)
         val box = IntSize(size.width.roundToInt(), size.height.roundToInt())
         val at = alignment.align(IntSize(fitted.width.roundToInt(), fitted.height.roundToInt()), box, layoutDirection)
         val area = Rect(Offset(at.x.toFloat(), at.y.toFloat()), fitted)
-        return Outline.Rounded(RoundRect(area, CornerRadius(area.height / 2)))
+        return if (rounded) Outline.Rounded(RoundRect(area, CornerRadius(area.height / 2))) else Outline.Rectangle(area)
     }
 }
 
 /**
- * The ground under an inked logo: grown [GROUND_SPREAD] past it and blurred over [GROUND_RADIUS], so it covers the
- * whole logo before it fades out, at [GROUND_ALPHA], enough to hide bright artwork behind it.
+ * The ground under an inked logo: a soft halo, grown [GROUND_SPREAD] past it and blurred over [GROUND_RADIUS] at
+ * [GROUND_ALPHA], and within it an opaque core that hugs the logo's bounds, grown [CORE_SPREAD] and blurred only over
+ * [CORE_RADIUS], so it hides the artwork wholly behind the lettering out to its ends: on a dark page, a tenth of
+ * bright snow showing through is enough to cost a lifted logo its contrast.
  */
 private val GROUND_RADIUS = 32.dp
 private val GROUND_SPREAD = 16.dp
 private const val GROUND_ALPHA = 0.9f
+private val CORE_RADIUS = 12.dp
+private val CORE_SPREAD = 20.dp
 
 /** WCAG's minimum for large text and graphics. */
 private const val MIN_CONTRAST = 3.0
@@ -232,6 +267,12 @@ private const val COLOURFUL_SHARE = 0.3f
 
 /** A part of a logo in one hue this big must read by itself: a word, not an accent. */
 private const val PART_SHARE = 0.2f
+
+/** How far, in sampled pixels, a part's pixels stand from the logo's other colours: past an outline or a shadow. */
+private const val NEAR = 2
+private const val NONE = -2
+private const val GREY = -1
+private const val SOLID = 0.95f
 private const val HALF = 0.5f
 private const val LIFT_STEPS = 7
 private const val SAMPLE_WIDTH = 96
