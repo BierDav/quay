@@ -6,6 +6,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.io.files.Path
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -20,6 +21,9 @@ internal class FakeHlsServer(private val segments: Int = 4, private val segmentB
 
     /** Files that answer with this status instead of their content. */
     val failing = ConcurrentHashMap<String, Int>()
+
+    /** Files that answer only once their gate completes, like a segment the server reads from slow storage. */
+    val stalled = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
     /** The token in stream URLs; a URL with another token is refused as expired. */
     @Volatile var token = "token-1"
@@ -51,6 +55,7 @@ internal class FakeHlsServer(private val segments: Int = 4, private val segmentB
             val segments = request.url.encodedPath.split('/')
             val name = segments.last()
             requests.getOrPut(name) { AtomicInteger() }.incrementAndGet()
+            stalled[name]?.await()
             val status = failing[name]
             when {
                 segments.getOrNull(segments.size - 2) != token -> respond("", HttpStatusCode.Forbidden)
