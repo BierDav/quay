@@ -67,6 +67,7 @@ data class DownloadState(
  * Downloads run one at a time through [gate], in the order it picks (shows take turns, each with its next
  * episode), pause while a player streams or (if [pauseOnMetered]) on a metered network, retry dropped connections,
  * and resume where they stopped. A failure keeps the download listed with its reason until it is retried or removed.
+ * Downloads the app was quit in the middle of carry on once it starts again ([resumeInterrupted]).
  */
 @Suppress("TooManyFunctions")
 class HlsDownloads(
@@ -218,6 +219,17 @@ class HlsDownloads(
         }
     }
 
+    /**
+     * Reads what is on disk like [refresh], and starts the downloads again that stopped only because the app quit
+     * (not ones that failed), each where it stopped and in its place in the queue.
+     */
+    suspend fun resumeInterrupted() {
+        refresh()
+        for ((videoId, state) in downloads.value) {
+            if (state.status == DownloadStatus.FAILED && state.error == INTERRUPTED) retry(videoId)
+        }
+    }
+
     /** Downloads found on disk, finished or stopped before they finished. */
     private fun scanDisk(): List<Pair<String, DownloadState>> =
         root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
@@ -234,7 +246,8 @@ class HlsDownloads(
                         DownloadStatus.FAILED,
                         savedFraction(dir, saved.size),
                         label,
-                        error = "Stopped before it finished",
+                        // A download that failed says why; one without a reason stopped as the app quit.
+                        error = Path(dir, FAILED).readTextOrNull()?.takeIf { it.isNotBlank() } ?: INTERRUPTED,
                         order = order,
                         bytes = bytes,
                         totalBytes = totalBytes(estimate, bytes),
@@ -276,6 +289,8 @@ class HlsDownloads(
             downloadFailureMessage(failure)
         }
         currentCoroutineContext().ensureActive() // removed meanwhile: a late result must not list it again
+        // Kept on disk, so the next start lists it as failed rather than taking it up again as interrupted.
+        if (error != null) markFailed(videoId, error)
         // Let go of the video before saying it stopped, so a retry the moment it failed starts a new run.
         jobs.forget(videoId, currentCoroutineContext().job)
         set(videoId) {
@@ -287,6 +302,17 @@ class HlsDownloads(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Without the mark it is only taken up again at the next start.
+    private fun markFailed(videoId: String, error: String) {
+        val dir = dir(videoId)
+        if (!dir.exists()) return
+        try {
+            Path(dir, FAILED).writeText(error)
+        } catch (_: Exception) {
+            // See above.
+        }
+    }
+
     private fun set(videoId: String, change: (DownloadState) -> DownloadState) {
         states.update { current -> current[videoId]?.let { current + (videoId to change(it)) } ?: current }
     }
@@ -294,6 +320,8 @@ class HlsDownloads(
     private suspend fun download(videoId: String) {
         val dir = dir(videoId)
         if (Path(dir, COMPLETE).exists()) return
+        // Running again: no longer failed, so quitting in the middle of it makes it carry on at the next start.
+        if (Path(dir, FAILED).exists()) SystemFileSystem.delete(Path(dir, FAILED), mustExist = false)
         awaitNetwork(videoId)
         var masterUrl = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { streamUrl(videoId) }
         val pkg = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { HlsPackage.fetch(http, masterUrl) }
@@ -389,6 +417,12 @@ class HlsDownloads(
         const val TOTAL = ".total"
         const val ESTIMATE = ".estimate"
         const val ORDER = ".order"
+
+        /** Holds why a download failed; an unfinished download without it stopped as the app quit. */
+        const val FAILED = ".failed"
+
+        /** What a download the app quit in the middle of says on the Downloads page until it carries on. */
+        const val INTERRUPTED = "Stopped before it finished"
         const val METERED_RECHECK_MS = 5_000L
         const val MAX_RUNNING_PROGRESS = 0.99f
     }

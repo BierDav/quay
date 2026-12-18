@@ -88,6 +88,7 @@ import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
+import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.tmdbArtworkUrl
 
 private data class DownloadItemUi(
@@ -278,6 +279,7 @@ fun SharedDownloadsScreen(
     ) {
         val thumbWidth = if (maxWidth >= 600.dp) 148.dp else 128.dp
         LazyColumn(
+            state = rememberPageListState(),
             modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
             contentPadding = PaddingValues(horizontal = adaptiveHorizontalPadding(maxWidth), vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

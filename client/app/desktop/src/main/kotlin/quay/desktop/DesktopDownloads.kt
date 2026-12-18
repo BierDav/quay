@@ -6,11 +6,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import quay.data.download.DEFAULT_STREAM_CACHE_BYTES
 import quay.data.download.HlsDownloads
 import quay.data.download.StreamCache
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.prefs.Preferences
 
@@ -58,8 +60,16 @@ internal object DesktopDownloads {
     /** Whether any download is queued or running, so closing the window keeps Quay running. */
     val running get() = engine.running
 
-    /** Downloads ask [signedIn] for their stream URLs. */
-    fun attach(signedIn: DesktopAuth) = auth.set(signedIn)
+    private val resumed = AtomicBoolean(false)
+
+    /**
+     * Downloads ask [signedIn] for their stream URLs. The first time, those Quay quit in the middle of carry on
+     * where they stopped.
+     */
+    fun attach(signedIn: DesktopAuth) {
+        auth.set(signedIn)
+        if (resumed.compareAndSet(false, true)) scope.launch { engine.resumeInterrupted() }
+    }
 
     fun setPauseOnMetered(enabled: Boolean) {
         _pauseOnMetered.value = enabled

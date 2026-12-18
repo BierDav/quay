@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -86,6 +87,10 @@ import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
+import quay.ui.shared.restore.KeepUiState
+import quay.ui.shared.restore.LocalPageMemory
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.dropMissingTitles
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
@@ -115,7 +120,8 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
  * ([railTopPadding], the Mac's traffic lights) or handle it ([railModifier], dragging the Mac window).
  * [windowInsets] is the safe area the shell keeps its chrome (rail, bottom bar, Connect) and pages' content in;
  * [imeInsets], the keyboard, only pushes pages' content up, never the chrome. [cast] is what the platform can cast
- * to besides Quay's own devices, which the open Connect bar lists in a section of its own.
+ * to besides Quay's own devices, which the open Connect bar lists in a section of its own. With [uiState] the app
+ * opens on the pages it showed last, scrolled where they were, and keeps them there as the user moves.
  */
 @Composable
 fun QuayApp(
@@ -134,6 +140,7 @@ fun QuayApp(
     forwardHistory: ForwardHistory? = null,
     connect: ConnectHost? = null,
     cast: ConnectCastTargets? = null,
+    uiState: UiStateKeeper? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     // With Connect, starting a title plays it on the device the Connect bar shows, while it shows one.
@@ -155,6 +162,7 @@ fun QuayApp(
             searchRequests = searchRequests,
             forwardHistory = forwardHistory,
             connect = ShellConnect(connect, cast),
+            uiState = uiState,
         )
     }
     if (applyTheme) {
@@ -206,8 +214,9 @@ private fun QuayAppContent(
     searchRequests: Flow<Unit>? = null,
     forwardHistory: ForwardHistory? = null,
     connect: ShellConnect = ShellConnect(),
+    uiState: UiStateKeeper? = null,
 ) {
-    val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, QuayRoute.Home)
+    val backStack = rememberKeptBackStack(uiState, session)
     if (forwardHistory != null) TrackForwardHistory(backStack, forwardHistory)
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(searchRequests) {
@@ -256,6 +265,7 @@ private fun QuayAppContent(
             onSignOut = onSignOut,
             searchFocusRequest = searchFocusRequest,
             onSearchFocus = { searchFocusRequest = 0 },
+            uiState = uiState,
         )
     }
     CompositionLocalProvider(LocalTitleThemes provides titleThemes) {
@@ -275,6 +285,21 @@ private fun QuayAppContent(
             }
         }
     }
+}
+
+/**
+ * The back stack, starting where [uiState] says the app last stood (or on Home), and kept up to date in it.
+ */
+@Composable
+private fun rememberKeptBackStack(uiState: UiStateKeeper?, session: QuaySession): NavBackStack<NavKey> {
+    val initialStack = remember(uiState) { uiState?.initialStack ?: listOf(QuayRoute.Home) }
+    val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, *initialStack.toTypedArray())
+    if (uiState != null) {
+        // Titles deleted since the last run don't come back as pages.
+        LaunchedEffect(uiState) { dropMissingTitles(session.store, backStack) }
+        KeepUiState(uiState, backStack)
+    }
+    return backStack
 }
 
 /**
@@ -509,6 +534,7 @@ private fun QuayNavHost(
     onSignOut: () -> Unit,
     searchFocusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
+    uiState: UiStateKeeper? = null,
 ) {
     val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
     val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
@@ -526,58 +552,79 @@ private fun QuayNavHost(
             val openCategory: (String, String) -> Unit = { title, source ->
                 backStack.add(QuayRoute.CategoryList(title, source))
             }
-            entry<QuayRoute.Home> {
-                SharedHomeScreen(
-                    homeState = homeState,
-                    store = session.store,
-                    platform = platform,
-                    onSelectTitle = openTitle,
-                    onOpenCategory = openCategory,
-                )
+            entry<QuayRoute.Home> { route ->
+                PageMemoryOf(uiState, route) {
+                    SharedHomeScreen(
+                        homeState = homeState,
+                        store = session.store,
+                        platform = platform,
+                        onSelectTitle = openTitle,
+                        onOpenCategory = openCategory,
+                    )
+                }
             }
             entry<QuayRoute.CategoryList> { route ->
-                SharedCategoryScreen(
-                    title = route.title,
-                    source = route.source,
-                    libraryTitles = homeState.titles,
-                    store = session.store,
-                    platform = platform,
-                    onOpenTitle = openTitle,
-                    onBack = { backFrom(route) },
-                )
-            }
-            entry<QuayRoute.Search> {
-                SharedSearchScreen(
-                    platform,
-                    onOpenTitle = openTitle,
-                    focusRequest = whenSearchIsVisible(searchFocusRequest),
-                    onSearchFocus = onSearchFocus,
-                    store = session.store,
-                )
-            }
-            entry<QuayRoute.Downloads> {
-                // A download is a file on this device: it plays here, never on the active device elsewhere.
-                SharedDownloadsScreen(session.store, platform.local, onOpenTitle = openTitle)
-            }
-            entry<QuayRoute.Account> {
-                SharedAccountScreen(session, platform, onSignOut)
-            }
-            entry<QuayRoute.TitleDetail> { route ->
-                // A title's page wears its own colours, whatever is on top of it or under it.
-                TitleTheme(LocalTitleThemes.current?.scheme(route.titleId)) {
-                    SharedTitleScreen(
-                        titleId = route.titleId,
-                        summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                PageMemoryOf(uiState, route) {
+                    SharedCategoryScreen(
+                        title = route.title,
+                        source = route.source,
+                        libraryTitles = homeState.titles,
                         store = session.store,
-                        library = session.library,
                         platform = platform,
                         onOpenTitle = openTitle,
                         onBack = { backFrom(route) },
                     )
                 }
             }
+            entry<QuayRoute.Search> { route ->
+                PageMemoryOf(uiState, route) {
+                    SharedSearchScreen(
+                        platform,
+                        onOpenTitle = openTitle,
+                        focusRequest = whenSearchIsVisible(searchFocusRequest),
+                        onSearchFocus = onSearchFocus,
+                        store = session.store,
+                    )
+                }
+            }
+            entry<QuayRoute.Downloads> { route ->
+                // A download is a file on this device: it plays here, never on the active device elsewhere.
+                PageMemoryOf(uiState, route) {
+                    SharedDownloadsScreen(session.store, platform.local, onOpenTitle = openTitle)
+                }
+            }
+            entry<QuayRoute.Account> { route ->
+                PageMemoryOf(uiState, route) { SharedAccountScreen(session, platform, onSignOut) }
+            }
+            entry<QuayRoute.TitleDetail> { route ->
+                // A title's page wears its own colours, whatever is on top of it or under it.
+                PageMemoryOf(uiState, route) {
+                    TitleTheme(LocalTitleThemes.current?.scheme(route.titleId)) {
+                        SharedTitleScreen(
+                            titleId = route.titleId,
+                            summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                            store = session.store,
+                            library = session.library,
+                            platform = platform,
+                            onOpenTitle = openTitle,
+                            onBack = { backFrom(route) },
+                        )
+                    }
+                }
+            }
         },
     )
+}
+
+/** Gives [route]'s page its memory in [keeper], so it scrolls back to where it was and remembers its choices. */
+@Composable
+private fun PageMemoryOf(keeper: UiStateKeeper?, route: QuayRoute, content: @Composable () -> Unit) {
+    if (keeper == null) {
+        content()
+        return
+    }
+    val memory = remember(keeper, route) { keeper.page(route) }
+    CompositionLocalProvider(LocalPageMemory provides memory, content = content)
 }
 
 /**

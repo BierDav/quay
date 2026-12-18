@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,6 +73,7 @@ import quay.ui.shared.gutters
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tv.tvSnapScroll
 
@@ -370,7 +370,7 @@ fun SharedHomeScreen(
     val language = contentLanguage()
     val langTag = tmdbLanguageTag()
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val listState = rememberPageListState()
 
     val continueWatching = rememberContinueWatching(store, homeState.titles, language)
     val watchlisted = rememberWatchlisted(store, homeState.titles)

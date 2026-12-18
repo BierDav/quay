@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.SavedPlayer
+import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.theme.QuayTheme
 
 internal data class PlaybackSlot(
@@ -60,6 +62,9 @@ class PhonePlaybackActivity : ComponentActivity() {
     private var pip by mutableStateOf(false)
     private var pipTransition by mutableStateOf(false)
     private var windowStarted = false
+
+    /** Where this profile's app stands, so a restart reopens the player; set once the player is set up. */
+    private var uiState: UiStateKeeper? = null
     private val playerKeys = MutableSharedFlow<PlayerKey>(extraBufferCapacity = 16)
     private val videoLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         // Android can lay out the fullscreen destination before reporting that PiP has ended.
@@ -81,6 +86,7 @@ class PhonePlaybackActivity : ComponentActivity() {
             return
         }
         val app = application as QuayApplication
+        val recreated = savedInstanceState != null
         lifecycleScope.launch {
             val state = app.phoneAuth.state.filterNot { it == PhoneAuthState.Starting }.first()
             val active = state as? PhoneAuthState.SignedIn
@@ -88,23 +94,34 @@ class PhonePlaybackActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
-            setup(app, active, slot)
+            setup(app, active, slot, recreated)
             app.phoneAuth.state.collect { auth ->
                 if ((auth as? PhoneAuthState.SignedIn)?.store !== active.store) finish()
             }
         }
     }
 
-    private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot) {
+    private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot, recreated: Boolean) {
         val title = intent.getStringExtra("title").orEmpty()
         val episode = intent.getStringExtra("episodeTitle")
-        val start = intent.startPositionSeconds()
-        val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope, start)
+        val keeper = app.uiState(slot.profileId)
+        uiState = keeper
+        // Recreated after Android let the app go in the background, it carries on where the last run saved it, and
+        // plays only if it was playing until moments ago; a player opened afresh leaves the last run's behind.
+        val restored = keeper.takeRestoredPlayback()?.takeIf { recreated && it.player.videoId == slot.videoId }
+        val start = restored?.let { it.player.positionMs / 1_000.0 }
+            ?: intent.startPositionSeconds()
+        val paused = restored?.let { !it.autoplay } ?: intent.getBooleanExtra(EXTRA_PAUSED, false)
+        val session =
+            PhonePlayback(app, active.store, slot, title, episode, lifecycleScope, start, startPaused = paused)
         playback = session
         app.connect.bind(session, ::finish)
         lifecycleScope.launch {
             while (true) {
                 playback?.let(app.connect::report)
+                // In the background it was paused on the way there ([onStop]), which isn't what a restart should
+                // undo: what it saved then stands.
+                if (windowStarted || isInPictureInPictureMode) playback?.savedPlayer()?.let(keeper::updatePlayer)
                 delay(CONNECT_REPORT_MS)
             }
         }
@@ -222,6 +239,9 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onStop() {
         windowStarted = false
+        // Whether it played up to here, before the pause below: a restart moments from now plays on.
+        playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }
+        uiState?.save()
         // A Cast device keeps playing while the phone's screen is off or another app is in front.
         // Through the playback, so a pause while the stream still opens sticks once it arrives.
         if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.pause()
@@ -232,6 +252,8 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onDestroy() {
         // Leaving the player ends playback, on a Cast device too: progress is only saved while it is open.
         if (isFinishing && playback?.isCasting == true) PhoneCast.stop(this)
+        // Closed, rather than let go of by Android: a restart doesn't open it again.
+        if (isFinishing) playback?.let { uiState?.playerClosed(it.slot.videoId) }
         setVideoView(null)
         mediaSession?.let {
             PlaybackService.hide(it)
@@ -313,8 +335,23 @@ class PhonePlaybackActivity : ComponentActivity() {
         }
     }
 
+    /** What a restart reopens: this video, where it stands, whether it plays; null for a trailer or before it opens. */
+    private fun PhonePlayback.savedPlayer(): SavedPlayer? {
+        if (trailer || !ready) return null
+        return SavedPlayer(
+            titleId = slot.titleId,
+            episodeId = slot.episodeId,
+            videoId = slot.videoId,
+            title = title,
+            subtitle = episode,
+            positionMs = status.positionMs / 1_000 * 1_000,
+            playing = status.showsPause,
+        )
+    }
+
     internal companion object {
         private const val EXTRA_START = "startPositionSeconds"
+        private const val EXTRA_PAUSED = "startPaused"
         private const val CONNECT_REPORT_MS = 1_000L
 
         fun intent(
@@ -323,8 +360,10 @@ class PhonePlaybackActivity : ComponentActivity() {
             title: String,
             episodeTitle: String?,
             startPositionSeconds: Double? = null,
+            startPaused: Boolean = false,
         ): Intent = Intent(context, PhonePlaybackActivity::class.java)
             .putExtra(EXTRA_START, startPositionSeconds ?: -1.0)
+            .putExtra(EXTRA_PAUSED, startPaused)
             .putExtra("profile", slot.profileId)
             .putExtra("titleId", slot.titleId)
             .putExtra("episodeId", slot.episodeId)

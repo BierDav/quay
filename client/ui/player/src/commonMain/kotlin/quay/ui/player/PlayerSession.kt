@@ -165,7 +165,7 @@ class PlayerSession(
     private var settled by mutableStateOf(false)
 
     /** Whether play is wanted while the stream opens; once it is open, Nucleus's [VideoPlayerState.isPlaying] is. */
-    private var wantsPlay by mutableStateOf(true)
+    private var wantsPlay by mutableStateOf(!request.startPaused)
 
     /** Whether it played to the end; Nucleus only says so through [VideoPlayerState.onPlaybackEnded]. */
     private var ended by mutableStateOf(false)
@@ -472,6 +472,9 @@ class PlayerSession(
                 null
             }
         }
+
+    /** Whether playback stands where it resumed, so [positionMs] is where it is rather than where it opened. */
+    val resumed: Boolean get() = settled && !preparing
 
     /** Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. */
     override val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && settled
