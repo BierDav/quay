@@ -236,15 +236,18 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
+	packageOnly := cfg.Role == config.WorkerRolePackage
+	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit, PackageOnly: packageOnly}
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
-	logger.Info("quay worker ready", "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
+	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
 	skipDone := make(chan struct{})
 	go func() {
 		defer close(skipDone)
-		skipdb.Run(ctx, s, logger)
+		if !packageOnly {
+			skipdb.Run(ctx, s, logger)
+		}
 	}()
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
 	<-skipDone
