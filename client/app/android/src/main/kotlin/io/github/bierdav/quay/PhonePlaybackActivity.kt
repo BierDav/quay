@@ -225,7 +225,7 @@ class PhonePlaybackActivity : ComponentActivity() {
             title = intent.getStringExtra("title").orEmpty(),
             episode = intent.getStringExtra("episodeTitle"),
             start = intent.getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 },
-            paused = afterProcessDeath || intent.getBooleanExtra(EXTRA_PAUSED, false),
+            paused = afterProcessDeath || intent.startsPaused(),
         )
     }
 
@@ -402,20 +402,6 @@ class PhonePlaybackActivity : ComponentActivity() {
         }
     }
 
-    /** What a restart reopens: this video, where it stands, whether it plays; null for a trailer or before it opens. */
-    private fun PhonePlayback.savedPlayer(): SavedPlayer? {
-        if (trailer || !ready) return null
-        return SavedPlayer(
-            titleId = slot.titleId,
-            episodeId = slot.episodeId,
-            videoId = slot.videoId,
-            title = title,
-            subtitle = episode,
-            positionMs = status.positionMs / 1_000 * 1_000,
-            playing = status.showsPause,
-        )
-    }
-
     internal companion object {
         /** Whether this process opened a player yet: a player recreated in one that didn't comes after its death. */
         @Volatile
@@ -446,6 +432,8 @@ class PhonePlaybackActivity : ComponentActivity() {
         /** Where [intent] starts playback instead of the saved position, if it says. */
         fun Intent.startPositionSeconds(): Double? = getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
 
+        fun Intent.startsPaused(): Boolean = getBooleanExtra(EXTRA_PAUSED, false)
+
         fun Intent.playbackSlot(): PlaybackSlot? {
             val profile = getStringExtra("profile") ?: return null
             val title = getStringExtra("titleId") ?: return null
@@ -459,6 +447,20 @@ class PhonePlaybackActivity : ComponentActivity() {
             return Rational((ratio * 10_000).toInt(), 10_000)
         }
     }
+}
+
+/** What a restart reopens: this video, where it stands, whether it plays; null for a trailer or before it opens. */
+internal fun PhonePlayback.savedPlayer(): SavedPlayer? {
+    if (trailer || !ready) return null
+    return SavedPlayer(
+        titleId = slot.titleId,
+        episodeId = slot.episodeId,
+        videoId = slot.videoId,
+        title = title,
+        subtitle = episode,
+        positionMs = status.positionMs / 1_000 * 1_000,
+        playing = status.showsPause,
+    )
 }
 
 /** Ten seconds back and forward beside play and pause in the media notification, as in the player. */
