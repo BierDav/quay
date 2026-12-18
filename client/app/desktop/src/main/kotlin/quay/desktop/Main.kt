@@ -71,6 +71,8 @@ import quay.ui.shared.QuayApp
 import quay.ui.shared.QuayRail
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
@@ -107,6 +109,14 @@ fun main(args: Array<String>) {
         val closing = remember { AtomicBoolean(false) }
         // The signed-in bridge, so closing the window can end playback (and its hold on downloads) first.
         val signedInPlatform = remember { AtomicReference<DesktopPlatformBridge?>(null) }
+        // The open profile's saved UI, so quitting (closing the window, or the fleet's SIGTERM) saves where it stands.
+        val signedInUiState = remember { AtomicReference<UiStateKeeper?>(null) }
+        val uiStateStorage = remember { DesktopUiStateStorage() }
+        DisposableEffect(Unit) {
+            val hook = Thread({ signedInUiState.get()?.saveAndFreeze() }, "quay-save-ui-state")
+            Runtime.getRuntime().addShutdownHook(hook)
+            onDispose { runCatching { Runtime.getRuntime().removeShutdownHook(hook) } }
+        }
         val profileHost = remember(hostScope) { ActiveProfileHost(scope = hostScope) }
         val desktopAuth = remember(profileHost, driverFactory) { DesktopAuth(profileHost, driverFactory) }
 
@@ -136,6 +146,8 @@ fun main(args: Array<String>) {
             MaterialDecoratedWindow(
                 onCloseRequest = {
                     if (closing.compareAndSet(false, true)) {
+                        // Before the player closes for the downloads, so a restart opens it again.
+                        signedInUiState.get()?.saveAndFreeze()
                         shutdownScope.launch {
                             if (DesktopDownloads.running.value) {
                                 // A stream holds downloads back; the player ends while the window still draws.
@@ -147,6 +159,7 @@ fun main(args: Array<String>) {
                             // Downloads go on with Quay hidden; showing it again (a Dock click) cancels quitting.
                             if (!MacBackground.hideUntilDownloadsFinish()) {
                                 closing.set(false)
+                                signedInUiState.get()?.thaw()
                                 return@launch
                             }
                             try {
@@ -211,6 +224,17 @@ fun main(args: Array<String>) {
                                     signedInPlatform.set(platform)
                                     onDispose { signedInPlatform.compareAndSet(platform, null) }
                                 }
+                                val uiState = remember(auth.store) {
+                                    UiStateKeeper(uiStateStorage, auth.store.profileId.value)
+                                }
+                                DisposableEffect(uiState) {
+                                    signedInUiState.set(uiState)
+                                    onDispose { signedInUiState.compareAndSet(uiState, null) }
+                                }
+                                // The player open when Quay quit opens again, playing only after a quick restart.
+                                LaunchedEffect(uiState, platform) {
+                                    uiState.restorePlayback(auth.store)?.let(platform::play)
+                                }
                                 val connect = rememberDesktopConnect(platform, auth.store, hostScope)
                                 val forward = remember { ForwardHistory() }
                                 DesktopOverscroll { overscroll, trackpad ->
@@ -234,9 +258,18 @@ fun main(args: Array<String>) {
                                             contentModifier = overscroll,
                                             connect = connect.host,
                                             cast = connect.targets,
+                                            uiState = uiState,
                                         )
                                         // Inside the back dispatcher, so the trackpad back swipe reaches the player.
-                                        NowPlaying(platform, auth.store, desktopAuth, hostScope, playerWindow, connect)
+                                        NowPlaying(
+                                            platform,
+                                            auth.store,
+                                            desktopAuth,
+                                            hostScope,
+                                            playerWindow,
+                                            connect,
+                                            uiState,
+                                        )
                                     }
                                 }
                             }

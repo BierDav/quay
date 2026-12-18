@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,6 +22,7 @@ import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
@@ -31,6 +33,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Recreated by Android (after it reclaimed the app in the background, say), the player comes back on its own.
+        val freshStart = savedInstanceState == null
         enableEdgeToEdge()
         // Draw into the camera cutout on every edge: pages run under it in landscape while the rail and content
         // keep clear through the safe area. enableEdgeToEdge sets this too; it is spelled out so it stays.
@@ -87,6 +91,11 @@ class MainActivity : ComponentActivity() {
                         val platform = remember(auth.store) {
                             AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
                         }
+                        val uiState = remember(auth.store) { quayApp.uiState(auth.store.profileId.value) }
+                        // The player open when Quay quit opens again, playing only after a quick restart.
+                        LaunchedEffect(uiState) {
+                            if (freshStart) uiState.restorePlayback(auth.store)?.let(platform::play)
+                        }
                         val connect by quayApp.connect.host.collectAsStateWithLifecycle()
                         val cast = remember { PhoneCastTargets(this) }
                         QuayApp(
@@ -97,11 +106,17 @@ class MainActivity : ComponentActivity() {
                             applyTheme = false,
                             connect = connect,
                             cast = cast,
+                            uiState = uiState,
                         )
                     }
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        quayApp.saveUiState()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

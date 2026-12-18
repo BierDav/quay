@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import kotlinx.coroutines.launch
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.tv.TvPlayerDockHost
 import quay.ui.theme.QuayTheme
@@ -60,6 +62,8 @@ class TvActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
         val app = application as QuayApplication
+        // Recreated by Android (after it reclaimed the app in the background, say), the player comes back on its own.
+        val freshStart = savedInstanceState == null
         val library = app.profileHost.libraryRepository
         player = TvPlayer(this, app).apply { onPlayerEvents = ::updatePip }
         pip = isInPictureInPictureMode
@@ -77,6 +81,7 @@ class TvActivity : ComponentActivity() {
                 is PhoneAuthState.SignedOut -> TvAuthState.SignedOut(current.server, current.error, current.canGoBack)
 
                 is PhoneAuthState.SignedIn -> {
+                    val uiState = remember(current.store) { app.uiState(current.store.profileId.value) }
                     val session = remember(current.store, current.name) {
                         val platform = AndroidPlatformBridge(
                             context = this,
@@ -96,7 +101,12 @@ class TvActivity : ComponentActivity() {
                             platform,
                             connectAccess(),
                             onSwitchProfile = { scope.launch { app.phoneAuth.switchProfile() } },
+                            uiState = uiState,
                         )
+                    }
+                    // The player open when Quay quit opens again, playing only after a quick restart.
+                    LaunchedEffect(uiState) {
+                        if (freshStart) uiState.restorePlayback(current.store)?.let(session.platform::play)
                     }
                     TvAuthState.SignedIn(session)
                 }
@@ -220,6 +230,7 @@ class TvActivity : ComponentActivity() {
 
     override fun onStop() {
         player.onStop(pip = isInPictureInPictureMode)
+        (application as QuayApplication).saveUiState()
         super.onStop()
     }
 

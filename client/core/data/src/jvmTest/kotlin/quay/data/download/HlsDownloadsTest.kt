@@ -237,4 +237,59 @@ class HlsDownloadsTest {
         assertEquals(DownloadOrder("show", 2, 3), states.getValue("stopped").order)
         assertEquals("Download again to play offline", states.getValue("legacy").error)
     }
+
+    @Test
+    fun aDownloadTheAppQuitInTheMiddleOfCarriesOnAtTheNextStart() = runBlocking<Unit> {
+        // Half of it got saved before the app quit: a run killed mid-way leaves no reason why it stopped.
+        val broken = server.segmentName("main", 2)
+        server.failing[broken] = 404
+        val first = downloads()
+        first.enqueue("v1", "Show S1E1", DownloadOrder("show", 1, 1))
+        first.awaitStatus("v1", DownloadStatus.FAILED)
+        SystemFileSystem.delete(Path(root, "v1", HlsDownloads.FAILED))
+        server.failing.clear()
+        val saved = server.requestsOf(server.segmentName("main", 0))
+
+        val next = downloads()
+        next.resumeInterrupted()
+        next.awaitStatus("v1", DownloadStatus.DONE)
+        assertNotNull(next.localPlaylist("v1"))
+        assertEquals(saved, server.requestsOf(server.segmentName("main", 0)), "a saved segment was fetched again")
+        assertEquals("Show S1E1", next.downloads.value.getValue("v1").label)
+        assertEquals(DownloadOrder("show", 1, 1), next.downloads.value.getValue("v1").order)
+    }
+
+    @Test
+    fun aDownloadThatFailedStaysFailedAtTheNextStart() = runBlocking<Unit> {
+        server.failing[server.segmentName("main", 1)] = 404
+        val first = downloads()
+        first.enqueue("v1")
+        first.awaitStatus("v1", DownloadStatus.FAILED)
+        server.failing.clear()
+
+        val next = downloads()
+        next.resumeInterrupted()
+        val state = next.downloads.value.getValue("v1")
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals("This video is no longer on the server", state.error)
+        assertFalse(next.running.value, "a failed download started again by itself")
+
+        // Retried by hand, it is no longer failed, so quitting in the middle of it would carry on.
+        next.retry("v1")
+        next.awaitStatus("v1", DownloadStatus.DONE)
+        assertFalse(Path(root, "v1", HlsDownloads.FAILED).exists())
+    }
+
+    @Test
+    fun resumingTakesUpDownloadsAlreadyListedAsInterrupted() = runBlocking<Unit> {
+        SystemFileSystem.createDirectories(Path(root, "v1"))
+        Path(root, "v1", HlsDownloads.SOURCE).writeText("x")
+        val engine = downloads()
+        // The Downloads page read the disk before the profile was open.
+        engine.refresh()
+        assertEquals(HlsDownloads.INTERRUPTED, engine.downloads.value.getValue("v1").error)
+
+        engine.resumeInterrupted()
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+    }
 }

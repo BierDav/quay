@@ -16,9 +16,11 @@ import quay.desktop.DesktopConnect
 import quay.desktop.DesktopDownloads
 import quay.desktop.DesktopPlatformBridge
 import quay.ui.player.ConnectPlayerEffect
+import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
+import quay.ui.shared.restore.UiStateKeeper
 import quay.youtube.YouTubeStreamResolver
 import quay.api.generated.models.IntroInterval as IntroRequest
 
@@ -79,7 +81,10 @@ internal class DesktopPlayerBackend(
     }
 }
 
-/** Shows the full-window player over the app while the bridge has something to play. */
+/**
+ * Shows the full-window player over the app while the bridge has something to play, and keeps what it plays in
+ * [uiState] so a restart reopens it.
+ */
 @Composable
 internal fun NowPlaying(
     platform: DesktopPlatformBridge,
@@ -88,6 +93,7 @@ internal fun NowPlaying(
     hostScope: CoroutineScope,
     window: TaoPlayerWindow,
     connect: DesktopConnect,
+    uiState: UiStateKeeper? = null,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(auth, platform.profile) { DesktopPlayerBackend(auth, platform.profile) }
@@ -104,6 +110,7 @@ internal fun NowPlaying(
                 close = platform::closePlayer,
                 playNext = platform::play,
                 extras = { session ->
+                    KeepPlayerState(uiState, current, session)
                     ConnectPlayerEffect(connect.connect, connect.receiver, current, session, platform::closePlayer)
                     rememberDesktopPlayerExtras(session, window, connect, platform::closePlayer)
                 },

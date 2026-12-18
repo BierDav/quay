@@ -167,6 +167,8 @@ import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.restore.LocalPageMemory
+import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
@@ -452,7 +454,7 @@ fun SharedTitleScreen(
                 val direction = LocalLayoutDirection.current
                 val wide =
                     maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
-                val listState = rememberLazyListState()
+                val listState = rememberPageListState()
                 val hazeState = rememberHazeState()
                 LazyColumn(
                     state = listState,
@@ -972,7 +974,10 @@ private fun SeasonEpisodes(
     modifier: Modifier = Modifier,
 ) {
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
-    var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
+    val memory = LocalPageMemory.current
+    // The season picked comes back with the page after a restart.
+    var selected by rememberSaveable(titleId) { mutableStateOf(memory?.season) }
+    LaunchedEffect(memory, selected) { memory?.season = selected }
     var menuOpen by remember { mutableStateOf(false) }
     val season = selected?.takeIf { it in seasons }
         ?: nextEpisode?.season_number?.takeIf { it in seasons }

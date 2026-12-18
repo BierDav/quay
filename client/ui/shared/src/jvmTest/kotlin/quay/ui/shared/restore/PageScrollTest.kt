@@ -1,0 +1,96 @@
+package quay.ui.shared.restore
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import quay.ui.shared.navigation.QuayRoute
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class PageScrollTest {
+    private var items by mutableIntStateOf(0)
+    private var state by mutableStateOf<LazyListState?>(null)
+
+    private fun memory(index: Int, offset: Int) = PageMemory(SavedPage(QuayRoute.Home, index, offset))
+
+    private fun ComposeUiTest.showList(memory: PageMemory) {
+        setContent {
+            CompositionLocalProvider(LocalPageMemory provides memory) {
+                val list = rememberPageListState()
+                state = list
+                LazyColumn(Modifier.fillMaxSize().testTag(LIST), state = list) {
+                    items(items) { index -> Text("Item $index", Modifier.height(50.dp)) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aPageScrollsBackToWhereItWasOnceItsItemsLoad() = runDesktopComposeUiTest(300, 300) {
+        val memory = memory(40, 20)
+        showList(memory)
+        waitForIdle()
+        assertEquals(0, state?.firstVisibleItemIndex)
+
+        // A feed loads in pages: the list follows it to its end until the place is there.
+        items = 25
+        waitForIdle()
+        items = 60
+        waitUntil(timeoutMillis = 5_000) { state?.firstVisibleItemIndex == 40 }
+        assertEquals(20, state?.firstVisibleItemScrollOffset)
+        assertNull(memory.pendingScroll)
+    }
+
+    @Test
+    fun aPageRemembersWhereItsScrollSettles() = runDesktopComposeUiTest(300, 300) {
+        val memory = PageMemory(null)
+        items = 100
+        showList(memory)
+        waitForIdle()
+        onNodeWithTag(LIST).performTouchInput { swipeUp() }
+        waitForIdle()
+        val index = state?.firstVisibleItemIndex ?: 0
+        assertTrue(index > 0, "the swipe scrolled the list")
+        assertEquals(index, memory.scrollIndex)
+        assertEquals(state?.firstVisibleItemScrollOffset, memory.scrollOffset)
+    }
+
+    @Test
+    fun theUserScrollingFirstWins() = runDesktopComposeUiTest(300, 300) {
+        val memory = memory(80, 0)
+        items = 30
+        showList(memory)
+        waitForIdle()
+        // Still loading towards the saved place, the user takes over.
+        onNodeWithTag(LIST).performTouchInput { swipeUp() }
+        waitForIdle()
+        assertNull(memory.pendingScroll)
+        val shown = state?.firstVisibleItemIndex
+        items = 100
+        waitForIdle()
+        assertEquals(shown, state?.firstVisibleItemIndex, "the list jumped to the saved place after the user scrolled")
+    }
+
+    private companion object {
+        const val LIST = "list"
+    }
+}

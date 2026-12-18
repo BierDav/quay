@@ -38,6 +38,8 @@ import quay.ui.shared.pairing.PairingApprovalDialog
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.SharedTvSignInScreen
 import quay.ui.shared.pairing.TvPairingRunner
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
@@ -86,6 +88,7 @@ private fun WebApp(
     val authState by auth.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val playerWindow = remember { WebPlayerWindow() }
+    val uiStateStorage = remember { LocalStorageUiStateStorage() }
     Box(
         modifier = Modifier.fillMaxSize()
             // The player follows the mouse anywhere on the page; touches reveal it by tapping.
@@ -127,6 +130,10 @@ private fun WebApp(
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
                 val platform = remember(state.store) { WebPlatformBridge(auth, state.store.profileId.value) }
+                val uiState = remember(state.store) { UiStateKeeper(uiStateStorage, state.store.profileId.value) }
+                SaveUiStateOnPageHide(uiState)
+                // The player open when the page went away opens again, playing only after a quick reload.
+                LaunchedEffect(uiState) { uiState.restorePlayback(state.store)?.let(platform::play) }
                 val connect = rememberWebConnect(platform, hostScope, tv)
                 val playing by platform.nowPlaying.collectAsStateWithLifecycle()
                 val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -150,8 +157,9 @@ private fun WebApp(
                     windowInsets = insets,
                     connect = connect.host,
                     cast = connect.cast,
+                    uiState = uiState,
                 )
-                NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
+                NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect, uiState)
                 val pairCode by auth.pairCode.collectAsStateWithLifecycle()
                 pairCode?.let { code ->
                     PairingApprovalDialog(platform, state.name, code, onDismiss = auth::dismissPairing)

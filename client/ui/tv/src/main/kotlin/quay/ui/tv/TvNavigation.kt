@@ -28,15 +28,16 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
@@ -60,6 +61,9 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.navigation.QuayRoute
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.missingTitles
 import quay.ui.shared.tv.TvPlayerDock
 import quay.ui.shared.tv.TvSidebarBackHandler
 import quay.ui.shared.tv.nowPlayingActions
@@ -76,12 +80,31 @@ internal enum class TvTab(val label: String, val icon: ImageVector) {
 
     /** What takes focus when the user opens this destination. */
     val initialFocus: String get() = if (this == HOME) HOME_INITIAL_FOCUS else TV_CONTENT_FOCUS
+
+    /** The page this destination is, as the phone and the desktop name it. */
+    val route: QuayRoute
+        get() = when (this) {
+            SEARCH -> QuayRoute.Search
+            HOME -> QuayRoute.Home
+            ACCOUNT -> QuayRoute.Account
+        }
+
+    companion object {
+        /** The destination the stack [routes] starts with; Home for one the TV has not. */
+        fun of(routes: List<QuayRoute>): TvTab = entries.firstOrNull { it.route == routes.firstOrNull() } ?: HOME
+    }
 }
 
 /** A title page opened on top of the sidebar screens; [id] keeps its saved state apart from other pages. */
 private class TvTitleEntry(val id: Int, val titleId: String) {
     val focus = TvFocusMemory(TITLE_INITIAL_FOCUS)
 }
+
+/** The title pages [keeper] kept from the last run, bottom first. */
+private fun restoredTitles(keeper: UiStateKeeper?): SnapshotStateList<TvTitleEntry> = keeper?.initialStack.orEmpty()
+    .filterIsInstance<QuayRoute.TitleDetail>()
+    .mapIndexed { index, route -> TvTitleEntry(index + 1, route.titleId) }
+    .toMutableStateList()
 
 /** Title pages survive the activity being recreated, for example while the player is in front. */
 private val TitleStackSaver = listSaver<SnapshotStateList<TvTitleEntry>, String>(
@@ -102,8 +125,19 @@ internal fun TvSignedInApp(
     modifier: Modifier = Modifier,
     dock: TvPlayerDock? = null,
 ) {
-    var tab by rememberSaveable { mutableStateOf(TvTab.HOME) }
-    val titles = rememberSaveable(saver = TitleStackSaver) { mutableStateListOf() }
+    val keeper = session.uiState
+    // Opens where it was when the app last quit: the same destination, with the same title pages over it.
+    var tab by rememberSaveable { mutableStateOf(keeper?.let { TvTab.of(it.initialStack) } ?: TvTab.HOME) }
+    val titles = rememberSaveable(saver = TitleStackSaver) { restoredTitles(keeper) }
+    if (keeper != null) {
+        LaunchedEffect(keeper) {
+            // Titles deleted since don't come back as pages.
+            val missing = missingTitles(session.store, titles.map { it.titleId })
+            titles.removeAll { it.titleId in missing }
+            snapshotFlow { listOf(tab.route) + titles.map { QuayRoute.TitleDetail(it.titleId) } }
+                .collect(keeper::setStack)
+        }
+    }
     val tabFocus = remember { TvTab.entries.associateWith { TvFocusMemory(it.initialFocus) } }
     val holder = rememberSaveableStateHolder()
     val sidebarFocus = remember { FocusRequester() }
