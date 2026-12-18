@@ -19,8 +19,11 @@ import (
 
 type playbackOutput struct {
 	Body struct {
-		StreamURL       string  `json:"streamUrl" format:"uri"`
-		PositionSeconds float64 `json:"positionSeconds"`
+		StreamURL       string   `json:"streamUrl" format:"uri"`
+		PositionSeconds float64  `json:"positionSeconds"`
+		DurationSeconds *float64 `json:"durationSeconds,omitempty" doc:"How long the whole video is, when known; while live, longer than what plays yet."`
+		Live            bool     `json:"live,omitempty" doc:"The package is still being made: its EVENT playlists grow until they end, and only what they list plays."`
+		PackageID       string   `json:"packageId,omitempty" doc:"The package the stream plays. Files cached of another package of the video must not be mixed with it."`
 	}
 }
 
@@ -41,13 +44,16 @@ func registerPlaybackRoutes(api huma.API, service *media.Service) {
 		if err != nil {
 			return nil, err
 		}
-		streamURL, position, err := service.Playback(ctx, input.ID, p.ProfileID, p.TokenID)
+		start, err := service.Playback(ctx, input.ID, p.ProfileID, p.TokenID)
 		if err != nil {
 			return nil, mediaError(err)
 		}
 		out := &playbackOutput{}
-		out.Body.StreamURL = streamURL
-		out.Body.PositionSeconds = position
+		out.Body.StreamURL = start.StreamURL
+		out.Body.PositionSeconds = start.PositionSeconds
+		out.Body.DurationSeconds = start.DurationSeconds
+		out.Body.Live = start.Live
+		out.Body.PackageID = start.PackageID
 		return out, nil
 	})
 

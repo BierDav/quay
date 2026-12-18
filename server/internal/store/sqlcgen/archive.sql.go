@@ -118,7 +118,7 @@ func (q *Queries) FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow
 }
 
 const findUnarchivedVideo = `-- name: FindUnarchivedVideo :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at FROM videos v
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging FROM videos v
 WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM video_archives a WHERE a.video_id = v.id)
   AND NOT (v.id = ANY(COALESCE($1::uuid[], '{}')))
@@ -154,6 +154,7 @@ func (q *Queries) FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Vi
 		&i.PackageBytes,
 		&i.Crop,
 		&i.CropCheckedAt,
+		&i.LivePackaging,
 	)
 	return i, err
 }

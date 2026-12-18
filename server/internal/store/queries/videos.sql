@@ -30,8 +30,45 @@ UPDATE videos SET received_bytes = $2, updated_at = now()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
 
 -- name: QueueCompletedUpload :one
-UPDATE videos SET state = 'queued', s3_upload_id = NULL, received_bytes = size_bytes, updated_at = now()
+-- A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
+UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > now() THEN 'packaging' ELSE 'queued' END,
+    s3_upload_id = NULL, received_bytes = size_bytes, updated_at = now()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
+
+-- name: ClaimLiveVideo :one
+-- An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
+-- Its lease is short, and renewed often, so another worker carries on promptly after the first one died.
+-- Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
+WITH job AS (
+    SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
+    WHERE q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL AND q.live_packaging IS NOT FALSE
+      AND (q.packaging_id IS NULL OR q.lease_until <= now())
+    ORDER BY q.created_at
+    LIMIT 1 FOR UPDATE OF q SKIP LOCKED
+)
+UPDATE videos v
+SET attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid, live_packaging = true,
+    lease_until = now() + interval '3 minutes', updated_at = now()
+FROM job WHERE v.id = job.id
+RETURNING v.*, job.old_packaging_id;
+
+-- name: ReleaseLivePackaging :execrows
+-- Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
+-- the upload is complete (requeued at once when it already is), NULL lets another worker try again.
+UPDATE videos SET state = CASE WHEN state = 'packaging' THEN 'queued' ELSE state END,
+    attempts = attempts - 1, packaging_id = NULL, lease_until = NULL,
+    live_packaging = sqlc.narg(live_packaging)::boolean, updated_at = now()
+WHERE id = sqlc.arg(id) AND packaging_id = sqlc.arg(packaging_id)::uuid AND state IN ('uploading', 'packaging');
+
+-- name: RecordLivePackage :execrows
+-- Stores how much of a package published as it is made can play, while its attempt holds the video. It takes no
+-- lock on the video, which an upload holds while it stores a chunk; the trigger clears both for a new attempt.
+UPDATE video_processing p
+SET duration_seconds = sqlc.narg(duration_seconds)::double precision,
+    playable_seconds = sqlc.arg(playable_seconds)::double precision, updated_at = now()
+WHERE p.id = sqlc.arg(id) AND EXISTS (
+    SELECT 1 FROM videos v
+    WHERE v.id = p.id AND v.packaging_id = sqlc.arg(packaging_id)::uuid AND v.state IN ('uploading', 'packaging'));
 
 -- name: ClaimVideo :one
 -- Oldest first, except that a film, or an episode of a season, with nothing
@@ -106,8 +143,9 @@ WHERE v.title_id = $1 AND v.state = 'ready'
 ORDER BY s.number NULLS FIRST, e.number NULLS FIRST, v.id;
 
 -- name: ExtendPackagingLease :execrows
-UPDATE videos SET lease_until = now() + interval '95 minutes'
-WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
+UPDATE videos SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision)
+WHERE id = sqlc.arg(id) AND packaging_id = sqlc.arg(packaging_id)::uuid AND state IN ('uploading', 'packaging')
+  AND lease_until > now();
 
 -- name: ListCropCandidates :many
 -- Ready packages to look for burned-in bars in: those never checked, or all with recheck.
@@ -141,6 +179,13 @@ UPDATE video_processing p
 SET stage = sqlc.arg(stage)::text, progress = sqlc.narg(progress)::double precision, updated_at = now()
 FROM held
 WHERE p.id = held.video_id;
+
+-- name: GetPlayableVideo :one
+-- A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
+-- and deletes the progress in one transaction, so reading them apart could see neither.
+SELECT sqlc.embed(v), p.duration_seconds AS live_duration_seconds, p.playable_seconds
+FROM videos v LEFT JOIN video_processing p ON p.id = v.id
+WHERE v.id = $1;
 
 -- name: GetVideoProcessing :one
 SELECT * FROM video_processing WHERE id = $1;

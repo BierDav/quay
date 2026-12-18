@@ -146,8 +146,15 @@ func appendAudioCodecs(args []string, audio model.TrackList) []string {
 	return args
 }
 
-func appendPlaylists(args []string, audio model.TrackList, subtitles []int) []string {
-	args = append(args, "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "6",
+// appendPlaylists writes HLS playlists: EVENT playlists, rewritten after each
+// segment, for a package published as it is made (event), else VOD playlists
+// written at the end.
+func appendPlaylists(args []string, audio model.TrackList, subtitles []int, event bool) []string {
+	playlistType := "vod"
+	if event {
+		playlistType = "event"
+	}
+	args = append(args, "-f", "hls", "-hls_playlist_type", playlistType, "-hls_time", "6",
 		"-hls_segment_type", "fmp4", "-master_pl_name", "master.m3u8")
 	if len(audio) < 2 {
 		args = append(args, "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", "segment-%06d.m4s", "main.m3u8")

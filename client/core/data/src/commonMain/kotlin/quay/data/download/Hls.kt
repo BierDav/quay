@@ -5,8 +5,15 @@ internal data class HlsSegment(val uri: String, val startSeconds: Double, val du
     val endSeconds: Double get() = startSeconds + durationSeconds
 }
 
-/** An HLS media playlist: its init sections (`#EXT-X-MAP`) and its segments in playback order. */
-internal data class HlsMediaPlaylist(val initUris: List<String>, val segments: List<HlsSegment>)
+/**
+ * An HLS media playlist: its init sections (`#EXT-X-MAP`) and its segments in playback order. A playlist that has
+ * not [ended] (no `#EXT-X-ENDLIST`) belongs to a package still being made, and lists more segments as they exist.
+ */
+internal data class HlsMediaPlaylist(
+    val initUris: List<String>,
+    val segments: List<HlsSegment>,
+    val ended: Boolean = true,
+)
 
 /** A video variant of a master playlist (`#EXT-X-STREAM-INF`). */
 internal data class HlsVariant(
@@ -62,9 +69,12 @@ internal object Hls {
         val segments = mutableListOf<HlsSegment>()
         var start = 0.0
         var duration = 0.0
+        var ended = false
         for (raw in text.lines()) {
             val line = raw.trim()
             when {
+                line == "#EXT-X-ENDLIST" -> ended = true
+
                 line.startsWith("#EXT-X-MAP:") -> attribute(line, "URI")?.let { if (it !in inits) inits += it }
 
                 line.startsWith("#EXTINF:") ->
@@ -77,7 +87,28 @@ internal object Hls {
                 }
             }
         }
-        return HlsMediaPlaylist(inits, segments)
+        return HlsMediaPlaylist(inits, segments, ended)
+    }
+
+    /**
+     * Whether [new] is [old] as it is now: the same text, a growing playlist that lists more segments after the same
+     * ones (and may have ended since), or a master playlist with the same variants and at least the same renditions
+     * (a package published as it is made gains its subtitles at the end).
+     */
+    fun continues(old: String, new: String): Boolean {
+        if (old == new) return true
+        if (isMaster(old) || isMaster(new)) {
+            if (!isMaster(old) || !isMaster(new)) return false
+            val before = parseMaster(old)
+            val after = parseMaster(new)
+            return before.variants.map { it.uri } == after.variants.map { it.uri } &&
+                after.renditions.map { it.uri }.containsAll(before.renditions.map { it.uri })
+        }
+        val before = parseMedia(old)
+        val after = parseMedia(new)
+        return !before.ended && before.segments.isNotEmpty() && before.initUris == after.initUris &&
+            after.segments.size >= before.segments.size &&
+            after.segments.subList(0, before.segments.size).map { it.uri } == before.segments.map { it.uri }
     }
 
     /** The value of attribute [name] in a tag line such as `#EXT-X-MEDIA:TYPE=AUDIO,URI="a.m3u8"`. */

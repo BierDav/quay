@@ -37,7 +37,7 @@ func TestRemuxReportsFFmpegProgress(t *testing.T) {
 			return clock.Now()
 		}
 		var out sqlcgen.FinishPackagedVideoParams
-		if err := remux(ctx, t.TempDir(), input, probe, &out, test.crop, progress); err != nil {
+		if err := remux(ctx, t.TempDir(), input, probe, &out, test.crop, progress, nil); err != nil {
 			t.Fatal(err)
 		}
 		writes := recorder.recorded()

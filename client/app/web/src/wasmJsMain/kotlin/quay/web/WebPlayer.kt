@@ -35,7 +35,9 @@ import quay.api.generated.models.IntroInterval as IntroRequest
 internal class WebPlayerBackend(private val auth: WebAuth, private val profile: String) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
         val playback = auth.startPlayback(videoId, profile)
-        return PlayerStream(playback.streamUrl, playback.positionSeconds)
+        // A package the server still makes grows until it ends; the player shows the whole video's duration.
+        val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
+        return PlayerStream(playback.streamUrl, playback.positionSeconds, liveDurationSeconds = live)
     }
 
     override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi(profile) { client ->

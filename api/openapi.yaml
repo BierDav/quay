@@ -1008,6 +1008,16 @@ components:
           format: uri
           readOnly: true
           type: string
+        durationSeconds:
+          description: How long the whole video is, when known; while live, longer than what plays yet.
+          format: double
+          type: number
+        live:
+          description: "The package is still being made: its EVENT playlists grow until they end, and only what they list plays."
+          type: boolean
+        packageId:
+          description: The package the stream plays. Files cached of another package of the video must not be mixed with it.
+          type: string
         positionSeconds:
           format: double
           type: number

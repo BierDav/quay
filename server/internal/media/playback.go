@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -20,40 +22,68 @@ import (
 )
 
 const (
-	streamLifetime   = 12 * time.Hour
-	streamClaimsSize = 3*16 + 8
+	streamLifetime = 12 * time.Hour
+	// A token holds the video, profile and token IDs, its expiry, and a tag of
+	// the package it was issued for.
+	streamClaimsSize = 3*16 + 8 + 16
 )
 
 // ErrStreamUnauthorized indicates that a playback URL is invalid or expired.
 var ErrStreamUnauthorized = errors.New("invalid playback token")
 
+// errStreamReplaced fails a playback URL issued for another package of its
+// video than the one it plays now, so it never mixes two packages' files.
+var errStreamReplaced = fmt.Errorf("the playback URL's package was replaced: %w", pgx.ErrNoRows)
+
+// PlaybackStart is where a player opens a video.
+type PlaybackStart struct {
+	// StreamURL is the private URL of the master playlist.
+	StreamURL string
+	// PositionSeconds is the profile's saved position.
+	PositionSeconds float64
+	// DurationSeconds is how long the whole video is, when known.
+	DurationSeconds *float64
+	// Live is set while the package is still being made: its playlists grow
+	// until they end, and only what they list can be played.
+	Live bool
+	// PackageID names the package the stream plays (the packaging attempt that
+	// made it): files cached of another package must not be mixed with it.
+	PackageID string
+}
+
 // Playback creates a private playback URL and returns the profile's saved position.
-func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid.UUID) (string, float64, error) {
+func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid.UUID) (PlaybackStart, error) {
 	if len(s.StreamKey) < 32 || s.PublicURL == "" {
-		return "", 0, errors.New("playback is not configured")
+		return PlaybackStart{}, errors.New("playback is not configured")
 	}
-	v, err := s.readyVideo(ctx, videoID)
+	v, live, err := s.playableVideo(ctx, videoID)
 	if err != nil {
-		return "", 0, err
+		return PlaybackStart{}, err
 	}
-	if s.Archive != nil {
+	if s.Archive != nil && !live {
 		if playErr := s.markPlayed(ctx, v); playErr != nil {
-			return "", 0, playErr
+			return PlaybackStart{}, playErr
 		}
 	}
 	progress, err := s.DB.Queries().GetProgressByID(ctx, sqlcgen.GetProgressByIDParams{
 		ID: model.ProgressSlotID(profileID, v.TitleID, v.EpisodeID), ProfileID: profileID,
 	})
 	if err != nil && !store.IsNotFound(err) {
-		return "", 0, err
+		return PlaybackStart{}, err
 	}
 	var claims [streamClaimsSize]byte
 	copy(claims[0:16], videoID[:])
 	copy(claims[16:32], profileID[:])
 	copy(claims[32:48], tokenID[:])
-	binary.BigEndian.PutUint64(claims[48:], uint64(time.Now().Add(streamLifetime).Unix())) //nolint:gosec // Current Unix time and expiry are positive.
+	binary.BigEndian.PutUint64(claims[48:56], uint64(time.Now().Add(streamLifetime).Unix())) //nolint:gosec // Current Unix time and expiry are positive.
+	packageTag := streamPackageTag(*v.S3Prefix)
+	copy(claims[56:], packageTag[:])
 	token := base64.RawURLEncoding.EncodeToString(append(claims[:], s.streamMAC(claims[:])...))
-	return strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8", progress.PositionSeconds, nil
+	return PlaybackStart{
+		StreamURL:       strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8",
+		PositionSeconds: progress.PositionSeconds, DurationSeconds: v.DurationSeconds, Live: live,
+		PackageID: path.Base(*v.S3Prefix),
+	}, nil
 }
 
 // OpenStream authenticates a playback URL and opens one file of its package,
@@ -87,15 +117,45 @@ func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video,
 	if !valid {
 		return sqlcgen.Video{}, ErrStreamUnauthorized
 	}
-	return s.readyVideo(ctx, uuid.UUID(raw[0:16]))
+	v, _, err := s.playableVideo(ctx, uuid.UUID(raw[0:16]))
+	if err != nil {
+		return sqlcgen.Video{}, err
+	}
+	if packageTag := streamPackageTag(*v.S3Prefix); !hmac.Equal(raw[56:streamClaimsSize], packageTag[:]) {
+		return sqlcgen.Video{}, errStreamReplaced
+	}
+	return v, nil
 }
 
-func (s *Service) readyVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Video, error) {
-	v, err := s.DB.Queries().GetVideo(ctx, id)
-	if err == nil && (v.State != model.VideoStateReady || v.S3Prefix == nil || *v.S3Prefix == "") {
-		return sqlcgen.Video{}, pgx.ErrNoRows
+// streamPackageTag names the package at prefix in a playback token.
+func streamPackageTag(prefix string) [16]byte {
+	sum := sha256.Sum256([]byte(prefix))
+	return [16]byte(sum[:16])
+}
+
+// playableVideo returns a ready video, or one whose package is published as it
+// is made (live) once some of it can play. A live video has the prefix of the
+// attempt making it, which is its prefix once it is ready, and the duration
+// of the whole video from the probe.
+// The video and its progress are read in one query, so the switch to ready
+// (which deletes the progress) is seen whole or not at all.
+func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Video, bool, error) {
+	row, err := s.DB.Queries().GetPlayableVideo(ctx, id)
+	if err != nil {
+		return sqlcgen.Video{}, false, err
 	}
-	return v, err
+	v := row.Video
+	if v.State == model.VideoStateReady && v.S3Prefix != nil && *v.S3Prefix != "" {
+		return v, false, nil
+	}
+	if (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) &&
+		v.PackagingID != nil && v.LivePackaging != nil && *v.LivePackaging &&
+		row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
+		prefix := videoPrefix(id) + "/" + v.PackagingID.String()
+		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds
+		return v, true, nil
+	}
+	return sqlcgen.Video{}, false, pgx.ErrNoRows
 }
 
 func (s *Service) streamMAC(claims []byte) []byte {

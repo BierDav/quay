@@ -266,7 +266,10 @@ internal class PhoneAuth(
      */
     suspend fun downloadStreamUrl(videoId: String): String = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
-        startPlayback(videoId, session.profileId).streamUrl
+        val playback = startPlayback(videoId, session.profileId)
+        // Only a ready package is downloaded, never one still being made.
+        check(playback.live != true) { "This video is still being packaged" }
+        playback.streamUrl
     }
 
     suspend fun startPlayback(videoId: String, profile: String): PlaybackOutputBody =

@@ -37,8 +37,6 @@ type memoryMediaBucket struct {
 	beforePackagePut func(context.Context) error
 }
 
-func (*memoryMediaBucket) Begin(context.Context, string) (string, error) { return "multipart", nil }
-
 func (*memoryMediaBucket) Complete(context.Context, string, string, int64, int64) error { return nil }
 
 func (*memoryMediaBucket) Abort(context.Context, string, string) error { return nil }
@@ -279,7 +277,7 @@ waitForReady:
 			}
 			if stored.State == model.VideoStateReady {
 				bucket.mu.Lock()
-				_, sourceExists := bucket.objects["uploads/"+video.ID.String()]
+				_, sourceExists := bucket.objects["uploads/"+video.ID.String()+".chunks/000000"]
 				bucket.mu.Unlock()
 				if !sourceExists {
 					break waitForReady
