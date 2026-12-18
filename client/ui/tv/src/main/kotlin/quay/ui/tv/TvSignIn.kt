@@ -37,7 +37,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import quay.ui.i18n.quayString
@@ -115,13 +114,13 @@ internal fun TvSignInScreen(
             }
             if (address.trim().trimEnd('/') != server) {
                 // A new address shows its own code once it is in use; signing in below uses it too.
-                Button(onClick = { signIn.useServer(address) }) { Text("Use this server") }
+                TvButton(onClick = { signIn.useServer(address) }) { Text("Use this server") }
             }
-            Button(
+            TvButton(
                 onClick = { signIn.start(address) },
                 modifier = Modifier.restorableFocus(focus, SIGN_IN_FOCUS),
             ) { Text(if (pairing != null) quayString(Res.string.tv_pair_here) else "Sign in") }
-            onBack?.let { Button(onClick = it) { Text(quayString(Res.string.sign_in_back)) } }
+            onBack?.let { TvButton(onClick = it) { Text(quayString(Res.string.sign_in_back)) } }
         }
     }
 }

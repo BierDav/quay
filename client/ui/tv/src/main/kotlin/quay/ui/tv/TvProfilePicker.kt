@@ -14,9 +14,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -50,12 +48,12 @@ internal fun TvProfilePicker(
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             profiles.forEachIndexed { index, profile ->
                 val focus = if (index == 0) Modifier.focusRequester(first) else Modifier
-                Button(
+                TvButton(
                     onClick = { actions.pick(profile) },
                     modifier = focus.testTag(profileTileTag(profile)),
                 ) { Text(profile.name) }
             }
-            OutlinedButton(onClick = actions::add, modifier = Modifier.testTag(ADD_PROFILE_TAG)) {
+            TvButton(onClick = actions::add, modifier = Modifier.testTag(ADD_PROFILE_TAG), outlined = true) {
                 Text(quayString(Res.string.profiles_add))
             }
         }
