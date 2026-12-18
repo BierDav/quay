@@ -47,6 +47,8 @@ import quay.ui.shared.tmdbArtworkUrl
 
 internal const val HOME_INITIAL_FOCUS = "hero"
 
+private const val HOME_HERO_KEY = "hero"
+
 private val PosterWidth = 124.dp
 private val LandscapeWidth = 236.dp
 
@@ -104,7 +106,7 @@ internal fun TvHomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = TvSafeVertical),
     ) {
-        item(key = "hero") {
+        item(key = HOME_HERO_KEY) {
             TvHomeHeader(
                 heroes = feed.heroes,
                 loading = feed.heroesLoading,
@@ -128,11 +130,13 @@ private fun TvHomeHeader(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val heroVisible by remember(listState) { derivedStateOf { listState.showsMostOf(HOME_HERO_KEY) } }
     Box(modifier.fillMaxWidth()) {
         if (heroes.isNotEmpty()) {
             TvHeroCarousel(
                 items = heroes,
                 focus = focus,
+                visible = heroVisible,
                 onExplore = callbacks.openHero,
                 previewStream = callbacks.previewStream,
                 onFocus = { scope.launch { listState.animateScrollToItem(0) } },
@@ -141,6 +145,19 @@ private fun TvHomeHeader(
             Spacer(Modifier.height(if (loading) TV_HERO_HEIGHT else TvSafeVertical))
         }
     }
+}
+
+/**
+ * Whether at least half of the item with [key] shows in the viewport. The lazy list can keep an item composed after
+ * it scrolls out of view, so composition alone doesn't say it's on screen.
+ */
+private fun LazyListState.showsMostOf(key: Any): Boolean {
+    val layout = layoutInfo
+    val item = layout.visibleItemsInfo.firstOrNull { it.key == key } ?: return false
+    if (item.size <= 0) return false
+    val shown =
+        minOf(item.offset + item.size, layout.viewportEndOffset) - maxOf(item.offset, layout.viewportStartOffset)
+    return shown * 2 >= item.size
 }
 
 private fun LazyListScope.homeRows(

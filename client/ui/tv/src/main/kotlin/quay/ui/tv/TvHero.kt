@@ -61,7 +61,8 @@ private const val PREVIEW_SETTLE_DELAY_MS = 1_200L
 /**
  * Featured titles that page with D-pad left and right; Explore opens the visible one. Explore is the hero's only
  * button, so left and right always turn the slides, wrapping at either end. A slide with a preview plays it, with its
- * sound, while the app is in front. Only the remote moves focus into it. Compose for TV's Carousel takes focus itself
+ * sound, while the app is in front and the hero shows on screen; the slides move on by themselves only while it shows.
+ * Only the remote moves focus into it. Compose for TV's Carousel takes focus itself
  * while any accessibility service runs, each time it comes back on screen or moves on, which jumped Home to the top.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -69,6 +70,7 @@ private const val PREVIEW_SETTLE_DELAY_MS = 1_200L
 internal fun TvHeroCarousel(
     items: List<HeroItemDTO>,
     focus: TvFocusMemory,
+    visible: Boolean,
     onExplore: (HeroItemDTO) -> Unit,
     previewStream: suspend (videoId: String) -> String?,
     onFocus: () -> Unit,
@@ -83,8 +85,8 @@ internal fun TvHeroCarousel(
     }
     val active = index.coerceIn(0, items.lastIndex)
     val item = items[active]
-    LaunchedEffect(focused, active, items.size) {
-        if (focused || items.size < 2) return@LaunchedEffect
+    LaunchedEffect(focused, visible, active, items.size) {
+        if (focused || !visible || items.size < 2) return@LaunchedEffect
         delay(if (item.previewVideoId != null) PREVIEW_ADVANCE_MS else HERO_ADVANCE_MS)
         index = (active + 1) % items.size
     }
@@ -100,7 +102,12 @@ internal fun TvHeroCarousel(
     ) {
         Crossfade(item, Modifier.fillMaxSize(), label = "hero-backdrop") { shown ->
             TvBackdrop(tmdbArtworkUrl(shown.backdrop, "w1280"), Modifier.fillMaxSize()) {
-                TvHeroPreview(shown, active = resumed && shown == item, previewStream, Modifier.fillMaxSize())
+                TvHeroPreview(
+                    shown,
+                    active = resumed && visible && shown == item,
+                    previewStream,
+                    Modifier.fillMaxSize(),
+                )
             }
         }
         Column(
@@ -143,7 +150,7 @@ private fun Modifier.heroPaging(pages: Boolean, page: (Int) -> Unit): Modifier =
 
 /**
  * [item]'s preview over its backdrop, with sound, fading in once it shows its first frame. It plays only while
- * [active]: the visible slide, with the app in front.
+ * [active]: the visible slide, on screen, with the app in front.
  */
 @Composable
 private fun TvHeroPreview(
