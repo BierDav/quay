@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,12 +51,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.tv.TvPlayerDock
+import quay.ui.shared.tv.TvPlayerDockHost
+import quay.ui.shared.tv.nowPlayingActions
 
 /** Room the collapsed sidebar takes on the left of every top-level screen. */
 private val TvRailWidth = 88.dp
@@ -83,7 +91,8 @@ private val TitleStackSaver = listSaver<SnapshotStateList<TvTitleEntry>, String>
 
 /**
  * The signed-in app: a Netflix-style sidebar with Search, Home and Account, and title pages that open full screen
- * above it. Back closes a title page, then returns to Home, then opens the sidebar, and only then leaves the app.
+ * above it. Back closes a title page, then returns to Home, then opens the sidebar, and only then leaves the app (or,
+ * while [dock]'s player plays docked, brings it back full screen: see [TvPlayerDockHost]).
  */
 @Composable
 internal fun TvSignedInApp(
@@ -91,6 +100,7 @@ internal fun TvSignedInApp(
     homeState: HomeUiState,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    dock: TvPlayerDock? = null,
 ) {
     var tab by rememberSaveable { mutableStateOf(TvTab.HOME) }
     val titles = rememberSaveable(saver = TitleStackSaver) { mutableStateListOf() }
@@ -127,6 +137,7 @@ internal fun TvSignedInApp(
     }
     TvSidebar(
         selected = tab,
+        dock = dock,
         selectedFocus = sidebarFocus,
         onFocusChange = { sidebarFocused = it },
         onSelect = { selected ->
@@ -160,6 +171,7 @@ internal fun TvSignedInApp(
 @Composable
 private fun TvSidebar(
     selected: TvTab,
+    dock: TvPlayerDock?,
     selectedFocus: FocusRequester,
     onFocusChange: (Boolean) -> Unit,
     onSelect: (TvTab) -> Unit,
@@ -186,6 +198,12 @@ private fun TvSidebar(
                 .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
+            // Above the destinations while the player plays docked: OK brings it back, holding OK stops it.
+            if (dock?.docked == true) {
+                dock.title?.let { title ->
+                    TvNowPlayingItem(dock, title, open) { runCatching { selectedFocus.requestFocus() } }
+                }
+            }
             TvTab.entries.forEach { tab ->
                 TvSidebarItem(
                     tab = tab,
@@ -249,6 +267,56 @@ private fun TvSidebarItem(
                 Icon(tab.icon, contentDescription = if (open) null else tab.label)
             }
             if (open) Text(tab.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+/**
+ * "Now playing", atop the sidebar while [dock]'s player plays docked: an icon in the rail, and what plays with how to
+ * stop it while the sidebar is [open]. OK brings the player back full screen; holding OK stops it.
+ */
+@Composable
+private fun TvNowPlayingItem(
+    dock: TvPlayerDock,
+    title: String,
+    open: Boolean,
+    modifier: Modifier = Modifier,
+    afterStop: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val ink = if (focused) colors.inverseOnSurface else colors.primary
+    Row(
+        modifier
+            .width(if (open) SidebarOpenWidth else SidebarIconWidth)
+            .height(if (open) 64.dp else 48.dp)
+            .clip(if (open) RoundedCornerShape(24.dp) else CircleShape)
+            .background(if (focused) colors.inverseSurface else colors.primary.copy(alpha = 0.16f))
+            .semantics { contentDescription = "Now playing: $title" }
+            .nowPlayingActions(dock, interaction, afterStop),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides ink) {
+            Box(Modifier.width(SidebarIconWidth), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.PlayCircle, contentDescription = null)
+            }
+            if (open) {
+                Column(Modifier.padding(end = 16.dp)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Now playing · hold OK to stop",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        color = ink.copy(alpha = 0.75f),
+                    )
+                }
+            }
         }
     }
 }

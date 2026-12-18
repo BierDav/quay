@@ -21,6 +21,7 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.tv.TvPlayerDock
 import quay.ui.theme.QuayPalette
 import quay.ui.theme.rememberQuayTypographyTokens
 
@@ -129,6 +130,8 @@ fun QuayTvApp(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     profiles: TvProfiles? = null,
+    /** The player docked in a corner while the pages are browsed, which the sidebar's "Now playing" brings back. */
+    dock: TvPlayerDock? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     MaterialTheme(
@@ -137,7 +140,7 @@ fun QuayTvApp(
     ) {
         Surface(modifier = modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides TvFocusScroll) {
-                QuayTvContent(auth, homeState, signIn, onSignOut, profiles)
+                QuayTvContent(auth, homeState, signIn, onSignOut, profiles, dock)
             }
         }
     }
@@ -156,6 +159,7 @@ private fun QuayTvContent(
     signIn: TvSignIn,
     onSignOut: () -> Unit,
     profiles: TvProfiles?,
+    dock: TvPlayerDock?,
 ) {
     when (auth) {
         TvAuthState.Loading -> TvLoadingScreen()
@@ -173,7 +177,7 @@ private fun QuayTvContent(
             )
 
         is TvAuthState.SignedIn -> key(auth.session.store) {
-            TvSignedInApp(auth.session, homeState, onSignOut)
+            TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
         }
     }
 }
