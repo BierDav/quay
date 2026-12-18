@@ -8,20 +8,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.times
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -29,6 +41,7 @@ import quay.ui.shared.connect.contrastOf
 import quay.ui.shared.connect.readablePixels
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * How a title's logo is inked so it reads on Quay's dark pages. TMDB's logos are transparent PNGs drawn for whatever
@@ -102,7 +115,7 @@ private fun Color.saturation(): Float {
     return if (hi <= 0f) 0f else (hi - lo) / hi
 }
 
-/** Which of twelve 30° sectors of the colour wheel this colour's hue falls in, red around 0°; for a colour, not a grey. */
+/** Which of twelve 30° sectors of the colour wheel this colour's hue is in, red around 0°; for a colour, not a grey. */
 private fun Color.hueSector(): Int {
     val hi = max(red, max(green, blue))
     val spread = hi - min(red, min(green, blue))
@@ -133,6 +146,11 @@ private val inks = mutableMapOf<String, LogoInk>()
 /**
  * A title's logo from [url], inked so it reads on [background] ([LogoInk]); [onError] when it does not load. The
  * caller sizes it.
+ *
+ * An inked logo is judged against [background], but a hero draws it over the title's artwork, which its scrim only
+ * partly covers towards the logo's far end: there "Your Christmas or Mine 2"'s green sat on bright snow. So an inked
+ * logo stands on a soft ground of [background], and is seen on the page it was judged against. A logo that reads as
+ * it is stays as it is.
  */
 @Composable
 fun TitleLogoImage(
@@ -147,6 +165,9 @@ fun TitleLogoImage(
     val context = LocalPlatformContext.current
     val request = remember(url, context) { ImageRequest.Builder(context).data(url).readablePixels().build() }
     var logoInk by remember(url) { mutableStateOf(inks[url]) }
+    var logoSize by remember(url) { mutableStateOf(Size.Unspecified) }
+    val grounded = logoInk.let { it != null && it != LogoInk.Original } &&
+        logoSize.isSpecified && logoSize.width > 0f && logoSize.height > 0f
     AsyncImage(
         model = request,
         contentDescription = contentDescription,
@@ -156,6 +177,7 @@ fun TitleLogoImage(
         // Hidden until it is known how to ink it, so a dark logo never flashes up unreadable.
         alpha = if (logoInk == null) 0f else 1f,
         onSuccess = { state ->
+            logoSize = state.painter.intrinsicSize
             if (logoInk == null) {
                 val found = state.painter.samplePixels()?.let { logoInk(it, background, ink) } ?: LogoInk.Original
                 inks[url] = found
@@ -163,9 +185,35 @@ fun TitleLogoImage(
             }
         },
         onError = { onError() },
-        modifier = modifier,
+        modifier = if (grounded) {
+            modifier.dropShadow(
+                FittedShape(logoSize, alignment),
+                Shadow(radius = GROUND_RADIUS, color = background, spread = GROUND_SPREAD, alpha = GROUND_ALPHA),
+            )
+        } else {
+            modifier
+        },
     )
 }
+
+/** Where a picture of [picture]'s size is drawn, fitted ([ContentScale.Fit]) into a box at [alignment]; round-ended. */
+private data class FittedShape(val picture: Size, val alignment: Alignment) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val fitted = picture * ContentScale.Fit.computeScaleFactor(picture, size)
+        val box = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val at = alignment.align(IntSize(fitted.width.roundToInt(), fitted.height.roundToInt()), box, layoutDirection)
+        val area = Rect(Offset(at.x.toFloat(), at.y.toFloat()), fitted)
+        return Outline.Rounded(RoundRect(area, CornerRadius(area.height / 2)))
+    }
+}
+
+/**
+ * The ground under an inked logo: grown [GROUND_SPREAD] past it and blurred over [GROUND_RADIUS], so it covers the
+ * whole logo before it fades out, at [GROUND_ALPHA], enough to hide bright artwork behind it.
+ */
+private val GROUND_RADIUS = 32.dp
+private val GROUND_SPREAD = 16.dp
+private const val GROUND_ALPHA = 0.9f
 
 /** WCAG's minimum for large text and graphics. */
 private const val MIN_CONTRAST = 3.0
