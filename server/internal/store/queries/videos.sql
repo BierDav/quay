@@ -144,7 +144,8 @@ ORDER BY s.number NULLS FIRST, e.number NULLS FIRST, v.id;
 
 -- name: ExtendPackagingLease :execrows
 UPDATE videos SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision)
-WHERE id = sqlc.arg(id) AND packaging_id = sqlc.arg(packaging_id)::uuid AND state IN ('uploading', 'packaging');
+WHERE id = sqlc.arg(id) AND packaging_id = sqlc.arg(packaging_id)::uuid AND state IN ('uploading', 'packaging')
+  AND lease_until > now();
 
 -- name: ListCropCandidates :many
 -- Ready packages to look for burned-in bars in: those never checked, or all with recheck.

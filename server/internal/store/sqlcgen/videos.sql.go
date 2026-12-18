@@ -191,6 +191,7 @@ func (q *Queries) DeleteVideo(ctx context.Context, id uuid.UUID) error {
 const extendPackagingLease = `-- name: ExtendPackagingLease :execrows
 UPDATE videos SET lease_until = now() + make_interval(secs => $1::double precision)
 WHERE id = $2 AND packaging_id = $3::uuid AND state IN ('uploading', 'packaging')
+  AND lease_until > now()
 `
 
 type ExtendPackagingLeaseParams struct {
