@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 
 /**
@@ -53,6 +54,15 @@ internal class LivePackagePlayer(player: Player) : ForwardingPlayer(player) {
     fun withinAvailable(positionMs: Long): Long {
         val available = availableMs ?: return positionMs
         return positionMs.coerceAtMost((available - LIVE_EDGE_MS).coerceAtLeast(0))
+    }
+
+    /** Resolves a growing package's start when its first real timeline arrives, even if it has already finished. */
+    fun restorePositionMs(positionMs: Long): Long? {
+        val timeline = currentTimeline
+        if (timeline.isEmpty) return null
+        val window = timeline.getWindow(currentMediaItemIndex, Timeline.Window())
+        if (window.isPlaceholder || window.durationMs == C.TIME_UNSET) return null
+        return withinAvailable(positionMs).coerceAtMost(window.durationMs)
     }
 
     companion object {

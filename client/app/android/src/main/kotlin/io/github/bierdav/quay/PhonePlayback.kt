@@ -16,7 +16,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
@@ -234,6 +233,7 @@ internal class PhonePlayback(
     private val titleId = TitleId(slot.titleId)
     private val episodeId = slot.episodeId?.let(::EpisodeId)
     private var lastSave: Position? = null
+    private var requestedStartMs = 0L
     private var startingPosition = 0L
     private var loaded = false
     private var watched = false
@@ -338,8 +338,9 @@ internal class PhonePlayback(
                 watched = watched || saved?.watched == true
                 val metadata = metadata(slot, title, episode)
                 // A seek while this try opened moved where it resumes; read once nothing is left to wait for.
-                startingPosition = recovery.resumeMs?.takeIf { retrying } ?: retryPosition
+                requestedStartMs = recovery.resumeMs?.takeIf { retrying } ?: retryPosition
                     ?: startPositionSeconds?.millis() ?: freshStart(saved, source.serverPosition)
+                startingPosition = requestedStartMs
                 val item = mediaItem(slot, source, metadata)
                 restoreMs = startingPosition.takeIf { source.liveDurationMs != null }
                 player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
@@ -570,7 +571,7 @@ internal class PhonePlayback(
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             startWithinAvailable()
             if (loaded && player.playbackState == Player.STATE_READY && restoreMs == null) {
-                recovery.recovered(startingPosition) { target -> pendingSeekMs = target }
+                recovery.recovered(requestedStartMs) { target -> pendingSeekMs = target }
             }
             applyPendingSeek()
         }
@@ -579,12 +580,9 @@ internal class PhonePlayback(
     /** Moves a growing package's start back within what exists of it, once the player knows how much that is. */
     private fun startWithinAvailable() {
         val target = restoreMs ?: return
-        val timeline = player.currentTimeline
-        if (!loaded || timeline.isEmpty) return
-        val window = timeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-        if (window.isPlaceholder || window.durationMs == C.TIME_UNSET) return
+        if (!loaded) return
+        val within = livePlayer.restorePositionMs(target) ?: return
         restoreMs = null
-        val within = livePlayer.withinAvailable(target)
         if (within == target) return
         startingPosition = within
         player.seekTo(within)
