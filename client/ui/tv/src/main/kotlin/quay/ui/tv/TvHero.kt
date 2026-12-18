@@ -163,19 +163,22 @@ private fun TvHeroPreview(
     val streamOf by rememberUpdatedState(previewStream)
     var streamUrl by remember(videoId) { mutableStateOf<String?>(null) }
     var ready by remember(videoId) { mutableStateOf(false) }
+    // Mounted only once the hero stayed active for a moment, so scrolling back and forth across the
+    // visibility threshold does not create a player and restart the clip on every crossing.
+    var mounted by remember(videoId) { mutableStateOf(false) }
     LaunchedEffect(videoId, active) {
         if (!active) {
             ready = false
+            mounted = false
             return@LaunchedEffect
         }
-        if (streamUrl == null) {
-            delay(PREVIEW_SETTLE_DELAY_MS)
-            streamUrl = streamOf(videoId)
-        }
+        delay(PREVIEW_SETTLE_DELAY_MS)
+        if (streamUrl == null) streamUrl = streamOf(videoId)
+        mounted = true
     }
     val alpha by animateFloatAsState(if (active && ready) 1f else 0f, tween(500), label = "hero-preview-alpha")
     val url = streamUrl
-    if (active && url != null) {
+    if (active && mounted && url != null) {
         PreviewPlayerSurface(
             streamUrl = url,
             startPositionSeconds = item.previewStartSeconds,
