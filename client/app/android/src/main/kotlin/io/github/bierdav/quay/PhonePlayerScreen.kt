@@ -137,7 +137,7 @@ internal fun PhonePlayerScreen(
     BackHandler(overlay.settings) { overlay.closeSettings() }
     LaunchedEffect(overlay, keys) { keys.collect(overlay::onKey) }
     PlayerOverlayEffects(overlay, clock.playing, pip)
-    if (tv) PlayerRemoteEffects(overlay, clock.playing, pip)
+    if (tv) PlayerRemoteEffects(overlay, clock.status.showsPause, pip)
 
     val modeScales = remember(viewport, clock.videoSize, displayInsets) {
         VideoZoom.entries.map { it to it.scale(viewport, clock.videoSize, displayInsets) }
@@ -247,7 +247,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PlayerOverlayLayer(
         )
         SkipIntro(
             visible = skipShown,
-            focus = overlay.focus,
+            focus = overlay.focus.takeIf { overlay.tv },
             interval = intro,
             skip = {
                 playback.player.seekTo(it)
@@ -413,6 +413,7 @@ private class PlayerOverlay(private val playback: PhonePlayback, val tv: Boolean
 @Composable
 private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: Boolean) {
     val seeking = overlay.remoteSeek.pendingMs
+    val seekPresses = overlay.remoteSeek.presses
     LaunchedEffect(overlay.touch, playing, overlay.settings, pip, overlay.scrubbing, seeking) {
         val canAutoHide = !overlay.settings && !pip && !overlay.scrubbing && seeking == null
         if (playing && canAutoHide) {
@@ -436,7 +437,7 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: 
         }
     }
     // The video follows the remote's seeking once it rests.
-    LaunchedEffect(seeking) {
+    LaunchedEffect(seeking, seekPresses) {
         if (seeking == null) return@LaunchedEffect
         delay(TV_SEEK_SETTLE_MS)
         overlay.remoteSeek.commit()
@@ -448,9 +449,10 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: 
  * the video once they hide.
  */
 @Composable
-private fun PlayerRemoteEffects(overlay: PlayerOverlay, playing: Boolean, pip: Boolean) {
-    // While it plays, Back first hides the controls, then closes the player. Paused, the controls stay, so it closes.
-    BackHandler(overlay.fullControls && playing) { overlay.controls = false }
+private fun PlayerRemoteEffects(overlay: PlayerOverlay, playWanted: Boolean, pip: Boolean) {
+    // While it plays, or buffers to, Back first hides the controls, then closes the player. Paused, the controls stay,
+    // so it closes.
+    BackHandler(overlay.fullControls && playWanted) { overlay.controls = false }
     val next = overlay.focusNext
     val controls = overlay.fullControls
     LaunchedEffect(next, controls) {
@@ -572,7 +574,7 @@ private fun VideoSurface(
 @Composable
 private fun SkipIntro(
     visible: Boolean,
-    focus: PlayerFocus,
+    focus: PlayerFocus?,
     interval: IntroInterval?,
     skip: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -588,12 +590,15 @@ private fun SkipIntro(
     ) {
         FilledTonalButton(
             onClick = { interval?.let { skip(it.endMs) } },
-            modifier = Modifier.playerBackdrop(CircleShape, playerShade)
-                .focusRequester(focus.skip)
-                .focusProperties {
-                    left = focus.play
-                    down = focus.seeker
-                },
+            modifier = Modifier.playerBackdrop(CircleShape, playerShade).then(
+                // Under a remote: Left goes to play/pause and Down to the seeker.
+                focus?.let {
+                    Modifier.focusRequester(it.skip).focusProperties {
+                        left = it.play
+                        down = it.seeker
+                    }
+                } ?: Modifier,
+            ),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = if (focused) playerInk else Color.Transparent,
                 contentColor = if (focused) Color.Black else playerInk,

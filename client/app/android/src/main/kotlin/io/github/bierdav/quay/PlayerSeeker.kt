@@ -86,9 +86,9 @@ internal fun PlayerSeeker(
     Canvas(
         modifier.fillMaxWidth().height(64.dp)
             .onFocusChanged {
-                focused = it.isFocused
                 // Leaving the seeker with the thumb moved seeks there.
-                if (!it.isFocused) remote?.commit()
+                if (focused && !it.isFocused) remote?.commit()
+                focused = it.isFocused
             }
             .onKeyEvent { event ->
                 if (remote !=

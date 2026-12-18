@@ -115,6 +115,8 @@ internal fun PlayerOptionsDrawer(
         ) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = .48f))
+                    // A tap outside dismisses; the remote's focus stays in the panel, never on the scrim.
+                    .focusProperties { canFocus = false }
                     .clickable(interactionSource = null, indication = null, onClick = onDismiss)
                     .semantics { contentDescription = "Dismiss player panel" },
             )
