@@ -159,6 +159,7 @@ class PhoneExoPlayerTest {
         val live = LivePackagePlayer(exo).apply { fullDurationMs = FULL_DURATION_MS }
         // Until the player read the playlist, it knows nothing of what exists.
         assertNull(live.availableMs)
+        assertNull(live.restorePositionMs(RESTORED_MS))
         assertEquals(RESTORED_MS, live.withinAvailable(RESTORED_MS))
         do {
             val timeline = TestPlayerRunHelper.advance(exo).untilTimelineChanges()
@@ -169,6 +170,7 @@ class PhoneExoPlayerTest {
         assertEquals(FULL_DURATION_MS, live.duration, "the seek bar spans the whole video")
         val within = (available - LivePackagePlayer.LIVE_EDGE_MS).coerceAtLeast(0)
         assertEquals(within, live.withinAvailable(RESTORED_MS))
+        assertEquals(within, live.restorePositionMs(RESTORED_MS))
 
         // Where a retry resumes, past what exists so far, goes through the clamp rather than waiting there.
         live.seekTo(RESTORED_MS)
@@ -180,6 +182,23 @@ class PhoneExoPlayerTest {
         TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
         assertNull(live.availableMs)
         assertEquals(RESTORED_MS, live.withinAvailable(RESTORED_MS))
+    }
+
+    @Test
+    fun `a package that finishes before the first timeline clamps a restored position to its final duration`() {
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = true).encodeToByteArray()
+        val item = MediaItem.Builder()
+            .setUri(server.url("live.m3u8"))
+            .setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION)
+            .build()
+        val exo = play(cache(), item)
+        val live = LivePackagePlayer(exo).apply { fullDurationMs = FULL_DURATION_MS }
+        assertNull(live.restorePositionMs(RESTORED_MS))
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_READY)
+
+        assertNull(live.availableMs)
+        assertEquals(FIXTURE_MS, live.restorePositionMs(RESTORED_MS))
+        assertEquals(1_000L, live.restorePositionMs(1_000L))
     }
 
     /** No waits between the cache's retries, so a 404 fails at once. */
