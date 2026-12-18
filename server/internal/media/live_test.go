@@ -272,8 +272,8 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !playback.Live || playback.DurationSeconds == nil || *playback.DurationSeconds < 39 {
-		t.Fatalf("playback of the live package: live %v, duration %v", playback.Live, playback.DurationSeconds)
+	if !playback.Live || playback.DurationSeconds == nil || *playback.DurationSeconds < 39 || playback.PackageID != early.PackagingID.String() {
+		t.Fatalf("playback of the live package: live %v, duration %v, package %q", playback.Live, playback.DurationSeconds, playback.PackageID)
 	}
 	master := f.streamText(t, playback, "master.m3u8")
 	main := f.streamText(t, playback, "main.m3u8")
@@ -300,6 +300,9 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if ready.S3Prefix == nil || *ready.S3Prefix != livePrefix || ready.Attempts != 1 {
 		t.Fatalf("ready at %v after %d attempts, want %s after 1", ready.S3Prefix, ready.Attempts, livePrefix)
 	}
+	if after, playErr := f.service.Playback(f.ctx, video.ID, f.profile, f.token); playErr != nil || after.Live || after.PackageID != early.PackagingID.String() {
+		t.Fatalf("playback of the ready package: live %v, package %q, error %v", after.Live, after.PackageID, playErr)
+	}
 	if ready.DurationSeconds == nil || *ready.DurationSeconds < 39 || len(ready.Audio) != 2 || ready.Audio[1].Language != "deu" {
 		t.Fatalf("ready video has duration %v and audio %+v", ready.DurationSeconds, ready.Audio)
 	}
@@ -311,7 +314,11 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if len(finalFiles) <= len(liveFiles) || !slicesHavePrefix(finalFiles, liveFiles) {
 		t.Fatalf("the finished playlist %v does not go on from the live one %v", finalFiles, liveFiles)
 	}
-	f.waitFor(t, "black bars were looked for", func() bool { return f.video(t, video.ID).CropCheckedAt != nil })
+	// Players of the EVENT playlist may still play it, so no package with its
+	// black bars cut is swapped in; `quay trim-bars` looks for them later.
+	if after := f.video(t, video.ID); after.CropCheckedAt != nil || after.S3Prefix == nil || *after.S3Prefix != livePrefix {
+		t.Fatalf("the live package was checked for black bars or swapped: prefix %v, checked %v", after.S3Prefix, after.CropCheckedAt)
+	}
 
 	// The chunks go once the package is done.
 	f.service.cleanMedia(f.ctx, f.logger)
@@ -374,6 +381,93 @@ func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
 	final := f.storage.text(*ready.S3Prefix + "/main.m3u8")
 	if !strings.Contains(final, "#EXT-X-PLAYLIST-TYPE:VOD") || !strings.Contains(final, "#EXT-X-ENDLIST") {
 		t.Fatalf("the playlist is not VOD:\n%s", final)
+	}
+}
+
+// A live claim holds a short lease, renewed as short, so another worker
+// carries on promptly after the one packaging the upload died.
+func TestLiveClaimHoldsAShortLease(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	q := f.db.Queries()
+	data := bytes.Repeat([]byte{1}, int(3*f.service.chunkSize()))
+	video := f.create(t, "film.mkv", data)
+	f.send(t, video, data, 0, f.service.chunkSize(), 0)
+
+	leaseLeft := func() time.Duration {
+		t.Helper()
+		var left float64
+		if err := f.db.Pool().QueryRow(f.ctx,
+			"SELECT extract(epoch FROM lease_until - now()) FROM videos WHERE id = $1", video.ID).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(left * float64(time.Second))
+	}
+	first := uuid.New()
+	if _, err := q.ClaimLiveVideo(f.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if left := leaseLeft(); left <= 0 || left > liveLease {
+		t.Fatalf("a live claim holds its lease for %v, want at most %v", left, liveLease)
+	}
+	if count, err := q.ExtendPackagingLease(f.ctx, sqlcgen.ExtendPackagingLeaseParams{
+		LeaseSeconds: liveLease.Seconds(), ID: video.ID, PackagingID: first,
+	}); err != nil || count != 1 {
+		t.Fatalf("renew the live lease: %d, %v", count, err)
+	}
+	if left := leaseLeft(); left <= liveLease-time.Minute || left > liveLease {
+		t.Fatalf("a renewed live lease lasts %v, want %v", left, liveLease)
+	}
+	if _, err := q.ClaimLiveVideo(f.ctx, uuid.New()); !store.IsNotFound(err) {
+		t.Fatalf("an upload with a live lease was claimed again: %v", err)
+	}
+
+	// The worker dies: once its short lease ran out, another one claims the upload.
+	if _, err := f.db.Pool().Exec(f.ctx, "UPDATE videos SET lease_until = now() - interval '1 second' WHERE id = $1", video.ID); err != nil {
+		t.Fatal(err)
+	}
+	second := uuid.New()
+	claimed, err := q.ClaimLiveVideo(f.ctx, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.ID != video.ID || claimed.OldPackagingID == nil || *claimed.OldPackagingID != first {
+		t.Fatalf("claimed %s after %v, want %s after %s", claimed.ID, claimed.OldPackagingID, video.ID, first)
+	}
+}
+
+// ffmpeg may take a failed or stalled read for the end of its source, so the
+// playlists published while it runs never end: only finishing does that.
+func TestLivePublisherLeavesThePlaylistOpen(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	dir := t.TempDir()
+	files := map[string]string{
+		"main.m3u8": "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+			"#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.000000,\nmain0.m4s\n#EXT-X-ENDLIST\n",
+		"init.mp4":  "init",
+		"main0.m4s": "segment",
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prefix, attempt, duration := "videos/live/attempt", uuid.New(), 40.0
+	out := &sqlcgen.FinishPackagedVideoParams{
+		ID: uuid.New(), PackagingID: &attempt, S3Prefix: &prefix, DurationSeconds: &duration,
+		Video: &model.VideoInfo{Width: 320, Height: 180},
+	}
+	publisher := f.service.newLivePublisher(dir, out, 1<<20, f.logger)
+	if err := publisher.publish(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	main := f.storage.text(prefix + "/main.m3u8")
+	if strings.Contains(main, "#EXT-X-ENDLIST") || !strings.Contains(main, "main0.m4s") {
+		t.Fatalf("the published playlist ends while ffmpeg runs:\n%s", main)
+	}
+	if !f.storage.has(prefix+"/main0.m4s") || !f.storage.has(prefix+"/master.m3u8") {
+		t.Fatal("the segment and master playlist were not published")
 	}
 }
 

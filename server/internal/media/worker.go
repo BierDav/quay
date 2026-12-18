@@ -31,7 +31,12 @@ const (
 	// (to cut out black bars, or from a codec that does not play everywhere).
 	encodingTimeout = 24 * time.Hour
 	// leaseRenewal is how often a running job extends its 95-minute lease.
-	leaseRenewal            = 5 * time.Minute
+	leaseRenewal = 5 * time.Minute
+	packageLease = 95 * time.Minute
+	// A job packaging an upload as it arrives holds a short lease, renewed
+	// often, so another worker carries on promptly after the first one died.
+	liveLeaseRenewal        = 30 * time.Second
+	liveLease               = 3 * time.Minute
 	packageWriteConcurrency = 8
 )
 
@@ -87,9 +92,6 @@ func (s *Service) runJob(ctx context.Context, scratch string, job sqlcgen.ClaimV
 	defer cancel()
 	err := s.runPackage(jobCtx, scratch, job, attempt, prefix, live, logger)
 	if err == nil {
-		if live {
-			s.cutBarsAfterLive(jobCtx, scratch, job.ID, logger)
-		}
 		return nil
 	}
 
@@ -109,19 +111,6 @@ func (s *Service) runJob(ctx context.Context, scratch string, job sqlcgen.ClaimV
 	return fmt.Errorf("package video %s: %w", job.ID, errors.Join(err, recoveryErr))
 }
 
-// cutBarsAfterLive looks for black bars in a package made while it uploaded,
-// once it is ready, and swaps in one without them, as `quay trim-bars` does:
-// players may already play the package, so it is not made again beforehand.
-func (s *Service) cutBarsAfterLive(ctx context.Context, scratch string, id uuid.UUID, logger *slog.Logger) {
-	video, err := s.DB.Queries().GetVideo(ctx, id)
-	if err != nil || video.State != model.VideoStateReady || video.CropCheckedAt != nil {
-		return
-	}
-	if _, err := s.trimVideo(ctx, scratch, video, false, logger); err != nil && ctx.Err() == nil {
-		logger.Warn("could not look for black bars in a live package", "video_id", id, "error", err)
-	}
-}
-
 func (s *Service) runPackage(
 	ctx context.Context, scratch string, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, live bool, logger *slog.Logger,
 ) error {
@@ -137,7 +126,11 @@ func (s *Service) runPackage(
 	out := sqlcgen.FinishPackagedVideoParams{ID: job.ID, PackagingID: &attempt, S3Prefix: &prefix}
 	renewCtx, stopRenewal := context.WithCancel(ctx)
 	defer stopRenewal()
-	go s.renewLease(renewCtx, job.ID, attempt, logger)
+	every, lease := leaseRenewal, packageLease
+	if live {
+		every, lease = liveLeaseRenewal, liveLease
+	}
+	go s.renewLease(renewCtx, job.ID, attempt, every, lease, logger)
 	progress := newPackagingProgress(s.recordPackaging(job.ID, attempt), logger.With("video_id", job.ID))
 	if err := s.packageVideo(ctx, scratch, job, &out, progress, live, logger); err != nil {
 		return err
@@ -146,9 +139,10 @@ func (s *Service) runPackage(
 }
 
 // renewLease keeps a long packaging job's claim until ctx ends, so no other
-// worker takes the job over while it encodes.
-func (s *Service) renewLease(ctx context.Context, id, attempt uuid.UUID, logger *slog.Logger) {
-	ticker := time.NewTicker(leaseRenewal)
+// worker takes the job over while it encodes: every interval, it extends the
+// lease to lease from now.
+func (s *Service) renewLease(ctx context.Context, id, attempt uuid.UUID, every, lease time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
@@ -156,7 +150,9 @@ func (s *Service) renewLease(ctx context.Context, id, attempt uuid.UUID, logger 
 			return
 		case <-ticker.C:
 		}
-		count, err := s.DB.Queries().ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{ID: id, PackagingID: &attempt})
+		count, err := s.DB.Queries().ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+			LeaseSeconds: lease.Seconds(), ID: id, PackagingID: attempt,
+		})
 		switch {
 		case err != nil && ctx.Err() == nil:
 			logger.Warn("could not extend packaging lease", "video_id", id, "error", err)

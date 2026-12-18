@@ -15,6 +15,7 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	// An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
+	// Its lease is short, and renewed often, so another worker carries on promptly after the first one died.
 	// Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
 	ClaimLiveVideo(ctx context.Context, packagingID uuid.UUID) (ClaimLiveVideoRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
@@ -56,6 +57,9 @@ type Querier interface {
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
+	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
+	// and deletes the progress in one transaction, so reading them apart could see neither.
+	GetPlayableVideo(ctx context.Context, id uuid.UUID) (GetPlayableVideoRow, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
 	GetProfileBySubject(ctx context.Context, oidcSubject string) (Profile, error)
 	GetProgressByID(ctx context.Context, arg GetProgressByIDParams) (Progress, error)

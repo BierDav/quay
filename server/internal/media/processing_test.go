@@ -162,7 +162,9 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 		wantProcessing(ctx, t, db, first.ID, model.VideoStatePackaging, stageEncoding, 0.61)
 
 		// Renewing the lease keeps the progress; an attempt that lost the video stores nothing.
-		if _, leaseErr := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{ID: first.ID, PackagingID: &packaging}); leaseErr != nil {
+		if _, leaseErr := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+			LeaseSeconds: packageLease.Seconds(), ID: first.ID, PackagingID: packaging,
+		}); leaseErr != nil {
 			t.Fatal(leaseErr)
 		}
 		stale := service.recordPackaging(first.ID, uuid.New())

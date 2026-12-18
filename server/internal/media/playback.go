@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -38,6 +39,9 @@ type PlaybackStart struct {
 	// Live is set while the package is still being made: its playlists grow
 	// until they end, and only what they list can be played.
 	Live bool
+	// PackageID names the package the stream plays (the packaging attempt that
+	// made it): files cached of another package must not be mixed with it.
+	PackageID string
 }
 
 // Playback creates a private playback URL and returns the profile's saved position.
@@ -69,6 +73,7 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 	return PlaybackStart{
 		StreamURL:       strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8",
 		PositionSeconds: progress.PositionSeconds, DurationSeconds: v.DurationSeconds, Live: live,
+		PackageID: path.Base(*v.S3Prefix),
 	}, nil
 }
 
@@ -111,25 +116,23 @@ func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video,
 // is made (live) once some of it can play. A live video has the prefix of the
 // attempt making it, which is its prefix once it is ready, and the duration
 // of the whole video from the probe.
+// The video and its progress are read in one query, so the switch to ready
+// (which deletes the progress) is seen whole or not at all.
 func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Video, bool, error) {
-	v, err := s.DB.Queries().GetVideo(ctx, id)
+	row, err := s.DB.Queries().GetPlayableVideo(ctx, id)
 	if err != nil {
 		return sqlcgen.Video{}, false, err
 	}
+	v := row.Video
 	if v.State == model.VideoStateReady && v.S3Prefix != nil && *v.S3Prefix != "" {
 		return v, false, nil
 	}
 	if (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) &&
-		v.PackagingID != nil && v.LivePackaging != nil && *v.LivePackaging {
-		processing, err := s.DB.Queries().GetVideoProcessing(ctx, id)
-		if err != nil && !store.IsNotFound(err) {
-			return sqlcgen.Video{}, false, err
-		}
-		if err == nil && processing.PlayableSeconds != nil && *processing.PlayableSeconds > 0 {
-			prefix := videoPrefix(id) + "/" + v.PackagingID.String()
-			v.S3Prefix, v.DurationSeconds = &prefix, processing.DurationSeconds
-			return v, true, nil
-		}
+		v.PackagingID != nil && v.LivePackaging != nil && *v.LivePackaging &&
+		row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
+		prefix := videoPrefix(id) + "/" + v.PackagingID.String()
+		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds
+		return v, true, nil
 	}
 	return sqlcgen.Video{}, false, pgx.ErrNoRows
 }
