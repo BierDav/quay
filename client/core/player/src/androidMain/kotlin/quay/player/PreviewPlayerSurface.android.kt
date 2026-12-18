@@ -13,6 +13,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -23,6 +25,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 private const val PREVIEW_CLIP_MS = 25_000L
+
+private val PREVIEW_AUDIO_ATTRIBUTES = AudioAttributes.Builder()
+    .setUsage(C.USAGE_MEDIA)
+    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+    .build()
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -53,6 +60,10 @@ actual fun PreviewPlayerSurface(
 
     LaunchedEffect(player, muted) {
         player.volume = if (muted) 0f else 1f
+        // An audible preview takes audio focus, so it pauses other apps' media and stops when another app takes it.
+        // A muted one leaves focus alone.
+        val handleAudioFocus = !muted
+        player.setAudioAttributes(PREVIEW_AUDIO_ATTRIBUTES, handleAudioFocus)
     }
 
     LaunchedEffect(player, active) {
