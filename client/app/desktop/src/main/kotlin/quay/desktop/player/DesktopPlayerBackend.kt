@@ -47,9 +47,11 @@ internal class DesktopPlayerBackend(
             hold.release()
             throw cancelled
         }
+        // A package the server still makes grows until it ends; the player shows the whole video's duration.
+        val live = if (remote.live == true) remote.durationSeconds ?: 0.0 else null
         if (!cached) {
             session.close()
-            return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release)
+            return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release, liveDurationSeconds = live)
         }
         return PlayerStream(
             url = LocalHlsServer.streamUrl(session),
@@ -61,6 +63,7 @@ internal class DesktopPlayerBackend(
             },
             shareUrl = remote.streamUrl,
             onPosition = session::position,
+            liveDurationSeconds = live,
         )
     }
 

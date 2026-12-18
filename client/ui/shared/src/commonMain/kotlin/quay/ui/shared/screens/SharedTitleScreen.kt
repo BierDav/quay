@@ -254,9 +254,10 @@ private class TitleDownloads(
     private val onTrackedChange: (Boolean) -> Unit,
     private val platform: QuayPlatformBridge,
 ) {
+    // A video still being made plays, but has nothing to download until it is ready.
     val videoIds: List<String> = if (episodes.isNotEmpty()) {
         episodes.mapNotNull {
-            it.video_id
+            it.video_id.takeUnless { _ -> it.live }
         }
     } else {
         listOfNotNull(movieVideoId)
@@ -288,7 +289,7 @@ private class TitleDownloads(
             active.keys.forEach(platform::removeDownload)
             return
         }
-        val sorted = episodes.map { it.ref() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        val sorted = episodes.map { it.downloadRef() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
         val start = sorted.indexOfFirst { it.episodeId == pivotEpisodeId }.coerceAtLeast(0)
         sorted.drop(start)
             .filter { it.videoId != null && episodeProgress[it.episodeId]?.watched != true }
@@ -302,7 +303,7 @@ private class TitleDownloads(
 
     fun toggleEpisode(episodeId: String) {
         val episode = episodes.firstOrNull { it.id == episodeId } ?: return
-        val videoId = episode.video_id ?: return
+        val videoId = episode.video_id?.takeUnless { episode.live } ?: return
         if (downloads[videoId] != null) {
             platform.removeDownload(videoId)
         } else {
@@ -337,14 +338,15 @@ fun SharedTitleScreen(
     val hasInProgress = remember(progress) { progress.any { it.position_seconds > 0.0 && !it.watched } }
     val artwork = title?.summary ?: summary
     val name = artwork?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
-    val movieVideoId = remember(videos) { videos?.firstOrNull { it.episode_id == null }?.id }
+    val movieVideo = remember(videos) { videos?.firstOrNull { it.episode_id == null } }
+    val movieVideoId = movieVideo?.id
     val nextEpisode = remember(episodes, episodeProgress) { resolveNextEpisode(episodes, episodeProgress) }
     var tracked by remember(titleId) { mutableStateOf(platform.isSeriesTracked(titleId)) }
     val downloads = TitleDownloads(
         titleId = titleId,
         name = name,
         episodes = episodes,
-        movieVideoId = movieVideoId,
+        movieVideoId = movieVideo?.takeIf { it.live == 0L }?.id,
         episodeProgress = episodeProgress,
         downloads = allDownloads,
         tracked = tracked,
@@ -1040,7 +1042,10 @@ private fun SeasonEpisodes(
                     processing = processing[episode.id],
                     epDownload = episode.video_id?.let { downloads[it] },
                     language = language,
-                    onDownload = onDownloadEpisode?.let { download -> { download(episode.id) } },
+                    // A video still being made has nothing to download yet.
+                    onDownload = onDownloadEpisode?.takeUnless {
+                        episode.live
+                    }?.let { download -> { download(episode.id) } },
                     play = play,
                 )
             }
