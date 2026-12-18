@@ -53,12 +53,6 @@ class TvActivity : ComponentActivity() {
     private var pip by mutableStateOf(false)
     private var lastPipAspect: Rational? = null
 
-    /**
-     * Whether what the intent asks to play has started (or can't); saved, so an activity recreated after the process
-     * died doesn't start it again, but does start one that still waited for the profile to open.
-     */
-    private var intentHandled = false
-
     /** Whether the TV offers picture in picture at all; some (a Sony BRAVIA, say) don't, and keep only the dock. */
     private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
@@ -69,8 +63,8 @@ class TvActivity : ComponentActivity() {
         val library = app.profileHost.libraryRepository
         player = TvPlayer(this, app).apply { onPlayerEvents = ::updatePip }
         pip = isInPictureInPictureMode
-        intentHandled = savedInstanceState?.getBoolean(INTENT_HANDLED) == true
-        if (!intentHandled) playFrom(intent)
+        // Recreated, it doesn't start again what the intent asked for once.
+        if (savedInstanceState == null) playFrom(intent)
         setContent {
             val state by app.phoneAuth.state.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
@@ -182,26 +176,15 @@ class TvActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        intentHandled = false
         playFrom(intent)
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(INTENT_HANDLED, intentHandled)
     }
 
     /** Plays what [intent] asks for ([PLAY_FLAGS]), such as a title a phone started here, once its profile is open. */
     private fun playFrom(intent: Intent) {
-        val slot = intent.playbackSlot() ?: run {
-            intentHandled = true
-            return
-        }
+        val slot = intent.playbackSlot() ?: return
         val app = application as QuayApplication
         lifecycleScope.launch {
             val state = app.phoneAuth.state.filterNot { it == PhoneAuthState.Starting }.first()
-            intentHandled = true
             val active = state as? PhoneAuthState.SignedIn ?: return@launch
             if (active.store.profileId.value != slot.profileId) return@launch
             val title = intent.getStringExtra("title").orEmpty()
@@ -253,7 +236,8 @@ class TvActivity : ComponentActivity() {
         super.onUserLeaveHint()
         val playback = player.playback?.takeUnless { it.isCasting } ?: return
         val playing = playback.player.run {
-            playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+            // Ready but held by a transient audio focus loss, it isn't playing.
+            isPlaying || (playWhenReady && playbackState == Player.STATE_BUFFERING)
         }
         if (!playing) return
         if (!supportsPip || isFinishing || isInPictureInPictureMode) return
@@ -301,8 +285,6 @@ class TvActivity : ComponentActivity() {
     internal companion object {
         /** How a title to play reaches the open TV app ([onNewIntent]) rather than a second one. */
         const val PLAY_FLAGS = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-
-        private const val INTENT_HANDLED = "intentHandled"
 
         private fun PlaybackRequest.slot(profileId: String) =
             PlaybackSlot(profileId, titleId, episodeId, videoId, trailer)
