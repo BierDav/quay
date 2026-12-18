@@ -21,7 +21,11 @@ class PlaybackRecoveryTest {
      */
     private class FlakyPlayer(scope: TestScope) {
         var down = false
+
+        /** A try opens and seeks to where it resumes, but plays only once [back] says so. */
+        var holdBack = false
         var positionMs = 0L
+        private var openedAtMs: Long? = null
         var playing = false
         val tries = mutableListOf<Pair<Long, Long?>>()
         var closes = 0
@@ -36,8 +40,14 @@ class PlaybackRecoveryTest {
                 return
             }
             positionMs = resume ?: 0L
+            openedAtMs = positionMs
+            if (!holdBack) back()
+        }
+
+        /** The try that opened plays. */
+        fun back() {
             playing = true
-            recovery.recovered()
+            recovery.recovered(openedAtMs) { positionMs = it }
         }
 
         /** The stream drops mid-play, where it stands. */
@@ -107,6 +117,23 @@ class PlaybackRecoveryTest {
         player.down = false
         advanceTimeBy(1_001)
         assertEquals(90_000L, player.positionMs)
+    }
+
+    @Test
+    fun `a seek after a try opened, before it plays, is where it plays from`() = runTest {
+        val player = FlakyPlayer(this)
+        player.positionMs = 60_000
+        player.drop()
+        player.down = false
+        player.holdBack = true
+        advanceTimeBy(1_001)
+        assertEquals(60_000L, player.positionMs, "the try opened where it stopped")
+        assertTrue(player.recovery.failing, "but doesn't play yet")
+
+        player.recovery.seekTo(90_000)
+        player.back()
+        assertFalse(player.recovery.failing)
+        assertEquals(90_000L, player.positionMs, "it plays from the newer seek, not where the try opened")
     }
 
     @Test

@@ -328,10 +328,11 @@ internal class PhonePlayback(
                 livePlayer.fullDurationMs = source.liveDurationMs
                 val saved = savedProgress(slot)
                 watched = watched || saved?.watched == true
-                // A seek while this try opened moved where it resumes.
+                val metadata = metadata(slot, title, episode)
+                // A seek while this try opened moved where it resumes; read once nothing is left to wait for.
                 startingPosition = recovery.resumeMs?.takeIf { retrying } ?: retryPosition
                     ?: startPositionSeconds?.millis() ?: freshStart(saved, source.serverPosition)
-                val item = mediaItem(slot, source, metadata(slot, title, episode))
+                val item = mediaItem(slot, source, metadata)
                 player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
                 loaded = true
                 player.playWhenReady = wantsPlay
@@ -511,8 +512,14 @@ internal class PhonePlayback(
 
     override fun onPlaybackStateChanged(state: Int) {
         if (state == Player.STATE_ENDED) savePosition()
-        // Back after a failure: the stream opened again and has media to play where it resumed.
-        if (state == Player.STATE_READY && loaded) recovery.recovered()
+        // Back after a failure: the stream opened again and has media to play where it resumed, or where the user
+        // seeked to since, once the item can seek.
+        if (state == Player.STATE_READY && loaded) {
+            recovery.recovered(startingPosition) { target ->
+                pendingSeekMs = target
+                applyPendingSeek()
+            }
+        }
     }
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
