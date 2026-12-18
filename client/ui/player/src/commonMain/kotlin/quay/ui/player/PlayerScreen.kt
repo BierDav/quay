@@ -132,6 +132,8 @@ import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.nucleusframework.mediaplayer.VideoPlayerState
+import dev.nucleusframework.mediaplayer.createVideoPlayerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -227,6 +229,8 @@ private class TrafficLightLayout(metrics: TrafficLightMetrics) {
  * In a show's credits it offers the next episode, counting down to it ([rememberNextEpisode]); [playNext] opens it,
  * on the player this session loaded for it ahead of the credits, so it starts at once. Without [playNext] the
  * player offers none.
+ *
+ * [newPlayer] makes the Nucleus player each session plays on; headless tests pass a fake one.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -239,10 +243,11 @@ fun PlayerScreen(
     close: () -> Unit,
     modifier: Modifier = Modifier,
     playNext: ((PlaybackRequest) -> Unit)? = null,
+    newPlayer: () -> VideoPlayerState = { createVideoPlayerState() },
     extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
 ) {
     val scope = rememberCoroutineScope()
-    val playback = remember(request) { PlayerSession(request, store, backend, hostScope, scope) }
+    val playback = remember(request) { PlayerSession(request, store, backend, hostScope, scope, newPlayer) }
     DisposableEffect(playback) {
         playback.load()
         onDispose { playback.close() }

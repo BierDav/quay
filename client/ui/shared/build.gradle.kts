@@ -63,4 +63,6 @@ tasks.withType<Test>().configureEach {
     // The render tests dominate and each mostly keeps one core busy, so spread the classes over separate test
     // JVMs. CI runs this task in a job of its own on a 4-core runner.
     maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+    // `./gradlew … -Dquay.screenshotDir=<dir>` reaches Gradle, not the forked test JVMs; pass it on to them.
+    providers.systemProperty("quay.screenshotDir").orNull?.let { systemProperty("quay.screenshotDir", it) }
 }
