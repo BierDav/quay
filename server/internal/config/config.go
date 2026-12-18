@@ -94,9 +94,22 @@ func loadDrive(lookup LookupFunc) (Drive, error) {
 	return d, nil
 }
 
+// WorkerRole selects what a `quay worker` runs (QUAY_WORKER_ROLE).
+type WorkerRole string
+
+const (
+	// WorkerRoleAll packages videos and runs the archive tiers and the SkipDB
+	// sync. Exactly one worker may run with it.
+	WorkerRoleAll WorkerRole = "all"
+	// WorkerRolePackage only packages videos and cleans up S3 objects, which
+	// any number of workers can do side by side.
+	WorkerRolePackage WorkerRole = "package"
+)
+
 // Worker holds configuration for the `quay worker` packaging role.
 type Worker struct {
 	Common
+	Role         WorkerRole
 	S3Endpoint   string
 	S3Bucket     string
 	S3AccessKey  string
@@ -217,8 +230,18 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	// Only an unset role means all: a blank one in a packaging Deployment
+	// must not start a second archiver.
+	role := WorkerRoleAll
+	if v, ok := lookup("QUAY_WORKER_ROLE"); ok {
+		role = WorkerRole(strings.TrimSpace(v))
+	}
+	if role != WorkerRoleAll && role != WorkerRolePackage {
+		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, role)
+	}
 	cfg := Worker{
 		Common:       common,
+		Role:         role,
 		S3Endpoint:   getString(lookup, "QUAY_S3_ENDPOINT", ""),
 		S3Bucket:     getString(lookup, "QUAY_S3_BUCKET", ""),
 		S3AccessKey:  getString(lookup, "QUAY_S3_ACCESS_KEY", ""),

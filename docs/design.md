@@ -251,6 +251,13 @@ playback of an evicted package ── each file is a ranged read of the pack
   Drive.
 - **Delete:** a removed video's pack goes into `archive_cleanup`, which the
   worker deletes from Drive.
+- **One archiver:** only the worker with `QUAY_WORKER_ROLE=all` (the
+  default) archives, restores and evicts; two would upload a pack to Drive
+  twice, restore a package twice, or evict one the other is restoring. Its
+  Deployment has one replica and the `Recreate` strategy, so a new one
+  starts only once the old one is gone. Workers with
+  `QUAY_WORKER_ROLE=package`, in a Deployment of their own, add packaging
+  capacity only.
 
 ## Playback
 
@@ -586,7 +593,13 @@ scale and fail over by replica count alone.
   streams catalog and progress changes directly to all connected apps;
   PostgreSQL `LISTEN`/`NOTIFY` wakes `quay worker` replicas when new upload
   jobs are queued.
+- **Workers** package one video each at a time, so replicas on several
+  nodes package several at once. Archiving, restoring, evicting and the
+  SkipDB sync run only in the single `all` worker ([Archive](#archive));
+  `package` workers only package and delete scheduled S3 objects (a second
+  delete changes nothing).
 - **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
+  Each job packages into a directory of its own there.
 
 ## Configuration
 
@@ -599,6 +612,7 @@ scale and fail over by replica count alone.
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
+| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) or `package` (packages only; any number); other values stop the worker at startup |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
