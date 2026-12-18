@@ -116,12 +116,25 @@ func (b *Bucket) Get(ctx context.Context, key string) (io.ReadSeekCloser, int64,
 	info, err := object.Stat()
 	if err != nil {
 		_ = object.Close()
-		if minio.ToErrorResponse(err).Code == "NoSuchKey" {
-			err = fs.ErrNotExist
-		}
-		return nil, 0, time.Time{}, err
+		return nil, 0, time.Time{}, notExist(err)
 	}
-	return object, info.Size, info.LastModified, nil
+	return getObject{object}, info.Size, info.LastModified, nil
+}
+
+// getObject reports an object removed after Get as fs.ErrNotExist on Read;
+// Get only stats it, and the first Read sends the GET.
+type getObject struct{ *minio.Object }
+
+func (o getObject) Read(p []byte) (int, error) {
+	n, err := o.Object.Read(p)
+	return n, notExist(err)
+}
+
+func notExist(err error) error {
+	if err != nil && minio.ToErrorResponse(err).Code == "NoSuchKey" {
+		return fs.ErrNotExist
+	}
+	return err
 }
 
 // List returns the size of every object under a package prefix, by key.

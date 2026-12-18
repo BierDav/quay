@@ -285,13 +285,20 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 		if err != nil {
 			return false, err
 		}
-		if candidate.S3Prefix != nil {
-			if removeErr := s.Storage.Remove(ctx, *candidate.S3Prefix, true); removeErr != nil {
-				return false, fmt.Errorf("evict %s: %w", candidate.ID, removeErr)
-			}
-		}
+		// Mark the package evicted before removing its files, so playback reads
+		// it from the archive first: a file removed under a reader that still
+		// took it for S3 came back as an empty 200 response.
 		if markErr := s.DB.Queries().MarkVideoEvicted(ctx, candidate.ID); markErr != nil {
 			return false, markErr
+		}
+		if candidate.S3Prefix != nil {
+			if removeErr := s.Storage.Remove(ctx, *candidate.S3Prefix, true); removeErr != nil {
+				// Count what is left in S3 again, so the next pass removes it.
+				undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				_, undoErr := s.DB.Queries().MarkVideoRestored(undoCtx, candidate.ID)
+				cancel()
+				return false, errors.Join(fmt.Errorf("evict %s: %w", candidate.ID, removeErr), undoErr)
+			}
 		}
 		logger.Info("evicted package to the archive", "video_id", candidate.ID, "bytes", candidate.PackageBytes,
 			"hot_bytes", used-candidate.PackageBytes, "limit", s.Limit)
@@ -464,7 +471,7 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 		}
 	}
 	if archived == nil || archived.EvictedAt == nil {
-		object, _, modified, err := s.Storage.Get(ctx, key)
+		object, _, modified, err := s.openObject(ctx, key, start)
 		if err == nil || archived == nil || !errors.Is(err, fs.ErrNotExist) {
 			return object, modified, err
 		}
@@ -479,7 +486,7 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 	if archived.EvictedAt != nil {
 		// A restore copies files back one at a time, long before it ends; a
 		// file it has copied plays from S3, not from Drive (0.5-2 s per read).
-		object, size, modified, getErr := s.Storage.Get(ctx, key)
+		object, size, modified, getErr := s.openObject(ctx, key, start)
 		if getErr == nil && size == entry.SizeBytes {
 			return object, modified, nil
 		}
@@ -497,6 +504,90 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 		return nil, time.Time{}, err
 	}
 	return file, archived.ArchivedAt, nil
+}
+
+// openedObjectBytes is how much of an S3 object openObject reads ahead.
+const openedObjectBytes = 4 << 10
+
+// openObject opens an S3 object and reads its first bytes from start, where
+// the response begins. An object removed since the lookup (an eviction) then
+// fails here, before the response status goes out, rather than after a 200
+// with Content-Length set, which left the body empty and the connection
+// broken.
+func (s *Service) openObject(ctx context.Context, key string, start int64) (io.ReadSeekCloser, int64, time.Time, error) {
+	object, size, modified, err := s.Storage.Get(ctx, key)
+	if err != nil {
+		return nil, 0, time.Time{}, err
+	}
+	if start < 0 || start >= size { // http.ServeContent answers 416, or the whole file
+		start = 0
+	}
+	opened := &openedObject{ReadSeekCloser: object, size: size, headAt: start}
+	if size > 0 {
+		if start > 0 {
+			_, err = object.Seek(start, io.SeekStart)
+		}
+		if err == nil {
+			opened.head = make([]byte, min(size-start, openedObjectBytes))
+			_, err = io.ReadFull(object, opened.head)
+		}
+		if err != nil {
+			_ = object.Close()
+			return nil, 0, time.Time{}, err
+		}
+		opened.next = start + int64(len(opened.head))
+	}
+	return opened, size, modified, nil
+}
+
+// openedObject serves the bytes openObject read ahead, then continues the
+// object's own read; it seeks the object only for a read elsewhere.
+type openedObject struct {
+	io.ReadSeekCloser
+	size   int64
+	head   []byte
+	headAt int64
+	pos    int64
+	next   int64 // where the object's own read continues
+}
+
+func (o *openedObject) Read(p []byte) (int, error) {
+	if o.pos >= o.size {
+		return 0, io.EOF
+	}
+	if o.pos >= o.headAt && o.pos < o.headAt+int64(len(o.head)) {
+		n := copy(p, o.head[o.pos-o.headAt:])
+		o.pos += int64(n)
+		return n, nil
+	}
+	if o.pos != o.next {
+		if _, err := o.ReadSeekCloser.Seek(o.pos, io.SeekStart); err != nil {
+			return 0, err
+		}
+		o.next = o.pos
+	}
+	n, err := o.ReadSeekCloser.Read(p)
+	o.pos += int64(n)
+	o.next = o.pos
+	return n, err
+}
+
+func (o *openedObject) Seek(offset int64, whence int) (int64, error) {
+	next := offset
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		next += o.pos
+	case io.SeekEnd:
+		next += o.size
+	default:
+		return o.pos, errors.New("invalid whence")
+	}
+	if next < 0 {
+		return o.pos, errors.New("negative position")
+	}
+	o.pos = next
+	return next, nil
 }
 
 // archiveFile reads one file of a pack, opening a ranged read lazily so
