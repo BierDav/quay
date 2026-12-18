@@ -590,7 +590,7 @@ private fun titleLength(kind: TitleKind?, runtimeMinutes: Int?, seasons: Int): S
 
 /** The title's YouTube trailer as TMDB names it, once the server found one; null while loading or when none. */
 @Composable
-private fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge): TitleTrailerOutputBody? {
+fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge): TitleTrailerOutputBody? {
     var trailer by remember(titleId) { mutableStateOf<TitleTrailerOutputBody?>(null) }
     val language = tmdbLanguageTag()
     LaunchedEffect(titleId, language) {
@@ -608,7 +608,7 @@ private fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge):
  * Plays [trailer] in Quay's own player where the platform streams YouTube itself, opens it on YouTube where it
  * cannot, and searches YouTube for the title's trailer when the server knows none.
  */
-private fun launchTrailer(
+fun launchTrailer(
     platform: QuayPlatformBridge,
     titleId: String,
     name: String,
