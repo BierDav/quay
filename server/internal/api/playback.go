@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"net/textproto"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -76,15 +78,45 @@ func registerPlaybackRoutes(api huma.API, service *media.Service) {
 	})
 }
 
-// rangeStart is where a "bytes=N-..." request begins, or 0.
-func rangeStart(header string) int64 {
-	value, ok := strings.CutPrefix(header, "bytes=")
-	first, _, found := strings.Cut(value, "-")
-	start, err := strconv.ParseInt(first, 10, 64)
-	if !ok || !found || err != nil || start < 0 {
-		return 0
+// streamStart returns where http.ServeContent will begin its response to r,
+// once the file's size and modification time are known, so the file can be
+// opened there before the response headers go out. It drops a request for
+// several ranges, which ServeContent would read part by part after the
+// headers, so the whole file is served instead.
+func streamStart(r *http.Request) media.StreamStart {
+	header := r.Header.Get("Range")
+	if strings.Contains(header, ",") {
+		r.Header.Del("Range")
+		header = ""
 	}
-	return start
+	return func(size int64, modified time.Time) int64 {
+		spec, ok := strings.CutPrefix(header, "bytes=")
+		first, last, found := strings.Cut(spec, "-")
+		if !ok || !found {
+			return 0 // the whole file, or 416
+		}
+		// ServeContent sets no ETag, so only an If-Range date equal to
+		// modified keeps the range; otherwise it serves the whole file.
+		if ifRange := r.Header.Get("If-Range"); ifRange != "" {
+			at, err := http.ParseTime(ifRange)
+			if err != nil || modified.IsZero() || at.Unix() != modified.Unix() {
+				return 0
+			}
+		}
+		first, last = textproto.TrimString(first), textproto.TrimString(last)
+		if first == "" { // the last bytes of the file
+			suffix, err := strconv.ParseInt(last, 10, 64)
+			if err != nil || suffix < 0 {
+				return 0
+			}
+			return size - min(suffix, size)
+		}
+		start, err := strconv.ParseInt(first, 10, 64)
+		if err != nil || start < 0 {
+			return 0
+		}
+		return start
+	}
 }
 
 func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, func(huma.Context)) {
@@ -101,7 +133,7 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
 			return
 		}
-		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file, rangeStart(r.Header.Get("Range")))
+		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file, streamStart(r))
 		if err != nil {
 			switch {
 			case errors.Is(err, media.ErrStreamUnauthorized):

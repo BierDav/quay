@@ -28,20 +28,27 @@ SELECT sqlc.arg(video_id)::uuid, unnest(sqlc.arg(names)::text[]),
 -- name: FindEvictionCandidate :one
 -- The archived package played longest ago, other than the one being restored
 -- and those played (or archived) since played_before.
-SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
+SELECT v.id, v.s3_prefix, v.package_bytes, a.archive_file_id FROM video_archives a
 JOIN videos v ON v.id = a.video_id
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < sqlc.arg(played_before)::timestamptz
 ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
 LIMIT 1;
 
--- name: MarkVideoEvicted :exec
-UPDATE video_archives SET evicted_at = now() WHERE video_id = $1 AND evicted_at IS NULL;
+-- name: MarkVideoEvicted :execrows
+-- Evicts the package FindEvictionCandidate chose, unless it was evicted or
+-- replaced since.
+UPDATE video_archives a SET evicted_at = now()
+WHERE a.video_id = sqlc.arg(video_id) AND a.archive_file_id = sqlc.arg(archive_file_id) AND a.evicted_at IS NULL
+  AND EXISTS (SELECT 1 FROM videos v WHERE v.id = a.video_id AND v.state = 'ready'
+                AND v.s3_prefix IS NOT DISTINCT FROM sqlc.narg(s3_prefix)::text);
 
 -- name: FindRestoreRequest :one
 SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
+  -- Restore into a prefix only once its eviction's cleanup has removed it.
+  AND NOT EXISTS (SELECT 1 FROM media_cleanup c WHERE c.object_key = v.s3_prefix)
 ORDER BY a.restore_requested_at DESC
 LIMIT 1;
 

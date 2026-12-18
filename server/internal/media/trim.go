@@ -123,7 +123,7 @@ func formatCrop(crop *model.VideoCrop) string {
 // while it is evicted.
 func (s *Service) packageOpener(video sqlcgen.Video) packageOpener {
 	return func(ctx context.Context, name string) (io.ReadCloser, error) {
-		file, _, err := s.openStreamFile(ctx, video, name, 0)
+		file, _, err := s.openStreamFile(ctx, video, name, nil)
 		return file, err
 	}
 }

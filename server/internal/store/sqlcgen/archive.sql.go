@@ -58,7 +58,7 @@ func (q *Queries) EvictableMediaBytes(ctx context.Context, arg EvictableMediaByt
 }
 
 const findEvictionCandidate = `-- name: FindEvictionCandidate :one
-SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
+SELECT v.id, v.s3_prefix, v.package_bytes, a.archive_file_id FROM video_archives a
 JOIN videos v ON v.id = a.video_id
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
@@ -72,9 +72,10 @@ type FindEvictionCandidateParams struct {
 }
 
 type FindEvictionCandidateRow struct {
-	ID           uuid.UUID
-	S3Prefix     *string
-	PackageBytes int64
+	ID            uuid.UUID
+	S3Prefix      *string
+	PackageBytes  int64
+	ArchiveFileID string
 }
 
 // The archived package played longest ago, other than the one being restored
@@ -82,7 +83,12 @@ type FindEvictionCandidateRow struct {
 func (q *Queries) FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error) {
 	row := q.db.QueryRow(ctx, findEvictionCandidate, arg.Keep, arg.PlayedBefore)
 	var i FindEvictionCandidateRow
-	err := row.Scan(&i.ID, &i.S3Prefix, &i.PackageBytes)
+	err := row.Scan(
+		&i.ID,
+		&i.S3Prefix,
+		&i.PackageBytes,
+		&i.ArchiveFileID,
+	)
 	return i, err
 }
 
@@ -90,6 +96,8 @@ const findRestoreRequest = `-- name: FindRestoreRequest :one
 SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
+  -- Restore into a prefix only once its eviction's cleanup has removed it.
+  AND NOT EXISTS (SELECT 1 FROM media_cleanup c WHERE c.object_key = v.s3_prefix)
 ORDER BY a.restore_requested_at DESC
 LIMIT 1
 `
@@ -320,13 +328,27 @@ func (q *Queries) MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) err
 	return err
 }
 
-const markVideoEvicted = `-- name: MarkVideoEvicted :exec
-UPDATE video_archives SET evicted_at = now() WHERE video_id = $1 AND evicted_at IS NULL
+const markVideoEvicted = `-- name: MarkVideoEvicted :execrows
+UPDATE video_archives a SET evicted_at = now()
+WHERE a.video_id = $1 AND a.archive_file_id = $2 AND a.evicted_at IS NULL
+  AND EXISTS (SELECT 1 FROM videos v WHERE v.id = a.video_id AND v.state = 'ready'
+                AND v.s3_prefix IS NOT DISTINCT FROM $3::text)
 `
 
-func (q *Queries) MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markVideoEvicted, videoID)
-	return err
+type MarkVideoEvictedParams struct {
+	VideoID       uuid.UUID
+	ArchiveFileID string
+	S3Prefix      *string
+}
+
+// Evicts the package FindEvictionCandidate chose, unless it was evicted or
+// replaced since.
+func (q *Queries) MarkVideoEvicted(ctx context.Context, arg MarkVideoEvictedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markVideoEvicted, arg.VideoID, arg.ArchiveFileID, arg.S3Prefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markVideoPlayed = `-- name: MarkVideoPlayed :exec

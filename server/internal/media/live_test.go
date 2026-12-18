@@ -226,7 +226,7 @@ func (f *liveFixture) streamText(t *testing.T, playback PlaybackStart, name stri
 		t.Fatal(err)
 	}
 	token := strings.Split(strings.TrimPrefix(stream.Path, "/stream/"), "/")[0]
-	file, _, err := f.service.OpenStream(f.ctx, token, name, 0)
+	file, _, err := f.service.OpenStream(f.ctx, token, name, nil)
 	if err != nil {
 		t.Fatalf("open %s: %v", name, err)
 	}
@@ -539,7 +539,7 @@ func TestPlaybackURLIsBoundToItsPackage(t *testing.T) {
 		t.Fatalf("replace the package: %d, %v", count, replaceErr)
 	}
 	token := strings.Split(strings.TrimPrefix(early.StreamURL, f.service.PublicURL+"/stream/"), "/")[0]
-	if _, _, err = f.service.OpenStream(f.ctx, token, "master.m3u8", 0); !store.IsNotFound(err) {
+	if _, _, err = f.service.OpenStream(f.ctx, token, "master.m3u8", nil); !store.IsNotFound(err) {
 		t.Fatalf("a playback URL plays a package it was not issued for: %v", err)
 	}
 	late, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
