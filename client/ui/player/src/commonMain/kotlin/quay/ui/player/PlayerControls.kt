@@ -237,7 +237,8 @@ internal fun PlayerSeeker(
     val hovered by hover.collectIsHoveredAsState()
     val pending = tv?.pendingMs
     val thumbMs = pending ?: positionMs
-    val position = if (durationMs > 0) (thumbMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
+    val seekable = durationMs > 0
+    val position = if (seekable) (thumbMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
     val shown = drag ?: position
     val buffered = loadedShare(bufferedMs, durationMs)
     val inset = with(LocalDensity.current) { SeekInset.toPx() }
@@ -278,14 +279,10 @@ internal fun PlayerSeeker(
                 .onSizeChanged { width = it.width }
                 .hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .semantics {
-                    contentDescription = "Seek"
-                    progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
-                    setProgress {
-                        seek.value((durationMs * it.toDouble()).toLong())
-                        true
-                    }
-                }.pointerInput(durationMs, width, haptics) {
+                .seekSemantics(shown, durationMs) { seek.value(it) }
+                .pointerInput(durationMs, width, haptics) {
+                    // Until the video knows its length, a seek would land at its start, over where it resumes.
+                    if (!seekable) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         scrubbing.value(true)
@@ -304,6 +301,21 @@ internal fun PlayerSeeker(
                 },
         ) {
             drawSeeker(shown, buffered, growth.value)
+        }
+    }
+}
+
+/**
+ * The seeker as accessibility services see it: at [fraction], and seekable once the video's length is known, as a
+ * seek before that would land at its start.
+ */
+private fun Modifier.seekSemantics(fraction: Float, durationMs: Long, seek: (Long) -> Unit): Modifier = semantics {
+    contentDescription = "Seek"
+    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+    if (durationMs > 0) {
+        setProgress {
+            seek((durationMs * it.toDouble()).toLong())
+            true
         }
     }
 }

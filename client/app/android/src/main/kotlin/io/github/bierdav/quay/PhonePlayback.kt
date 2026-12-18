@@ -1,5 +1,6 @@
 package io.github.bierdav.quay
 
+import android.media.AudioManager
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import quay.ui.player.PlayerTrack
 import quay.ui.player.PlayerTrackKind
 import quay.ui.shared.tmdbArtworkUrl
 import quay.youtube.YouTubeStreamResolver
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 import quay.api.generated.models.IntroInterval as IntroRequest
@@ -188,10 +190,22 @@ internal class PhonePlayback(
             speedState = value
         }
 
+    private val audio = app.getSystemService(AudioManager::class.java)
+    private val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    /**
+     * The phone's media volume, which the edge swipe and the volume buttons set too: a mute from the keyboard comes
+     * undone when either raises it, where the player's own gain would have stayed silent. A change moves at least one
+     * of the stream's steps.
+     */
     override var volume: Float
-        get() = player.volume
+        get() = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
         set(value) {
-            player.volume = value
+            val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val shown = current.toFloat() / maxVolume
+            var target = (value.coerceIn(0f, 1f) * maxVolume).roundToInt()
+            if (target == current && value != shown) target += if (value > shown) 1 else -1
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, maxVolume), 0) }
         }
 
     private val sends = Channel<Position>(Channel.CONFLATED)

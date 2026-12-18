@@ -53,10 +53,8 @@ class PlayerHud internal constructor(internal val playback: PlayerPlayback, zoom
     /** Whether one of the side cards (audio and subtitles, settings, Connect) is open. */
     val panelOpen: Boolean get() = panel != null
 
-    /** Whether the whole HUD shows, not just the title or nothing. */
-    val fullControls: Boolean get() = controls && !titleOnly && panel == null
-
-    internal fun reveal() {
+    /** Brings up the whole HUD, past the title-only start, for a while: a host's key for it (Android's Menu). */
+    fun reveal() {
         titleOnly = false
         controls = true
         touch++
