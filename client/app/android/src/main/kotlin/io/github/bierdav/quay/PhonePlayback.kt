@@ -18,7 +18,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToOneOrNull
@@ -231,7 +230,8 @@ internal class PhonePlayback(
                 watched = watched || saved?.watched == true
                 startingPosition = retryPosition ?: startPositionSeconds?.millis()
                     ?: freshStart(saved, source.serverPosition)
-                player.setMediaItem(mediaItem(slot, source, metadata(slot, title, episode)), startingPosition)
+                val item = mediaItem(slot, source, metadata(slot, title, episode))
+                player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
                 loaded = true
                 player.playWhenReady = wantsPlay
                 player.prepare()
@@ -306,7 +306,7 @@ internal class PhonePlayback(
                 val item = mediaItem(next, source, metadata(next, nextTitle, nextEpisode))
                 nextPlayer = phoneExoPlayer(app).apply {
                     volume = localPlayer.volume
-                    setMediaItem(item, start)
+                    setMediaItem(item, LivePackagePlayer.startPositionMs(item, start))
                     playWhenReady = false
                     prepare()
                 }
@@ -611,7 +611,7 @@ internal class PhonePreload(
 /** The phone's own ExoPlayer: streams from the server go through the stream cache while one of its sessions is open. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder(app)
-    .setMediaSourceFactory(DefaultMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
+    .setMediaSourceFactory(LivePackageMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
     .setLoadControl(
         DefaultLoadControl.Builder()
             .setBackBuffer(30_000, true)

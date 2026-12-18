@@ -58,6 +58,14 @@ internal class LivePackagePlayer(player: Player) : ForwardingPlayer(player) {
         const val LIVE_EDGE_MS = 3_000L
 
         /**
+         * Where to ask ExoPlayer to start [item] so it starts at [positionMs]. ExoPlayer takes a start of 0 for its
+         * default position, which for a growing package is near the end of what exists, as for live television; a
+         * millisecond in, it starts where asked.
+         */
+        fun startPositionMs(item: MediaItem, positionMs: Long): Long =
+            if (item.liveConfiguration == LIVE_CONFIGURATION) positionMs.coerceAtLeast(1) else positionMs
+
+        /**
          * How a growing package plays: at normal speed throughout. ExoPlayer would otherwise speed up or slow down
          * to keep a live stream a set distance behind its end.
          */
