@@ -851,14 +851,23 @@ private fun PlayerTopBar(
     val safe = symmetricPlayerInsets()
     val cast = rememberCastAvailability()
     val tv = LocalPlayerRemote.current
-    // On a TV, down from the top bar goes to play/pause.
-    val down = if (tv) Modifier.focusProperties { down = below } else Modifier
+    // On a TV, down from the top bar goes to play/pause. While only the title shows, as playback starts, the remote
+    // can't land on Back: the window's first focus would go to it and show there before the remote is touched. The
+    // video holds focus instead, so the remote's first press brings up the controls.
+    val remotePaths = if (tv) {
+        Modifier.focusProperties {
+            down = below
+            canFocus = fullControls
+        }
+    } else {
+        Modifier
+    }
     Row(
         modifier = modifier.fillMaxWidth()
             .padding(start = safe.side + 16.dp, end = safe.side + 16.dp, top = safe.top + 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayerIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", close, down)
+        PlayerIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", close, remotePaths)
         Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
             Text(
                 playback.title,
@@ -891,20 +900,20 @@ private fun PlayerTopBar(
                     Icons.Rounded.PictureInPictureAlt,
                     "Picture in picture",
                     enterPip,
-                    down,
+                    remotePaths,
                 )
             }
             PlayerIcon(
                 Icons.Rounded.ClosedCaption,
                 "Audio and subtitles",
                 { openPanel(PlayerPanel.TRACKS, focus.tracks) },
-                Modifier.focusRequester(focus.tracks).then(down),
+                Modifier.focusRequester(focus.tracks).then(remotePaths),
             )
             PlayerIcon(
                 Icons.Rounded.Settings,
                 "Playback settings",
                 { openPanel(PlayerPanel.SETTINGS, focus.settings) },
-                Modifier.focusRequester(focus.settings).then(down),
+                Modifier.focusRequester(focus.settings).then(remotePaths),
             )
         }
     }
