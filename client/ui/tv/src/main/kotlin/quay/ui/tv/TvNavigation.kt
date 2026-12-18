@@ -214,7 +214,11 @@ private fun TvSidebarItem(
         selected -> colors.secondaryContainer.copy(alpha = 0.4f)
         else -> Color.Transparent
     }
-    val ink = if (focused) colors.inverseOnSurface else colors.onSurfaceVariant
+    val ink = when {
+        focused -> colors.inverseOnSurface
+        selected -> colors.onSecondaryContainer
+        else -> colors.onSurface
+    }.let { if (open || focused) it else it.copy(alpha = 0.8f) }
     Row(
         modifier
             .width(if (open) SidebarOpenWidth else SidebarIconWidth)
