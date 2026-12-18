@@ -66,18 +66,25 @@ internal sealed interface LogoInk {
 /**
  * The [LogoInk] for a logo of [pixels] (ARGB) on [background], with [ink] the page's text colour. Only pixels at least
  * half opaque count. It reads when [READABLE_SHARE] of them keep [MIN_CONTRAST] against the background, as large
- * text must; a logo with no such pixels at all is left alone.
+ * text must, and so does each of its coloured parts: its pixels of one hue that make up [PART_SHARE] of it or more.
+ * "Your Christmas or Mine 2" is red lettering beside a dark green "Or Mine 2"; the red alone is most of the logo, but
+ * the green is lost on the dark page unless it is lifted too. A logo with no such pixels at all is left alone.
  */
 internal fun logoInk(pixels: IntArray, background: Color, ink: Color): LogoInk {
     val shown = pixels.map(::Color).filter { it.alpha >= HALF }
     if (shown.isEmpty()) return LogoInk.Original
-    fun reads(lift: Float, contrast: Double = MIN_CONTRAST): Boolean {
-        val readable = shown.count { contrastOf(lerp(it.copy(alpha = 1f), ink, lift), background) >= contrast }
-        return readable >= shown.size * READABLE_SHARE
+    val parts = shown.filter { it.saturation() >= COLOURFUL }.groupBy { it.hueSector() }.values
+        .filter { it.size >= shown.size * PART_SHARE }
+    fun List<Color>.reads(lift: Float, contrast: Double): Boolean {
+        val readable = count { contrastOf(lerp(it.copy(alpha = 1f), ink, lift), background) >= contrast }
+        return readable >= size * READABLE_SHARE
     }
+    fun reads(lift: Float, contrast: Double = MIN_CONTRAST): Boolean =
+        shown.reads(lift, contrast) && parts.all { it.reads(lift, contrast) }
     if (reads(0f)) return LogoInk.Original
     val colourful = shown.count { it.saturation() >= COLOURFUL } >= shown.size * COLOURFUL_SHARE
-    if (!colourful) return LogoInk.Recolor
+    // A logo with a coloured part of its own is not one colour, so it keeps its colours and is lifted.
+    if (!colourful && parts.isEmpty()) return LogoInk.Recolor
     // The least lift that makes it read, to a hundredth, aiming a little past the minimum so that rounding to 8 bits
     // and smoothing the logo's edges as it is scaled do not drop it back under.
     var low = 0f
@@ -93,6 +100,18 @@ private fun Color.saturation(): Float {
     val hi = max(red, max(green, blue))
     val lo = min(red, min(green, blue))
     return if (hi <= 0f) 0f else (hi - lo) / hi
+}
+
+/** Which of twelve 30° sectors of the colour wheel this colour's hue falls in, red around 0°; for a colour, not a grey. */
+private fun Color.hueSector(): Int {
+    val hi = max(red, max(green, blue))
+    val spread = hi - min(red, min(green, blue))
+    val sixths = when (hi) {
+        red -> ((green - blue) / spread).mod(6f)
+        green -> (blue - red) / spread + 2f
+        else -> (red - green) / spread + 4f
+    }
+    return ((sixths * 60f + 15f) / 30f).toInt() % 12
 }
 
 /** The logo's pixels, drawn small: enough to tell its colours apart. */
@@ -162,6 +181,9 @@ private const val COLOURFUL = 0.25f
 
 /** A logo with this much colour in it is coloured rather than black or grey lettering. */
 private const val COLOURFUL_SHARE = 0.3f
+
+/** A part of a logo in one hue this big must read by itself: a word, not an accent. */
+private const val PART_SHARE = 0.2f
 private const val HALF = 0.5f
 private const val LIFT_STEPS = 7
 private const val SAMPLE_WIDTH = 96

@@ -50,6 +50,40 @@ class LogoInkTest {
     }
 
     @Test
+    fun `a dark coloured word beside lettering that reads is lifted too`() {
+        // "Your Christmas or Mine 2" as TMDB has it, sampled as the client does: "Your Christmas" in red (3.0:1 on the
+        // page) is 62% of the logo, "Or Mine 2" in dark green (1.8:1) the rest.
+        val red = Color(0xFFC5042F)
+        val green = Color(0xFF064A0D)
+        val pixels = IntArray(1_000) { i ->
+            when {
+                i < 310 -> red.toArgb()
+                i < 500 -> green.toArgb()
+                else -> Color.Transparent.toArgb()
+            }
+        }
+        val found = logoInk(pixels, background, ink)
+        assertIs<LogoInk.Lift>(found)
+        val green2 = lerp(green, ink, found.amount)
+        val red2 = lerp(red, ink, found.amount)
+        assertTrue(contrastOf(green2, background) >= 3.0, "the green reads once lifted: $green2")
+        assertTrue(green2.green > green2.red + 0.1f, "still green: $green2")
+        assertTrue(red2.red > red2.green + 0.3f, "still red: $red2")
+    }
+
+    @Test
+    fun `a small dark accent does not lift a logo that reads`() {
+        val pixels = IntArray(1_000) { i ->
+            when {
+                i < 450 -> Color.White.toArgb()
+                i < 500 -> Color(0xFF064A0D).toArgb()
+                else -> Color.Transparent.toArgb()
+            }
+        }
+        assertEquals(LogoInk.Original, logoInk(pixels, background, ink))
+    }
+
+    @Test
     fun `a transparent image is left alone`() {
         assertEquals(LogoInk.Original, logoInk(IntArray(100), background, ink))
     }
