@@ -281,9 +281,8 @@ fun PlayerScaffold(
     val pointerInside = rememberPointerInside(hud, window, fullscreen)
     // Each time the player shows, so its keys work at once again after it was away.
     LaunchedEffect(Unit) { focus.requestFocus() }
-    // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
-    // while the host asks, e.g. with its AirPlay menu open; and while playback fails, over its error card.
-    val hostPins = extras.elsewhere != null || extras.pinsControls || playback.error != null
+    // Pinned while the video plays somewhere else or while the host asks, e.g. with its AirPlay menu open.
+    val hostPins = extras.elsewhere != null || extras.pinsControls
     val hudPinned = hostPins || hud.pinnedBy(onControls)
     // On a TV, once the HUD times out with the remote on one of its controls, focus goes back to the video and the
     // HUD hides with it, rather than the focused control keeping it over the video.
@@ -791,6 +790,7 @@ private fun PlayerChrome(
     val slide = motion.fastSpatialSpec<IntOffset>()
     val scale = motion.fastSpatialSpec<Float>()
     val full = visible && !titleOnly
+    val error = playback.error
     val title = remember { TitleBlock() }
     Box(modifier) {
         Scrims(visible, titleOnly, title)
@@ -819,7 +819,7 @@ private fun PlayerChrome(
         // While playback fails it neither loads nor plays: the play button stays, over the error card.
         if (!loading) {
             AnimatedVisibility(
-                full,
+                full || error != null,
                 modifier = Modifier.align(Alignment.Center),
                 enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
                 exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
@@ -841,19 +841,15 @@ private fun PlayerChrome(
                 }
             }
         }
-        val error = playback.error
         // Kept through the card's exit, when the error is already gone.
         val shownError = heldWhile(error == null, error)
         AnimatedVisibility(
-            full && error != null,
+            error != null,
             modifier = Modifier.align(Alignment.Center).belowPlayButton(),
             enter = fadeIn(effects) + scaleIn(scale, initialScale = .94f),
             exit = fadeOut(effects),
         ) {
-            PlayerErrorCard(shownError.orEmpty(), playback.retryAtMs, retryNow = {
-                playback.play()
-                hud.reveal()
-            })
+            PlayerErrorCard(shownError.orEmpty(), playback.retryAtMs, retryNow = playback::load)
         }
         AnimatedVisibility(
             full,

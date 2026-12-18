@@ -19,6 +19,7 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -135,11 +136,19 @@ class PlayerOverlayTest {
                 "the video follows the seeker to where it was let go, 75% in: $seek",
             )
 
-            fake.session.fail()
+            tap("Pause")
+            val failed = fake.session
+            failed.fail()
             idle(TICK_MS)
             assertTrue(texts("Can't reach the server").isNotEmpty(), "the failure shows")
             assertTrue(texts("Try now").isNotEmpty(), "with a way to try again at once")
             capture("phone-error")
+
+            onNodeWithText("Try now").performClick()
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== failed }
+            fake.session.ready(DURATION_MS)
+            idle(TICK_MS)
+            assertFalse(fake.session.playing, "a manual retry preserves pause")
         }
 
     @Test
@@ -189,6 +198,11 @@ class PlayerOverlayTest {
             assertTrue(texts("Can't reach the server").isNotEmpty(), "the failure shows")
             assertTrue(texts("Try now").isEmpty(), "the remote's play button tries again; the card takes no focus")
             capture("tv-error")
+
+            back()
+            idle(TICK_MS)
+            assertTrue(texts("Arrival").isEmpty(), "Back hides the title and controls during recovery")
+            assertTrue(texts("Can't reach the server").isNotEmpty(), "the error remains visible")
         }
 
     @Test

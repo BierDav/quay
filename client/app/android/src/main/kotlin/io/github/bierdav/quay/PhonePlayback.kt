@@ -16,6 +16,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
@@ -520,17 +521,6 @@ internal class PhonePlayback(
 
     override fun onPlaybackStateChanged(state: Int) {
         if (state == Player.STATE_ENDED) savePosition()
-        // Back after a failure: the stream opened again and has media to play where it resumed, or where the user
-        // seeked to since, once the item can seek.
-        if (state == Player.STATE_READY && loaded) {
-            restoreMs = null
-            recovery.recovered(startingPosition) { target ->
-                // Where the try already stands, when a seek since went past what exists of the video.
-                if (livePlayer.withinAvailable(target) == startingPosition) return@recovered
-                pendingSeekMs = target
-                applyPendingSeek()
-            }
-        }
     }
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
@@ -579,6 +569,9 @@ internal class PhonePlayback(
         if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) wantsPlay = player.playWhenReady
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             startWithinAvailable()
+            if (loaded && player.playbackState == Player.STATE_READY && restoreMs == null) {
+                recovery.recovered(startingPosition) { target -> pendingSeekMs = target }
+            }
             applyPendingSeek()
         }
     }
@@ -586,7 +579,10 @@ internal class PhonePlayback(
     /** Moves a growing package's start back within what exists of it, once the player knows how much that is. */
     private fun startWithinAvailable() {
         val target = restoreMs ?: return
-        if (!loaded || livePlayer.availableMs == null) return
+        val timeline = player.currentTimeline
+        if (!loaded || timeline.isEmpty) return
+        val window = timeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+        if (window.isPlaceholder || window.durationMs == C.TIME_UNSET) return
         restoreMs = null
         val within = livePlayer.withinAvailable(target)
         if (within == target) return
