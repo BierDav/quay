@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -94,6 +95,8 @@ internal fun TvHeroCarousel(
         modifier
             .fillMaxWidth()
             .height(TV_HERO_HEIGHT)
+            // The preview's center-cropped video would otherwise draw past the hero into the shelves below.
+            .clipToBounds()
             .onFocusChanged {
                 focused = it.hasFocus
                 if (it.hasFocus) onFocus()
