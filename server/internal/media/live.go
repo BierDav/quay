@@ -456,6 +456,9 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		if readErr != nil {
 			continue
 		}
+		// ffmpeg may take a source read that failed or stalled for its end; the
+		// playlists end only once the worker checked the read and finished.
+		text = withoutEndList(text)
 		files, length := playlistFiles(string(text))
 		if len(files) == 0 {
 			continue
@@ -525,6 +528,17 @@ func (p *livePublisher) publish(ctx context.Context) error {
 // by name, which need not be stored again.
 func (p *livePublisher) published() map[string]int64 {
 	return maps.Clone(p.stored)
+}
+
+// withoutEndList returns a media playlist without its #EXT-X-ENDLIST tag.
+func withoutEndList(text []byte) []byte {
+	var kept []byte
+	for line := range bytes.SplitAfterSeq(text, []byte("\n")) {
+		if string(bytes.TrimSpace(line)) != "#EXT-X-ENDLIST" {
+			kept = append(kept, line...)
+		}
+	}
+	return kept
 }
 
 // playlistFiles returns the init sections and segments a media playlist

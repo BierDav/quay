@@ -157,12 +157,16 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   do not count: the worker evicts them from S3 to make room.
 - **Packaging while it uploads:** besides the queue, every worker packages
   one upload at a time as it arrives. It claims an upload once its first
-  chunk is in (the video stays `uploading`; `live_packaging` true), serves
+  chunk is in (the video stays `uploading`; `live_packaging` true) under
+  a 3-minute lease it renews every 30 s, so another worker carries on
+  promptly after one dies, serves
   the chunks to ffmpeg on the loopback interface as one file whose reads
   wait for the next chunk, and has ffmpeg read it front to back
   (`-seekable 0`) into EVENT playlists. Every 2 s it stores each segment
   that a playlist lists (ffmpeg lists one once it is complete), then the
-  playlists, then the master playlist, and records how many seconds play
+  playlists (without `#EXT-X-ENDLIST`, which only finishing adds, once
+  the worker checked that it read the whole upload), then the master
+  playlist, and records how many seconds play
   (`video_processing.playable_seconds`, beside the probe's
   `duration_seconds`). ffmpeg writes the master playlist only at the end,
   once it measured each variant's bandwidth, so until then the worker
@@ -170,8 +174,9 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   upload's size. When the last chunk arrives the video turns `packaging`
   under the same attempt; once ffmpeg ends, the playlists become VOD,
   subtitles are added, the rest is stored, and the video is `ready` at the
-  prefix it played from. Black bars are looked for only then, and cut as
-  `quay trim-bars` does, by swapping in a new package. Matroska and WebM,
+  prefix it played from. Its black bars are left for `quay trim-bars`:
+  players may still play the package, so none is swapped in on its own
+  (`crop_checked_at` stays empty). Matroska and WebM,
   MPEG-TS and MP4 with its index (`moov`) first can be read front to back;
   any other source (an MP4 with its index at the end, AVI) is released at
   once (`live_packaging` false) and packaged from the queue once complete.

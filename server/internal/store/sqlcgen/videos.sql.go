@@ -23,7 +23,7 @@ WITH job AS (
 )
 UPDATE videos v
 SET attempts = v.attempts + 1, packaging_id = $1::uuid, live_packaging = true,
-    lease_until = now() + interval '95 minutes', updated_at = now()
+    lease_until = now() + interval '3 minutes', updated_at = now()
 FROM job WHERE v.id = job.id
 RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, job.old_packaging_id
 `
@@ -58,6 +58,7 @@ type ClaimLiveVideoRow struct {
 }
 
 // An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
+// Its lease is short, and renewed often, so another worker carries on promptly after the first one died.
 // Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
 func (q *Queries) ClaimLiveVideo(ctx context.Context, packagingID uuid.UUID) (ClaimLiveVideoRow, error) {
 	row := q.db.QueryRow(ctx, claimLiveVideo, packagingID)
@@ -188,17 +189,18 @@ func (q *Queries) DeleteVideo(ctx context.Context, id uuid.UUID) error {
 }
 
 const extendPackagingLease = `-- name: ExtendPackagingLease :execrows
-UPDATE videos SET lease_until = now() + interval '95 minutes'
-WHERE id = $1 AND packaging_id = $2 AND state IN ('uploading', 'packaging')
+UPDATE videos SET lease_until = now() + make_interval(secs => $1::double precision)
+WHERE id = $2 AND packaging_id = $3::uuid AND state IN ('uploading', 'packaging')
 `
 
 type ExtendPackagingLeaseParams struct {
-	ID          uuid.UUID
-	PackagingID *uuid.UUID
+	LeaseSeconds float64
+	ID           uuid.UUID
+	PackagingID  uuid.UUID
 }
 
 func (q *Queries) ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error) {
-	result, err := q.db.Exec(ctx, extendPackagingLease, arg.ID, arg.PackagingID)
+	result, err := q.db.Exec(ctx, extendPackagingLease, arg.LeaseSeconds, arg.ID, arg.PackagingID)
 	if err != nil {
 		return 0, err
 	}
@@ -324,6 +326,55 @@ func (q *Queries) FinishPackagedVideo(ctx context.Context, arg FinishPackagedVid
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getPlayableVideo = `-- name: GetPlayableVideo :one
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, p.duration_seconds AS live_duration_seconds, p.playable_seconds
+FROM videos v LEFT JOIN video_processing p ON p.id = v.id
+WHERE v.id = $1
+`
+
+type GetPlayableVideoRow struct {
+	Video               Video
+	LiveDurationSeconds *float64
+	PlayableSeconds     *float64
+}
+
+// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
+// and deletes the progress in one transaction, so reading them apart could see neither.
+func (q *Queries) GetPlayableVideo(ctx context.Context, id uuid.UUID) (GetPlayableVideoRow, error) {
+	row := q.db.QueryRow(ctx, getPlayableVideo, id)
+	var i GetPlayableVideoRow
+	err := row.Scan(
+		&i.Video.ID,
+		&i.Video.TitleID,
+		&i.Video.EpisodeID,
+		&i.Video.State,
+		&i.Video.Attempts,
+		&i.Video.LeaseUntil,
+		&i.Video.S3UploadID,
+		&i.Video.FileName,
+		&i.Video.SizeBytes,
+		&i.Video.ReceivedBytes,
+		&i.Video.DurationSeconds,
+		&i.Video.Video,
+		&i.Video.Audio,
+		&i.Video.Subtitles,
+		&i.Video.Error,
+		&i.Video.UploadedBy,
+		&i.Video.CreatedAt,
+		&i.Video.UpdatedAt,
+		&i.Video.ClientKey,
+		&i.Video.PackagingID,
+		&i.Video.S3Prefix,
+		&i.Video.PackageBytes,
+		&i.Video.Crop,
+		&i.Video.CropCheckedAt,
+		&i.Video.LivePackaging,
+		&i.LiveDurationSeconds,
+		&i.PlayableSeconds,
+	)
+	return i, err
 }
 
 const getUploadByClientKey = `-- name: GetUploadByClientKey :one
