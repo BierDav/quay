@@ -99,11 +99,13 @@ class PlayerOverlayTest {
 
             startPlaying(fake)
             assertEquals(null, playButton(), "as playback starts only the title shows")
+            assertTrue(texts("Arrival").isNotEmpty(), "the title shows as playback starts")
             assertTrue(fake.session.playing, "the engine plays")
             capture("phone-playing")
 
             idle(HUD_TIMEOUT_MS)
             assertEquals(null, playButton(), "the HUD hides after a while")
+            assertTrue(texts("Arrival").isEmpty(), "the title hides with the HUD")
             capture("phone-controls-hidden")
 
             tapVideo()
@@ -149,10 +151,12 @@ class PlayerOverlayTest {
 
             startPlaying(fake)
             assertEquals(null, playButton(), "as playback starts only the title shows")
+            assertTrue(texts("Arrival").isNotEmpty(), "the title shows as playback starts")
             capture("tv-playing")
 
             idle(HUD_TIMEOUT_MS)
             assertEquals(null, playButton(), "the HUD hides after a while")
+            assertTrue(texts("Arrival").isEmpty(), "the title hides with the HUD")
             capture("tv-controls-hidden")
 
             press(Key.DirectionUp)
