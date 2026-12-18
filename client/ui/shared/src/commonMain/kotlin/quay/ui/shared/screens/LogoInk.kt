@@ -9,10 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
@@ -21,9 +18,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.toArgb
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import quay.ui.shared.connect.contrastOf
@@ -60,9 +60,17 @@ internal sealed interface LogoInk {
     /** A coloured logo, lifted [amount] of the way (0 to 1) towards the ink. */
     data class Lift(val amount: Float) : LogoInk
 
+    /** Separate lettering that needs a lift, keyed by its hue. */
+    data class LiftParts(val amounts: Map<Int, Float>) : LogoInk {
+        fun colour(pixel: Color, ink: Color): Color {
+            val amount = amounts[pixel.hueKey(includeEdges = true)] ?: return pixel
+            return lerp(pixel.copy(alpha = 1f), ink, amount).copy(alpha = pixel.alpha)
+        }
+    }
+
     /** The filter that draws the logo so, on [background] in [ink]. */
     fun filter(ink: Color): ColorFilter? = when (this) {
-        Original -> null
+        Original, is LiftParts -> null
 
         Recolor -> ColorFilter.tint(ink, BlendMode.SrcIn)
 
@@ -87,26 +95,34 @@ internal fun logoInk(pixels: IntArray, background: Color, ink: Color, width: Int
     val colours = pixels.map(::Color)
     val shown = colours.filter { it.alpha >= HALF }
     if (shown.isEmpty()) return LogoInk.Original
-    val parts = colouredParts(colours, width).filter { it.size >= shown.size * PART_SHARE }
+    val parts = colouredParts(colours, width).filterValues { it.size >= shown.size * PART_SHARE }
     fun List<Color>.reads(lift: Float, contrast: Double): Boolean {
         val readable = count { contrastOf(lerp(it.copy(alpha = 1f), ink, lift), background) >= contrast }
         return readable >= size * READABLE_SHARE
     }
     fun reads(lift: Float, contrast: Double = MIN_CONTRAST): Boolean =
-        shown.reads(lift, contrast) && parts.all { it.reads(lift, contrast) }
+        shown.reads(lift, contrast) && parts.values.all { it.reads(lift, contrast) }
     if (reads(0f)) return LogoInk.Original
     val colourful = shown.count { it.saturation() >= COLOURFUL } >= shown.size * COLOURFUL_SHARE
     // A logo with a coloured part of its own is not one colour, so it keeps its colours and is lifted.
     if (!colourful && parts.isEmpty()) return LogoInk.Recolor
-    // The least lift that makes it read, to a hundredth, aiming a little past the minimum so that rounding to 8 bits
-    // and smoothing the logo's edges as it is scaled do not drop it back under.
+    val darkParts = parts.filterValues { !it.reads(0f, MIN_CONTRAST) }
+    return if (darkParts.isNotEmpty() && darkParts.size < parts.size) {
+        LogoInk.LiftParts(darkParts.mapValues { (_, part) -> liftUntil { part.reads(it, PART_CONTRAST) } })
+    } else {
+        LogoInk.Lift(liftUntil { reads(it, LIFT_CONTRAST) })
+    }
+}
+
+/** Find the least lift that leaves enough contrast after scaling and rounding. */
+private inline fun liftUntil(reads: (Float) -> Boolean): Float {
     var low = 0f
     var high = 1f
     repeat(LIFT_STEPS) {
         val middle = (low + high) / 2
-        if (reads(middle, LIFT_CONTRAST)) high = middle else low = middle
+        if (reads(middle)) high = middle else low = middle
     }
-    return LogoInk.Lift(high)
+    return high
 }
 
 private fun Color.saturation(): Float {
@@ -120,7 +136,7 @@ private fun Color.saturation(): Float {
  * colour of its own: solid pixels with no pixel of another colour within [NEAR] of them. An outline or a shadow hugs
  * the lettering it belongs to, so it is not a part, and half-opaque edges do not count.
  */
-private fun colouredParts(colours: List<Color>, width: Int): Collection<List<Color>> {
+private fun colouredParts(colours: List<Color>, width: Int): Map<Int, List<Color>> {
     val hues = IntArray(colours.size) { colours[it].hueKey() }
     fun apart(index: Int): Boolean {
         val x = index % width
@@ -131,12 +147,12 @@ private fun colouredParts(colours: List<Color>, width: Int): Collection<List<Col
         return around.all { it == NONE || it == hues[index] }
     }
     return colours.indices.filter { hues[it] >= 0 && colours[it].alpha >= SOLID && apart(it) }
-        .groupBy { hues[it] }.values.map { part -> part.map { colours[it] } }
+        .groupBy { hues[it] }.mapValues { (_, part) -> part.map { colours[it] } }
 }
 
 /** This pixel's [hueSector]; [GREY] when it is shown without a colour of its own, [NONE] when it is not shown. */
-private fun Color.hueKey(): Int = when {
-    alpha < HALF -> NONE
+private fun Color.hueKey(includeEdges: Boolean = false): Int = when {
+    alpha < if (includeEdges) MIN_ALPHA else HALF -> NONE
     saturation() < COLOURFUL -> GREY
     else -> hueSector()
 }
@@ -153,31 +169,70 @@ private fun Color.hueSector(): Int {
     return ((sixths * 60f + 15f) / 30f).toInt() % 12
 }
 
-/** The logo's pixels, drawn small: enough to tell its colours apart. */
-private fun Painter.samplePixels(): IntArray? = runCatching {
-    val bitmap = ImageBitmap(SAMPLE_WIDTH, SAMPLE_HEIGHT)
+/** Samples a painter at a known size without changing its transparency. */
+private fun Painter.samplePixels(width: Int, height: Int): IntArray? = runCatching {
+    val bitmap = ImageBitmap(width, height)
     CanvasDrawScope().draw(
         Density(1f),
         LayoutDirection.Ltr,
         Canvas(bitmap),
-        Size(SAMPLE_WIDTH.toFloat(), SAMPLE_HEIGHT.toFloat()),
+        Size(width.toFloat(), height.toFloat()),
     ) { draw(size) }
     val map = bitmap.toPixelMap()
-    IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) { map[it % SAMPLE_WIDTH, it / SAMPLE_WIDTH].toArgb() }
+    IntArray(width * height) { map[it % width, it / width].toArgb() }
 }.getOrNull()
 
-/** What each logo turned out to need, by URL, so a logo seen before is inked right from its first frame. */
-private val inks = mutableMapOf<String, LogoInk>()
+/** The low-resolution outline follows the visible pixels and leaves the gaps in the logo open. */
+private data class LogoShadow(val picture: Size, val alignment: Alignment, val pixels: IntArray) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val fitted = picture * ContentScale.Fit.computeScaleFactor(picture, size)
+        val box = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val at = alignment.align(IntSize(fitted.width.roundToInt(), fitted.height.roundToInt()), box, layoutDirection)
+        val height = pixels.size / SHADOW_WIDTH
+        val dx = fitted.width / SHADOW_WIDTH
+        val dy = fitted.height / height
+        val path = Path()
+        for (row in 0 until height) {
+            val top = at.y + row * dy
+            var left = 0
+            while (left < SHADOW_WIDTH) {
+                if (Color(pixels[row * SHADOW_WIDTH + left]).alpha < HALF) {
+                    left++
+                    continue
+                }
+                var right = left + 1
+                while (right < SHADOW_WIDTH && Color(pixels[row * SHADOW_WIDTH + right]).alpha >= HALF) right++
+                path.addRect(Rect(at.x + left * dx, top, at.x + right * dx, top + dy))
+                left = right
+            }
+        }
+        return Outline.Generic(path)
+    }
+}
 
-/**
- * A title's logo from [url], inked so it reads on [background] ([LogoInk]); [onError] when it does not load. The
- * caller sizes it.
- *
- * An inked logo is judged against [background], but a hero draws it over the title's artwork, which its scrim only
- * partly covers towards the logo's far end: there "Your Christmas or Mine 2"'s green sat on bright snow. So an inked
- * logo stands on a soft ground of [background], and is seen on the page it was judged against. A logo that reads as
- * it is stays as it is.
- */
+private fun Size.heightAt(width: Int): Int = (width * height / this.width).roundToInt().coerceAtLeast(1)
+
+private fun Painter.liftParts(ink: Color, treatment: LogoInk.LiftParts): Painter {
+    val size = intrinsicSize
+    val scale = min(1f, MAX_LOGO_EDGE / max(size.width, size.height))
+    val width = (size.width * scale).roundToInt().coerceAtLeast(1)
+    val height = (size.height * scale).roundToInt().coerceAtLeast(1)
+    val pixels = samplePixels(width, height) ?: return this
+    for (index in pixels.indices) pixels[index] = treatment.colour(Color(pixels[index]), ink).toArgb()
+    return BitmapPainter(logoBitmap(pixels, width, height))
+}
+
+internal expect fun logoBitmap(pixels: IntArray, width: Int, height: Int): ImageBitmap
+
+private fun Painter.shadowFor(treatment: LogoInk, alignment: Alignment): LogoShadow? {
+    val size = intrinsicSize
+    if (treatment == LogoInk.Original || !size.isSpecified || size.isEmpty()) return null
+    return samplePixels(SHADOW_WIDTH, size.heightAt(SHADOW_WIDTH).coerceAtMost(SHADOW_WIDTH))?.let {
+        LogoShadow(size, alignment, it)
+    }
+}
+
+/** A title's logo, inked for the page and given a close shadow wherever lettering needed help. */
 @Composable
 fun TitleLogoImage(
     url: String,
@@ -190,71 +245,49 @@ fun TitleLogoImage(
     val ink = MaterialTheme.colorScheme.onSurface
     val context = LocalPlatformContext.current
     val request = remember(url, context) { ImageRequest.Builder(context).data(url).readablePixels().build() }
-    var logoInk by remember(url) { mutableStateOf(inks[url]) }
-    var logoSize by remember(url) { mutableStateOf(Size.Unspecified) }
-    val grounded = logoInk.let { it != null && it != LogoInk.Original } &&
-        logoSize.isSpecified && logoSize.width > 0f && logoSize.height > 0f
+    var treatment by remember(url, background, ink) { mutableStateOf<LogoInk?>(null) }
+    var shadow by remember(url, alignment) { mutableStateOf<LogoShadow?>(null) }
     AsyncImage(
         model = request,
         contentDescription = contentDescription,
         contentScale = ContentScale.Fit,
         alignment = alignment,
-        colorFilter = logoInk?.filter(ink),
-        // Hidden until it is known how to ink it, so a dark logo never flashes up unreadable.
-        alpha = if (logoInk == null) 0f else 1f,
-        onSuccess = { state ->
-            logoSize = state.painter.intrinsicSize
-            if (logoInk == null) {
-                val found = state.painter.samplePixels()?.let { logoInk(it, background, ink) } ?: LogoInk.Original
-                inks[url] = found
-                logoInk = found
+        colorFilter = treatment?.filter(ink),
+        alpha = if (treatment == null) 0f else 1f,
+        transform = { state ->
+            if (state is AsyncImagePainter.State.Success) {
+                val painter = state.painter
+                val size = painter.intrinsicSize
+                val sampled = painter.samplePixels(SAMPLE_WIDTH, SAMPLE_HEIGHT)
+                val found = sampled?.let { logoInk(it, background, ink) } ?: LogoInk.Original
+                treatment = found
+                shadow = painter.shadowFor(found, alignment)
+                if (found is LogoInk.LiftParts && size.isSpecified && !size.isEmpty()) {
+                    state.copy(painter = painter.liftParts(ink, found))
+                } else {
+                    state
+                }
+            } else {
+                state
             }
         },
-        onError = { onError() },
-        modifier = if (grounded) {
-            modifier
-                .dropShadow(
-                    FittedShape(logoSize, alignment, rounded = true),
-                    Shadow(radius = GROUND_RADIUS, color = background, spread = GROUND_SPREAD, alpha = GROUND_ALPHA),
-                )
-                .dropShadow(
-                    FittedShape(logoSize, alignment, rounded = false),
-                    Shadow(radius = CORE_RADIUS, color = background, spread = CORE_SPREAD),
-                )
-        } else {
-            modifier
-        },
+        onState = { if (it is AsyncImagePainter.State.Error) onError() },
+        modifier = shadow?.let {
+            modifier.dropShadow(it, Shadow(radius = 4.dp, color = background, spread = 5.dp))
+        } ?: modifier,
     )
 }
 
-/** Where a [picture]-sized image is drawn, fitted ([ContentScale.Fit]) into a box at [alignment]; [rounded]-ended. */
-private data class FittedShape(val picture: Size, val alignment: Alignment, val rounded: Boolean) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val fitted = picture * ContentScale.Fit.computeScaleFactor(picture, size)
-        val box = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        val at = alignment.align(IntSize(fitted.width.roundToInt(), fitted.height.roundToInt()), box, layoutDirection)
-        val area = Rect(Offset(at.x.toFloat(), at.y.toFloat()), fitted)
-        return if (rounded) Outline.Rounded(RoundRect(area, CornerRadius(area.height / 2))) else Outline.Rectangle(area)
-    }
-}
-
-/**
- * The ground under an inked logo: a soft halo, grown [GROUND_SPREAD] past it and blurred over [GROUND_RADIUS] at
- * [GROUND_ALPHA], and within it an opaque core that hugs the logo's bounds, grown [CORE_SPREAD] and blurred only over
- * [CORE_RADIUS], so it hides the artwork wholly behind the lettering out to its ends: on a dark page, a tenth of
- * bright snow showing through is enough to cost a lifted logo its contrast.
- */
-private val GROUND_RADIUS = 32.dp
-private val GROUND_SPREAD = 16.dp
-private const val GROUND_ALPHA = 0.9f
-private val CORE_RADIUS = 12.dp
-private val CORE_SPREAD = 20.dp
+private const val SHADOW_WIDTH = 192
+private const val MAX_LOGO_EDGE = 768
+private const val MIN_ALPHA = 0.01f
 
 /** WCAG's minimum for large text and graphics. */
 private const val MIN_CONTRAST = 3.0
 
 /** What a lifted logo aims for: [MIN_CONTRAST] with headroom. */
 private const val LIFT_CONTRAST = 3.3
+private const val PART_CONTRAST = 4.4
 
 /** How much of a logo must keep [MIN_CONTRAST] for it to read: its letters, if not every shadow or outline. */
 private const val READABLE_SHARE = 0.6f

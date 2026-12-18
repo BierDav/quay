@@ -68,12 +68,12 @@ class LogoInkTest {
             }
         }
         val found = logoInk(pixels, background, ink, WIDTH)
-        assertIs<LogoInk.Lift>(found)
-        val green2 = lerp(green, ink, found.amount)
-        val red2 = lerp(red, ink, found.amount)
+        assertIs<LogoInk.LiftParts>(found)
+        val green2 = found.colour(green, ink)
+        val red2 = found.colour(red, ink)
         assertTrue(contrastOf(green2, background) >= 3.0, "the green reads once lifted: $green2")
         assertTrue(green2.green > green2.red + 0.1f, "still green: $green2")
-        assertTrue(red2.red > red2.green + 0.3f, "still red: $red2")
+        assertEquals(red, red2, "lettering that reads keeps its original colour")
     }
 
     @Test
