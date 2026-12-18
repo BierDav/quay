@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,11 +47,10 @@ func (a *stuckArchive) Delete(context.Context, string) error {
 	return errors.New("test archive keeps its files")
 }
 
-// TestWorkerReplicasPackageTogetherAndOneLeads runs two workers on one
-// database: both package a queued video at the same time, and only the one
-// holding the leader lock runs the archive tiers, until it stops and the
-// other takes over.
-func TestWorkerReplicasPackageTogetherAndOneLeads(t *testing.T) {
+// TestWorkerRolesPackageTogether runs two workers on one database, one with
+// every tier and one that only packages: both package a queued video at the
+// same time, and only the first runs the archive tier.
+func TestWorkerRolesPackageTogether(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	db := storetest.OpenTestStore(t)
@@ -83,15 +83,18 @@ func TestWorkerReplicasPackageTogetherAndOneLeads(t *testing.T) {
 		done    chan struct{}
 	}
 	replicas := make([]*replica, 2)
-	for i, name := range []string{"a", "b"} {
+	for i, name := range []string{"all", "package"} {
 		workerCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 		r := &replica{archive: &stuckArchive{}, stop: stop, done: make(chan struct{})}
 		replicas[i] = r
-		service := &Service{DB: db, Storage: barrierStorage{name: name, opened: opened, release: release}, Archive: r.archive}
+		service := &Service{
+			DB: db, Storage: barrierStorage{name: name, opened: opened, release: release},
+			Archive: r.archive, PackageOnly: name == "package",
+		}
 		scratch := t.TempDir()
 		go func() {
 			defer close(r.done)
-			service.runWorker(workerCtx, scratch, 20*time.Millisecond, logger)
+			service.RunWorker(workerCtx, scratch, logger)
 		}()
 	}
 	t.Cleanup(func() {
@@ -100,6 +103,7 @@ func TestWorkerReplicasPackageTogetherAndOneLeads(t *testing.T) {
 			<-r.done
 		}
 	})
+	all, packager := replicas[0], replicas[1]
 
 	// Each worker packages one video at a time, so two sources open at
 	// once are two workers packaging side by side.
@@ -111,38 +115,20 @@ func TestWorkerReplicasPackageTogetherAndOneLeads(t *testing.T) {
 			t.Fatalf("only %q started packaging; want both workers packaging at once", first)
 		}
 	}
-	if first[:1] == second[:1] || first[2:] == second[2:] {
+	nameOf := func(opened string) string { name, _, _ := strings.Cut(opened, " "); return name }
+	keyOf := func(opened string) string { _, key, _ := strings.Cut(opened, " "); return key }
+	if nameOf(first) == nameOf(second) || keyOf(first) == keyOf(second) {
 		t.Fatalf("packaging %q and %q; want two workers on two videos", first, second)
 	}
 	close(release)
 
-	waitFor := func(what string, done func() bool) {
-		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s", what)
-			}
+	for deadline := time.Now().Add(10 * time.Second); all.archive.deletes.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the worker with every tier to run the archive tier")
 		}
 	}
-	waitFor("a worker to lead", func() bool {
-		return replicas[0].archive.deletes.Load() > 0 || replicas[1].archive.deletes.Load() > 0
-	})
-	leader, follower := replicas[0], replicas[1]
-	if follower.archive.deletes.Load() > 0 {
-		leader, follower = follower, leader
-	}
-	// The follower tries the lock every 20 ms meanwhile.
-	time.Sleep(300 * time.Millisecond)
-	if n := follower.archive.deletes.Load(); n != 0 {
-		t.Fatalf("both workers ran the archive tier (the follower %d times)", n)
-	}
-
-	leader.stop()
-	<-leader.done
-	led := leader.archive.deletes.Load()
-	waitFor("the other worker to take over", func() bool { return follower.archive.deletes.Load() > 0 })
-	if n := leader.archive.deletes.Load(); n != led {
-		t.Fatalf("the stopped leader ran the archive tier %d more times", n-led)
+	if n := packager.archive.deletes.Load(); n != 0 {
+		t.Fatalf("the packaging-only worker ran the archive tier %d times", n)
 	}
 
 	var attempted int
