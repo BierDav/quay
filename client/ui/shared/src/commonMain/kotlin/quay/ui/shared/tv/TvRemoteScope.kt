@@ -95,16 +95,18 @@ internal object TvNoFocusScroll : BringIntoViewSpec {
  * a ring shows from across the room which item has it, and OK presses it. The remote's Back goes back one step
  * (closing the player, a page, then returning to Home) and calls [onExit] once there is nowhere left to go back to.
  * Something always holds focus, so the remote never presses keys into nothing: when the focused item goes away,
- * focus returns to the screen's first item.
+ * focus returns to the screen's first item. While not [active] (a player docked in a corner of the TV's pages, say),
+ * it neither takes focus nor answers Back, and leaves both to the screens around it.
  */
 @Composable
 fun TvRemoteScope(
     remote: TvRemote,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val owner = rememberNavigationEventDispatcherOwner()
+    val owner = rememberNavigationEventDispatcherOwner(enabled = active)
     val input = remember { TvBackInput() }
     DisposableEffect(owner, input) {
         val dispatcher = owner.navigationEventDispatcher
@@ -121,7 +123,7 @@ fun TvRemoteScope(
         LocalTvMode provides true,
         LocalTvRemote provides remote,
     ) {
-        TvSnapScrolling { TvFocusRoot(modifier, content) }
+        TvSnapScrolling { TvFocusRoot(active, modifier, content) }
     }
 }
 
@@ -203,7 +205,7 @@ internal class TvBackInput : NavigationEventInput() {
 }
 
 @Composable
-private fun TvFocusRoot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val focusManager = LocalFocusManager.current
     val root = remember { FocusRequester() }
     val focus = remember { TvRootFocus() }
@@ -215,7 +217,8 @@ private fun TvFocusRoot(modifier: Modifier = Modifier, content: @Composable () -
         }
     }
     // Nothing focused: keys from the remote would reach no screen. The root takes focus and passes it on.
-    LaunchedEffect(focus) {
+    LaunchedEffect(focus, active) {
+        if (!active) return@LaunchedEffect
         snapshotFlow { focus.within }.collect { within ->
             if (!within) {
                 withFrameNanos {}

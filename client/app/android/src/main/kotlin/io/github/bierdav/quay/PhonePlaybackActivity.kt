@@ -98,7 +98,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot) {
         val title = intent.getStringExtra("title").orEmpty()
         val episode = intent.getStringExtra("episodeTitle")
-        val start = intent.getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
+        val start = intent.startPositionSeconds()
         val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope, start)
         playback = session
         app.connect.bind(session, ::finish)
@@ -261,20 +261,6 @@ class PhonePlaybackActivity : ComponentActivity() {
         updatePip()
     }
 
-    /** Ten seconds back and forward beside play and pause, as in the player. */
-    private fun seekButtons(): List<CommandButton> = listOf(
-        CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
-            .setDisplayName("Back 10 seconds")
-            .setSlots(CommandButton.SLOT_BACK)
-            .build(),
-        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
-            .setDisplayName("Forward 10 seconds")
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .build(),
-    )
-
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -347,6 +333,9 @@ class PhonePlaybackActivity : ComponentActivity() {
             .putExtra("title", title)
             .putExtra("episodeTitle", episodeTitle)
 
+        /** Where [intent] starts playback instead of the saved position, if it says. */
+        fun Intent.startPositionSeconds(): Double? = getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
+
         fun Intent.playbackSlot(): PlaybackSlot? {
             val profile = getStringExtra("profile") ?: return null
             val title = getStringExtra("titleId") ?: return null
@@ -361,3 +350,18 @@ class PhonePlaybackActivity : ComponentActivity() {
         }
     }
 }
+
+/** Ten seconds back and forward beside play and pause in the media notification, as in the player. */
+@OptIn(UnstableApi::class)
+internal fun seekButtons(): List<CommandButton> = listOf(
+    CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
+        .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+        .setDisplayName("Back 10 seconds")
+        .setSlots(CommandButton.SLOT_BACK)
+        .build(),
+    CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
+        .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+        .setDisplayName("Forward 10 seconds")
+        .setSlots(CommandButton.SLOT_FORWARD)
+        .build(),
+)
