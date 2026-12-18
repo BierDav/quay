@@ -74,6 +74,8 @@ internal class PhonePlayback(
     private val startPositionSeconds: Double? = null,
     /** The player the previous episode's session loaded for this one ([preload]); it plays from where it waits. */
     private var handedOver: PhonePreload? = null,
+    /** Opens paused: the app reopened a player that was paused, or that it quit long ago. */
+    startPaused: Boolean = false,
 ) : Player.Listener,
     PlayerPlayback {
     /** This session's work, which [close] ends: the activity plays on with the next episode's session. */
@@ -119,7 +121,7 @@ internal class PhonePlayback(
      * Whether play is wanted: it starts playing on its own, and a pause (from the screen, Connect or a media
      * control) while the stream opens holds; [load] applies it when it prepares the item.
      */
-    private var wantsPlay by mutableStateOf(true)
+    private var wantsPlay by mutableStateOf(!startPaused)
 
     /** The player's state as of its last event, mirrored so Compose sees [status] change. */
     private var flags by mutableStateOf(PlayerFlags(player))
@@ -226,6 +228,9 @@ internal class PhonePlayback(
 
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     override val trailer: Boolean get() = slot.trailer
+
+    /** Whether the video is in the player, so its position is where it plays rather than 0 before it opened. */
+    val ready: Boolean get() = loaded
 
     init {
         app.appScope.launch {

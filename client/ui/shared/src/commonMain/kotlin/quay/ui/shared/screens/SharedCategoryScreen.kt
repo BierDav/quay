@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -61,6 +60,7 @@ import quay.ui.resources.category_watchlist_empty
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
+import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.tv.tvSnapScroll
 
 /**
@@ -174,7 +174,7 @@ private fun LocalCategoryGrid(
                 )
             }
         } else {
-            val gridState = rememberLazyListState()
+            val gridState = rememberPageListState()
             LazyColumn(
                 state = gridState,
                 modifier = Modifier.fillMaxSize().tvSnapScroll(gridState, Orientation.Vertical),
@@ -280,7 +280,7 @@ private fun RemoteCategoryGrid(
 ) {
     val lang = tmdbLanguageTag()
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val listState = rememberPageListState()
     val state = rememberRemoteCategoryState(listState, source, lang, platform)
     val disliked = dislikedTitles(store).catalogIds
     val visible = remember(state.items, disliked) {

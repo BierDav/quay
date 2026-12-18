@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,6 +22,7 @@ import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
@@ -87,6 +89,14 @@ class MainActivity : ComponentActivity() {
                         val platform = remember(auth.store) {
                             AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
                         }
+                        val uiState = remember(auth.server, auth.store) {
+                            quayApp.uiState(auth.server, auth.store.profileId.value)
+                        }
+                        // The player open when Quay went down opens again, playing only after a quick restart. Once
+                        // per process: if Android recreated the player itself, it took it first.
+                        LaunchedEffect(uiState) {
+                            uiState.restorePlayback(auth.store, platform)?.request?.let(platform::play)
+                        }
                         val connect by quayApp.connect.host.collectAsStateWithLifecycle()
                         val cast = remember { PhoneCastTargets(this) }
                         QuayApp(
@@ -97,6 +107,7 @@ class MainActivity : ComponentActivity() {
                             applyTheme = false,
                             connect = connect,
                             cast = cast,
+                            uiState = uiState,
                         )
                     }
                 }

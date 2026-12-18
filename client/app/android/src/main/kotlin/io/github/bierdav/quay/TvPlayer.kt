@@ -17,7 +17,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.TvPlayerDock
 
 /**
@@ -42,12 +43,15 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
     var onPlayerEvents: () -> Unit = {}
 
     private var mediaSession: MediaSession? = null
+    private var uiState: UiStateKeeper? = null
+    private var windowStarted = false
 
     init {
         val scope = activity.lifecycleScope
         scope.launch {
             while (true) {
                 playback?.let(app.connect::report)
+                if (windowStarted || activity.isInPictureInPictureMode) savePlayer()
                 delay(CONNECT_REPORT_MS)
             }
         }
@@ -67,10 +71,22 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
         }
     }
 
-    /** Plays [slot] full screen in place of whatever played. */
-    fun play(store: ProfileSyncStore, slot: PlaybackSlot, title: String, episode: String?, start: Double? = null) {
+    /** Plays [request] full screen in place of whatever played. */
+    fun play(active: PhoneAuthState.SignedIn, request: PlaybackRequest) {
         close()
-        val session = PhonePlayback(app, store, slot, title, episode, activity.lifecycleScope, start)
+        val profileId = active.store.profileId.value
+        uiState = app.uiState(active.server, profileId).also { it.takeRestoredPlayback() }
+        val slot = PlaybackSlot(profileId, request.titleId, request.episodeId, request.videoId, request.trailer)
+        val session = PhonePlayback(
+            app,
+            active.store,
+            slot,
+            request.title,
+            request.subtitle,
+            activity.lifecycleScope,
+            request.startPositionSeconds,
+            startPaused = request.startPaused,
+        )
         playback = session
         app.connect.bind(session, ::close)
         session.player.addListener(object : Player.Listener {
@@ -78,6 +94,7 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
                 if (playback !== session) return
                 onPlayerEvents()
                 app.connect.report(session)
+                if (windowStarted || activity.isInPictureInPictureMode) savePlayer()
             }
         })
         mediaSession = MediaSession.Builder(activity, session.player)
@@ -94,14 +111,19 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
             .setMediaButtonPreferences(seekButtons())
             .setCallback(PlaybackSessionCallback)
             .build()
-        dock.show(title)
+        dock.show(request.title)
         session.load()
     }
 
-    /** Closes the player, saving where it got to. */
-    fun close() {
+    /** Stops the open title, so a restart goes back to browsing. */
+    fun close() = release(clearSavedPlayer = true)
+
+    /** Releases the activity's media resources, leaving a checkpoint when Android destroys the window. */
+    fun release(clearSavedPlayer: Boolean) {
         val session = playback ?: return
+        if (clearSavedPlayer) uiState?.playerClosed(session.slot.videoId)
         playback = null
+        uiState = null
         mediaSession?.let {
             PlaybackService.hide(it)
             it.release()
@@ -116,15 +138,22 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
 
     /** In front again: the notification Android may have refused from the background can show now. */
     fun onStart() {
+        windowStarted = true
         val session = mediaSession ?: return
         if (playback?.status?.controllable == true) PlaybackService.show(activity, session)
     }
 
     /** Quay left the screen: it pauses, unless it plays on in picture in picture ([pip]) or on a Cast device. */
     fun onStop(pip: Boolean) {
+        windowStarted = false
         val session = playback ?: return
+        savePlayer()
         if (!pip && !session.isCasting) session.pause()
         session.savePosition()
+    }
+
+    private fun savePlayer() {
+        playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }
     }
 
     private companion object {

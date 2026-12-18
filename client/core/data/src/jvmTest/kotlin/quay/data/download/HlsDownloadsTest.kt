@@ -25,16 +25,21 @@ class HlsDownloadsTest {
     private val root = FakeHlsServer.tempDir()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private fun downloads(gate: DownloadGate = DownloadGate()) = HlsDownloads(
+    private fun downloads(
+        gate: DownloadGate = DownloadGate(),
+        scope: CoroutineScope = this.scope,
+        metered: Boolean = false,
+    ) = HlsDownloads(
         root = root,
         scope = scope,
         io = Dispatchers.IO,
         streamUrl = { server.masterUrl() },
-        pauseOnMetered = MutableStateFlow(false),
-        isMetered = { false },
+        pauseOnMetered = MutableStateFlow(metered),
+        isMetered = { metered },
         gate = gate,
         http = HlsHttp(server.client),
         retryDelaysMs = emptyList(),
+        meteredRecheckMs = 10L,
     )
 
     private suspend fun HlsDownloads.awaitStatus(videoId: String, status: DownloadStatus): DownloadState =
@@ -236,5 +241,152 @@ class HlsDownloadsTest {
         // A retry after a restart keeps its place among the show's episodes.
         assertEquals(DownloadOrder("show", 2, 3), states.getValue("stopped").order)
         assertEquals("Download again to play offline", states.getValue("legacy").error)
+    }
+
+    @Test
+    fun aDownloadTheAppQuitInTheMiddleOfCarriesOnAtTheNextStart() = runBlocking<Unit> {
+        // Half of it got saved before the app quit: a run killed mid-way leaves no reason why it stopped.
+        val broken = server.segmentName("main", 2)
+        server.failing[broken] = 404
+        val first = downloads()
+        first.enqueue("v1", "Show S1E1", DownloadOrder("show", 1, 1))
+        first.awaitStatus("v1", DownloadStatus.FAILED)
+        // As a run killed mid-way leaves it: still wanted, with no reason why it stopped.
+        SystemFileSystem.delete(Path(root, "v1", HlsDownloads.FAILED))
+        Path(root, "v1", HlsDownloads.PENDING).writeText("")
+        server.failing.clear()
+        val saved = server.requestsOf(server.segmentName("main", 0))
+
+        val next = downloads()
+        next.resumeInterrupted()
+        next.awaitStatus("v1", DownloadStatus.DONE)
+        assertNotNull(next.localPlaylist("v1"))
+        assertEquals(saved, server.requestsOf(server.segmentName("main", 0)), "a saved segment was fetched again")
+        assertEquals("Show S1E1", next.downloads.value.getValue("v1").label)
+        assertEquals(DownloadOrder("show", 1, 1), next.downloads.value.getValue("v1").order)
+    }
+
+    @Test
+    fun aDownloadThatFailedStaysFailedAtTheNextStart() = runBlocking<Unit> {
+        server.failing[server.segmentName("main", 1)] = 404
+        val first = downloads()
+        first.enqueue("v1")
+        first.awaitStatus("v1", DownloadStatus.FAILED)
+        server.failing.clear()
+
+        val next = downloads()
+        next.resumeInterrupted()
+        val state = next.downloads.value.getValue("v1")
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals("This video is no longer on the server", state.error)
+        assertFalse(next.running.value, "a failed download started again by itself")
+
+        // Retried by hand, it is no longer failed, so quitting in the middle of it would carry on.
+        next.retry("v1")
+        next.awaitStatus("v1", DownloadStatus.DONE)
+        assertFalse(Path(root, "v1", HlsDownloads.FAILED).exists())
+    }
+
+    @Test
+    fun aDownloadThatFailedBeforeItsPackageStaysListedAtTheNextStart() = runBlocking<Unit> {
+        server.failing["master.m3u8"] = 404
+        val first = downloads()
+        first.enqueue("v1", "Show S1E4", DownloadOrder("show", 1, 4))
+        first.awaitStatus("v1", DownloadStatus.FAILED)
+        assertFalse(Path(root, "v1", HlsDownloads.SOURCE).exists())
+
+        val next = downloads()
+        next.resumeInterrupted()
+        val state = next.downloads.value.getValue("v1")
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals("This video is no longer on the server", state.error)
+        assertEquals("Show S1E4", state.label)
+        assertFalse(next.running.value, "a failed download started again by itself")
+    }
+
+    @Test
+    fun replacingThePackageKeepsTheRecordThatItIsWanted() {
+        val dir = Path(root, "v1")
+        SystemFileSystem.createDirectories(Path(dir, "audio"))
+        Path(dir, HlsDownloads.PENDING).writeText("")
+        Path(dir, HlsDownloads.LABEL).writeText("Show S1E1")
+        Path(dir, HlsDownloads.ORDER).writeText(DownloadOrder("show", 1, 1).encode())
+        Path(dir, HlsDownloads.SOURCE).writeText("old")
+        Path(dir, HlsDownloads.TOTAL).writeText("3")
+        Path(dir, "seg0.m4s").writeText("x")
+        Path(dir, "audio", "seg0.m4s").writeText("x")
+
+        downloads().clearPackage(dir)
+
+        assertEquals(
+            setOf(HlsDownloads.PENDING, HlsDownloads.LABEL, HlsDownloads.ORDER),
+            SystemFileSystem.list(dir).map { it.name }.toSet(),
+        )
+    }
+
+    @Test
+    fun resumingTakesUpDownloadsAlreadyListedAsInterrupted() = runBlocking<Unit> {
+        SystemFileSystem.createDirectories(Path(root, "v1"))
+        Path(root, "v1", HlsDownloads.SOURCE).writeText("x")
+        Path(root, "v1", HlsDownloads.PENDING).writeText("")
+        val engine = downloads()
+        // The Downloads page read the disk before the profile was open.
+        engine.refresh()
+        assertEquals(HlsDownloads.INTERRUPTED, engine.downloads.value.getValue("v1").error)
+
+        engine.resumeInterrupted()
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+    }
+
+    @Test
+    fun aQueuedDownloadComesBackAfterARestartWithItsLabelAndPlace() = runBlocking<Unit> {
+        // Waiting for an unmetered network, nothing of it is saved yet when the app quits.
+        val running = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = downloads(scope = running, metered = true)
+        first.enqueue("v1", "Show S1E2", DownloadOrder("show", 1, 2))
+        first.awaitStatus("v1", DownloadStatus.WAITING_FOR_UNMETERED)
+        running.coroutineContext.job.cancelAndJoin()
+
+        val next = downloads()
+        next.resumeInterrupted()
+        next.awaitStatus("v1", DownloadStatus.DONE)
+        assertEquals("Show S1E2", next.downloads.value.getValue("v1").label)
+        assertEquals(DownloadOrder("show", 1, 2), next.downloads.value.getValue("v1").order)
+    }
+
+    @Test
+    fun aDownloadStoppedBeforeQuayNotedWhatIsWantedIsNotTakenUp() = runBlocking<Unit> {
+        // Partly saved by an earlier version, which noted no failure either: it may have failed for good.
+        SystemFileSystem.createDirectories(Path(root, "v1"))
+        Path(root, "v1", HlsDownloads.SOURCE).writeText("x")
+        val engine = downloads()
+        engine.resumeInterrupted()
+        assertEquals(DownloadStatus.FAILED, engine.downloads.value.getValue("v1").status)
+        assertFalse(engine.running.value, "a download nobody asked for again started by itself")
+    }
+
+    @Test
+    fun aRemovedDownloadStaysRemovedIfTheAppQuitsBeforeItsFilesAreGone() = runBlocking<Unit> {
+        val running = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = downloads(scope = running, metered = true)
+        first.enqueue("v1", "Show S1E1")
+        first.awaitStatus("v1", DownloadStatus.WAITING_FOR_UNMETERED)
+        assertTrue(Path(root, "v1", HlsDownloads.PENDING).exists())
+        first.remove("v1")
+        // Noted at once, before the files go in the background.
+        assertFalse(Path(root, "v1", HlsDownloads.PENDING).exists())
+        running.coroutineContext.job.cancelAndJoin()
+
+        // As if the app quit before the folder was deleted.
+        SystemFileSystem.createDirectories(Path(root, "v2"))
+        Path(root, "v2", HlsDownloads.SOURCE).writeText("x")
+        Path(root, "v2", HlsDownloads.PENDING).writeText("")
+        Path(root, "v2", HlsDownloads.REMOVED).writeText("")
+        val next = downloads()
+        next.resumeInterrupted()
+        assertNull(next.downloads.value["v1"])
+        assertNull(next.downloads.value["v2"])
+        assertFalse(next.running.value)
+        assertFalse(Path(root, "v2").exists(), "what the removal left behind stays on disk")
     }
 }

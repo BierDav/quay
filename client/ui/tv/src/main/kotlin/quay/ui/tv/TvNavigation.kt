@@ -28,15 +28,18 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
@@ -55,11 +58,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavKey
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
 import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.navigation.QuayRoute
+import quay.ui.shared.restore.KeepPagesSaved
+import quay.ui.shared.restore.LocalPageMemory
+import quay.ui.shared.restore.PageMemoryOf
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.dropMissingTitles
 import quay.ui.shared.tv.TvPlayerDock
 import quay.ui.shared.tv.TvSidebarBackHandler
 import quay.ui.shared.tv.nowPlayingActions
@@ -76,18 +87,50 @@ internal enum class TvTab(val label: String, val icon: ImageVector) {
 
     /** What takes focus when the user opens this destination. */
     val initialFocus: String get() = if (this == HOME) HOME_INITIAL_FOCUS else TV_CONTENT_FOCUS
+
+    /** The page this destination is, as the phone and the desktop name it. */
+    val route: QuayRoute
+        get() = when (this) {
+            SEARCH -> QuayRoute.Search
+            HOME -> QuayRoute.Home
+            ACCOUNT -> QuayRoute.Account
+        }
+
+    companion object {
+        /** The destination the stack [routes] starts with; Home for one the TV has not. */
+        fun of(routes: List<QuayRoute>): TvTab = entries.firstOrNull { it.route == routes.firstOrNull() } ?: HOME
+    }
 }
 
-/** A title page opened on top of the sidebar screens; [id] keeps its saved state apart from other pages. */
-private class TvTitleEntry(val id: Int, val titleId: String) {
-    val focus = TvFocusMemory(TITLE_INITIAL_FOCUS)
+/**
+ * A title page opened on top of the sidebar screens; [id] keeps its saved state apart from other pages. A page the
+ * last run left open focuses [initialFocus], the item that had focus then.
+ */
+private class TvTitleEntry(val id: Int, val titleId: String, initialFocus: String? = null) {
+    val route = QuayRoute.TitleDetail(titleId)
+    val focus = TvFocusMemory(initialFocus ?: TITLE_INITIAL_FOCUS)
 }
 
-/** Title pages survive the activity being recreated, for example while the player is in front. */
-private val TitleStackSaver = listSaver<SnapshotStateList<TvTitleEntry>, String>(
+/** The title pages [keeper] kept from the last run, bottom first, each to focus what it had focused. */
+private fun restoredTitles(keeper: UiStateKeeper?): SnapshotStateList<TvTitleEntry> = keeper?.initialStack.orEmpty()
+    .filterIsInstance<QuayRoute.TitleDetail>()
+    .mapIndexed { index, route -> TvTitleEntry(index + 1, route.titleId, keeper?.page(route)?.focus) }
+    .toMutableStateList()
+
+/**
+ * Title pages survive the activity being recreated, for example while the player is in front, each to focus what
+ * [keeper] noted it had focused: Android may have ended the process meanwhile, and a new keeper read it from disk.
+ */
+private fun titleStackSaver(keeper: UiStateKeeper?) = listSaver<SnapshotStateList<TvTitleEntry>, String>(
     save = { stack -> stack.map { it.titleId } },
-    restore = { ids -> ids.mapIndexed { index, id -> TvTitleEntry(index, id) }.toMutableStateList() },
+    restore = { ids ->
+        ids.mapIndexed { index, id -> TvTitleEntry(index, id, keeper?.page(QuayRoute.TitleDetail(id))?.focus) }
+            .toMutableStateList()
+    },
 )
+
+/** How long a page the last run left open waits for its focused item to come back before focusing its default. */
+private const val RESTORED_FOCUS_TIMEOUT_MS = 5_000L
 
 /**
  * The signed-in app: a Netflix-style sidebar with Search, Home and Account, and title pages that open full screen
@@ -102,9 +145,13 @@ internal fun TvSignedInApp(
     modifier: Modifier = Modifier,
     dock: TvPlayerDock? = null,
 ) {
-    var tab by rememberSaveable { mutableStateOf(TvTab.HOME) }
-    val titles = rememberSaveable(saver = TitleStackSaver) { mutableStateListOf() }
-    val tabFocus = remember { TvTab.entries.associateWith { TvFocusMemory(it.initialFocus) } }
+    val keeper = session.uiState
+    // Opens where it was when the app last quit: the same destination, with the same title pages over it.
+    var tab by rememberSaveable { mutableStateOf(keeper?.let { TvTab.of(it.initialStack) } ?: TvTab.HOME) }
+    val titles = rememberSaveable(saver = titleStackSaver(keeper)) { restoredTitles(keeper) }
+    if (keeper != null) KeepTvStack(keeper, session, tab, titles)
+    val tabFocus = remember { tabFocusOf(keeper) }
+    RestoredFocusFallback(titles, tabFocus.getValue(tab), tab.initialFocus)
     val holder = rememberSaveableStateHolder()
     val sidebarFocus = remember { FocusRequester() }
     var sidebarFocused by remember { mutableStateOf(false) }
@@ -136,7 +183,7 @@ internal fun TvSignedInApp(
     val top = titles.lastOrNull()
     if (top != null) {
         holder.SaveableStateProvider("title-${top.id}") {
-            TvTitleScreen(top.titleId, session, top.focus, open, modifier)
+            TvPage(keeper, top.route, top.focus) { TvTitleScreen(top.titleId, session, top.focus, open, modifier) }
         }
         return
     }
@@ -158,13 +205,91 @@ internal fun TvSignedInApp(
     ) {
         holder.SaveableStateProvider(tab.name) {
             val focus = tabFocus.getValue(tab)
-            when (tab) {
-                TvTab.HOME -> TvHomeScreen(homeState, session, focus, open)
-                TvTab.SEARCH -> TvSearchScreen(session, focus, searchFocusRequest, open)
-                TvTab.ACCOUNT -> TvAccountScreen(session, focus, onSignOut)
+            TvPage(keeper, tab.route, focus) {
+                when (tab) {
+                    TvTab.HOME -> TvHomeScreen(homeState, session, focus, open)
+                    TvTab.SEARCH -> TvSearchScreen(session, focus, searchFocusRequest, open)
+                    TvTab.ACCOUNT -> TvAccountScreen(session, focus, onSignOut)
+                }
             }
         }
     }
+}
+
+/**
+ * Keeps [keeper] up to date with the open destination ([tab]) and [titles], and saves the pages' scroll, season and
+ * focus once they settle; title pages whose titles were deleted since the last run are dropped, as the app opens and
+ * once the library caught up.
+ */
+@Composable
+private fun KeepTvStack(
+    keeper: UiStateKeeper,
+    session: TvSession,
+    tab: TvTab,
+    titles: SnapshotStateList<TvTitleEntry>,
+) {
+    val open by rememberUpdatedState(tab)
+    LaunchedEffect(keeper) {
+        snapshotFlow { listOf(open.route) + titles.map { it.route } }.collect(keeper::setStack)
+    }
+    LaunchedEffect(keeper) {
+        dropMissingTitles(session.store, TvTitleStack(titles), titles.map { it.titleId })
+    }
+    KeepPagesSaved(keeper)
+}
+
+/**
+ * Gives [route]'s page its memory in [keeper]: it scrolls back to where it was, keeps its season and search, and
+ * [focus] notes the item that has focus, so the page comes back to it after a restart.
+ */
+@Composable
+private fun TvPage(keeper: UiStateKeeper?, route: QuayRoute, focus: TvFocusMemory, content: @Composable () -> Unit) {
+    PageMemoryOf(keeper, route) {
+        val memory = LocalPageMemory.current
+        DisposableEffect(memory, focus) {
+            focus.page = memory
+            onDispose { if (focus.page === memory) focus.page = null }
+        }
+        content()
+    }
+}
+
+/**
+ * Focuses the open page's default item if the item it waits for from the last run doesn't turn up in time, such as
+ * a row that is gone, so the remote always has something to move from. The open page is the top of [titles], or the
+ * destination [tabFocus] belongs to, whose default is [tabDefault].
+ */
+@Composable
+private fun RestoredFocusFallback(titles: List<TvTitleEntry>, tabFocus: TvFocusMemory, tabDefault: String) {
+    val top = titles.lastOrNull()
+    val focus = top?.focus ?: tabFocus
+    val fallback = if (top != null) TITLE_INITIAL_FOCUS else tabDefault
+    LaunchedEffect(focus) {
+        val waiting = focus.restoreKey ?: return@LaunchedEffect
+        if (waiting == fallback) return@LaunchedEffect
+        delay(RESTORED_FOCUS_TIMEOUT_MS)
+        if (focus.restoreKey == waiting) focus.restoreKey = fallback
+    }
+}
+
+/** Each destination's focus memory; the one the last run left open focuses what it had focused then. */
+private fun tabFocusOf(keeper: UiStateKeeper?): Map<TvTab, TvFocusMemory> =
+    TvTab.entries.associateWith { TvFocusMemory(keeper?.page(it.route)?.focus ?: it.initialFocus) }
+
+/** [titles] as the routes they show, so pages can be dropped from it like from any other stack. */
+private class TvTitleStack(private val titles: SnapshotStateList<TvTitleEntry>) : AbstractMutableList<NavKey>() {
+    override val size: Int get() = titles.size
+
+    override fun get(index: Int): NavKey = titles[index].route
+
+    override fun add(index: Int, element: NavKey) {
+        // The sidebar is under the title pages; a stack emptied of titles leaves it, not a Home page on top.
+        if (element != QuayRoute.Home) error("Only title pages are dropped from the TV's stack")
+    }
+
+    override fun removeAt(index: Int): NavKey = titles.removeAt(index).route
+
+    override fun set(index: Int, element: NavKey): NavKey = error("Title pages are only dropped")
 }
 
 /**

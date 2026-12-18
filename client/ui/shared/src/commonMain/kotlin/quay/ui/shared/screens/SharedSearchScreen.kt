@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -59,6 +58,8 @@ import quay.ui.resources.search_results
 import quay.ui.resources.search_trending
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
+import quay.ui.shared.restore.rememberPageGridState
+import quay.ui.shared.restore.rememberPageQuery
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvSnapScroll
 
@@ -77,13 +78,13 @@ fun SharedSearchScreen(
     resultModifier: @Composable (key: String) -> Modifier = { Modifier },
     store: ProfileSyncStore? = null,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberPageQuery()
     var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val searchFocus = rememberSearchFocus(focusRequest, onSearchFocus)
-    val gridState = rememberLazyGridState()
+    val gridState = rememberPageGridState()
     KeyboardFollowsScroll(gridState, searchFocus)
 
     val lang = tmdbLanguageTag()

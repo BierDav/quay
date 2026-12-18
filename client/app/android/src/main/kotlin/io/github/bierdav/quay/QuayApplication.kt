@@ -1,15 +1,20 @@
 package io.github.bierdav.quay
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.powersync.DatabaseDriverFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.SharedPreferencesLanguageStore
 import quay.ui.shared.pairing.TvPairingRunner
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.uiStateKey
 
 class QuayApplication : Application() {
     internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -27,11 +32,63 @@ class QuayApplication : Application() {
     /** This device's app language, shared by every activity. */
     internal val languageSettings by lazy { LanguageSettings(SharedPreferencesLanguageStore(this)) }
 
+    private val uiStateStorage by lazy { SharedPreferencesUiStateStorage(this) }
+    private val uiStates = mutableMapOf<String, UiStateKeeper>()
+
+    /**
+     * Where [profileId] of [server] stood, for the pages and the player alike: one keeper per profile while the
+     * process lives, so the last run's player is handed out once per process ([UiStateKeeper.takeRestoredPlayback]),
+     * to whichever activity asks first: the player Android recreates, or the app reopening it.
+     */
+    internal fun uiState(server: String, profileId: String): UiStateKeeper = synchronized(uiStates) {
+        val key = uiStateKey(server, profileId)
+        uiStates.getOrPut(key) { UiStateKeeper(uiStateStorage, key) }
+    }
+
+    private fun uiStates(): List<UiStateKeeper> = synchronized(uiStates) { uiStates.values.toList() }
+
     override fun onCreate() {
         super.onCreate()
+        // The app went down once none of its activities is in sight: that's when the minute to play on starts.
+        registerActivityLifecycleCallbacks(
+            GoingDown { down ->
+                uiStates().forEach { if (down) it.saveAndFreeze() else it.thaw() }
+            },
+        )
         PhoneDownloads.init(this)
         phoneAuth = PhoneAuth(this, profileHost, DatabaseDriverFactory(applicationContext))
         appScope.launch { phoneAuth.start() }
+        // Downloads the app was quit in the middle of carry on once a profile is open to fetch them as.
+        appScope.launch {
+            phoneAuth.state.first { it is PhoneAuthState.SignedIn }
+            PhoneDownloads.engine.resumeInterrupted()
+        }
         connect.init()
     }
+}
+
+/**
+ * Tells [onChange] true as the last started activity stops (the app went to the background, and Android may end it
+ * from here on without another word) and false as one starts again.
+ */
+private class GoingDown(private val onChange: (down: Boolean) -> Unit) : Application.ActivityLifecycleCallbacks {
+    private var started = 0
+
+    override fun onActivityStarted(activity: Activity) {
+        if (started++ == 0) onChange(false)
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        if (--started == 0) onChange(true)
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+    override fun onActivityResumed(activity: Activity) = Unit
+
+    override fun onActivityPaused(activity: Activity) = Unit
+
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+    override fun onActivityDestroyed(activity: Activity) = Unit
 }

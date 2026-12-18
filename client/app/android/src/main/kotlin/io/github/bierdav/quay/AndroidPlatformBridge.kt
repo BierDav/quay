@@ -48,6 +48,8 @@ internal class AndroidPlatformBridge(
                 slot = PlaybackSlot(profileId, request.titleId, request.episodeId, request.videoId, request.trailer),
                 title = request.title,
                 episodeTitle = request.subtitle,
+                startPositionSeconds = request.startPositionSeconds,
+                startPaused = request.startPaused,
             ),
         )
     }
