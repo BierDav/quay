@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -40,14 +41,17 @@ class PageScrollTest {
     private fun ComposeUiTest.showList(memory: PageMemory) {
         setContent {
             CompositionLocalProvider(LocalPageMemory provides memory) {
-                val list = rememberPageListState()
+                val keys = remember { PageItemKeys() }
+                val list = rememberPageListState(keys)
                 state = list
                 LazyColumn(Modifier.fillMaxSize().testTag(LIST), state = list) {
-                    val keyed = rows
-                    if (keyed != null) {
-                        items(keyed, key = { it }) { row -> Text(row, Modifier.height(50.dp)) }
-                    } else {
-                        items(items) { index -> Text("Item $index", Modifier.height(50.dp)) }
+                    pageItems(keys) {
+                        val keyed = rows
+                        if (keyed != null) {
+                            items(keyed, key = { it }) { row -> Text(row, Modifier.height(50.dp)) }
+                        } else {
+                            items(items) { index -> Text("Item $index", Modifier.height(50.dp)) }
+                        }
                     }
                 }
             }
@@ -117,6 +121,21 @@ class PageScrollTest {
         assertEquals(14, state?.firstVisibleItemIndex)
         assertEquals(10, state?.firstVisibleItemScrollOffset)
         assertNull(memory.pendingScroll)
+    }
+
+    @Test
+    fun aPageFindsItsRowPushedPastTheScreenByNewShelves() = runDesktopComposeUiTest(300, 300) {
+        // Home last stood at its "drama" shelf, the 12th row; the screen shows six.
+        val memory = memory(12, 10, scrollKeyOf("drama"))
+        rows = List(20) { "loading-$it" }
+        showList(memory)
+        waitForIdle()
+        // Ten more shelves come in front of it than last time: off screen from the saved index, but loaded.
+        rows = List(22) { "shelf-$it" } + "drama" + List(10) { "more-$it" }
+        waitUntil(timeoutMillis = 5_000) { memory.pendingScroll == null }
+        assertEquals("drama", state?.firstKey())
+        assertEquals(22, state?.firstVisibleItemIndex)
+        assertEquals(10, state?.firstVisibleItemScrollOffset)
     }
 
     @Test

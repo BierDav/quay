@@ -288,6 +288,43 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun aDownloadThatFailedBeforeItsPackageStaysListedAtTheNextStart() = runBlocking<Unit> {
+        server.failing["master.m3u8"] = 404
+        val first = downloads()
+        first.enqueue("v1", "Show S1E4", DownloadOrder("show", 1, 4))
+        first.awaitStatus("v1", DownloadStatus.FAILED)
+        assertFalse(Path(root, "v1", HlsDownloads.SOURCE).exists())
+
+        val next = downloads()
+        next.resumeInterrupted()
+        val state = next.downloads.value.getValue("v1")
+        assertEquals(DownloadStatus.FAILED, state.status)
+        assertEquals("This video is no longer on the server", state.error)
+        assertEquals("Show S1E4", state.label)
+        assertFalse(next.running.value, "a failed download started again by itself")
+    }
+
+    @Test
+    fun replacingThePackageKeepsTheRecordThatItIsWanted() {
+        val dir = Path(root, "v1")
+        SystemFileSystem.createDirectories(Path(dir, "audio"))
+        Path(dir, HlsDownloads.PENDING).writeText("")
+        Path(dir, HlsDownloads.LABEL).writeText("Show S1E1")
+        Path(dir, HlsDownloads.ORDER).writeText(DownloadOrder("show", 1, 1).encode())
+        Path(dir, HlsDownloads.SOURCE).writeText("old")
+        Path(dir, HlsDownloads.TOTAL).writeText("3")
+        Path(dir, "seg0.m4s").writeText("x")
+        Path(dir, "audio", "seg0.m4s").writeText("x")
+
+        downloads().clearPackage(dir)
+
+        assertEquals(
+            setOf(HlsDownloads.PENDING, HlsDownloads.LABEL, HlsDownloads.ORDER),
+            SystemFileSystem.list(dir).map { it.name }.toSet(),
+        )
+    }
+
+    @Test
     fun resumingTakesUpDownloadsAlreadyListedAsInterrupted() = runBlocking<Unit> {
         SystemFileSystem.createDirectories(Path(root, "v1"))
         Path(root, "v1", HlsDownloads.SOURCE).writeText("x")

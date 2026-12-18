@@ -170,7 +170,11 @@ internal fun TvTitleScreen(
             }
             if (recommendations.isNotEmpty()) {
                 item(key = "more") {
-                    TvShelf("More like this") {
+                    TvShelf(
+                        title = "More like this",
+                        focus = focus,
+                        focusKeys = recommendations.map { "more:${it.kind.value}:${it.tmdbId}" },
+                    ) {
                         items(recommendations, key = { "${it.kind.value}:${it.tmdbId}" }) { item ->
                             TvArtworkCard(
                                 imageUrl = tmdbArtworkUrl(item.poster, "w342"),
@@ -337,11 +341,14 @@ private fun TvSeasonEpisodes(
         }
         key(season) {
             val rowState = rememberLazyListState()
+            val focusKeys = seasonEpisodes.map { "episode:${it.id}" }
             LaunchedEffect(Unit) {
+                // An episode that is to take focus again, after a restart, is scrolled to instead ([TvShelf]).
+                if (focus.restoreKey in focusKeys) return@LaunchedEffect
                 val index = seasonEpisodes.indexOfFirst { it.id == nextEpisode?.id }
                 if (index > 0) rowState.scrollToItem(index)
             }
-            TvShelf(title = null, state = rowState) {
+            TvShelf(title = null, state = rowState, focus = focus, focusKeys = focusKeys) {
                 items(seasonEpisodes, key = { it.id }) { episode ->
                     val processing = data.processing[episode.id]
                     TvEpisodeCard(episode, episodeProgress[episode.id], processing, language, focus, play)

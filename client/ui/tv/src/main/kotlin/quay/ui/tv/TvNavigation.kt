@@ -117,10 +117,16 @@ private fun restoredTitles(keeper: UiStateKeeper?): SnapshotStateList<TvTitleEnt
     .mapIndexed { index, route -> TvTitleEntry(index + 1, route.titleId, keeper?.page(route)?.focus) }
     .toMutableStateList()
 
-/** Title pages survive the activity being recreated, for example while the player is in front. */
-private val TitleStackSaver = listSaver<SnapshotStateList<TvTitleEntry>, String>(
+/**
+ * Title pages survive the activity being recreated, for example while the player is in front, each to focus what
+ * [keeper] noted it had focused: Android may have ended the process meanwhile, and a new keeper read it from disk.
+ */
+private fun titleStackSaver(keeper: UiStateKeeper?) = listSaver<SnapshotStateList<TvTitleEntry>, String>(
     save = { stack -> stack.map { it.titleId } },
-    restore = { ids -> ids.mapIndexed { index, id -> TvTitleEntry(index, id) }.toMutableStateList() },
+    restore = { ids ->
+        ids.mapIndexed { index, id -> TvTitleEntry(index, id, keeper?.page(QuayRoute.TitleDetail(id))?.focus) }
+            .toMutableStateList()
+    },
 )
 
 /** How long a page the last run left open waits for its focused item to come back before focusing its default. */
@@ -142,7 +148,7 @@ internal fun TvSignedInApp(
     val keeper = session.uiState
     // Opens where it was when the app last quit: the same destination, with the same title pages over it.
     var tab by rememberSaveable { mutableStateOf(keeper?.let { TvTab.of(it.initialStack) } ?: TvTab.HOME) }
-    val titles = rememberSaveable(saver = TitleStackSaver) { restoredTitles(keeper) }
+    val titles = rememberSaveable(saver = titleStackSaver(keeper)) { restoredTitles(keeper) }
     if (keeper != null) KeepTvStack(keeper, session, tab, titles)
     val tabFocus = remember { tabFocusOf(keeper) }
     RestoredFocusFallback(titles, tabFocus.getValue(tab), tab.initialFocus)

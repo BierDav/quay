@@ -104,8 +104,9 @@ class UiStateKeeper(
     private var player by mutableStateOf(restored?.player?.copy(playing = false))
     private val playerTaken = AtomicBoolean(false)
 
+    /** When the last write landed; null before the first, so the first update of the player always saves. */
     @Volatile
-    private var lastSavedAtMs = Long.MIN_VALUE
+    private var lastSavedAtMs: Long? = null
 
     /** Set on the way down, so closing the player or the profile as the app quits doesn't overwrite what it saved. */
     private val frozen = AtomicBoolean(false)
@@ -145,7 +146,8 @@ class UiStateKeeper(
         val before = player
         player = now
         val changed = before?.videoId != now?.videoId || before?.playing != now?.playing
-        if (changed || clock() - lastSavedAtMs >= PLAYER_SAVE_INTERVAL_MS) save()
+        val last = lastSavedAtMs
+        if (changed || last == null || clock() - last >= PLAYER_SAVE_INTERVAL_MS) save()
     }
 
     /** The player of [videoId] closed; a player that has since opened another video stays. */
@@ -155,11 +157,13 @@ class UiStateKeeper(
 
     /**
      * The player the last run had open, once per keeper (and a keeper lives as long as the process), with whether
-     * it plays at once: only when it was playing and the app went down at most [AUTOPLAY_WINDOW_MS] ago.
+     * it plays at once: only when it was playing and the app went down at most [AUTOPLAY_WINDOW_MS] ago. Claiming
+     * it clears the last run's exit on disk, so a crash while it opens doesn't play on again.
      */
     fun takeRestoredPlayback(): RestoredPlayback? {
         if (!playerTaken.compareAndSet(expectedValue = false, newValue = true)) return null
         val saved = restored ?: return null
+        if (saved.exitedAtMs != null) save()
         val restoredPlayer = saved.player ?: return null
         return RestoredPlayback(restoredPlayer, saved.resumesPlaying(clock()))
     }
@@ -196,10 +200,14 @@ class UiStateKeeper(
         write(ui.copy(exitedAtMs = now), sequence)
     }
 
-    /** The app didn't go down after all (the quit was called off, or Android brought it back): it saves again. */
+    /**
+     * The app didn't go down after all (the quit was called off, Android brought it back, or the page shows again):
+     * it saves again, at once, so the exit it noted no longer stands should it crash from here.
+     */
     fun thaw() {
         frozenUi = null
         frozen.store(false)
+        save()
     }
 
     /** What [save] writes, as of [nowMs]. */
