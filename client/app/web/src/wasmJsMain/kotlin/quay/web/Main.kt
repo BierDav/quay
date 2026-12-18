@@ -40,6 +40,7 @@ import quay.ui.shared.pairing.SharedTvSignInScreen
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback
+import quay.ui.shared.restore.uiStateKey
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
@@ -130,10 +131,12 @@ private fun WebApp(
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
                 val platform = remember(state.store) { WebPlatformBridge(auth, state.store.profileId.value) }
-                val uiState = remember(state.store) { UiStateKeeper(uiStateStorage, state.store.profileId.value) }
+                val uiState = remember(state.store) {
+                    UiStateKeeper(uiStateStorage, uiStateKey(auth.server, state.store.profileId.value))
+                }
                 SaveUiStateOnPageHide(uiState)
                 // The player open when the page went away opens again, playing only after a quick reload.
-                LaunchedEffect(uiState) { uiState.restorePlayback(state.store)?.let(platform::play) }
+                LaunchedEffect(uiState) { uiState.restorePlayback(state.store, platform)?.request?.let(platform::play) }
                 val connect = rememberWebConnect(platform, hostScope, tv)
                 val playing by platform.nowPlaying.collectAsStateWithLifecycle()
                 val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)

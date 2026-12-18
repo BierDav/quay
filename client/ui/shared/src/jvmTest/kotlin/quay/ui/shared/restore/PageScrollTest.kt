@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -30,7 +31,11 @@ class PageScrollTest {
     private var items by mutableIntStateOf(0)
     private var state by mutableStateOf<LazyListState?>(null)
 
-    private fun memory(index: Int, offset: Int) = PageMemory(SavedPage(QuayRoute.Home, index, offset))
+    /** Rows with stable keys, as Home's shelves have; null shows [items] rows keyed by index. */
+    private var rows by mutableStateOf<List<String>?>(null)
+
+    private fun memory(index: Int, offset: Int, key: String? = null) =
+        PageMemory(SavedPage(QuayRoute.Home, index, offset, scrollKey = key))
 
     private fun ComposeUiTest.showList(memory: PageMemory) {
         setContent {
@@ -38,11 +43,19 @@ class PageScrollTest {
                 val list = rememberPageListState()
                 state = list
                 LazyColumn(Modifier.fillMaxSize().testTag(LIST), state = list) {
-                    items(items) { index -> Text("Item $index", Modifier.height(50.dp)) }
+                    val keyed = rows
+                    if (keyed != null) {
+                        items(keyed, key = { it }) { row -> Text(row, Modifier.height(50.dp)) }
+                    } else {
+                        items(items) { index -> Text("Item $index", Modifier.height(50.dp)) }
+                    }
                 }
             }
         }
     }
+
+    private fun LazyListState.firstKey(): Any? =
+        layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstVisibleItemIndex }?.key
 
     @Test
     fun aPageScrollsBackToWhereItWasOnceItsItemsLoad() = runDesktopComposeUiTest(300, 300) {
@@ -88,6 +101,44 @@ class PageScrollTest {
         items = 100
         waitForIdle()
         assertEquals(shown, state?.firstVisibleItemIndex, "the list jumped to the saved place after the user scrolled")
+    }
+
+    @Test
+    fun aPageScrollsBackToItsRowOnceItReplacesThePlaceholders() = runDesktopComposeUiTest(300, 300) {
+        // Home last stood at its "drama" shelf, the 12th row.
+        val memory = memory(12, 10, scrollKeyOf("drama"))
+        // Placeholders fill the list first, as many as there will be rows: the index is there, the row isn't.
+        rows = List(20) { "loading-$it" }
+        showList(memory)
+        waitForIdle()
+        // The shelves arrive, with two more in front of the saved one than last time.
+        rows = List(14) { "shelf-$it" } + "drama" + List(10) { "more-$it" }
+        waitUntil(timeoutMillis = 5_000) { state?.firstKey() == "drama" }
+        assertEquals(14, state?.firstVisibleItemIndex)
+        assertEquals(10, state?.firstVisibleItemScrollOffset)
+        assertNull(memory.pendingScroll)
+    }
+
+    @Test
+    fun aRowThatIsGoneLeavesThePageAtItsIndex() = runDesktopComposeUiTest(300, 300) {
+        val memory = memory(12, 0, scrollKeyOf("deleted"))
+        rows = List(30) { "shelf-$it" }
+        showList(memory)
+        mainClock.advanceTimeBy(SCROLL_KEY_SETTLE_MS * 2)
+        waitUntil(timeoutMillis = 5_000) { memory.pendingScroll == null }
+        assertEquals(12, state?.firstVisibleItemIndex)
+    }
+
+    @Test
+    fun aPageRemembersTheKeyOfItsFirstRow() = runDesktopComposeUiTest(300, 300) {
+        val memory = PageMemory(null)
+        rows = List(40) { "shelf-$it" }
+        showList(memory)
+        waitForIdle()
+        onNodeWithTag(LIST).performTouchInput { swipeUp() }
+        waitForIdle()
+        assertEquals(scrollKeyOf(state?.firstKey()), memory.scrollKey)
+        assertTrue(memory.scrollIndex > 0)
     }
 
     private companion object {

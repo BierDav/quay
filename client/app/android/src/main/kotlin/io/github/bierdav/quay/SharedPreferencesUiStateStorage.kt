@@ -7,10 +7,19 @@ import quay.ui.shared.restore.UiStateStorage
 internal class SharedPreferencesUiStateStorage(context: Context) : UiStateStorage {
     private val prefs = context.getSharedPreferences("quay_ui_state", Context.MODE_PRIVATE)
 
-    override fun read(profileId: String): String? = prefs.getString(profileId, null)
+    private val written = mutableMapOf<String, Long>()
 
-    /** Written in the background; Android finishes pending writes before it lets a stopped activity's app go. */
-    override fun write(profileId: String, value: String) {
-        prefs.edit().putString(profileId, value).apply()
+    override fun read(key: String): String? = prefs.getString(key, null)
+
+    /**
+     * Written in the background; Android finishes pending writes before it lets a stopped activity's app go. Writes
+     * reach SharedPreferences in the order of their sequence, so a late one never replaces a newer one.
+     */
+    override fun write(key: String, value: String, sequence: Long) {
+        synchronized(written) {
+            if (sequence <= (written[key] ?: Long.MIN_VALUE)) return
+            written[key] = sequence
+            prefs.edit().putString(key, value).apply()
+        }
     }
 }

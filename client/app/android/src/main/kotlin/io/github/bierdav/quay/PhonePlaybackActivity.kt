@@ -40,8 +40,10 @@ import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.RestoredPlayback
 import quay.ui.shared.restore.SavedPlayer
 import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.theme.QuayTheme
 
 internal data class PlaybackSlot(
@@ -86,7 +88,10 @@ class PhonePlaybackActivity : ComponentActivity() {
             return
         }
         val app = application as QuayApplication
-        val recreated = savedInstanceState != null
+        // Recreated with no player before it in this process: Android ended the app in the background and brings the
+        // player back from its first intent, which may name an episode played before the one that was open.
+        val afterProcessDeath = savedInstanceState != null && !playerOpenedInProcess
+        playerOpenedInProcess = true
         lifecycleScope.launch {
             val state = app.phoneAuth.state.filterNot { it == PhoneAuthState.Starting }.first()
             val active = state as? PhoneAuthState.SignedIn
@@ -94,33 +99,51 @@ class PhonePlaybackActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
-            setup(app, active, slot, recreated)
+            val keeper = app.uiState(active.server, slot.profileId)
+            uiState = keeper
+            // Taken in any case, so the app doesn't open it a second time: once per process, whoever asks first.
+            val platform = AndroidPlatformBridge(this@PhonePlaybackActivity, app.phoneAuth, slot.profileId)
+            val restored = if (afterProcessDeath) keeper.restorePlayback(active.store, platform) else null
+            keeper.takeRestoredPlayback()
+            setup(app, active, slot, restored, afterProcessDeath)
             app.phoneAuth.state.collect { auth ->
                 if ((auth as? PhoneAuthState.SignedIn)?.store !== active.store) finish()
             }
         }
     }
 
-    private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot, recreated: Boolean) {
-        val title = intent.getStringExtra("title").orEmpty()
-        val episode = intent.getStringExtra("episodeTitle")
-        val keeper = app.uiState(slot.profileId)
-        uiState = keeper
-        // Recreated after Android let the app go in the background, it carries on where the last run saved it, and
-        // plays only if it was playing until moments ago; a player opened afresh leaves the last run's behind.
-        val restored = keeper.takeRestoredPlayback()?.takeIf { recreated && it.player.videoId == slot.videoId }
-        val start = restored?.let { it.player.positionMs / 1_000.0 }
-            ?: intent.startPositionSeconds()
-        val paused = restored?.let { !it.autoplay } ?: intent.getBooleanExtra(EXTRA_PAUSED, false)
-        val session =
-            PhonePlayback(app, active.store, slot, title, episode, lifecycleScope, start, startPaused = paused)
+    /**
+     * Opens the player. After process death it opens what the app saved last ([restored], checked to be still
+     * there), whatever episode the first intent named, and plays only if it went down playing moments ago; with
+     * nothing saved to vouch for it, the intent's video opens paused.
+     */
+    private fun setup(
+        app: QuayApplication,
+        active: PhoneAuthState.SignedIn,
+        intentSlot: PlaybackSlot,
+        restored: RestoredPlayback?,
+        afterProcessDeath: Boolean,
+    ) {
+        val keeper = uiState ?: return
+        val open = opening(intentSlot, restored, afterProcessDeath)
+        if (restored != null) intent = intent(this, open.slot, open.title, open.episode, open.start, open.paused)
+        val session = PhonePlayback(
+            app,
+            active.store,
+            open.slot,
+            open.title,
+            open.episode,
+            lifecycleScope,
+            open.start,
+            startPaused = open.paused,
+        )
         playback = session
         app.connect.bind(session, ::finish)
         lifecycleScope.launch {
             while (true) {
                 playback?.let(app.connect::report)
-                // In the background it was paused on the way there ([onStop]), which isn't what a restart should
-                // undo: what it saved then stands.
+                // Where it stands, every few seconds; play and pause are saved as they happen ([watch]). In the
+                // background it was paused on the way there ([onStop]), which a restart shouldn't undo.
                 if (windowStarted || isInPictureInPictureMode) playback?.savedPlayer()?.let(keeper::updatePlayer)
                 delay(CONNECT_REPORT_MS)
             }
@@ -171,13 +194,57 @@ class PhonePlaybackActivity : ComponentActivity() {
         session.load()
     }
 
-    /** Keeps the picture in picture window and Connect up to date with [session]'s player. */
+    /** What the player opens: the video, its names, where it starts and whether it starts paused. */
+    private class Opening(
+        val slot: PlaybackSlot,
+        val title: String,
+        val episode: String?,
+        val start: Double?,
+        val paused: Boolean,
+    )
+
+    /** [restored] if there is one, else what the intent names; see [setup]. */
+    private fun opening(intentSlot: PlaybackSlot, restored: RestoredPlayback?, afterProcessDeath: Boolean): Opening {
+        val saved = restored?.player
+        if (restored != null && saved != null) {
+            return Opening(
+                slot = intentSlot.copy(
+                    titleId = saved.titleId,
+                    episodeId = saved.episodeId,
+                    videoId = saved.videoId,
+                    trailer = false,
+                ),
+                title = saved.title,
+                episode = saved.subtitle,
+                start = saved.positionMs / 1_000.0,
+                paused = !restored.autoplay,
+            )
+        }
+        return Opening(
+            slot = intentSlot,
+            title = intent.getStringExtra("title").orEmpty(),
+            episode = intent.getStringExtra("episodeTitle"),
+            start = intent.getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 },
+            paused = afterProcessDeath || intent.getBooleanExtra(EXTRA_PAUSED, false),
+        )
+    }
+
+    /**
+     * Keeps the picture in picture window and Connect up to date with [session]'s player, and the saved player with
+     * each play and pause as it happens, so a kill right after one restores it as it was.
+     */
     private fun watch(app: QuayApplication, session: PhonePlayback) {
         session.player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (playback !== session) return
                 updatePip()
                 app.connect.report(session)
+                // In the background it was paused on the way there ([onStop]), which a restart shouldn't undo.
+                if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) &&
+                    (windowStarted || isInPictureInPictureMode)
+                ) {
+                    session.savedPlayer()?.copy(playing = player.playWhenReady)?.let { uiState?.updatePlayer(it) }
+                }
             }
         })
     }
@@ -239,9 +306,9 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onStop() {
         windowStarted = false
-        // Whether it played up to here, before the pause below: a restart moments from now plays on.
+        // Whether it played up to here, before the pause below: a restart moments from now plays on. The app notes
+        // that it went down once its last activity stops (QuayApplication).
         playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }
-        uiState?.save()
         // A Cast device keeps playing while the phone's screen is off or another app is in front.
         // Through the playback, so a pause while the stream still opens sticks once it arrives.
         if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.pause()
@@ -350,6 +417,10 @@ class PhonePlaybackActivity : ComponentActivity() {
     }
 
     internal companion object {
+        /** Whether this process opened a player yet: a player recreated in one that didn't comes after its death. */
+        @Volatile
+        private var playerOpenedInProcess = false
+
         private const val EXTRA_START = "startPositionSeconds"
         private const val EXTRA_PAUSED = "startPaused"
         private const val CONNECT_REPORT_MS = 1_000L

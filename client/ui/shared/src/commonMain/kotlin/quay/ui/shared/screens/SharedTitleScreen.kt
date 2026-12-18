@@ -167,8 +167,8 @@ import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
-import quay.ui.shared.restore.LocalPageMemory
 import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
@@ -974,10 +974,8 @@ private fun SeasonEpisodes(
     modifier: Modifier = Modifier,
 ) {
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
-    val memory = LocalPageMemory.current
     // The season picked comes back with the page after a restart.
-    var selected by rememberSaveable(titleId) { mutableStateOf(memory?.season) }
-    LaunchedEffect(memory, selected) { memory?.season = selected }
+    var selected by rememberPageSeason(titleId)
     var menuOpen by remember { mutableStateOf(false) }
     val season = selected?.takeIf { it in seasons }
         ?: nextEpisode?.season_number?.takeIf { it in seasons }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -32,6 +31,7 @@ import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleSummary
 import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.screens.ContinueWatchingItem
 import quay.ui.shared.screens.HomeFeedState
 import quay.ui.shared.screens.contentLanguage
@@ -72,7 +72,8 @@ internal fun TvHomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
-    val listState = rememberLazyListState()
+    // Scrolled back to where it was in the last run; focus follows to the item that had it.
+    val listState = rememberPageListState()
     val scope = rememberCoroutineScope()
     val platform = session.platform
     val continueWatching = rememberContinueWatching(session.store, homeState.titles, language)

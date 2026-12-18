@@ -27,7 +27,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
@@ -49,6 +48,8 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
@@ -125,7 +126,8 @@ internal fun TvTitleScreen(
         { launchTrailer(platform, titleId, name, summary?.year, it) }
     }
 
-    val listState = rememberLazyListState()
+    // Scrolled back to where it was in the last run; focus follows to the item that had it.
+    val listState = rememberPageListState()
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
     val scrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160 }
@@ -302,7 +304,8 @@ private fun TvSeasonEpisodes(
 ) {
     val episodes = data.episodes
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
-    var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
+    // The season picked comes back with the page after a restart.
+    var selected by rememberPageSeason(titleId)
     val season = selected?.takeIf { it in seasons }
         ?: nextEpisode?.season_number?.takeIf { it in seasons }
         ?: seasons.keys.first()

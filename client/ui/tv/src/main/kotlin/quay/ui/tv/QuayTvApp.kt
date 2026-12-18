@@ -179,7 +179,9 @@ private fun QuayTvContent(
                 }?.let { it::back },
             )
 
-        is TvAuthState.SignedIn -> key(auth.session.store) {
+        // Saved pages and choices belong to one server's profile: another profile signed in after Android recreated
+        // the activity starts clean instead of taking over the one before.
+        is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
             TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
         }
     }

@@ -181,6 +181,8 @@ class HlsDownloads(
         }
         removed.update { it + (videoId to (it[videoId] ?: 0) + 1) }
         states.update { it - videoId }
+        // Noted on disk before the files go, so quitting before they are gone doesn't take the download up again.
+        markRemoved(videoId)
         val waitFor = earlier
         val stop = running
         scope.launch(io) {
@@ -220,13 +222,21 @@ class HlsDownloads(
     }
 
     /**
-     * Reads what is on disk like [refresh], and starts the downloads again that stopped only because the app quit
-     * (not ones that failed), each where it stopped and in its place in the queue.
+     * Reads what is on disk like [refresh], and starts the downloads again that were still wanted when the app quit
+     * (running, queued, or waiting for a stream, a network or the server), each where it stopped and in its place in
+     * the queue. Ones that failed, were removed, or stopped before Quay noted what is wanted stay as they are.
      */
     suspend fun resumeInterrupted() {
+        val dirs = root.children().filter { it.isDirectory() && isSafeFileName(it.name) }
+        // What a removal left behind as the app quit goes now.
+        for (dir in dirs) {
+            val free = jobs.value[dir.name] == null && removals.value[dir.name] == null
+            if (free && Path(dir, REMOVED).exists()) dir.deleteRecursively()
+        }
+        val pending = dirs.filter { Path(it, PENDING).exists() && !Path(it, REMOVED).exists() }.map { it.name }
         refresh()
-        for ((videoId, state) in downloads.value) {
-            if (state.status == DownloadStatus.FAILED && state.error == INTERRUPTED) retry(videoId)
+        for (videoId in pending) {
+            if (downloads.value[videoId]?.status == DownloadStatus.FAILED) retry(videoId)
         }
     }
 
@@ -236,6 +246,9 @@ class HlsDownloads(
             val label = Path(dir, LABEL).readTextOrNull().orEmpty()
             val order = Path(dir, ORDER).readTextOrNull()?.let(DownloadOrder::decode)
             when {
+                // Removed, but the app quit before its files were gone.
+                Path(dir, REMOVED).exists() -> null
+
                 Path(dir, COMPLETE).exists() -> dir.name to DownloadState(DownloadStatus.DONE, 1f, label, order = order)
 
                 Path(dir, SOURCE).exists() -> {
@@ -253,6 +266,15 @@ class HlsDownloads(
                         totalBytes = totalBytes(estimate, bytes),
                     )
                 }
+
+                // Queued, or waiting for a network or the server, when the app quit: nothing of it is saved yet.
+                Path(dir, PENDING).exists() -> dir.name to DownloadState(
+                    DownloadStatus.FAILED,
+                    0f,
+                    label,
+                    error = INTERRUPTED,
+                    order = order,
+                )
 
                 // Downloads from before Quay kept init sections and audio tracks cannot play; fetch them again.
                 Path(dir, "source.m3u8").exists() -> dir.name to DownloadState(
@@ -280,6 +302,7 @@ class HlsDownloads(
     @Suppress("TooGenericExceptionCaught") // Any failure stops the download and is shown on the Downloads page.
     private suspend fun run(videoId: String, ticket: DownloadTicket) {
         removals.value[videoId]?.join()
+        markPending(videoId)
         val error: String? = try {
             gate.inTurn(ticket) { download(videoId) }
             null
@@ -290,7 +313,7 @@ class HlsDownloads(
         }
         currentCoroutineContext().ensureActive() // removed meanwhile: a late result must not list it again
         // Kept on disk, so the next start lists it as failed rather than taking it up again as interrupted.
-        if (error != null) markFailed(videoId, error)
+        if (error != null) markFailed(videoId, error) else SystemFileSystem.delete(Path(dir(videoId), PENDING), false)
         // Let go of the video before saying it stopped, so a retry the moment it failed starts a new run.
         jobs.forget(videoId, currentCoroutineContext().job)
         set(videoId) {
@@ -302,12 +325,48 @@ class HlsDownloads(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Without the mark it is only taken up again at the next start.
+    /**
+     * Notes on disk that [videoId] is wanted, with its label and place in the queue, before it waits for its turn,
+     * a network or the server: a restart takes it up again whatever it was waiting for ([resumeInterrupted]).
+     */
+    @Suppress("TooGenericExceptionCaught") // Without the mark it isn't taken up again after a restart; it still runs.
+    private fun markPending(videoId: String) {
+        val dir = dir(videoId)
+        try {
+            if (Path(dir, COMPLETE).exists()) return
+            // What a removal left behind as the app quit is gone for good; this one starts over.
+            if (Path(dir, REMOVED).exists()) dir.deleteRecursively()
+            SystemFileSystem.createDirectories(dir)
+            val state = states.value[videoId]
+            Path(dir, LABEL).writeText(state?.label.orEmpty())
+            state?.order?.let { Path(dir, ORDER).writeText(it.encode()) }
+            SystemFileSystem.delete(Path(dir, FAILED), mustExist = false)
+            Path(dir, PENDING).writeText("")
+        } catch (_: Exception) {
+            // See above.
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Without the mark it is only listed as interrupted at the next start.
     private fun markFailed(videoId: String, error: String) {
         val dir = dir(videoId)
         if (!dir.exists()) return
         try {
             Path(dir, FAILED).writeText(error)
+            SystemFileSystem.delete(Path(dir, PENDING), mustExist = false)
+        } catch (_: Exception) {
+            // See above.
+        }
+    }
+
+    /** Notes that [videoId] was removed, before its files go: it is no longer wanted, whatever is left of it. */
+    @Suppress("TooGenericExceptionCaught") // Without the mark, quitting before the files are gone resumes it.
+    private fun markRemoved(videoId: String) {
+        val dir = dir(videoId)
+        if (!dir.exists()) return
+        try {
+            Path(dir, REMOVED).writeText("")
+            SystemFileSystem.delete(Path(dir, PENDING), mustExist = false)
         } catch (_: Exception) {
             // See above.
         }
@@ -320,8 +379,6 @@ class HlsDownloads(
     private suspend fun download(videoId: String) {
         val dir = dir(videoId)
         if (Path(dir, COMPLETE).exists()) return
-        // Running again: no longer failed, so quitting in the middle of it makes it carry on at the next start.
-        if (Path(dir, FAILED).exists()) SystemFileSystem.delete(Path(dir, FAILED), mustExist = false)
         awaitNetwork(videoId)
         var masterUrl = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { streamUrl(videoId) }
         val pkg = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { HlsPackage.fetch(http, masterUrl) }
@@ -330,6 +387,7 @@ class HlsDownloads(
         if (Path(dir, SOURCE).readTextOrNull() != pkg.signature) {
             dir.deleteRecursively()
             SystemFileSystem.createDirectories(dir)
+            Path(dir, PENDING).writeText("")
             Path(dir, SOURCE).writeText(pkg.signature)
         }
         Path(dir, LABEL).writeText(states.value[videoId]?.label.orEmpty())
@@ -420,6 +478,12 @@ class HlsDownloads(
 
         /** Holds why a download failed; an unfinished download without it stopped as the app quit. */
         const val FAILED = ".failed"
+
+        /** Marks a download that is wanted (queued, waiting or running), which a restart takes up again. */
+        const val PENDING = ".pending"
+
+        /** Marks a download the user removed, whose files are on their way out. */
+        const val REMOVED = ".removed"
 
         /** What a download the app quit in the middle of says on the Downloads page until it carries on. */
         const val INTERRUPTED = "Stopped before it finished"
