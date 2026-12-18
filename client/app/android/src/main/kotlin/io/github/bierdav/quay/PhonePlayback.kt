@@ -3,6 +3,8 @@ package io.github.bierdav.quay
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
@@ -13,7 +15,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -44,30 +49,31 @@ import quay.data.sync.ProfileSyncStore
 import quay.player.PlayAction
 import quay.player.PlaybackStatus
 import quay.player.playbackStatus
+import quay.ui.player.IntroInterval
+import quay.ui.player.PlayerPlayback
+import quay.ui.player.PlayerPreview
+import quay.ui.player.PlayerTrack
+import quay.ui.player.PlayerTrackKind
 import quay.ui.shared.tmdbArtworkUrl
 import quay.youtube.YouTubeStreamResolver
-import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlin.time.Instant
 import quay.api.generated.models.IntroInterval as IntroRequest
-
-internal data class IntroInterval(val startMs: Long, val endMs: Long, val manual: Boolean) {
-    fun contains(position: Long): Boolean = position in startMs until endMs
-}
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PhonePlayback(
     private val app: QuayApplication,
     internal val store: ProfileSyncStore,
     internal val slot: PlaybackSlot,
-    val title: String,
-    val episode: String?,
+    override val title: String,
+    override val episode: String?,
     hostScope: CoroutineScope,
     /** Where to start instead of the saved position: set when playback moved here from another device. */
     private val startPositionSeconds: Double? = null,
     /** The player the previous episode's session loaded for this one ([preload]); it plays from where it waits. */
     private var handedOver: PhonePreload? = null,
-) : Player.Listener {
+) : Player.Listener,
+    PlayerPlayback {
     /** This session's work, which [close] ends: the activity plays on with the next episode's session. */
     private val scope = CoroutineScope(hostScope.coroutineContext + Job(hostScope.coroutineContext[Job]))
 
@@ -92,7 +98,7 @@ internal class PhonePlayback(
     var castable by mutableStateOf(false)
         private set
 
-    val intro = store.session.database.markersQueries.selectIntro(slot.videoId)
+    override val intro = store.session.database.markersQueries.selectIntro(slot.videoId)
         .asFlow()
         .mapToOneOrNull(Dispatchers.IO)
         .map { marker ->
@@ -101,7 +107,7 @@ internal class PhonePlayback(
             }
         }
 
-    var error by mutableStateOf<String?>(null)
+    override var error by mutableStateOf<String?>(null)
         private set
 
     /** Fetching the stream, before the player has it; from then on the player's own state says. */
@@ -120,7 +126,7 @@ internal class PhonePlayback(
      * What playback does, from the shared model every platform uses: the screen's controls, the Connect report
      * and the media session read it. Its phase follows player events; its position is read on each call.
      */
-    val status: PlaybackStatus
+    override val status: PlaybackStatus
         get() {
             val flags = flags
             return playbackStatus(
@@ -136,21 +142,57 @@ internal class PhonePlayback(
             )
         }
 
-    val loading: Boolean get() = status.loading
-    var tracks by mutableStateOf(Tracks.EMPTY)
+    /** The player's tracks as of its last report, and which the profile chose; see [tracks]. */
+    private var playerTracks by mutableStateOf(Tracks.EMPTY)
+    private var selection by mutableStateOf(player.trackSelectionParameters)
+    override var introStart by mutableStateOf<Long?>(null)
         private set
-    var introStart by mutableStateOf<Long?>(null)
+    override var introOverride by mutableStateOf<IntroInterval?>(null)
         private set
-    var introOverride by mutableStateOf<IntroInterval?>(null)
+    override var introMessage by mutableStateOf<String?>(null)
         private set
-    var introMessage by mutableStateOf<String?>(null)
+    override var introSaving by mutableStateOf(false)
         private set
-    var introSaving by mutableStateOf(false)
+    override var ignoreSyncedManualIntro by mutableStateOf(false)
         private set
-    var ignoreSyncedManualIntro by mutableStateOf(false)
+
+    /** Where a seek asked for before the video could seek goes, once it can. */
+    private var pendingSeekMs: Long? = null
+
+    // The player's position is no state Compose can watch; [sample] copies it a few times a second.
+    override var positionMs by mutableLongStateOf(0L)
         private set
-    var pendingSeekFraction by mutableStateOf<Float?>(null)
+    override var durationMs by mutableLongStateOf(0L)
         private set
+    override var bufferedMs by mutableStateOf<Long?>(null)
+        private set
+
+    /** The video's size, for the screen's zoom and the ambient glow. */
+    var videoSize by mutableStateOf(player.videoSize)
+        private set
+
+    /** Whether a frame of this video has shown since it opened. */
+    private var rendered by mutableStateOf(false)
+
+    override val showsVideo: Boolean get() = rendered && error == null
+
+    override val aspect: Float?
+        get() = videoSize.takeIf { it.width > 0 && it.height > 0 }
+            ?.let { it.width * it.pixelWidthHeightRatio / it.height }
+
+    private var speedState by mutableFloatStateOf(player.playbackParameters.speed)
+    override var speed: Float
+        get() = speedState
+        set(value) {
+            player.setPlaybackSpeed(value)
+            speedState = value
+        }
+
+    override var volume: Float
+        get() = player.volume
+        set(value) {
+            player.volume = value
+        }
 
     private val sends = Channel<Position>(Channel.CONFLATED)
     private val profile = store.profileId
@@ -169,7 +211,7 @@ internal class PhonePlayback(
     private var cacheSession: StreamSession? = null
 
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
-    val trailer: Boolean get() = slot.trailer
+    override val trailer: Boolean get() = slot.trailer
 
     init {
         app.appScope.launch {
@@ -204,14 +246,29 @@ internal class PhonePlayback(
                 delay(1_000)
             }
         }
+        scope.launch {
+            while (isActive) {
+                sample()
+                delay(SAMPLE_MS)
+            }
+        }
     }
 
-    fun load() {
+    /** Copies where the player stands into Compose state. */
+    private fun sample() {
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        durationMs = duration
+        positionMs = player.currentPosition.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        bufferedMs = player.bufferedPosition.takeIf { duration > 0 }
+    }
+
+    override fun load() {
         loadJob?.cancel()
         val retryPosition = player.currentPosition.takeIf { loaded }
         loaded = false
         opening = true
         error = null
+        rendered = false
         val ready = handedOver.also { handedOver = null }
         if (ready != null && retryPosition == null && ready.player.playerError == null) {
             takeOver(ready)
@@ -277,7 +334,10 @@ internal class PhonePlayback(
         opening = false
         // What it learned while it waited came before this session listened.
         flags = PlayerFlags(player)
-        tracks = player.currentTracks
+        playerTracks = player.currentTracks
+        videoSize = player.videoSize
+        rendered = player.videoSize.width > 0
+        sample()
         player.playWhenReady = wantsPlay
     }
 
@@ -410,12 +470,12 @@ internal class PhonePlayback(
     }
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
-    fun togglePlay() {
+    override fun togglePlay() {
         if (status.showsPause) pause() else play()
     }
 
     /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
-    fun play() {
+    override fun play() {
         val action = status.onPlay
         if (action == PlayAction.NONE) return
         wantsPlay = true
@@ -423,13 +483,15 @@ internal class PhonePlayback(
         player.play()
     }
 
-    fun pause() {
+    override fun pause() {
         wantsPlay = false
         player.pause()
     }
 
-    fun seekToFraction(fraction: Float) {
-        pendingSeekFraction = fraction.coerceIn(0f, 1f)
+    override fun seekTo(positionMs: Long) {
+        pendingSeekMs = positionMs.coerceAtLeast(0)
+        // Shown at once, ahead of the next sample.
+        this.positionMs = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
         applyPendingSeek()
     }
 
@@ -443,11 +505,12 @@ internal class PhonePlayback(
     }
 
     private fun applyPendingSeek() {
-        val fraction = pendingSeekFraction ?: return
-        val duration = player.duration
-        if (!loaded || duration <= 0 || !player.isCurrentMediaItemSeekable) return
-        pendingSeekFraction = null
-        player.seekTo((duration * fraction.toDouble()).roundToLong())
+        val target = pendingSeekMs ?: return
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
+        if (!loaded || !player.isCurrentMediaItemSeekable) return
+        pendingSeekMs = null
+        player.seekTo(target.coerceIn(0, duration))
+        sample()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -459,15 +522,86 @@ internal class PhonePlayback(
     }
 
     override fun onTracksChanged(tracks: Tracks) {
-        this.tracks = tracks
+        playerTracks = tracks
     }
 
-    fun markIntroStart() {
+    override fun onVideoSizeChanged(videoSize: VideoSize) {
+        this.videoSize = videoSize
+    }
+
+    override fun onRenderedFirstFrame() {
+        rendered = true
+    }
+
+    /**
+     * The audio and subtitle tracks the player can play; the one the profile chose is selected. None is while the
+     * player picks one itself ([automaticTrack]) or subtitles are off.
+     */
+    override val tracks: List<PlayerTrack>
+        get() = playerTracks.groups.flatMap { group ->
+            val kind = when (group.type) {
+                C.TRACK_TYPE_AUDIO -> PlayerTrackKind.AUDIO
+                C.TRACK_TYPE_TEXT -> PlayerTrackKind.TEXT
+                else -> return@flatMap emptyList()
+            }
+            val override = selection.overrides[group.mediaTrackGroup]
+            val off = group.type in selection.disabledTrackTypes
+            (0 until group.length).filter(group::isTrackSupported).map { index ->
+                val format = group.getTrackFormat(index)
+                val selected = !off && override != null && index in override.trackIndices
+                PlayerTrack(
+                    kind,
+                    format.language,
+                    format.label,
+                    selected,
+                    TrackSelectionOverride(group.mediaTrackGroup, index),
+                )
+            }
+        }
+
+    override fun selectTrack(track: PlayerTrack) {
+        val chosen = track.key as? TrackSelectionOverride ?: return
+        choose(chosen.type) { setOverrideForType(chosen) }
+    }
+
+    override fun turnOffSubtitles() = choose(C.TRACK_TYPE_TEXT, off = true) {}
+
+    override fun automaticTrack(kind: PlayerTrackKind): Boolean {
+        val type = kind.mediaType()
+        return type !in selection.disabledTrackTypes && selection.overrides.values.none { it.type == type }
+    }
+
+    override fun selectAutomaticTrack(kind: PlayerTrackKind) = choose(kind.mediaType()) {}
+
+    /** Chooses [type]'s track afresh: none of the profile's, on unless [off], then whatever [choice] sets. */
+    private fun choose(type: Int, off: Boolean = false, choice: TrackSelectionParameters.Builder.() -> Unit) {
+        selection =
+            selection.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, off).apply(choice).build()
+        player.trackSelectionParameters = selection
+    }
+
+    private fun PlayerTrackKind.mediaType(): Int = when (this) {
+        PlayerTrackKind.AUDIO -> C.TRACK_TYPE_AUDIO
+        PlayerTrackKind.TEXT -> C.TRACK_TYPE_TEXT
+    }
+
+    /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
+    override suspend fun preview(): PlayerPreview = withContext(Dispatchers.IO) {
+        val row = runCatching {
+            store.session.database.titlesQueries.selectVideoById(slot.videoId).awaitAsOneOrNull()
+        }.getOrNull() ?: return@withContext PlayerPreview()
+        PlayerPreview(
+            aspect = row.video?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height },
+            coverUrl = tmdbArtworkUrl(row.backdrop, "w1280") ?: tmdbArtworkUrl(row.still, "original"),
+        )
+    }
+
+    override fun markIntroStart() {
         introStart = player.currentPosition
         introMessage = "Seek to the end of the intro, then mark the end."
     }
 
-    fun markIntroEnd() {
+    override fun markIntroEnd() {
         val start = introStart ?: return
         val end = player.currentPosition
         if (end <= start || end >= player.duration) {
@@ -477,9 +611,9 @@ internal class PhonePlayback(
         saveIntro(IntroInterval(start, end, manual = true))
     }
 
-    fun clearIntro() = saveIntro(null)
+    override fun clearIntro() = saveIntro(null)
 
-    fun cancelIntro() {
+    override fun cancelIntro() {
         introStart = null
         introMessage = null
     }
@@ -570,6 +704,9 @@ internal class PhonePlayback(
         val youtube = YouTubeStreamResolver()
 
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
+
+        /** How often the screen learns where playback stands. */
+        const val SAMPLE_MS = 100L
     }
 }
 

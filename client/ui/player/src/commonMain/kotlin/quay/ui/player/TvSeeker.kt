@@ -10,7 +10,7 @@ import quay.ui.shared.tv.TvSeek
  * whole run of presses.
  */
 @Stable
-internal class TvSeeker(playback: PlayerSession) {
+internal class TvSeeker(playback: PlayerPlayback) {
     val focus = FocusRequester()
 
     private val seek = TvSeek({ playback.positionMs }, { playback.durationMs }, playback::seekTo)
