@@ -126,6 +126,8 @@ class PlayerSession(
     /** Outlives the player so the final progress write still lands after it closes. */
     private val hostScope: CoroutineScope,
     screenScope: CoroutineScope,
+    /** Makes this session's players; tests pass one that plays without video ([createVideoPlayerState] otherwise). */
+    private val newPlayer: () -> VideoPlayerState = { createVideoPlayerState() },
 ) {
     /** This session's work, which [close] ends: the screen stays on through a show's episodes, one session each. */
     private val scope = CoroutineScope(screenScope.coroutineContext + Job(screenScope.coroutineContext[Job]))
@@ -138,7 +140,7 @@ class PlayerSession(
 
     /** The player the previous episode's session loaded for this one, if it did; it plays from where it waits. */
     private var handedOver: PreloadedPlayer? = if (request.trailer) null else PlayerHandoff.take(request.videoId)
-    val player: VideoPlayerState = handedOver?.player ?: createVideoPlayerState()
+    val player: VideoPlayerState = handedOver?.player ?: newPlayer()
 
     /** The next episode's player while it loads ahead ([preload]), until it is handed on ([handOver]) or let go. */
     private var preloaded: PreloadedPlayer? = null
@@ -392,7 +394,7 @@ class PlayerSession(
                 val position = saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis() ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
                 val start = if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
-                nextPlayer = createVideoPlayerState().apply { volume = player.volume }
+                nextPlayer = newPlayer().apply { volume = player.volume }
                 nextPlayer.openUri(opened.url, InitialPlayerState.PAUSE)
                 if (start > 0 || opened.liveDurationSeconds != null) nextPlayer.seekWhenReady(start)
                 preloaded = PreloadedPlayer(next.videoId, nextPlayer, opened, start, saved?.watched == true)
