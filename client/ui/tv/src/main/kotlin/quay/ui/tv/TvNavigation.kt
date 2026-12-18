@@ -292,7 +292,6 @@ private class TvTitleStack(private val titles: SnapshotStateList<TvTitleEntry>) 
     override fun set(index: Int, element: NavKey): NavKey = error("Title pages are only dropped")
 }
 
-
 /**
  * The sidebar: a rail of icons that opens over the screen, with labels, while it has focus. It slides open and
  * closed over [SIDEBAR_MOTION_MS] with only its items laid out again and the scrim fading in its own layer, where

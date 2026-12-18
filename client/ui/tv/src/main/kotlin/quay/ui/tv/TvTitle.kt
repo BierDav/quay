@@ -316,7 +316,12 @@ private fun TvSeasonEpisodes(
     val seasonEpisodes = seasons.getValue(season)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (seasons.size > 1) {
+            val seasonState = rememberLazyListState()
+            val seasonKeys = remember(seasons) { seasons.keys.map { "season:$it" } }
+            // A season picked off screen takes focus again after a restart, as an episode does ([TvShelf]).
+            ScrollToRestoredFocus(focus, seasonState, seasonKeys)
             LazyRow(
+                state = seasonState,
                 modifier = Modifier.fillMaxWidth().focusRestorer(),
                 contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

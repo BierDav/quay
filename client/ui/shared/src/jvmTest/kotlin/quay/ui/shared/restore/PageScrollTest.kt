@@ -139,6 +139,21 @@ class PageScrollTest {
     }
 
     @Test
+    fun aPageFindsItsRowWhenItReplacesAnotherOffScreen() = runDesktopComposeUiTest(300, 300) {
+        val memory = memory(12, 0, scrollKeyOf("drama"))
+        rows = List(30) { "shelf-$it" }
+        showList(memory)
+        waitForIdle()
+        // It waits at the saved index, which holds another row, for the list to change.
+        assertEquals(12, state?.firstVisibleItemIndex)
+        // The row turns up in place of one above the screen: neither the count nor the rows on screen change.
+        rows = List(30) { if (it == 2) "drama" else "shelf-$it" }
+        waitUntil(timeoutMillis = 5_000) { memory.pendingScroll == null }
+        assertEquals("drama", state?.firstKey())
+        assertEquals(2, state?.firstVisibleItemIndex)
+    }
+
+    @Test
     fun aRowThatIsGoneLeavesThePageAtItsIndex() = runDesktopComposeUiTest(300, 300) {
         val memory = memory(12, 0, scrollKeyOf("deleted"))
         rows = List(30) { "shelf-$it" }
