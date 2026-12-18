@@ -46,7 +46,7 @@ import kotlin.test.assertTrue
 /**
  * Title logos as TMDB hands them out, transparent with lettering in the studio's colour, drawn on Quay's dark page: a
  * black logo ("The Other Woman") and a dark red one read once inked, and a white one is drawn as it is. Over bright
- * artwork an inked logo stands on a ground of the page it was judged against.
+ * artwork the shadow follows the inked strokes and leaves the wider gaps open.
  */
 @OptIn(ExperimentalTestApi::class)
 class LogoInkRenderTest {
@@ -102,11 +102,10 @@ class LogoInkRenderTest {
         }
 
     @Test
-    fun `an inked logo brings its page with it over bright artwork`() = runDesktopComposeUiTest(800, 200) {
-        var page = Color.Unspecified
+    fun `the shadow follows the lettering over bright artwork`() = runDesktopComposeUiTest(800, 200) {
         setContent {
             QuayTheme {
-                page = MaterialTheme.colorScheme.background
+                val page = MaterialTheme.colorScheme.background
                 // Snow in the artwork behind a hero's logo, where its scrim has worn thin.
                 Box(Modifier.fillMaxSize().background(SNOW).padding(40.dp)) {
                     for (logo in listOf(CHRISTMAS, "white")) {
@@ -131,22 +130,24 @@ class LogoInkRenderTest {
         }
         waitForIdle()
         try {
-            // Between the first two letters, where the artwork would show through the logo.
+            // Below the short top line, inside the bounds of the full logo.
             val gap = at(CHRISTMAS, GAP_X, GAP_Y)
-            assertTrue(contrastOf(gap, page) < 1.5, "the inked logo stands on the page: $gap, not the snow")
+            assertTrue(contrastOf(gap, SNOW) < 1.2, "the art shows through the gap between letters: $gap")
             // The green "2" at the logo's far right end, against what is drawn beside it, by its middle and its top.
-            for ((stroke, beside) in listOf(Pair(END_X to END_Y, 278 to END_Y), Pair(END_X to 6, 280 to 3))) {
+            for ((stroke, beside) in listOf(Pair(END_X to END_Y, 284 to END_Y), Pair(END_X to 6, END_X to 2))) {
                 val green = at(CHRISTMAS, stroke.first, stroke.second)
                 val ground = at(CHRISTMAS, beside.first, beside.second)
                 val contrast = contrastOf(green, ground)
                 assertTrue(contrast >= 3.0, "the green reads at its end: $green on $ground, $contrast:1")
             }
+            val red = at(CHRISTMAS, STROKE_X, STROKE_Y)
+            assertTrue(contrastOf(red, Color(RED)) < 1.05, "the red lettering keeps its original colour: $red")
             val white = at("white", GAP_X, GAP_Y)
             assertTrue(contrastOf(white, SNOW) < 1.1, "a logo that reads keeps the artwork behind it: $white")
         } finally {
             val image = onRoot().captureToImage()
             Image.makeFromBitmap(image.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
-                ?.let { File(out, "logo-ground.png").writeBytes(it.bytes) }
+                ?.let { File(out, "logo-shadow.png").writeBytes(it.bytes) }
         }
     }
 
@@ -231,9 +232,9 @@ class LogoInkRenderTest {
         const val GREEN = 0xFF064A0D
         val SNOW = Color(0xFFE8EEF2)
 
-        /** A point in the gap between the logo's first two letters, as drawn at half the bitmap's size. */
-        const val GAP_X = 34
-        const val GAP_Y = 22
+        /** A gap inside the full logo bounds, below the short top line. */
+        const val GAP_X = 260
+        const val GAP_Y = 55
 
         /** A point on the first letter's stroke, and on the Christmas logo's green "2" at its right end. */
         const val STROKE_X = 11
