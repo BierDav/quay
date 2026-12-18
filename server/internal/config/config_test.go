@@ -96,6 +96,17 @@ func TestWorkerRole(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "QUAY_WORKER_ROLE") {
 		t.Fatalf("LoadWorker with an unknown role: err = %v, want one naming QUAY_WORKER_ROLE", err)
 	}
+	_, err = config.LoadWorker(envMap(map[string]string{
+		"QUAY_DATABASE_URL": "postgres://localhost/quay",
+		"QUAY_WORKER_ROLE":  " ",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "QUAY_WORKER_ROLE") {
+		t.Fatalf("LoadWorker with a blank role: err = %v, want one naming QUAY_WORKER_ROLE", err)
+	}
+	cfg, err = config.LoadWorker(envMap(map[string]string{"QUAY_DATABASE_URL": "postgres://localhost/quay"}))
+	if err != nil || cfg.Role != config.WorkerRoleAll {
+		t.Fatalf("LoadWorker without a role = %q, %v, want all", cfg.Role, err)
+	}
 }
 
 func TestDriveArchiveNeedsEverySetting(t *testing.T) {

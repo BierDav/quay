@@ -230,7 +230,12 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
-	role := WorkerRole(getString(lookup, "QUAY_WORKER_ROLE", string(WorkerRoleAll)))
+	// Only an unset role means all: a blank one in a packaging Deployment
+	// must not start a second archiver.
+	role := WorkerRoleAll
+	if v, ok := lookup("QUAY_WORKER_ROLE"); ok {
+		role = WorkerRole(strings.TrimSpace(v))
+	}
 	if role != WorkerRoleAll && role != WorkerRolePackage {
 		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, role)
 	}
