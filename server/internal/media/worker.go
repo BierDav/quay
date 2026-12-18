@@ -163,7 +163,8 @@ func (s *Service) renewLease(
 ) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
-	expiry := time.NewTimer(time.Until(claimed.Add(lease - every)))
+	confirmed := claimed.Add(lease - every)
+	expiry := time.NewTimer(time.Until(confirmed))
 	defer expiry.Stop()
 	for {
 		select {
@@ -176,7 +177,13 @@ func (s *Service) renewLease(
 		case <-ticker.C:
 		}
 		started := time.Now()
-		callCtx, cancel := context.WithTimeout(ctx, leaseCallTimeout)
+		// A renewal that would answer after the confirmed lease ran out could
+		// extend a claim another worker may already hold; give up before then.
+		deadline := started.Add(leaseCallTimeout)
+		if confirmed.Before(deadline) {
+			deadline = confirmed
+		}
+		callCtx, cancel := context.WithDeadline(ctx, deadline)
 		count, err := s.DB.Queries().ExtendPackagingLease(callCtx, sqlcgen.ExtendPackagingLeaseParams{
 			LeaseSeconds: lease.Seconds(), ID: id, PackagingID: attempt,
 		})
@@ -191,7 +198,8 @@ func (s *Service) renewLease(
 			lost(errLeaseLost)
 			return
 		default:
-			expiry.Reset(time.Until(started.Add(lease)))
+			confirmed = started.Add(lease)
+			expiry.Reset(time.Until(confirmed))
 		}
 	}
 }

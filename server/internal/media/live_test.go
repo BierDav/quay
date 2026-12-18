@@ -433,6 +433,12 @@ func TestLiveClaimHoldsAShortLease(t *testing.T) {
 	if _, err := f.db.Pool().Exec(f.ctx, "UPDATE videos SET lease_until = now() - interval '1 second' WHERE id = $1", video.ID); err != nil {
 		t.Fatal(err)
 	}
+	// A renewal that arrives after the lease ran out does not bring it back.
+	if count, err := q.ExtendPackagingLease(f.ctx, sqlcgen.ExtendPackagingLeaseParams{
+		LeaseSeconds: liveLease.Seconds(), ID: video.ID, PackagingID: first,
+	}); err != nil || count != 0 {
+		t.Fatalf("renew a lease that ran out: %d, %v", count, err)
+	}
 	second := uuid.New()
 	claimed, err := q.ClaimLiveVideo(f.ctx, second)
 	if err != nil {
