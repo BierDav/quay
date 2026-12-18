@@ -37,6 +37,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,7 +89,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
 import quay.ui.shared.restore.KeepUiState
-import quay.ui.shared.restore.LocalPageMemory
+import quay.ui.shared.restore.PageMemoryOf
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.dropMissingTitles
 import quay.ui.shared.screens.SharedAccountScreen
@@ -146,24 +147,28 @@ fun QuayApp(
     // With Connect, starting a title plays it on the device the Connect bar shows, while it shows one.
     val routed = remember(platform, connect) { connect?.let { ConnectRoutedBridge(platform, it.connect) } ?: platform }
     val content: @Composable () -> Unit = {
-        QuayAppContent(
-            homeState = homeState,
-            session = session,
-            platform = routed,
-            onSignOut = onSignOut,
-            chrome = ShellChrome(
-                windowInsets = windowInsets,
-                imeInsets = imeInsets,
-                railTopPadding = railTopPadding,
-                railModifier = railModifier,
-                contentModifier = contentModifier,
-            ),
-            modifier = modifier,
-            searchRequests = searchRequests,
-            forwardHistory = forwardHistory,
-            connect = ShellConnect(connect, cast),
-            uiState = uiState,
-        )
+        // Saved pages, scroll and choices belong to one server's profile: another profile signed in after Android
+        // recreated the activity starts clean instead of taking over the one before.
+        key(session.server, session.store.profileId.value) {
+            QuayAppContent(
+                homeState = homeState,
+                session = session,
+                platform = routed,
+                onSignOut = onSignOut,
+                chrome = ShellChrome(
+                    windowInsets = windowInsets,
+                    imeInsets = imeInsets,
+                    railTopPadding = railTopPadding,
+                    railModifier = railModifier,
+                    contentModifier = contentModifier,
+                ),
+                modifier = modifier,
+                searchRequests = searchRequests,
+                forwardHistory = forwardHistory,
+                connect = ShellConnect(connect, cast),
+                uiState = uiState,
+            )
+        }
     }
     if (applyTheme) {
         QuayTheme(content = content)
@@ -216,7 +221,7 @@ private fun QuayAppContent(
     connect: ShellConnect = ShellConnect(),
     uiState: UiStateKeeper? = null,
 ) {
-    val backStack = rememberKeptBackStack(uiState, session)
+    val backStack = rememberKeptBackStack(uiState, session, forwardHistory)
     if (forwardHistory != null) TrackForwardHistory(backStack, forwardHistory)
     var searchFocusRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(searchRequests) {
@@ -291,12 +296,19 @@ private fun QuayAppContent(
  * The back stack, starting where [uiState] says the app last stood (or on Home), and kept up to date in it.
  */
 @Composable
-private fun rememberKeptBackStack(uiState: UiStateKeeper?, session: QuaySession): NavBackStack<NavKey> {
+private fun rememberKeptBackStack(
+    uiState: UiStateKeeper?,
+    session: QuaySession,
+    forwardHistory: ForwardHistory?,
+): NavBackStack<NavKey> {
     val initialStack = remember(uiState) { uiState?.initialStack ?: listOf(QuayRoute.Home) }
     val backStack = rememberNavBackStack(QuayRouteSavedStateConfig, *initialStack.toTypedArray())
     if (uiState != null) {
-        // Titles deleted since the last run don't come back as pages.
-        LaunchedEffect(uiState) { dropMissingTitles(session.store, backStack) }
+        // Titles deleted since the last run don't come back as pages, nor as pages to go forward to.
+        LaunchedEffect(uiState) {
+            val restored = initialStack.filterIsInstance<QuayRoute.TitleDetail>().map { it.titleId }
+            dropMissingTitles(session.store, backStack, restored, forwardHistory)
+        }
         KeepUiState(uiState, backStack)
     }
     return backStack
@@ -614,17 +626,6 @@ private fun QuayNavHost(
             }
         },
     )
-}
-
-/** Gives [route]'s page its memory in [keeper], so it scrolls back to where it was and remembers its choices. */
-@Composable
-private fun PageMemoryOf(keeper: UiStateKeeper?, route: QuayRoute, content: @Composable () -> Unit) {
-    if (keeper == null) {
-        content()
-        return
-    }
-    val memory = remember(keeper, route) { keeper.page(route) }
-    CompositionLocalProvider(LocalPageMemory provides memory, content = content)
 }
 
 /**

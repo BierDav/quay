@@ -25,9 +25,9 @@ class DesktopUiStateTest {
 
     @Test
     fun eachProfileKeepsItsOwnFile() {
-        storage.write("profile-a", "a")
-        storage.write("profile-b", "b")
-        storage.write("profile-a", "a2")
+        storage.write("profile-a", "a", 1)
+        storage.write("profile-b", "b", 2)
+        storage.write("profile-a", "a2", 3)
         assertEquals("a2", storage.read("profile-a"))
         assertEquals("b", storage.read("profile-b"))
         assertNull(storage.read("profile-c"))
@@ -36,7 +36,7 @@ class DesktopUiStateTest {
 
     @Test
     fun aProfileIdCannotReachOutsideTheFolder() {
-        storage.write("../../escape", "x")
+        storage.write("../../escape", "x", 1)
         assertEquals("x", storage.read("../../escape"))
         assertTrue(dir.listFiles().orEmpty().all { it.parentFile == dir })
         assertFalse(File(dir.parentFile.parentFile, "escape.json").exists())
@@ -67,5 +67,67 @@ class DesktopUiStateTest {
         val keeper = UiStateKeeper(storage, "profile")
         assertNull(keeper.restored)
         assertEquals(listOf<QuayRoute>(QuayRoute.Home), keeper.initialStack)
+    }
+
+    @Test
+    fun aWriteNumberedBeforeOneAlreadyWrittenIsDropped() {
+        storage.write("profile", "final", 7)
+        storage.write("profile", "earlier", 6)
+        assertEquals("final", storage.read("profile"))
+        assertFalse(dir.listFiles().orEmpty().any { it.name.endsWith(".tmp") }, "a temporary file stayed behind")
+    }
+
+    @Test
+    fun aSaveOverlappingTheShutdownHookNeverReplacesWhatTheHookWrote() {
+        val clock = { 10_000L }
+        val keeper = UiStateKeeper(storage, "profile", clock)
+        keeper.updatePlayer(SavedPlayer("show", "e1", "v1", "Show", "S1 E1", 61_000L, playing = true))
+        // The main thread saves over and over while the hook runs, as a playing video does.
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val main = Thread {
+            var position = 61_000L
+            while (running.get()) {
+                position += 1_000L
+                keeper.updatePlayer(
+                    SavedPlayer(
+                        "show",
+                        "e1",
+                        "v1",
+                        "Show",
+                        "S1 E1",
+                        position,
+                        playing =
+                        position % 2_000L == 0L,
+                    ),
+                )
+            }
+        }
+        main.start()
+        Thread.sleep(50)
+        val hook = Thread { keeper.saveAndFreeze() }
+        hook.start()
+        hook.join(2_000)
+        Thread.sleep(50)
+        running.set(false)
+        main.join()
+
+        val saved = assertNotNull(UiStateKeeper(storage, "profile") { 20_000L }.restored)
+        assertEquals(10_000L, saved.exitedAtMs, "a save after the hook replaced the state it froze")
+    }
+
+    @Test
+    fun theExitIsTheProcessEndNotTheWindowClose() {
+        var now = 10_000L
+        val keeper = UiStateKeeper(storage, "profile") { now }
+        keeper.updatePlayer(SavedPlayer("show", "e1", "v1", "Show", "S1 E1", 61_000L, playing = true))
+        // The window closes, downloads keep Quay running for five minutes, then it ends.
+        keeper.saveAndFreeze()
+        now += 300_000L
+        keeper.playerClosed("v1")
+        keeper.saveAndFreeze()
+
+        val reopened = UiStateKeeper(storage, "profile") { now + 20_000L }
+        val playback = assertNotNull(reopened.takeRestoredPlayback())
+        assertTrue(playback.autoplay, "reopened 20 s after the process ended")
     }
 }

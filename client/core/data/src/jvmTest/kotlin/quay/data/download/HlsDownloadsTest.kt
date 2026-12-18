@@ -25,16 +25,21 @@ class HlsDownloadsTest {
     private val root = FakeHlsServer.tempDir()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private fun downloads(gate: DownloadGate = DownloadGate()) = HlsDownloads(
+    private fun downloads(
+        gate: DownloadGate = DownloadGate(),
+        scope: CoroutineScope = this.scope,
+        metered: Boolean = false,
+    ) = HlsDownloads(
         root = root,
         scope = scope,
         io = Dispatchers.IO,
         streamUrl = { server.masterUrl() },
-        pauseOnMetered = MutableStateFlow(false),
-        isMetered = { false },
+        pauseOnMetered = MutableStateFlow(metered),
+        isMetered = { metered },
         gate = gate,
         http = HlsHttp(server.client),
         retryDelaysMs = emptyList(),
+        meteredRecheckMs = 10L,
     )
 
     private suspend fun HlsDownloads.awaitStatus(videoId: String, status: DownloadStatus): DownloadState =
@@ -246,7 +251,9 @@ class HlsDownloadsTest {
         val first = downloads()
         first.enqueue("v1", "Show S1E1", DownloadOrder("show", 1, 1))
         first.awaitStatus("v1", DownloadStatus.FAILED)
+        // As a run killed mid-way leaves it: still wanted, with no reason why it stopped.
         SystemFileSystem.delete(Path(root, "v1", HlsDownloads.FAILED))
+        Path(root, "v1", HlsDownloads.PENDING).writeText("")
         server.failing.clear()
         val saved = server.requestsOf(server.segmentName("main", 0))
 
@@ -284,6 +291,7 @@ class HlsDownloadsTest {
     fun resumingTakesUpDownloadsAlreadyListedAsInterrupted() = runBlocking<Unit> {
         SystemFileSystem.createDirectories(Path(root, "v1"))
         Path(root, "v1", HlsDownloads.SOURCE).writeText("x")
+        Path(root, "v1", HlsDownloads.PENDING).writeText("")
         val engine = downloads()
         // The Downloads page read the disk before the profile was open.
         engine.refresh()
@@ -291,5 +299,57 @@ class HlsDownloadsTest {
 
         engine.resumeInterrupted()
         engine.awaitStatus("v1", DownloadStatus.DONE)
+    }
+
+    @Test
+    fun aQueuedDownloadComesBackAfterARestartWithItsLabelAndPlace() = runBlocking<Unit> {
+        // Waiting for an unmetered network, nothing of it is saved yet when the app quits.
+        val running = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = downloads(scope = running, metered = true)
+        first.enqueue("v1", "Show S1E2", DownloadOrder("show", 1, 2))
+        first.awaitStatus("v1", DownloadStatus.WAITING_FOR_UNMETERED)
+        running.coroutineContext.job.cancelAndJoin()
+
+        val next = downloads()
+        next.resumeInterrupted()
+        next.awaitStatus("v1", DownloadStatus.DONE)
+        assertEquals("Show S1E2", next.downloads.value.getValue("v1").label)
+        assertEquals(DownloadOrder("show", 1, 2), next.downloads.value.getValue("v1").order)
+    }
+
+    @Test
+    fun aDownloadStoppedBeforeQuayNotedWhatIsWantedIsNotTakenUp() = runBlocking<Unit> {
+        // Partly saved by an earlier version, which noted no failure either: it may have failed for good.
+        SystemFileSystem.createDirectories(Path(root, "v1"))
+        Path(root, "v1", HlsDownloads.SOURCE).writeText("x")
+        val engine = downloads()
+        engine.resumeInterrupted()
+        assertEquals(DownloadStatus.FAILED, engine.downloads.value.getValue("v1").status)
+        assertFalse(engine.running.value, "a download nobody asked for again started by itself")
+    }
+
+    @Test
+    fun aRemovedDownloadStaysRemovedIfTheAppQuitsBeforeItsFilesAreGone() = runBlocking<Unit> {
+        val running = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = downloads(scope = running, metered = true)
+        first.enqueue("v1", "Show S1E1")
+        first.awaitStatus("v1", DownloadStatus.WAITING_FOR_UNMETERED)
+        assertTrue(Path(root, "v1", HlsDownloads.PENDING).exists())
+        first.remove("v1")
+        // Noted at once, before the files go in the background.
+        assertFalse(Path(root, "v1", HlsDownloads.PENDING).exists())
+        running.coroutineContext.job.cancelAndJoin()
+
+        // As if the app quit before the folder was deleted.
+        SystemFileSystem.createDirectories(Path(root, "v2"))
+        Path(root, "v2", HlsDownloads.SOURCE).writeText("x")
+        Path(root, "v2", HlsDownloads.PENDING).writeText("")
+        Path(root, "v2", HlsDownloads.REMOVED).writeText("")
+        val next = downloads()
+        next.resumeInterrupted()
+        assertNull(next.downloads.value["v1"])
+        assertNull(next.downloads.value["v2"])
+        assertFalse(next.running.value)
+        assertFalse(Path(root, "v2").exists(), "what the removal left behind stays on disk")
     }
 }

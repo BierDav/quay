@@ -365,19 +365,7 @@ class PlayerSession(
                     saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis(),
                     saved?.duration_seconds?.millis(),
                 )
-                player.openUri(opened.url, if (wantsPlay) InitialPlayerState.PLAY else InitialPlayerState.PAUSE)
-                loaded = true
-                // A growing package opens at its end, as live streams do; it plays from the start or where it stood.
-                if (startingPosition > 0 || liveDurationMs != null) {
-                    // AVPlayer drops seeks issued before the item knows its duration.
-                    snapshotFlow { player.canSeek() }.first { it }
-                    startingPosition = withinAvailable(startingPosition)
-                    player.playback.seekToMillis(startingPosition)
-                    // The frame it opened on would flash before the one it resumes at; give the seek a moment.
-                    withTimeoutOrNull(RESUME_WAIT_MS) {
-                        snapshotFlow { positionMs }.first { it >= startingPosition - RESUME_SLACK_MS }
-                    }
-                }
+                openAt(opened.url, startingPosition)
                 settled = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -461,6 +449,39 @@ class PlayerSession(
         request.startPositionSeconds?.let { return it.millis() }
         val position = saved ?: 0L
         return if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
+    }
+
+    /**
+     * Opens [url] at [start]. AVPlayer drops a seek issued while it starts playing, so one that resumes opens paused,
+     * seeks, then plays, as a preloaded next episode does.
+     */
+    private suspend fun openAt(url: String, start: Long) {
+        val resumes = start > 0 || liveDurationMs != null
+        player.openUri(url, if (wantsPlay && !resumes) InitialPlayerState.PLAY else InitialPlayerState.PAUSE)
+        loaded = true
+        if (!resumes) return
+        // AVPlayer drops seeks issued before the item knows its duration.
+        snapshotFlow { player.canSeek() }.first { it }
+        startingPosition = withinAvailable(start)
+        seekToStart(startingPosition, if (wantsPlay) RESUME_PLAY_WAIT_MS else RESUME_WAIT_MS)
+        if (wantsPlay) player.play()
+    }
+
+    /**
+     * Seeks to [start] and waits up to [waitMs] for it to land: the frame it opened on would flash before the one it
+     * resumes at, and AVPlayer starting to play first would play from the start. AVPlayer drops a seek that comes
+     * before the item is ready for it, so it seeks again until one lands.
+     */
+    private suspend fun seekToStart(start: Long, waitMs: Long) {
+        withTimeoutOrNull(waitMs) {
+            while (true) {
+                player.playback.seekToMillis(start)
+                val landed = withTimeoutOrNull(RESEEK_MS) {
+                    snapshotFlow { positionMs }.first { it >= start - RESUME_SLACK_MS }
+                }
+                if (landed != null) break
+            }
+        }
     }
 
     override val aspect: Float?
@@ -622,6 +643,12 @@ private const val RESUME_SLACK_MS = 2_000L
 
 /** How long the cover waits for the resume seek to land before showing whatever the video shows. */
 private const val RESUME_WAIT_MS = 2_000L
+
+/** How long a seek to where playback resumes may take before it is issued again. */
+private const val RESEEK_MS = 500L
+
+/** How long a resumed video that plays on waits for its seek to land before it plays anyway. */
+private const val RESUME_PLAY_WAIT_MS = 10_000L
 
 /** How far before the end of what exists of a growing package a seek past it lands, so playback does not stall. */
 private const val LIVE_EDGE_MS = 3_000L

@@ -46,6 +46,7 @@ import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import quay.ui.shared.restore.PageMemory
 import quay.ui.shared.tv.tvShowWhole
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
@@ -66,8 +67,12 @@ internal class TvFocusMemory(initialKey: String?) {
     var focusedKey: String? = null
         private set
 
+    /** Where the focused item is kept across launches, so the page comes back to it after a restart. */
+    var page: PageMemory? = null
+
     fun onFocused(key: String) {
         focusedKey = key
+        page?.focus = key
     }
 
     /** Requests focus for the last focused item, or [fallback] when nothing on the screen had focus yet. */

@@ -10,34 +10,51 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.js
 
-/** Each profile's saved UI in the browser's `localStorage`, under a key of its own. */
+/**
+ * Each profile's saved UI in the browser's `localStorage`, under a key of its own. The page has one thread, so
+ * writes land in the order they are made; a late, older one is still dropped.
+ */
 internal class LocalStorageUiStateStorage : UiStateStorage {
-    override fun read(profileId: String): String? = localGet(key(profileId))
+    private val written = mutableMapOf<String, Long>()
 
-    override fun write(profileId: String, value: String) = localSet(key(profileId), value)
+    override fun read(key: String): String? = localGet(storageKey(key))
 
-    private fun key(profileId: String) = "quay.ui-state.$profileId"
+    override fun write(key: String, value: String, sequence: Long) {
+        if (sequence <= (written[key] ?: Long.MIN_VALUE)) return
+        localSet(storageKey(key), value)
+        written[key] = sequence
+    }
+
+    private fun storageKey(key: String) = "quay.ui-state.$key"
 }
 
 /**
- * Saves [keeper] as the page goes away or out of sight: a reload, closing the tab, or switching to another, after
- * which the browser may discard the page without another word.
+ * Saves [keeper] with the time the page went away or out of sight: a reload or closing the tab ends it, and stays
+ * as saved until the page shows again (from the browser's back-forward cache); switching to another tab only notes
+ * the time, as the browser may discard the page from there without another word, or show it again.
  */
 @Composable
 internal fun SaveUiStateOnPageHide(keeper: UiStateKeeper) {
     DisposableEffect(keeper) {
-        val listener = addPageHideListener { keeper.save() }
+        val listener = addPageHideListener(
+            onHide = keeper::saveExit,
+            onPageHide = keeper::saveAndFreeze,
+            onPageShow = keeper::thaw,
+        )
         onDispose { removePageHideListener(listener) }
     }
 }
 
 @Suppress("UnusedParameter") // read by the JavaScript body
-private fun addPageHideListener(onHide: () -> Unit): JsAny = js(
+private fun addPageHideListener(onHide: () -> Unit, onPageHide: () -> Unit, onPageShow: () -> Unit): JsAny = js(
     """(function () {
         var listener = function (event) {
-            if (event.type === 'pagehide' || document.visibilityState === 'hidden') onHide();
+            if (event.type === 'pagehide') onPageHide();
+            else if (event.type === 'pageshow') onPageShow();
+            else if (document.visibilityState === 'hidden') onHide();
         };
         window.addEventListener('pagehide', listener);
+        window.addEventListener('pageshow', listener);
         document.addEventListener('visibilitychange', listener);
         return listener;
     })()""",
@@ -47,6 +64,7 @@ private fun addPageHideListener(onHide: () -> Unit): JsAny = js(
 private fun removePageHideListener(listener: JsAny): Unit = js(
     """{
         window.removeEventListener('pagehide', listener);
+        window.removeEventListener('pageshow', listener);
         document.removeEventListener('visibilitychange', listener);
     }""",
 )

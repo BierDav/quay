@@ -11,13 +11,20 @@ import kotlin.test.assertTrue
 class UiStateKeeperTest {
     private class FakeStorage(var text: String? = null, val failRead: Boolean = false) : UiStateStorage {
         var writes = 0
+        var sequence = Long.MIN_VALUE
 
-        override fun read(profileId: String): String? {
+        /** Called as a write arrives, before it lands: where a test lets something else happen in between. */
+        var onWrite: () -> Unit = {}
+
+        override fun read(key: String): String? {
             if (failRead) error("disk on fire")
             return text
         }
 
-        override fun write(profileId: String, value: String) {
+        override fun write(key: String, value: String, sequence: Long) {
+            onWrite()
+            if (sequence <= this.sequence) return
+            this.sequence = sequence
             writes++
             text = value
         }
@@ -42,18 +49,105 @@ class UiStateKeeperTest {
 
     private fun keeper(storage: FakeStorage, clock: Clock = Clock()) = UiStateKeeper(storage, "profile", clock::nowMs)
 
-    private fun saved(player: SavedPlayer?, savedAtMs: Long) =
-        SavedUi(SAVED_UI_VERSION, savedAtMs, listOf(SavedPage(QuayRoute.Home)), player)
+    private fun saved(player: SavedPlayer?, savedAtMs: Long, exitedAtMs: Long? = savedAtMs) =
+        SavedUi(SAVED_UI_VERSION, savedAtMs, listOf(SavedPage(QuayRoute.Home)), player, exitedAtMs)
 
     @Test
     fun playsOnWithinAMinuteOfQuittingWhilePlaying() {
         val quit = 5_000_000L
-        val ui = saved(episode, quit)
+        val ui = saved(episode, quit - 4_000L, exitedAtMs = quit)
         assertTrue(ui.resumesPlaying(quit))
         assertTrue(ui.resumesPlaying(quit + 30_000L))
         assertTrue(ui.resumesPlaying(quit + AUTOPLAY_WINDOW_MS), "exactly a minute later still counts")
         assertFalse(ui.resumesPlaying(quit + AUTOPLAY_WINDOW_MS + 1), "past a minute it opens paused")
         assertFalse(ui.resumesPlaying(quit - 1), "a clock that went back counts as long ago")
+    }
+
+    @Test
+    fun withoutAQuitOnRecordItOpensPaused() {
+        // Saved while playing, then the app crashed or was killed before it could note going down.
+        val ui = saved(episode, 5_000_000L, exitedAtMs = null)
+        assertFalse(ui.resumesPlaying(5_000_000L))
+        assertFalse(ui.resumesPlaying(5_001_000L))
+    }
+
+    @Test
+    fun aCrashAfterAPlainSaveReopensPaused() {
+        val storage = FakeStorage()
+        val clock = Clock()
+        keeper(storage, clock).apply {
+            updatePlayer(episode)
+            clock.advance(UiStateKeeper.PLAYER_SAVE_INTERVAL_MS)
+            updatePlayer(episode.copy(positionMs = 760_000L))
+        }
+        clock.advance(2_000L)
+        val restored = assertNotNull(keeper(storage, clock).takeRestoredPlayback())
+        assertFalse(restored.autoplay, "no quit was noted, so nothing vouches for playing on")
+        assertEquals(760.0, restored.request.startPositionSeconds)
+    }
+
+    @Test
+    fun aSaveTheFreezeOvertakesNeverReplacesIt() {
+        val storage = FakeStorage()
+        val clock = Clock()
+        val keeper = keeper(storage, clock)
+        keeper.updatePlayer(episode)
+        // A save on the main thread is under way when the shutdown hook freezes and writes; its write lands last.
+        var hooked = false
+        storage.onWrite = {
+            if (!hooked) {
+                hooked = true
+                keeper.saveAndFreeze()
+            }
+        }
+        keeper.updatePlayer(episode.copy(playing = false))
+        val saved = assertNotNull(SavedUiCodec.decode(storage.text))
+        assertNotNull(saved.exitedAtMs, "the earlier save replaced what the hook wrote")
+    }
+
+    @Test
+    fun aSecondFreezeNotesTheLaterExit() {
+        val storage = FakeStorage()
+        val clock = Clock()
+        val keeper = keeper(storage, clock)
+        keeper.updatePlayer(episode)
+        keeper.saveAndFreeze()
+        clock.advance(120_000L)
+        keeper.playerClosed(episode.videoId)
+        keeper.saveAndFreeze()
+        val saved = assertNotNull(SavedUiCodec.decode(storage.text))
+        assertEquals(clock.nowMs, saved.exitedAtMs)
+        assertEquals(episode, saved.player, "the state frozen first stands")
+    }
+
+    @Test
+    fun aRestoredVideoTheServerNoLongerHasIsForgotten() = kotlinx.coroutines.test.runTest {
+        val storage = FakeStorage()
+        keeper(storage).apply {
+            updatePlayer(episode)
+            saveAndFreeze()
+        }
+        val gone = keeper(storage)
+        assertNull(gone.restorePlayback(existsHere = { true }, goneOnServer = { true }))
+        assertNull(SavedUiCodec.decode(storage.text)?.player)
+
+        keeper(storage).apply {
+            updatePlayer(episode)
+            saveAndFreeze()
+        }
+        // Offline, or a server that can't answer: the video opens.
+        assertNotNull(keeper(storage).restorePlayback(existsHere = { true }, goneOnServer = { false }))
+        assertTrue(isGoneStatus(404))
+        assertTrue(isGoneStatus(403))
+        assertFalse(isGoneStatus(500))
+        assertFalse(isGoneStatus(401))
+    }
+
+    @Test
+    fun eachServersProfileHasAKeyOfItsOwn() {
+        assertEquals(uiStateKey("https://a.example/", "p"), uiStateKey("https://a.example", "p"))
+        assertTrue(uiStateKey("https://a.example", "p") != uiStateKey("https://b.example", "p"))
+        assertTrue(uiStateKey("https://a.example", "p") != uiStateKey("https://a.example", "q"))
     }
 
     @Test
@@ -82,7 +176,7 @@ class UiStateKeeperTest {
         clock.advance(30_000L)
         val after = keeper(storage, clock)
         assertEquals(listOf(QuayRoute.Home, QuayRoute.Search, show), after.initialStack)
-        assertEquals(12 to 40, after.page(QuayRoute.Home).pendingScroll)
+        assertEquals(ScrollPosition(12, 40), after.page(QuayRoute.Home).pendingScroll)
         assertEquals("dune", after.page(QuayRoute.Search).query)
         assertEquals(2L, after.page(show).season)
 
@@ -227,9 +321,9 @@ class UiStateKeeperTest {
             var fail = true
             var text: String? = null
 
-            override fun read(profileId: String): String? = null
+            override fun read(key: String): String? = null
 
-            override fun write(profileId: String, value: String) {
+            override fun write(key: String, value: String, sequence: Long) {
                 if (fail) error("disk full")
                 text = value
             }

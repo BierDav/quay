@@ -33,8 +33,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Recreated by Android (after it reclaimed the app in the background, say), the player comes back on its own.
-        val freshStart = savedInstanceState == null
         enableEdgeToEdge()
         // Draw into the camera cutout on every edge: pages run under it in landscape while the rail and content
         // keep clear through the safe area. enableEdgeToEdge sets this too; it is spelled out so it stays.
@@ -91,10 +89,13 @@ class MainActivity : ComponentActivity() {
                         val platform = remember(auth.store) {
                             AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
                         }
-                        val uiState = remember(auth.store) { quayApp.uiState(auth.store.profileId.value) }
-                        // The player open when Quay quit opens again, playing only after a quick restart.
+                        val uiState = remember(auth.server, auth.store) {
+                            quayApp.uiState(auth.server, auth.store.profileId.value)
+                        }
+                        // The player open when Quay went down opens again, playing only after a quick restart. Once
+                        // per process: if Android recreated the player itself, it took it first.
                         LaunchedEffect(uiState) {
-                            if (freshStart) uiState.restorePlayback(auth.store)?.let(platform::play)
+                            uiState.restorePlayback(auth.store, platform)?.request?.let(platform::play)
                         }
                         val connect by quayApp.connect.host.collectAsStateWithLifecycle()
                         val cast = remember { PhoneCastTargets(this) }
@@ -112,11 +113,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    override fun onStop() {
-        quayApp.saveUiState()
-        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

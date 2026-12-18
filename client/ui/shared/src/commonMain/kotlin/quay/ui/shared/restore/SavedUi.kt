@@ -21,6 +21,11 @@ data class SavedUi(
     val savedAtMs: Long,
     val pages: List<SavedPage>,
     val player: SavedPlayer? = null,
+    /**
+     * When the app went down, written only on the way down (the Mac's shutdown hook, Android's last activity
+     * stopping, the browser hiding the page); null when it was saved while the app ran, such as before a crash.
+     */
+    val exitedAtMs: Long? = null,
 )
 
 /** One page of the stack and what of it comes back: where it was scrolled to, the season picked, the search typed. */
@@ -30,6 +35,10 @@ data class SavedPage(
     /** The first visible item of a list, or the pixels scrolled on a page that scrolls as a whole. */
     val scrollIndex: Int = 0,
     val scrollOffset: Int = 0,
+    /** The key of the list's first visible item, which finds it again where rows load or move in above it. */
+    val scrollKey: String? = null,
+    /** The item that had focus, on a TV, where focus rather than a drag moves the page. */
+    val focus: String? = null,
     val season: Long? = null,
     val query: String? = null,
 )
@@ -47,12 +56,14 @@ data class SavedPlayer(
 )
 
 /**
- * Whether the player opens playing: it was playing when the app last saved, at most [AUTOPLAY_WINDOW_MS] before
- * [nowMs]. A clock that went back since counts as long ago.
+ * Whether the player opens playing: it was playing when the app went down, at most [AUTOPLAY_WINDOW_MS] before
+ * [nowMs]. Without a record of going down (a crash, or a kill before it could save) it opens paused, and a clock
+ * that went back since counts as long ago.
  */
 fun SavedUi.resumesPlaying(nowMs: Long): Boolean {
     val player = player ?: return false
-    return player.playing && nowMs - savedAtMs in 0..AUTOPLAY_WINDOW_MS
+    val exited = exitedAtMs ?: return false
+    return player.playing && nowMs - exited in 0..AUTOPLAY_WINDOW_MS
 }
 
 /** Reads and writes [SavedUi] as JSON. Anything it cannot read, or another version wrote, reads as nothing. */
