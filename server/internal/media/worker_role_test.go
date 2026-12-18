@@ -1,0 +1,141 @@
+package media
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store/sqlcgen"
+	"github.com/BierDav/quay/server/internal/store/storetest"
+)
+
+// barrierStorage reports each source a worker opens, then holds the worker
+// there until release closes, and fails the job.
+type barrierStorage struct {
+	uploadStorage
+	name    string
+	opened  chan<- string
+	release <-chan struct{}
+}
+
+func (s barrierStorage) OpenSource(ctx context.Context, key string) (*url.URL, error) {
+	select {
+	case s.opened <- s.name + " " + key:
+	default:
+	}
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+	}
+	return nil, errors.New("test source")
+}
+
+// stuckArchive counts the archive tier's attempts to delete a pack it never deletes.
+type stuckArchive struct {
+	Archive
+	deletes atomic.Int64
+}
+
+func (a *stuckArchive) Delete(context.Context, string) error {
+	a.deletes.Add(1)
+	return errors.New("test archive keeps its files")
+}
+
+// TestWorkerRolesPackageTogether runs two workers on one database, one with
+// every tier and one that only packages: both package a queued video at the
+// same time, and only the first runs the archive tier.
+func TestWorkerRolesPackageTogether(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := storetest.OpenTestStore(t)
+	q := db.Queries()
+	logger := slog.New(slog.DiscardHandler)
+
+	for n := range int32(2) {
+		title, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+			Kind: model.TitleKindMovie, TmdbID: 7000 + n, OriginalTitle: "Film", OriginalLanguage: "en",
+			Genres: model.LocalizedTextList{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Pool().Exec(ctx, `INSERT INTO videos (title_id, state, size_bytes, file_name)
+			VALUES ($1, 'queued', 1000, 'film.mkv')`, title.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each pass of the archive tier tries to delete this pack from Drive.
+	if _, err := db.Pool().Exec(ctx, `INSERT INTO archive_cleanup (archive_file_id) VALUES ('stuck')`); err != nil {
+		t.Fatal(err)
+	}
+
+	opened := make(chan string, 2)
+	release := make(chan struct{})
+	type replica struct {
+		archive *stuckArchive
+		stop    context.CancelFunc
+		done    chan struct{}
+	}
+	replicas := make([]*replica, 2)
+	for i, name := range []string{"all", "package"} {
+		workerCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+		r := &replica{archive: &stuckArchive{}, stop: stop, done: make(chan struct{})}
+		replicas[i] = r
+		service := &Service{
+			DB: db, Storage: barrierStorage{name: name, opened: opened, release: release},
+			Archive: r.archive, PackageOnly: name == "package",
+		}
+		scratch := t.TempDir()
+		go func() {
+			defer close(r.done)
+			service.RunWorker(workerCtx, scratch, logger)
+		}()
+	}
+	t.Cleanup(func() {
+		for _, r := range replicas {
+			r.stop()
+			<-r.done
+		}
+	})
+	all, packager := replicas[0], replicas[1]
+
+	// Each worker packages one video at a time, so two sources open at
+	// once are two workers packaging side by side.
+	var first, second string
+	for _, got := range []*string{&first, &second} {
+		select {
+		case *got = <-opened:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("only %q started packaging; want both workers packaging at once", first)
+		}
+	}
+	nameOf := func(opened string) string { name, _, _ := strings.Cut(opened, " "); return name }
+	keyOf := func(opened string) string { _, key, _ := strings.Cut(opened, " "); return key }
+	if nameOf(first) == nameOf(second) || keyOf(first) == keyOf(second) {
+		t.Fatalf("packaging %q and %q; want two workers on two videos", first, second)
+	}
+	close(release)
+
+	for deadline := time.Now().Add(10 * time.Second); all.archive.deletes.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the worker with every tier to run the archive tier")
+		}
+	}
+	if n := packager.archive.deletes.Load(); n != 0 {
+		t.Fatalf("the packaging-only worker ran the archive tier %d times", n)
+	}
+
+	var attempted int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM videos WHERE attempts >= 1`).Scan(&attempted); err != nil {
+		t.Fatal(err)
+	}
+	if attempted != 2 {
+		t.Fatalf("%d videos were attempted, want 2", attempted)
+	}
+}

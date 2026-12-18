@@ -34,8 +34,11 @@ const (
 )
 
 // RunWorker packages queued uploads and retries object cleanup until ctx ends.
+// Any number of workers can package side by side, since each claims a video
+// of its own. Unless PackageOnly is set, it runs the archive tiers as well,
+// which only one worker may do.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
-	if s.Archive != nil {
+	if s.Archive != nil && !s.PackageOnly {
 		var tiers sync.WaitGroup
 		tiers.Go(func() { s.runArchive(ctx, logger) })
 		tiers.Go(func() { s.runRestore(ctx, logger) })
