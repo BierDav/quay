@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -331,6 +332,9 @@ private fun HeroPage(
         }
     }
 
+    val artworkPath = item.backdrop ?: item.poster
+    val logoBackdrop = rememberLogoBackdrop(artworkPath)
+    var artworkReady by remember(artworkPath) { mutableStateOf(false) }
     val showVideo = active && videoReady && streamUrl != null
     val videoAlpha by animateFloatAsState(
         targetValue = if (showVideo) 1f else 0f,
@@ -371,10 +375,11 @@ private fun HeroPage(
                 val cover = 1f + 2f * BACKDROP_DRIFT * abs(d)
                 scaleX = cover
                 scaleY = cover
-            }.heroScrim(scrim, background),
+            }.sampleLogoBackdrop(logoBackdrop, artworkReady).heroScrim(scrim, background),
         ) {
             HeroBackdrop(
-                backdropPath = item.backdrop ?: item.poster,
+                backdropPath = artworkPath,
+                onReady = { artworkReady = true },
                 animateMotion = active && !videoReady,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -390,25 +395,27 @@ private fun HeroPage(
             }
         }
 
-        HeroCopy(
-            item = item,
-            watch = watch,
-            offset = offset,
-            wide = wideLayout,
-            leading = leading,
-            onOpenDetails = onOpenDetails,
-            onPlay = onPlay,
-            modifier = if (wideLayout) {
-                Modifier.align(Alignment.BottomStart)
-                    .padding(start = pageStart)
-                    .widthIn(max = minOf(600.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
-                    .padding(start = horizontalPadding, end = 20.dp, top = 84.dp, bottom = 44.dp)
-            } else {
-                Modifier.align(Alignment.BottomCenter)
-                    .padding(start = pageStart + 20.dp, end = pageEnd + 20.dp)
-                    .padding(top = page.calculateTopPadding() + 84.dp, bottom = 40.dp)
-            },
-        )
+        CompositionLocalProvider(LocalLogoBackdrop provides logoBackdrop) {
+            HeroCopy(
+                item = item,
+                watch = watch,
+                offset = offset,
+                wide = wideLayout,
+                leading = leading,
+                onOpenDetails = onOpenDetails,
+                onPlay = onPlay,
+                modifier = if (wideLayout) {
+                    Modifier.align(Alignment.BottomStart)
+                        .padding(start = pageStart)
+                        .widthIn(max = minOf(600.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
+                        .padding(start = horizontalPadding, end = 20.dp, top = 84.dp, bottom = 44.dp)
+                } else {
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(start = pageStart + 20.dp, end = pageEnd + 20.dp)
+                        .padding(top = page.calculateTopPadding() + 84.dp, bottom = 40.dp)
+                },
+            )
+        }
         CardMenu(menuState, menu)
     }
 }
@@ -495,7 +502,12 @@ private fun HeroCopy(
 }
 
 @Composable
-private fun HeroBackdrop(backdropPath: String?, animateMotion: Boolean, modifier: Modifier = Modifier) {
+private fun HeroBackdrop(
+    backdropPath: String?,
+    animateMotion: Boolean,
+    modifier: Modifier = Modifier,
+    onReady: () -> Unit = {},
+) {
     val scale by animateFloatAsState(
         targetValue = if (animateMotion) 1.05f else 1.0f,
         animationSpec = tween(durationMillis = 10_000, easing = LinearEasing),
@@ -503,6 +515,7 @@ private fun HeroBackdrop(backdropPath: String?, animateMotion: Boolean, modifier
     )
     AsyncImage(
         model = tmdbArtworkUrl(backdropPath, "w1280"),
+        onSuccess = { onReady() },
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier

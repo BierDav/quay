@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -46,7 +47,7 @@ import kotlin.test.assertTrue
 /**
  * Title logos as TMDB hands them out, transparent with lettering in the studio's colour, drawn on Quay's dark page: a
  * black logo ("The Other Woman") and a dark red one read once inked, and a white one is drawn as it is. Over bright
- * artwork the shadow follows the inked strokes and leaves the wider gaps open.
+ * artwork each colour is adjusted by its contrast against the pixels beside it.
  */
 @OptIn(ExperimentalTestApi::class)
 class LogoInkRenderTest {
@@ -102,52 +103,43 @@ class LogoInkRenderTest {
         }
 
     @Test
-    fun `the shadow follows the lettering over bright artwork`() = runDesktopComposeUiTest(800, 200) {
+    fun brightArtworkPreservesReadableColours() = runDesktopComposeUiTest(800, 200) {
         setContent {
             QuayTheme {
-                val page = MaterialTheme.colorScheme.background
-                // Snow in the artwork behind a hero's logo, where its scrim has worn thin.
-                Box(Modifier.fillMaxSize().background(SNOW).padding(40.dp)) {
-                    for (logo in listOf(CHRISTMAS, "white")) {
-                        TitleLogoImage(
-                            url = "https://image.tmdb.org/t/p/w500/$logo.png",
-                            contentDescription = logo,
-                            background = page,
-                            modifier = Modifier.offset(x = if (logo == "white") 420.dp else 0.dp)
-                                .size(LOGO_WIDTH.dp, LOGO_HEIGHT.dp).testTag(logo),
-                        )
+                val backdrop = rememberLogoBackdrop(SNOW)
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.matchParentSize().sampleLogoBackdrop(backdrop, ready = true).background(SNOW))
+                    CompositionLocalProvider(LocalLogoBackdrop provides backdrop) {
+                        Box(Modifier.fillMaxSize().padding(40.dp)) {
+                            for (logo in listOf(CHRISTMAS, "white")) {
+                                TitleLogoImage(
+                                    url = "https://image.tmdb.org/t/p/w500/$logo.png",
+                                    contentDescription = logo,
+                                    modifier = Modifier.offset(x = if (logo == "white") 420.dp else 0.dp)
+                                        .size(LOGO_WIDTH.dp, LOGO_HEIGHT.dp).testTag(logo),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
         val at = { logo: String, x: Int, y: Int -> onNodeWithTag(logo).captureToImage().toPixelMap()[x, y] }
-        // Until a logo is loaded and inked, the snow alone shows where its strokes will be.
-        waitUntil(timeoutMillis = 10_000) {
-            val red = at(CHRISTMAS, STROKE_X, STROKE_Y)
-            val green = at(CHRISTMAS, END_X, END_Y)
-            red.red > red.green + 0.15f && green.green > green.red + 0.1f &&
-                contrastOf(at("white", STROKE_X, STROKE_Y), Color.White) < 1.02
-        }
-        waitForIdle()
         try {
-            // Below the short top line, inside the bounds of the full logo.
-            val gap = at(CHRISTMAS, GAP_X, GAP_Y)
-            assertTrue(contrastOf(gap, SNOW) < 1.2, "the art shows through the gap between letters: $gap")
-            // The green "2" at the logo's far right end, against what is drawn beside it, by its middle and its top.
-            for ((stroke, beside) in listOf(Pair(END_X to END_Y, 284 to END_Y), Pair(END_X to 6, END_X to 2))) {
-                val green = at(CHRISTMAS, stroke.first, stroke.second)
-                val ground = at(CHRISTMAS, beside.first, beside.second)
-                val contrast = contrastOf(green, ground)
-                assertTrue(contrast >= 3.0, "the green reads at its end: $green on $ground, $contrast:1")
+            waitUntil(timeoutMillis = 10_000) {
+                contrastOf(at(CHRISTMAS, END_X, END_Y), Color(GREEN)) < 1.05 &&
+                    contrastOf(at("white", STROKE_X, STROKE_Y), SNOW) >= 3.0
             }
             val red = at(CHRISTMAS, STROKE_X, STROKE_Y)
-            assertTrue(contrastOf(red, Color(RED)) < 1.05, "the red lettering keeps its original colour: $red")
-            val white = at("white", GAP_X, GAP_Y)
-            assertTrue(contrastOf(white, SNOW) < 1.1, "a logo that reads keeps the artwork behind it: $white")
+            assertTrue(contrastOf(red, Color(RED)) < 1.05, "the red lettering already reads over snow: $red")
+            for (logo in listOf(CHRISTMAS, "white")) {
+                val gap = at(logo, GAP_X, GAP_Y)
+                assertTrue(contrastOf(gap, SNOW) < 1.02, "the artwork shows through the gap: $gap")
+            }
         } finally {
             val image = onRoot().captureToImage()
             Image.makeFromBitmap(image.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
-                ?.let { File(out, "logo-shadow.png").writeBytes(it.bytes) }
+                ?.let { File(out, "logo-bright-artwork.png").writeBytes(it.bytes) }
         }
     }
 

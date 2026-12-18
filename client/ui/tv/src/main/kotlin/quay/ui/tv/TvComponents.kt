@@ -46,6 +46,8 @@ import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import quay.ui.shared.screens.LogoBackdrop
+import quay.ui.shared.screens.sampleLogoBackdrop
 import quay.ui.shared.tv.tvShowWhole
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
@@ -252,10 +254,27 @@ internal fun TvProgressBar(fraction: Float, modifier: Modifier = Modifier) {
  * image and under the fades, such as a preview.
  */
 @Composable
-internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier, overImage: @Composable () -> Unit = {}) {
+internal fun TvBackdrop(
+    url: String?,
+    logoBackdrop: LogoBackdrop,
+    modifier: Modifier = Modifier,
+    overImage: @Composable () -> Unit = {},
+) {
     val background = MaterialTheme.colorScheme.background
-    Box(modifier) {
-        TvImage(url, Modifier.fillMaxWidth().fillMaxHeight())
+    var artworkReady by remember(url) { mutableStateOf(false) }
+    Box(modifier.sampleLogoBackdrop(logoBackdrop, artworkReady)) {
+        val artworkModifier = Modifier.fillMaxWidth().fillMaxHeight()
+        if (url == null) {
+            TvImage(null, artworkModifier)
+        } else {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = artworkModifier,
+                onSuccess = { artworkReady = true },
+            )
+        }
         overImage()
         Box(
             Modifier.fillMaxWidth().fillMaxHeight().background(

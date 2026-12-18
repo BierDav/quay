@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,7 +46,9 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import quay.api.generated.models.HeroItemDTO
 import quay.player.PreviewPlayerSurface
+import quay.ui.shared.screens.LocalLogoBackdrop
 import quay.ui.shared.screens.TitleLogoImage
+import quay.ui.shared.screens.rememberLogoBackdrop
 import quay.ui.shared.tmdbArtworkUrl
 
 internal val TV_HERO_HEIGHT = 380.dp
@@ -86,6 +89,7 @@ internal fun TvHeroCarousel(
     }
     val active = index.coerceIn(0, items.lastIndex)
     val item = items[active]
+    val logoBackdrop = rememberLogoBackdrop(item.backdrop)
     LaunchedEffect(focused, visible, active, items.size) {
         if (focused || !visible || items.size < 2) return@LaunchedEffect
         delay(if (item.previewVideoId != null) PREVIEW_ADVANCE_MS else HERO_ADVANCE_MS)
@@ -104,7 +108,8 @@ internal fun TvHeroCarousel(
             .heroPaging(pages = items.size > 1) { by -> index = (active + by).mod(items.size) },
     ) {
         Crossfade(item, Modifier.fillMaxSize(), label = "hero-backdrop") { shown ->
-            TvBackdrop(tmdbArtworkUrl(shown.backdrop, "w1280"), Modifier.fillMaxSize()) {
+            val backdrop = if (shown == item) logoBackdrop else rememberLogoBackdrop(shown.backdrop)
+            TvBackdrop(tmdbArtworkUrl(shown.backdrop, "w1280"), backdrop, Modifier.fillMaxSize()) {
                 TvHeroPreview(
                     shown,
                     active = resumed && visible && shown == item,
@@ -120,7 +125,11 @@ internal fun TvHeroCarousel(
                 .widthIn(max = 440.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Crossfade(item, label = "hero-text") { TvHeroText(it) }
+            Crossfade(item, label = "hero-text") { shown ->
+                CompositionLocalProvider(LocalLogoBackdrop provides logoBackdrop.takeIf { shown == item }) {
+                    TvHeroText(shown)
+                }
+            }
             // Stays in place while the slides change, so focus stays on it.
             TvButton(
                 onClick = { onExplore(item) },
