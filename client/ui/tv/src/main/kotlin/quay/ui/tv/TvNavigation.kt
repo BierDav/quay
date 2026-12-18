@@ -45,7 +45,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
@@ -173,11 +172,12 @@ private fun TvSidebar(
                 .selectableGroup()
                 // Entering the sidebar lands on the open destination, not on whichever icon is nearest.
                 .focusProperties { enter = { selectedFocus } }
-                .focusGroup()
+                // Before the group, so moving between its items is not a loss of focus.
                 .onFocusChanged {
                     open = it.hasFocus
                     onFocusChange(it.hasFocus)
-                },
+                }
+                .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
             TvTab.entries.forEach { tab ->
@@ -208,12 +208,13 @@ private fun TvSidebarItem(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
+    // Compose for TV's drawer item colors.
     val container = when {
-        focused -> colors.onSurface
-        selected -> colors.surfaceVariant.copy(alpha = 0.8f)
+        focused -> colors.inverseSurface
+        selected -> colors.secondaryContainer.copy(alpha = 0.4f)
         else -> Color.Transparent
     }
-    val ink = if (focused) colors.inverseOnSurface else colors.onSurface.copy(alpha = 0.8f)
+    val ink = if (focused) colors.inverseOnSurface else colors.onSurfaceVariant
     Row(
         modifier
             .width(if (open) SidebarOpenWidth else SidebarIconWidth)
@@ -224,7 +225,6 @@ private fun TvSidebarItem(
                 selected = selected,
                 interactionSource = interaction,
                 indication = null,
-                role = Role.Tab,
                 onClick = onClick,
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -233,7 +233,7 @@ private fun TvSidebarItem(
             Box(Modifier.width(SidebarIconWidth), contentAlignment = Alignment.Center) {
                 Icon(tab.icon, contentDescription = if (open) null else tab.label)
             }
-            if (open) Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            if (open) Text(tab.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
         }
     }
 }

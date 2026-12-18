@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.LocalContentColor
@@ -72,7 +73,7 @@ internal fun TvButton(
             .clip(CircleShape)
             .background(container)
             .then(outline)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .defaultMinSize(minWidth = 58.dp, minHeight = 40.dp)
             .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
