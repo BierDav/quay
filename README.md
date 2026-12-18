@@ -68,8 +68,8 @@ device. Run these from `client/`:
 The player tests save a PNG of each state to
 `client/ui/player/build/screenshots/player/` (`phone-playing.png`,
 `tv-controls-shown.png`, `tv-seeking.png`, …), and `:ui:shared:jvmTest` saves its
-own to `client/ui/shared/build/screenshots/`. Pass `-Dquay.screenshotDir=<dir>`
-to the test JVM to save them elsewhere. Look at them: a test that passes can
+own to `client/ui/shared/build/screenshots/`. Add `-Dquay.screenshotDir=<absolute dir>`
+to either Gradle command to save them elsewhere. Look at them: a test that passes can
 still draw the wrong thing.
 
 The shared player screen is the one the macOS and browser apps play on. Android's
