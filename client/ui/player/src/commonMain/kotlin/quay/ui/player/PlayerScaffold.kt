@@ -46,15 +46,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -282,8 +282,8 @@ fun PlayerScaffold(
     // Each time the player shows, so its keys work at once again after it was away.
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Pinned while the video plays somewhere else (its play button and label are all there is to see) and
-    // while the host asks, e.g. with its AirPlay menu open.
-    val hostPins = extras.elsewhere != null || extras.pinsControls
+    // while the host asks, e.g. with its AirPlay menu open; and while playback fails, over its error card.
+    val hostPins = extras.elsewhere != null || extras.pinsControls || playback.error != null
     val hudPinned = hostPins || hud.pinnedBy(onControls)
     // On a TV, once the HUD times out with the remote on one of its controls, focus goes back to the video and the
     // HUD hides with it, rather than the focused control keeping it over the video.
@@ -816,7 +816,8 @@ private fun PlayerChrome(
                 title,
             )
         }
-        if (playback.error == null && !loading) {
+        // While playback fails it neither loads nor plays: the play button stays, over the error card.
+        if (!loading) {
             AnimatedVisibility(
                 full,
                 modifier = Modifier.align(Alignment.Center),
@@ -834,9 +835,25 @@ private fun PlayerChrome(
                         .focusRequester(hud.controlsFocus),
                 )
             }
-            extras.elsewhere?.let { elsewhere ->
-                ElsewhereBadge(elsewhere, Modifier.align(Alignment.Center).belowPlayButton())
+            if (playback.error == null) {
+                extras.elsewhere?.let { elsewhere ->
+                    ElsewhereBadge(elsewhere, Modifier.align(Alignment.Center).belowPlayButton())
+                }
             }
+        }
+        val error = playback.error
+        // Kept through the card's exit, when the error is already gone.
+        val shownError = heldWhile(error == null, error)
+        AnimatedVisibility(
+            full && error != null,
+            modifier = Modifier.align(Alignment.Center).belowPlayButton(),
+            enter = fadeIn(effects) + scaleIn(scale, initialScale = .94f),
+            exit = fadeOut(effects),
+        ) {
+            PlayerErrorCard(shownError.orEmpty(), playback.retryAtMs, retryNow = {
+                playback.play()
+                hud.reveal()
+            })
         }
         AnimatedVisibility(
             full,
@@ -1256,27 +1273,64 @@ private fun HoverGlass(source: InteractionSource, shape: Shape, fill: Float, mod
 
 @Composable
 private fun PlayerStatus(playback: PlayerPlayback, loading: Boolean, modifier: Modifier = Modifier) {
-    val error = playback.error
-    when {
-        error != null -> PlayerRetry(error, playback::load, modifier)
-        loading -> CircularProgressIndicator(modifier = modifier, color = playerInk)
+    if (loading && playback.error == null) CircularProgressIndicator(modifier = modifier, color = playerInk)
+}
+
+/**
+ * Says why playback stopped, in a card under the play button, and when it tries again: counting down to the next try
+ * ([retryAt], in epoch milliseconds), or spinning while one runs. The player never gives up on its own; Try now
+ * ([retryNow]) doesn't wait. A TV remote's play button does the same, so the card takes no focus there.
+ */
+@Composable
+private fun PlayerErrorCard(message: String, retryAt: Long?, retryNow: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalTvMode.current
+    val secondsLeft by produceState(retryAt?.let(::secondsUntil), retryAt) {
+        while (retryAt != null) {
+            value = secondsUntil(retryAt)
+            delay(COUNTDOWN_TICK_MS)
+        }
+        value = null
+    }
+    val left = secondsLeft
+    val status = if (retryAt == null || left == null) "Trying again…" else "Trying again in $left s"
+    Row(
+        modifier.widthIn(max = ErrorCardMaxWidth)
+            .playerBackdrop(RoundedCornerShape(20.dp), playerShade)
+            .padding(start = 16.dp, end = if (tv) 20.dp else 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            if (retryAt == null) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = playerInk, strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = playerInk)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(message, color = playerInk, style = MaterialTheme.typography.titleSmall)
+            Text(status, color = playerInk.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+        }
+        if (!tv) {
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier.height(BackButtonHeight)
+                    .playerBackdrop(CircleShape)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(role = Role.Button, onClick = retryNow)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Try now", color = playerInk, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
-@Composable
-private fun PlayerRetry(message: String, retry: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier.playerBackdrop(MaterialTheme.shapes.large, playerShade).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(message, color = playerInk)
-        Spacer(Modifier.height(8.dp))
-        FilledTonalButton(
-            onClick = retry,
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = playerInk, contentColor = Color.Black),
-        ) { Text("Retry") }
-    }
-}
+private fun secondsUntil(atMs: Long): Long = ((atMs - nowMillis() + 999) / 1_000).coerceAtLeast(1)
+
+private const val COUNTDOWN_TICK_MS = 250L
+private val ErrorCardMaxWidth = 440.dp
 
 /** Movie-shaped window, title bar and traffic lights while the player is open windowed; undone on close. */
 @Composable

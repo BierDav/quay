@@ -178,6 +178,9 @@ internal fun PlayerHudEffects(hud: PlayerHud, videoOnly: Boolean) {
         }
     }
     LaunchedEffect(videoOnly) { if (videoOnly) hud.clearForVideoOnly() }
+    // Playback failed: the whole HUD comes up, with the error card under the play button, even as playback starts.
+    val failing = hud.playback.error != null
+    LaunchedEffect(failing) { if (failing) hud.reveal() }
     // A TV remote's run of presses on the seeker seeks once, as soon as the remote rests.
     LaunchedEffect(seeking, hud.seeker.presses) {
         if (seeking != null) {
