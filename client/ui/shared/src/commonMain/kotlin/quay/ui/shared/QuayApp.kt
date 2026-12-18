@@ -259,15 +259,17 @@ private fun QuayAppContent(
         )
     }
     CompositionLocalProvider(LocalTitleThemes provides titleThemes) {
-        BoxWithConstraints(modifier.fillMaxSize().connectTouchpad(connect.host)) {
+        // A TV is always where its own remote plays: it has no Connect bar to pick another screen with.
+        val bar = connect.host.takeUnless { LocalTvMode.current }
+        BoxWithConstraints(modifier.fillMaxSize().connectTouchpad(bar)) {
             val wide = maxWidth >= RAIL_MIN_WIDTH
-            val clearance = connectBarClearance(connect.host, wide)
+            val clearance = connectBarClearance(bar, wide)
             if (wide) {
                 RailShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             } else {
                 BarShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             }
-            ShellConnectOverlay(connect.host, session.store, wide, chrome.windowInsets, connect.cast)
+            ShellConnectOverlay(bar, session.store, wide, chrome.windowInsets, connect.cast)
         }
     }
 }

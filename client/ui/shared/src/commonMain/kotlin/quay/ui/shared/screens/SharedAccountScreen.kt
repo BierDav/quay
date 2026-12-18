@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -91,6 +92,7 @@ import quay.ui.shared.QuaySession
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pairing.SignInTvSection
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvSnapScroll
 
 @Composable
 fun SharedAccountScreen(
@@ -105,10 +107,12 @@ fun SharedAccountScreen(
     val powerSync = session.store.powerSync
     val sync by powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(initialValue = powerSync.currentStatus)
     val pauseOnMetered by platform.pauseOnMetered.collectAsStateWithLifecycle()
+    val scroll = rememberScrollState()
     Column(
         modifier = modifier.fillMaxSize()
             .padding(pagePadding())
-            .verticalScroll(rememberScrollState())
+            .tvSnapScroll(scroll, Orientation.Vertical)
+            .verticalScroll(scroll)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {

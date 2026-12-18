@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import quay.ui.resources.Res
 import quay.ui.resources.profiles_add
 import quay.ui.resources.profiles_body
 import quay.ui.resources.profiles_title
+import quay.ui.shared.tv.tvSnapScroll
 
 /** The tag of [profile]'s tile in [SharedProfilePickerScreen]. */
 fun profileTileTag(profile: ProfileChoice): String = "profile-${profile.server}-${profile.id}"
@@ -56,9 +58,10 @@ fun SharedProfilePickerScreen(
 ) {
     Surface(modifier = modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            val scroll = rememberScrollState()
             Column(
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(32.dp),
+                    .tvSnapScroll(scroll, Orientation.Vertical).verticalScroll(scroll).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {

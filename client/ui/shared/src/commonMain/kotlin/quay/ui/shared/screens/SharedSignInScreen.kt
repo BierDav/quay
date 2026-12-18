@@ -1,6 +1,7 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import quay.ui.resources.sign_in_open_failed
 import quay.ui.resources.sign_in_server
 import quay.ui.resources.sign_in_title
 import quay.ui.resources.sign_in_waiting
+import quay.ui.shared.tv.tvSnapScroll
 
 /**
  * Server address entry plus browser-based OpenID Connect sign-in. [onSignIn] opens the browser; the screen
@@ -97,10 +99,10 @@ fun SharedSignInScreen(
             modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
             contentAlignment = Alignment.Center,
         ) {
+            val scroll = rememberScrollState()
             Column(
-                modifier = Modifier.widthIn(
-                    max = 420.dp,
-                ).fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp),
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                    .tvSnapScroll(scroll, Orientation.Vertical).verticalScroll(scroll).padding(32.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Image(

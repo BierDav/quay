@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nucleusframework.mediaplayer.MediaTrack
 import dev.nucleusframework.mediaplayer.TrackType
+import quay.ui.shared.tv.tvSnapScroll
 
 internal enum class PlayerPanel(val title: String) {
     TRACKS("Audio and subtitles"),
@@ -156,8 +158,10 @@ private fun PlayerPanelSurface(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
+            val scroll = rememberScrollState()
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                Modifier.weight(1f).tvSnapScroll(scroll, Orientation.Vertical).verticalScroll(scroll)
+                    .padding(bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) { content() }
         }
