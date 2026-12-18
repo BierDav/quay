@@ -2,7 +2,6 @@ package quay.ui.tv
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +60,6 @@ import quay.ui.shared.screens.rememberTitleTrailer
 import quay.ui.shared.screens.resolveNextEpisode
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.tvShowWhole
-import quay.ui.shared.tv.tvSnapScroll
 
 internal const val TITLE_INITIAL_FOCUS = "title-play"
 
@@ -145,7 +143,7 @@ internal fun TvTitleScreen(
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(background))
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = TvSafeVertical),
         ) {
@@ -311,10 +309,8 @@ private fun TvSeasonEpisodes(
     val seasonEpisodes = seasons.getValue(season)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (seasons.size > 1) {
-            val seasonState = rememberLazyListState()
             LazyRow(
-                state = seasonState,
-                modifier = Modifier.fillMaxWidth().focusRestorer().tvSnapScroll(seasonState, Orientation.Horizontal),
+                modifier = Modifier.fillMaxWidth().focusRestorer(),
                 contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
