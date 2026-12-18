@@ -1,20 +1,8 @@
 package quay.ui.player
 
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
-
-/** One press moves the seeker by a hundredth of the video, but by no less than 5 seconds and no more than a minute. */
-private const val STEPS_PER_VIDEO = 100
-private const val MIN_STEP_MS = 5_000L
-private const val MAX_STEP_MS = 60_000L
-
-/** Presses this close together (a held key) count as one run; every [SPEEDUP_EVERY] of a run the step grows. */
-private const val RUN_GAP_MS = 400L
-private const val SPEEDUP_EVERY = 5
-private const val MAX_SPEEDUP = 4
+import quay.ui.shared.tv.TvSeek
 
 /**
  * The seeker as a TV remote drives it. Focus on it ([focus]), the D-pad's left and right [step] the thumb along the
@@ -22,32 +10,17 @@ private const val MAX_SPEEDUP = 4
  * whole run of presses.
  */
 @Stable
-internal class TvSeeker(private val playback: PlayerSession) {
+internal class TvSeeker(playback: PlayerSession) {
     val focus = FocusRequester()
 
-    /** Where the thumb has been moved to and the video hasn't followed yet; null while it shows the playhead. */
-    var pendingMs by mutableStateOf<Long?>(null)
-        private set
+    private val seek = TvSeek({ playback.positionMs }, { playback.durationMs }, playback::seekTo)
 
-    private var lastStepAt = Long.MIN_VALUE
-    private var run = 0
+    /** Where the thumb has been moved to and the video hasn't followed yet; null while it shows the playhead. */
+    val pendingMs: Long? get() = seek.pendingMs
 
     /** Moves the thumb one step [forward] or back; [now] in milliseconds tells a held key from separate presses. */
-    fun step(forward: Boolean, now: Long) {
-        val duration = playback.durationMs
-        if (duration <= 0) return
-        run = if (now - lastStepAt < RUN_GAP_MS) run + 1 else 0
-        lastStepAt = now
-        val base = (duration / STEPS_PER_VIDEO).coerceIn(MIN_STEP_MS, MAX_STEP_MS)
-        val step = base * (1 + run / SPEEDUP_EVERY).coerceAtMost(MAX_SPEEDUP)
-        val from = pendingMs ?: playback.positionMs
-        pendingMs = (from + if (forward) step else -step).coerceIn(0, duration)
-    }
+    fun step(forward: Boolean, now: Long) = seek.step(forward, now)
 
     /** Seeks the video to the thumb, if the remote moved it. */
-    fun commit() {
-        val target = pendingMs ?: return
-        pendingMs = null
-        playback.seekTo(target)
-    }
+    fun commit() = seek.commit()
 }

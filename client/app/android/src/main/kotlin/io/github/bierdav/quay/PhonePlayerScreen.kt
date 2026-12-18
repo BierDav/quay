@@ -19,6 +19,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,12 +61,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,6 +95,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import quay.player.PlaybackStatus
+import quay.ui.shared.tv.TV_SEEK_SETTLE_MS
+import quay.ui.shared.tv.TvSeek
 import kotlin.math.roundToLong
 
 @Composable
@@ -98,6 +109,7 @@ internal fun PhonePlayerScreen(
     onVideoView: (View?) -> Unit,
     modifier: Modifier = Modifier,
     keys: Flow<PlayerKey> = emptyFlow(),
+    tv: Boolean = false,
 ) {
     val player = playback.player
     val syncedIntro by playback.intro.collectAsStateWithLifecycle(null)
@@ -105,7 +117,7 @@ internal fun PhonePlayerScreen(
     val levels = remember(context) { PlayerLevels(context) }
     LaunchedEffect(levels) { levels.applyVolumeChanges() }
     val clock = rememberPlayerClock(playback)
-    val overlay = remember(playback) { PlayerOverlay(playback) }
+    val overlay = remember(playback, tv) { PlayerOverlay(playback, tv) }
     var zoom by rememberSaveable { mutableStateOf(VideoZoom.FIT) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val displayInsets = if (pip) VideoDisplayInsets.Zero else videoDisplayInsetsPx()
@@ -125,12 +137,14 @@ internal fun PhonePlayerScreen(
     BackHandler(overlay.settings) { overlay.closeSettings() }
     LaunchedEffect(overlay, keys) { keys.collect(overlay::onKey) }
     PlayerOverlayEffects(overlay, clock.playing, pip)
+    if (tv) PlayerRemoteEffects(overlay, pip)
 
     val modeScales = remember(viewport, clock.videoSize, displayInsets) {
         VideoZoom.entries.map { it to it.scale(viewport, clock.videoSize, displayInsets) }
     }
     Box(
         modifier.fillMaxSize().clipToBounds().background(Color.Black)
+            .remoteKeepsControlsUp(overlay)
             .playerPinch(
                 enabled = !pip && !overlay.settings,
                 selectedZoom = zoom,
@@ -158,23 +172,25 @@ internal fun PhonePlayerScreen(
         )
         if (!pip) CastingLabel(playback, Modifier.align(Alignment.Center))
         if (!pip) {
-            PlayerOverlayLayer(
-                haze = haze,
-                playback = playback,
-                clock = clock,
-                overlay = overlay,
-                levels = levels,
-                intro = intro,
-                zoom = zoom,
-                onZoom = { zoom = it },
-                canUsePip = canUsePip,
-                close = close,
-                enterPip = enterPip,
-                showRemaining = showRemaining,
-                toggleTime = { showRemaining = !showRemaining },
-                safe = safe,
-                gestureInsets = gestureInsets,
-            )
+            CompositionLocalProvider(LocalPlayerRemote provides tv) {
+                PlayerOverlayLayer(
+                    haze = haze,
+                    playback = playback,
+                    clock = clock,
+                    overlay = overlay,
+                    levels = levels,
+                    intro = intro,
+                    zoom = zoom,
+                    onZoom = { zoom = it },
+                    canUsePip = canUsePip,
+                    close = close,
+                    enterPip = enterPip,
+                    showRemaining = showRemaining,
+                    toggleTime = { showRemaining = !showRemaining },
+                    safe = safe,
+                    gestureInsets = gestureInsets,
+                )
+            }
         }
     }
 }
@@ -197,7 +213,18 @@ private fun androidx.compose.foundation.layout.BoxScope.PlayerOverlayLayer(
     safe: PlayerInsets,
     gestureInsets: PlayerInsets,
 ) {
+    val tv = LocalPlayerRemote.current
+    val skipShown = overlay.fullControls && intro?.contains(clock.position) == true && intro.endMs < clock.duration
     CompositionLocalProvider(LocalPlayerBackdrop provides haze) {
+        if (tv) {
+            RemoteVideoTarget(
+                focus = overlay.focus,
+                controlsShown = overlay.fullControls || overlay.settings,
+                onOk = playback::togglePlay,
+                showControls = overlay::showControls,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         PlayerGestures(
             levels = levels,
             toggleControls = overlay::toggle,
@@ -215,12 +242,13 @@ private fun androidx.compose.foundation.layout.BoxScope.PlayerOverlayLayer(
             enterPip,
             showRemaining = showRemaining,
             toggleTime = toggleTime,
+            skipShown = skipShown,
             modifier = Modifier.matchParentSize(),
         )
         SkipIntro(
-            visible = overlay.fullControls,
+            visible = skipShown,
+            focus = overlay.focus,
             interval = intro,
-            clock = clock,
             skip = {
                 playback.player.seekTo(it)
                 overlay.reveal()
@@ -235,6 +263,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PlayerOverlayLayer(
         )
         PlayerOptionsDrawer(
             panel = overlay.panel,
+            remote = tv,
             playback = playback,
             intro = intro,
             zoom = zoom,
@@ -288,7 +317,7 @@ private class ZoomMotion {
     }
 }
 
-private class PlayerOverlay(private val playback: PhonePlayback) {
+private class PlayerOverlay(private val playback: PhonePlayback, val tv: Boolean) {
     private val player: Player get() = playback.player
     var scrubbing by mutableStateOf(false)
     var controls by mutableStateOf(true)
@@ -300,6 +329,18 @@ private class PlayerOverlay(private val playback: PhonePlayback) {
     var touch by mutableLongStateOf(0)
     var cue by mutableStateOf<PlayerCue?>(null)
 
+    /** Where the remote's focus goes; see [PlayerFocus]. */
+    val focus = PlayerFocus()
+
+    /** What takes the remote's focus once the controls show. */
+    var focusNext by mutableStateOf<FocusRequester?>(null)
+
+    /** The top-bar button that opened the panel, which takes focus back when it closes. */
+    private var opener: FocusRequester? = null
+
+    /** The remote's seeking on the seek bar: the video follows once the remote rests on it. */
+    val remoteSeek = TvSeek({ player.currentPosition }, { player.duration }, { player.seekTo(it) })
+
     fun reveal() {
         startedWithTitleOnly = false
         controls = true
@@ -310,22 +351,42 @@ private class PlayerOverlay(private val playback: PhonePlayback) {
         if (controls && !startedWithTitleOnly) controls = false else reveal()
     }
 
+    fun openPanel(next: PlayerPanel, from: FocusRequester?) {
+        opener = from
+        panel = next
+    }
+
     fun closeSettings() {
         panel = null
         reveal()
+        if (tv) focusNext = opener
     }
 
-    /** Remote control: OK toggles playback, left/right seek, and every key shows the controls. */
+    /** Shows the controls with the remote's focus on [target]. */
+    fun showControls(target: FocusRequester) {
+        reveal()
+        focusNext = target
+    }
+
+    /**
+     * Keys the activity hands over. On a phone's keyboard, OK toggles playback and left/right seek; on a TV, rewind
+     * and fast-forward move the seeker as its left and right do. Every key shows the controls.
+     */
     fun onKey(key: PlayerKey) {
         when (key) {
             PlayerKey.TOGGLE -> playback.togglePlay()
             PlayerKey.PLAY -> playback.play()
             PlayerKey.PAUSE -> playback.pause()
-            PlayerKey.SEEK_BACK -> seek(-PLAYER_KEY_SEEK_MS)
-            PlayerKey.SEEK_FORWARD -> seek(PLAYER_KEY_SEEK_MS)
+            PlayerKey.SEEK_BACK -> if (tv) remoteStep(forward = false) else seek(-PLAYER_KEY_SEEK_MS)
+            PlayerKey.SEEK_FORWARD -> if (tv) remoteStep(forward = true) else seek(PLAYER_KEY_SEEK_MS)
             PlayerKey.REVEAL -> Unit
         }
         reveal()
+    }
+
+    private fun remoteStep(forward: Boolean) {
+        remoteSeek.step(forward, SystemClock.uptimeMillis())
+        focusNext = focus.seeker
     }
 
     fun setLevel(feedback: LevelFeedback?) {
@@ -351,8 +412,9 @@ private class PlayerOverlay(private val playback: PhonePlayback) {
 
 @Composable
 private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: Boolean) {
-    LaunchedEffect(overlay.touch, playing, overlay.settings, pip, overlay.scrubbing) {
-        val canAutoHide = !overlay.settings && !pip && !overlay.scrubbing
+    val seeking = overlay.remoteSeek.pendingMs
+    LaunchedEffect(overlay.touch, playing, overlay.settings, pip, overlay.scrubbing, seeking) {
+        val canAutoHide = !overlay.settings && !pip && !overlay.scrubbing && seeking == null
         if (playing && canAutoHide) {
             delay(3_200)
             overlay.controls = false
@@ -373,6 +435,44 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: 
             overlay.cue = null
         }
     }
+    // The video follows the remote's seeking once it rests.
+    LaunchedEffect(seeking) {
+        if (seeking == null) return@LaunchedEffect
+        delay(TV_SEEK_SETTLE_MS)
+        overlay.remoteSeek.commit()
+    }
+}
+
+/**
+ * On a TV, keeps the remote's focus where it can act: on the control asked for once the controls show, and back on
+ * the video once they hide.
+ */
+@Composable
+private fun PlayerRemoteEffects(overlay: PlayerOverlay, pip: Boolean) {
+    // Back first hides the controls, then closes the player.
+    BackHandler(overlay.fullControls) { overlay.controls = false }
+    val next = overlay.focusNext
+    val controls = overlay.fullControls
+    LaunchedEffect(next, controls) {
+        if (next == null || !controls) return@LaunchedEffect
+        focusAfterLayout(next, overlay.focus.seeker)
+        overlay.focusNext = null
+    }
+    LaunchedEffect(controls, overlay.settings, pip) {
+        if (controls || overlay.settings || pip) return@LaunchedEffect
+        withFrameNanos {}
+        overlay.focus.video.requestFocus()
+    }
+}
+
+/** Under a remote, moving through the controls keeps them up. */
+private fun Modifier.remoteKeepsControlsUp(overlay: PlayerOverlay): Modifier = if (overlay.tv) {
+    onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown) overlay.touch++
+        false
+    }
+} else {
+    this
 }
 
 /** The playback's shared status and the video's size, sampled for the screen. */
@@ -472,25 +572,33 @@ private fun VideoSurface(
 @Composable
 private fun SkipIntro(
     visible: Boolean,
+    focus: PlayerFocus,
     interval: IntroInterval?,
-    clock: PlayerClock,
     skip: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     AnimatedVisibility(
-        visible = visible && interval?.contains(clock.position) == true && interval.endMs < clock.duration,
+        visible = visible,
         modifier = modifier,
         enter = fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 3 },
         exit = fadeOut(motion.fastEffectsSpec()),
     ) {
         FilledTonalButton(
             onClick = { interval?.let { skip(it.endMs) } },
-            modifier = Modifier.playerBackdrop(CircleShape, playerShade),
+            modifier = Modifier.playerBackdrop(CircleShape, playerShade)
+                .focusRequester(focus.skip)
+                .focusProperties {
+                    left = focus.play
+                    down = focus.seeker
+                },
             colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = playerInk,
+                containerColor = if (focused) playerInk else Color.Transparent,
+                contentColor = if (focused) Color.Black else playerInk,
             ),
+            interactionSource = interaction,
         ) { Text("Skip intro") }
     }
 }
@@ -505,16 +613,96 @@ private fun PlayerChrome(
     enterPip: () -> Unit,
     showRemaining: Boolean,
     toggleTime: () -> Unit,
+    skipShown: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val player = playback.player
     val safe = symmetricPlayerInsets()
+    val tv = LocalPlayerRemote.current
+    val focus = overlay.focus
+    val playShown = playback.error == null && !playback.loading
     val visible = overlay.controls && !overlay.settings
     val fullControls = overlay.fullControls
     val motion = MaterialTheme.motionScheme
     val effects = motion.fastEffectsSpec<Float>()
     val slide = motion.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val scale = motion.fastSpatialSpec<Float>()
+    val remoteFocus = focus.takeIf { tv }
+    Box(modifier) {
+        PlayerShades(visible, fullControls, Modifier.matchParentSize())
+        AnimatedVisibility(
+            visible,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(effects) + slideInVertically(slide) { -it / 6 },
+            exit = fadeOut(effects) + slideOutVertically(slide) { -it / 6 },
+        ) {
+            PlayerTopBar(
+                playback,
+                fullControls,
+                canUsePip,
+                close,
+                enterPip,
+                openPanel = overlay::openPanel,
+                below = if (playShown) focus.play else FocusRequester.Default,
+                focus = focus,
+            )
+        }
+        if (playShown) {
+            AnimatedVisibility(
+                fullControls,
+                modifier = Modifier.align(Alignment.Center),
+                enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
+                exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
+            ) {
+                PlayPauseButton(
+                    clock.status.showsPause,
+                    onToggle = {
+                        playback.togglePlay()
+                        overlay.reveal()
+                    },
+                    modifier = Modifier.remotePlayPaths(remoteFocus, skipShown),
+                )
+            }
+        }
+        AnimatedVisibility(
+            fullControls,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(effects) + slideInVertically(slide) { it / 6 },
+            exit = fadeOut(effects) + slideOutVertically(slide) { it / 6 },
+        ) {
+            Timeline(
+                playback,
+                clock,
+                showRemaining = showRemaining,
+                toggleTime = {
+                    toggleTime()
+                    overlay.reveal()
+                },
+                onScrub = { active ->
+                    overlay.scrubbing = active
+                    if (!active) overlay.reveal()
+                },
+                remote = if (tv) overlay.remoteSeek else null,
+                onPress = {
+                    playback.togglePlay()
+                    overlay.reveal()
+                },
+                seekerPaths = { remoteSeekerPaths(remoteFocus, playShown) },
+                modifier = Modifier.fillMaxWidth()
+                    .padding(
+                        start = safe.side + 20.dp,
+                        end = safe.side + 20.dp,
+                        top = 10.dp,
+                        bottom = safe.bottom + 24.dp,
+                    ),
+            )
+        }
+    }
+}
+
+/** The shades behind the controls: the title's corner, the top and the bottom. */
+@Composable
+private fun PlayerShades(visible: Boolean, fullControls: Boolean, modifier: Modifier = Modifier) {
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     Box(modifier) {
         AnimatedVisibility(visible, Modifier.matchParentSize(), enter = fadeIn(effects), exit = fadeOut(effects)) {
             Box(Modifier.fillMaxSize()) {
@@ -549,54 +737,6 @@ private fun PlayerChrome(
                 )
             }
         }
-        AnimatedVisibility(
-            visible,
-            modifier = Modifier.align(Alignment.TopCenter),
-            enter = fadeIn(effects) + slideInVertically(slide) { -it / 6 },
-            exit = fadeOut(effects) + slideOutVertically(slide) { -it / 6 },
-        ) {
-            PlayerTopBar(playback, fullControls, canUsePip, close, enterPip, openPanel = { overlay.panel = it })
-        }
-        if (playback.error == null && !playback.loading) {
-            AnimatedVisibility(
-                fullControls,
-                modifier = Modifier.align(Alignment.Center),
-                enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
-                exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
-            ) {
-                PlayPauseButton(clock.status.showsPause, onToggle = {
-                    playback.togglePlay()
-                    overlay.reveal()
-                })
-            }
-        }
-        AnimatedVisibility(
-            fullControls,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(effects) + slideInVertically(slide) { it / 6 },
-            exit = fadeOut(effects) + slideOutVertically(slide) { it / 6 },
-        ) {
-            Timeline(
-                playback,
-                clock,
-                showRemaining = showRemaining,
-                toggleTime = {
-                    toggleTime()
-                    overlay.reveal()
-                },
-                onScrub = { active ->
-                    overlay.scrubbing = active
-                    if (!active) overlay.reveal()
-                },
-                modifier = Modifier.fillMaxWidth()
-                    .padding(
-                        start = safe.side + 20.dp,
-                        end = safe.side + 20.dp,
-                        top = 10.dp,
-                        bottom = safe.bottom + 24.dp,
-                    ),
-            )
-        }
     }
 }
 
@@ -607,17 +747,22 @@ private fun PlayerTopBar(
     canUsePip: Boolean,
     close: () -> Unit,
     enterPip: () -> Unit,
-    openPanel: (PlayerPanel) -> Unit,
+    openPanel: (PlayerPanel, FocusRequester?) -> Unit,
+    below: FocusRequester,
+    focus: PlayerFocus,
     modifier: Modifier = Modifier,
 ) {
     val safe = symmetricPlayerInsets()
     val cast = rememberCastAvailability()
+    val tv = LocalPlayerRemote.current
+    // On a TV, down from the top bar goes to play/pause.
+    val down = if (tv) Modifier.focusProperties { down = below } else Modifier
     Row(
         modifier = modifier.fillMaxWidth()
             .padding(start = safe.side + 16.dp, end = safe.side + 16.dp, top = safe.top + 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayerIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", close)
+        PlayerIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", close, down)
         Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
             Text(
                 playback.title,
@@ -637,21 +782,34 @@ private fun PlayerTopBar(
             }
         }
         if (fullControls) {
-            // One button for every other screen: Quay's own devices and Cast.
-            PlayerIcon(
-                if (cast.connected) Icons.Rounded.CastConnected else Icons.Rounded.Devices,
-                "Play on",
-                { openPanel(PlayerPanel.CONNECT) },
-            )
+            // One button for every other screen: Quay's own devices and Cast. A TV plays what it is asked to itself.
+            if (!tv) {
+                PlayerIcon(
+                    if (cast.connected) Icons.Rounded.CastConnected else Icons.Rounded.Devices,
+                    "Play on",
+                    { openPanel(PlayerPanel.CONNECT, null) },
+                )
+            }
             if (canUsePip && !cast.connected) {
                 PlayerIcon(
                     Icons.Rounded.PictureInPictureAlt,
                     "Picture in picture",
                     enterPip,
+                    down,
                 )
             }
-            PlayerIcon(Icons.Rounded.ClosedCaption, "Audio and subtitles", { openPanel(PlayerPanel.TRACKS) })
-            PlayerIcon(Icons.Rounded.Settings, "Playback settings", { openPanel(PlayerPanel.SETTINGS) })
+            PlayerIcon(
+                Icons.Rounded.ClosedCaption,
+                "Audio and subtitles",
+                { openPanel(PlayerPanel.TRACKS, focus.tracks) },
+                Modifier.focusRequester(focus.tracks).then(down),
+            )
+            PlayerIcon(
+                Icons.Rounded.Settings,
+                "Playback settings",
+                { openPanel(PlayerPanel.SETTINGS, focus.settings) },
+                Modifier.focusRequester(focus.settings).then(down),
+            )
         }
     }
 }
@@ -663,12 +821,18 @@ private fun Timeline(
     showRemaining: Boolean,
     toggleTime: () -> Unit,
     onScrub: (Boolean) -> Unit,
+    remote: TvSeek?,
+    onPress: () -> Unit,
+    seekerPaths: Modifier.() -> Modifier,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
         PlayerSeeker(
             playback = playback,
             onScrub = onScrub,
+            remote = remote,
+            onPress = onPress,
+            modifier = Modifier.seekerPaths(),
         ) { fraction ->
             val duration = clock.duration
             TimePill((duration * fraction.toDouble()).roundToLong(), duration, showRemaining, toggleTime)
@@ -684,10 +848,13 @@ private fun TimePill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The remote passes over it: elapsed or remaining time is a choice for touch.
+    val remote = LocalPlayerRemote.current
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .playerBackdrop(CircleShape)
+            .focusProperties { canFocus = !remote }
             .clickable(onClick = onToggle)
             .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -717,8 +884,17 @@ private fun PlayerIcon(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    IconButton(onClick = click, modifier = modifier, enabled = enabled) {
-        Icon(icon, contentDescription = label, tint = playerInk.copy(alpha = if (enabled) 1f else 0.45f))
+    val interaction = remember { MutableInteractionSource() }
+    // Under a remote, the focused button turns light, to be seen from the couch.
+    val focused = LocalPlayerRemote.current && interaction.collectIsFocusedAsState().value
+    IconButton(
+        onClick = click,
+        modifier = modifier.then(if (focused) Modifier.background(playerInk, CircleShape) else Modifier),
+        enabled = enabled,
+        interactionSource = interaction,
+    ) {
+        val ink = if (focused) Color.Black else playerInk
+        Icon(icon, contentDescription = label, tint = ink.copy(alpha = if (enabled) 1f else 0.45f))
     }
 }
 

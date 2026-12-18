@@ -2,6 +2,7 @@ package quay.ui.tv
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,8 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import quay.ui.shared.tv.tvShowWhole
+import quay.ui.shared.tv.tvSnapScroll
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
 internal val TvSafeHorizontal = 48.dp
@@ -93,7 +96,10 @@ internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String, track:
     return if (track) focusRequester.onFocusChanged { if (it.hasFocus) memory.onFocused(key) } else focusRequester
 }
 
-/** A titled horizontal row whose focus returns to the last focused card when D-pad moves back into it. */
+/**
+ * A titled horizontal row whose focus returns to the last focused card when D-pad moves back into it. Moving focus
+ * into it shows the whole row, title included.
+ */
 @Composable
 internal fun TvShelf(
     title: String?,
@@ -101,7 +107,7 @@ internal fun TvShelf(
     state: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier.fillMaxWidth().tvShowWhole(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (title != null) {
             Text(
                 text = title,
@@ -112,7 +118,7 @@ internal fun TvShelf(
         }
         LazyRow(
             state = state,
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            modifier = Modifier.fillMaxWidth().focusRestorer().tvSnapScroll(state, Orientation.Horizontal),
             contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             content = content,

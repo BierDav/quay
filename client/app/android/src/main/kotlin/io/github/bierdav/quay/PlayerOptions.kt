@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -59,6 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -83,6 +87,7 @@ import kotlin.math.exp
 @Composable
 internal fun PlayerOptionsDrawer(
     panel: PlayerPanel?,
+    remote: Boolean,
     playback: PhonePlayback,
     intro: IntroInterval?,
     zoom: VideoZoom,
@@ -96,6 +101,11 @@ internal fun PlayerOptionsDrawer(
     val visible = panel != null
     val motion = MaterialTheme.motionScheme
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    // Under a remote, focus moves into the panel as it opens and stays there until Back closes it.
+    val contentFocus = remember { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(visible, remote) {
+        if (visible && remote) focusAfterLayout(contentFocus, contentFocus)
+    }
     Box(modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible,
@@ -115,7 +125,7 @@ internal fun PlayerOptionsDrawer(
             enter = slideInHorizontally(motion.defaultSpatialSpec()) { direction * it },
             exit = slideOutHorizontally(motion.fastSpatialSpec()) { direction * it },
         ) {
-            PlayerPanelSurface(shown, visible, direction, onDismiss) {
+            PlayerPanelSurface(shown, visible, direction, onDismiss, contentFocus.takeIf { remote }) {
                 when (shown) {
                     PlayerPanel.TRACKS -> MediaOptions(playback)
 
@@ -130,6 +140,12 @@ internal fun PlayerOptionsDrawer(
             }
         }
     }
+}
+
+/** Under a remote ([focus] not null), the panel's content takes focus as a whole and keeps it while [visible]. */
+private fun Modifier.remoteFocusTrap(focus: FocusRequester?, visible: Boolean): Modifier {
+    if (focus == null) return this
+    return focusRequester(focus).focusProperties { onExit = { if (visible) cancelFocusChange() } }.focusGroup()
 }
 
 /**
@@ -161,6 +177,7 @@ private fun PlayerPanelSurface(
     visible: Boolean,
     direction: Int,
     onDismiss: () -> Unit,
+    remoteFocus: FocusRequester?,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -234,7 +251,8 @@ private fun PlayerPanelSurface(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                    Modifier.weight(1f).remoteFocusTrap(remoteFocus, visible).verticalScroll(rememberScrollState())
+                        .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) { content() }
             }
@@ -311,27 +329,29 @@ private fun IntroOptions(playback: PhonePlayback, intro: IntroInterval?, modifie
             contentColor = playerInk,
             disabledContentColor = playerInk.copy(alpha = .38f),
         )
+
+        @Composable
+        fun IntroButton(label: String, onClick: () -> Unit) {
+            val interaction = remember { MutableInteractionSource() }
+            TextButton(
+                onClick = onClick,
+                enabled = !playback.introSaving,
+                colors = colors,
+                interactionSource = interaction,
+                modifier = Modifier.remoteFocusRing(interaction, ButtonDefaults.textShape),
+            ) { Text(label) }
+        }
         Text("Intro", style = MaterialTheme.typography.titleSmall)
         if (intro?.manual == false) Text("Timing from SkipDB", style = MaterialTheme.typography.bodySmall)
         playback.introMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        TextButton(onClick = playback::markIntroStart, enabled = !playback.introSaving, colors = colors) {
-            Text(if (playback.introStart == null) "Mark start here" else "Move start here")
-        }
+        IntroButton(if (playback.introStart == null) "Mark start here" else "Move start here", playback::markIntroStart)
         if (playback.introStart != null) {
             Row {
-                TextButton(onClick = playback::markIntroEnd, enabled = !playback.introSaving, colors = colors) {
-                    Text("Mark end here")
-                }
-                TextButton(onClick = playback::cancelIntro, enabled = !playback.introSaving, colors = colors) {
-                    Text("Cancel")
-                }
+                IntroButton("Mark end here", playback::markIntroEnd)
+                IntroButton("Cancel", playback::cancelIntro)
             }
         }
-        if (intro?.manual == true) {
-            TextButton(onClick = playback::clearIntro, enabled = !playback.introSaving, colors = colors) {
-                Text("Remove custom intro")
-            }
-        }
+        if (intro?.manual == true) IntroButton("Remove custom intro", playback::clearIntro)
     }
 }
 
@@ -423,6 +443,7 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, mo
     val shape = RoundedCornerShape(corner)
     Box(
         modifier = modifier
+            .remoteFocusRing(interactionSource, RoundedCornerShape(corner + 3.dp), gap = 3.dp)
             .clip(shape)
             .background(container)
             .selectable(

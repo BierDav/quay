@@ -14,6 +14,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,10 +84,16 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
         label = "play-pause",
     )
     val label = if (playing) "Pause" else "Play"
+    val interaction = remember { MutableInteractionSource() }
+    // Under a remote, the focused button turns light, to be seen from the couch.
+    val focused = LocalPlayerRemote.current && interaction.collectIsFocusedAsState().value
+    val ink = if (focused) Color.Black else playerInk
     IconButton(
         onClick = onToggle,
-        modifier = modifier.size(72.dp).playerBackdrop(CircleShape)
+        modifier = modifier.size(72.dp)
+            .then(if (focused) Modifier.background(playerInk, CircleShape) else Modifier.playerBackdrop(CircleShape))
             .semantics { contentDescription = label },
+        interactionSource = interaction,
     ) {
         Canvas(Modifier.size(38.dp)) {
             val rounding = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round)
@@ -93,8 +101,8 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
                 morphIcon(playLeft, pauseLeft, progress, size),
                 morphIcon(playRight, pauseRight, progress, size),
             )) {
-                drawPath(path, playerInk)
-                drawPath(path, playerInk, style = rounding)
+                drawPath(path, ink)
+                drawPath(path, ink, style = rounding)
             }
         }
     }

@@ -4,9 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -84,7 +82,7 @@ private const val IDLE_LOOK_MS = 500L
 private const val RING_SPRING = Spring.StiffnessMediumLow
 
 /**
- * What [TvRemoteScope] gives the scrolling containers under it: they don't scroll to the focused item themselves.
+ * What [TvSnapScrolling] gives the scrolling containers under it: they don't scroll to the focused item themselves.
  * Compose would glide them there on a spring of a few dozen frames, each of which a TV's web engine draws the whole
  * screen for; [tvSnapScroll] moves them there at once instead.
  */
@@ -99,7 +97,6 @@ internal object TvNoFocusScroll : BringIntoViewSpec {
  * Something always holds focus, so the remote never presses keys into nothing: when the focused item goes away,
  * focus returns to the screen's first item.
  */
-@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec, for scrolling that snaps to focus.
 @Composable
 fun TvRemoteScope(
     remote: TvRemote,
@@ -123,9 +120,8 @@ fun TvRemoteScope(
         LocalNavigationEventDispatcherOwner provides owner,
         LocalTvMode provides true,
         LocalTvRemote provides remote,
-        LocalBringIntoViewSpec provides TvNoFocusScroll,
     ) {
-        TvFocusRoot(modifier, content)
+        TvSnapScrolling { TvFocusRoot(modifier, content) }
     }
 }
 
