@@ -194,10 +194,9 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	tight.Limit = 1
 	stop = startWorker(&tight)
 	waitFor("the package is evicted", func() bool { s, _ := state(video.ID); return s.evicted })
+	// Its files go once evicted, through the media cleanup queue.
+	waitFor("the evicted files are removed", func() bool { objects, _ := bucket.List(ctx, prefix); return len(objects) == 0 })
 	stop()
-	if objects, _ := bucket.List(ctx, prefix); len(objects) != 0 {
-		t.Fatalf("eviction left %d objects in S3", len(objects))
-	}
 
 	// Evicted, it still plays: every file comes from Drive, ranges included.
 	play := request(http.MethodPost, "/v1/videos/"+video.ID.String()+"/playback", nil, nil, http.StatusOK)

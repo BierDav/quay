@@ -55,10 +55,10 @@ type Service struct {
 	// Archive, when set, keeps every package on Google Drive as well; S3
 	// then holds a cache of them within Limit.
 	Archive Archive
-	// PackageOnly makes RunWorker package videos and clean up S3 objects
-	// only, leaving archiving, restoring and evicting to the one worker
-	// without it: two would upload a pack twice, restore a package twice, or
-	// evict one the other is restoring.
+	// PackageOnly makes RunWorker package videos only, leaving S3 cleanup,
+	// archiving, restoring and evicting to the one worker without it: two
+	// would upload a pack twice, restore a package twice, evict one the other
+	// is restoring, or delete files a restore just wrote back.
 	PackageOnly bool
 
 	// chunkBytes replaces ChunkSize in tests, so a live package can be made

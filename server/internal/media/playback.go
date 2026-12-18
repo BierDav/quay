@@ -86,10 +86,14 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 	}, nil
 }
 
+// StreamStart says where a response for a file of size bytes, last modified
+// at modified, begins: the offset of its first body byte.
+type StreamStart func(size int64, modified time.Time) int64
+
 // OpenStream authenticates a playback URL and opens one file of its package,
-// from S3 or, while the package is evicted, from the archive. start is where
-// the response will begin (the start of a byte range request).
-func (s *Service) OpenStream(ctx context.Context, token, name string, start int64) (io.ReadSeekCloser, time.Time, error) {
+// from S3 or, while the package is evicted, from the archive. start says
+// where the response will begin; nil means at 0.
+func (s *Service) OpenStream(ctx context.Context, token, name string, start StreamStart) (io.ReadSeekCloser, time.Time, error) {
 	v, err := s.streamVideo(ctx, token)
 	if err != nil {
 		return nil, time.Time{}, err
