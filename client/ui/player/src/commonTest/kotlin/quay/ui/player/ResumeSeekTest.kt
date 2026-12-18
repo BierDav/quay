@@ -52,4 +52,13 @@ class ResumeSeekTest {
         assertEquals(0L, player.position.longValue)
         assertTrue(player.seeks > 1, "it seeks again while it waits")
     }
+
+    @Test
+    fun aRetryAfterAMissedResumeOpensWhereItResumesNotWhereThePlayerStands() {
+        // The seek never landed, so the player still stands where it opened.
+        val missed = retryStart(loaded = true, resumeMissed = true, startingPosition = 754_000L, position = 0L)
+        assertEquals(754_000L, missed)
+        assertEquals(30_000L, retryStart(loaded = true, resumeMissed = false, startingPosition = 0, position = 30_000L))
+        assertEquals(null, retryStart(loaded = false, resumeMissed = true, startingPosition = 754_000L, position = 0))
+    }
 }

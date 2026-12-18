@@ -335,7 +335,7 @@ class PlayerSession(
 
     override fun load() {
         loadJob?.cancel()
-        val retryPosition = positionMs.takeIf { loaded }
+        val retryPosition = retryStart(loaded, resumeMissed, startingPosition, positionMs)
         loaded = false
         settled = false
         resumeMissed = false
@@ -672,6 +672,16 @@ private const val LIVE_EDGE_MS = 3_000L
  * a dropped seek leaves the player at 0, which would otherwise pass for any [start] within [RESUME_SLACK_MS].
  */
 internal fun resumeLanded(position: Long, start: Long): Boolean = position > 0 && position >= start - RESUME_SLACK_MS
+
+/**
+ * Where a retry opens: where it stood, unless the resume seek never landed, when the player may still stand where it
+ * opened (often 0) and [startingPosition] is where it resumes; null on a first open.
+ */
+internal fun retryStart(loaded: Boolean, resumeMissed: Boolean, startingPosition: Long, position: Long): Long? = when {
+    !loaded -> null
+    resumeMissed -> startingPosition
+    else -> position
+}
 
 /**
  * Seeks to [start] and waits up to [waitMs] for it to land ([resumeLanded]); whether it did. The frame it opened on

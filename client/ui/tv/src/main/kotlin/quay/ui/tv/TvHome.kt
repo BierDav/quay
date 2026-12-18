@@ -240,7 +240,12 @@ private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, ca
     items(feed.rows.size, key = { "feed:${feed.rows[it].source}|${feed.rows[it].title}" }) { index ->
         val row = feed.rows[index]
         val rowKey = "feed:${row.source}|${row.title}"
-        TvShelf(row.title, restoreFocus = false, focus = focus, focusKeys = row.items.map { "$rowKey:${it.kind.value}:${it.tmdbId}" }) {
+        TvShelf(
+            title = row.title,
+            restoreFocus = false,
+            focus = focus,
+            focusKeys = row.items.map { "$rowKey:${it.kind.value}:${it.tmdbId}" },
+        ) {
             itemsIndexed(row.items, key = { _, item -> "${item.kind.value}:${item.tmdbId}" }) { rank, item ->
                 TvCatalogCard(row.style, rank, item, focus, rowKey, callbacks.openCatalogItem)
             }

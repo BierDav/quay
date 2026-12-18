@@ -13,8 +13,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.coroutineScope
@@ -79,7 +81,8 @@ fun rememberPageSeason(titleId: String): MutableState<Long?> {
  * last run left the page at is found by its key even off screen, as when new shelves load in above it.
  */
 class PageItemKeys {
-    internal var keys: List<String?> = emptyList()
+    /** Snapshot state, so a page waiting for its row sees it turn up off screen ([restoreScroll]). */
+    internal var keys: List<String?> by mutableStateOf(emptyList())
 
     internal fun indexOf(key: String): Int? = keys.indexOf(key).takeIf { it >= 0 }
 }
@@ -274,10 +277,11 @@ private suspend fun seek(
             }
             return
         }
-        // The index is there but holds another item: wait for the list to change, or settle for the index.
-        val before = count to here
+        // The index is there but holds another item: wait for the list to change, or settle for the index. The row
+        // can also turn up off screen, in place of another, which changes neither the count nor what shows.
+        val before = Triple(count, here, indexOfKey(target.key))
         withTimeoutOrNull(SCROLL_KEY_SETTLE_MS) {
-            snapshotFlow { itemCount() to visibleItems() }.first { it != before }
+            snapshotFlow { Triple(itemCount(), visibleItems(), indexOfKey(target.key)) }.first { it != before }
         } ?: return
         shown = 0
     }

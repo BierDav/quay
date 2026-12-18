@@ -139,7 +139,7 @@ internal fun TvShelf(
 
 /** Scrolls [state] to the item of [focusKeys] that [memory] waits to focus, unless it is on screen already. */
 @Composable
-private fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, focusKeys: List<String>) {
+internal fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, focusKeys: List<String>) {
     val restore = memory.restoreKey
     LaunchedEffect(state, restore, focusKeys) {
         val index = focusKeys.indexOf(restore)
