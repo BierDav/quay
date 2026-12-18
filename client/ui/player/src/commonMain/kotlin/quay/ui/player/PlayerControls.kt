@@ -14,7 +14,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -90,6 +94,7 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.delay
+import quay.ui.shared.tv.tvShowsOwnFocus
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -129,8 +134,33 @@ fun Modifier.playerBackdrop(shape: Shape, tint: Color = playerControlBackground)
 /** The round play button's diameter. */
 internal val PlayPauseSize = 84.dp
 
+/** The ink on a glass control's focus fill. */
+internal val playerFocusedInk = Color(0xFF151515)
+
+/**
+ * How far the glass control [source] belongs to shows focus (a keyboard's or a TV remote's), from 0 to 1: its
+ * container fills with the ink and its content turns dark ([inkOver]), on every platform alike. On a TV the remote's
+ * ring stays off it ([tvShowsOwnFocus]).
+ */
+@Composable
+internal fun focusFill(source: InteractionSource): Float {
+    val focused by source.collectIsFocusedAsState()
+    val fill by animateFloatAsState(
+        if (focused) 1f else 0f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "focus-fill",
+    )
+    return fill
+}
+
+/** The content's ink on a control filled [fill] of the way for focus. */
+internal fun inkOver(fill: Float): Color = lerp(playerInk, playerFocusedInk, fill)
+
 @Composable
 internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
+    val fill = focusFill(source)
+    val ink = inkOver(fill)
     val shown = rememberSteadyPlaying(playing)
     val progress by animateFloatAsState(
         if (shown.value) 1f else 0f,
@@ -144,7 +174,10 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
             onToggle()
         },
         modifier = modifier.size(PlayPauseSize).playerBackdrop(CircleShape)
+            .drawBehind { drawRect(playerInk.copy(alpha = fill)) }
+            .tvShowsOwnFocus()
             .semantics { contentDescription = label },
+        interactionSource = source,
     ) {
         Canvas(Modifier.size(42.dp)) {
             val rounding = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round)
@@ -152,8 +185,8 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
                 morphIcon(playLeft, pauseLeft, progress, size),
                 morphIcon(playRight, pauseRight, progress, size),
             )) {
-                drawPath(path, playerInk)
-                drawPath(path, playerInk, style = rounding)
+                drawPath(path, ink)
+                drawPath(path, ink, style = rounding)
             }
         }
     }
