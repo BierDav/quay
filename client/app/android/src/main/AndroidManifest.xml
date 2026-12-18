@@ -92,7 +92,7 @@
         <!-- Plays in its own window (docked in a corner, or in picture in picture), so resizing must not recreate it. -->
         <activity
             android:name=".TvActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true">

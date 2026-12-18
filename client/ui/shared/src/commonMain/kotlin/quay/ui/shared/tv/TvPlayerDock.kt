@@ -133,6 +133,25 @@ fun TvPlayerDockHost(
     }
 }
 
+/**
+ * Back on the TV app's sidebar screens, while no page is open over them ([enabled]): [onBack] returns to Home from
+ * another screen, and at Home ([atHome]) moves focus to the sidebar. At Home it leaves Back alone once the sidebar has
+ * focus ([sidebarFocused]), where Back leaves the app, and while [dock]'s player plays docked, where Back brings it
+ * back full screen at once ([TvPlayerDockHost]) wherever focus is.
+ */
+@Composable
+fun TvSidebarBackHandler(
+    enabled: Boolean,
+    atHome: Boolean,
+    sidebarFocused: Boolean,
+    dock: TvPlayerDock?,
+    onBack: () -> Unit,
+) {
+    val back = rememberNavigationEventState(NavigationEventInfo.None)
+    val wanted = enabled && (!atHome || (!sidebarFocused && dock?.docked != true))
+    NavigationBackHandler(back, isBackEnabled = wanted, onBackCompleted = onBack)
+}
+
 /** The remote's keys that bring the docked player back full screen. */
 private val ExpandKeys = setOf(Key.MediaPlayPause, Key.MediaPlay)
 

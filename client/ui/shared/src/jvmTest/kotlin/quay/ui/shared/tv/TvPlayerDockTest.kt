@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -171,6 +172,29 @@ class TvPlayerDockTest {
     }
 
     @Test
+    fun `Back at Home brings the docked player back at once, not focus to the sidebar first`() = dockTest { harness ->
+        focus("play")
+        harness.dock.show("Big Buck Bunny")
+        waitUntil(timeoutMillis = 5_000) { focusedLabel() == "Pause" }
+        harness.remote.back()
+        waitUntil(timeoutMillis = 5_000) { focusedLabel() == "Play" }
+
+        // Focus is in Home's content: one Back brings the player back.
+        harness.back.back()
+        waitUntil(timeoutMillis = 5_000) { focusedLabel() == "Pause" }
+        assertTrue(harness.dock.full)
+        assertEquals(0, harness.sidebarVisits, "Back went to the sidebar first")
+    }
+
+    @Test
+    fun `Back at Home moves focus to the sidebar while nothing plays`() = dockTest { harness ->
+        focus("play")
+        harness.back.back()
+        waitUntil(timeoutMillis = 5_000) { focusedLabel() == "Home" }
+        assertEquals(1, harness.sidebarVisits)
+    }
+
+    @Test
     fun `Play and Pause bring the docked player back`() = dockTest { harness ->
         focus("play")
         harness.dock.show("Big Buck Bunny")
@@ -195,6 +219,7 @@ class TvPlayerDockTest {
         val back = RootBack()
         var stops = 0
         var exits = 0
+        var sidebarVisits = 0
         var playerToggles = 0
         val dock: TvPlayerDock = TvPlayerDock(onStop = {
             stops++
@@ -229,7 +254,10 @@ class TvPlayerDockTest {
         }
     }
 
-    /** A TV app's pages: a sidebar with "Now playing" over Home and Search, and a title page's buttons. */
+    /**
+     * A TV app's pages: a sidebar with "Now playing" over Home and Search, and a title page's buttons. Back at Home
+     * goes through the TV app's own [TvSidebarBackHandler].
+     */
     @Composable
     private fun Pages(harness: Harness) {
         val dock = harness.dock
@@ -240,10 +268,19 @@ class TvPlayerDockTest {
         NavigationBackHandler(title, isBackEnabled = harness.titleOpen, onBackCompleted = {
             harness.titleOpen = false
         })
+        val home = remember { FocusRequester() }
+        var sidebarFocused by remember { mutableStateOf(false) }
+        TvSidebarBackHandler(!harness.titleOpen, atHome = true, sidebarFocused = sidebarFocused, dock = dock) {
+            harness.sidebarVisits++
+            runCatching { home.requestFocus() }
+        }
         Row(Modifier.fillMaxSize().background(Color(0xFF101418)).padding(32.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.onFocusChanged { sidebarFocused = it.hasFocus },
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 dock.title?.let { NowPlaying(dock, it) }
-                PageButton("Home")
+                PageButton("Home", Modifier.focusRequester(home))
                 PageButton("Search")
             }
             Column(Modifier.padding(start = 48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
