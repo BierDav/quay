@@ -14,18 +14,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 
-internal data class PlayerInsets(val side: Dp, val top: Dp, val bottom: Dp) {
-    val padding get() = PaddingValues(start = side, end = side, top = top, bottom = bottom)
-}
-
-@Composable
-internal fun symmetricPlayerInsets(insets: WindowInsets = WindowInsets.safeDrawing): PlayerInsets {
-    val padding = insets.asPaddingValues()
-    val direction = LocalLayoutDirection.current
-    val side = maxOf(padding.calculateLeftPadding(direction), padding.calculateRightPadding(direction))
-    return PlayerInsets(side, padding.calculateTopPadding(), padding.calculateBottomPadding())
-}
-
+/** The edges of the screen the video keeps clear of when it fits: cutouts and rounded corners, in pixels. */
 internal data class VideoDisplayInsets(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     companion object {
         val Zero = VideoDisplayInsets(0f, 0f, 0f, 0f)

@@ -98,16 +98,17 @@ class PlayerOverlayTest {
             capture("phone-opening")
 
             startPlaying(fake)
-            assertEquals("Pause", playButton(), "the HUD shows a pause button while it plays")
+            assertEquals(null, playButton(), "as playback starts only the title shows")
+            assertTrue(texts("Arrival").isNotEmpty(), "the title shows as playback starts")
             assertTrue(fake.session.playing, "the engine plays")
             capture("phone-playing")
 
             idle(HUD_TIMEOUT_MS)
             assertEquals(null, playButton(), "the HUD hides after a while")
+            assertTrue(texts("Arrival").isEmpty(), "the title hides with the HUD")
             capture("phone-controls-hidden")
 
-            onRoot().performTouchInput { click(center) }
-            waitForIdle()
+            tapVideo()
             assertEquals("Pause", playButton(), "a tap brings the HUD back")
             capture("phone-controls-shown")
 
@@ -149,11 +150,13 @@ class PlayerOverlayTest {
             capture("tv-opening")
 
             startPlaying(fake)
-            assertEquals("Pause", playButton())
+            assertEquals(null, playButton(), "as playback starts only the title shows")
+            assertTrue(texts("Arrival").isNotEmpty(), "the title shows as playback starts")
             capture("tv-playing")
 
             idle(HUD_TIMEOUT_MS)
             assertEquals(null, playButton(), "the HUD hides after a while")
+            assertTrue(texts("Arrival").isEmpty(), "the title hides with the HUD")
             capture("tv-controls-hidden")
 
             press(Key.DirectionUp)
@@ -188,7 +191,7 @@ class PlayerOverlayTest {
         }
 
     @Test
-    fun `on a TV Up then Back returns focus to the video, and the HUD then hides`() =
+    fun `on a TV Up then Back returns focus to the video and hides the HUD`() =
         runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
             var closed = 0
             val fake = showPlayer(tv = true, close = { closed++ })
@@ -198,18 +201,31 @@ class PlayerOverlayTest {
 
             press(Key.DirectionUp)
             assertEquals("Pause", focusedLabel(), "Up focuses the play button")
-            idle(HUD_TIMEOUT_MS)
-            assertEquals("Pause", playButton(), "the HUD stays while a control has focus")
 
             back()
             assertNotEquals("Pause", focusedLabel(), "Back takes focus back to the video")
             assertEquals(0, closed, "the first Back does not close the player")
-            idle(HUD_TIMEOUT_MS)
-            assertEquals(null, playButton(), "with the video focused again the HUD hides")
+            assertEquals(null, playButton(), "and hides the HUD")
             assertTrue(fake.session.playing, "playback went on throughout")
 
             back()
             assertEquals(1, closed, "Back from the video closes the player")
+        }
+
+    @Test
+    fun `on a TV the HUD hides on its own while a control has focus, and focus goes back to the video`() =
+        runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = true)
+            startPlaying(fake)
+            press(Key.DirectionUp)
+            assertEquals("Pause", focusedLabel(), "Up focuses the play button")
+
+            idle(HUD_TIMEOUT_MS)
+            assertEquals(null, playButton(), "the HUD hides while the video plays and nobody presses a key")
+            assertNotEquals("Pause", focusedLabel(), "focus leaves the hidden play button")
+            press(Key.DirectionUp)
+            assertEquals("Pause", focusedLabel(), "focus was back on the video: Up goes to the play button again")
+            assertTrue(fake.session.playing, "playback went on throughout")
         }
 
     @Test
@@ -218,8 +234,7 @@ class PlayerOverlayTest {
             val fake = showPlayer(tv = false)
             startPlaying(fake)
             idle(HUD_TIMEOUT_MS)
-            onRoot().performTouchInput { click(center) }
-            waitForIdle()
+            tapVideo()
             assertEquals("Pause", playButton(), "a tap shows the HUD")
 
             scrub(from = 0.5f, to = 0.6f)
@@ -278,6 +293,12 @@ class PlayerOverlayTest {
     private fun ComposeUiTest.press(key: Key) {
         onRoot().performKeyInput { pressKey(key) }
         waitForIdle()
+    }
+
+    /** A tap on the middle of the video, which counts once a double tap (a seek) can no longer follow. */
+    private fun DesktopComposeUiTest.tapVideo() {
+        onRoot().performTouchInput { click(center) }
+        idle(TICK_MS)
     }
 
     private fun ComposeUiTest.tap(label: String) {

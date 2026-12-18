@@ -8,6 +8,8 @@ import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToOneOrNull
 import dev.nucleusframework.mediaplayer.InitialPlayerState
+import dev.nucleusframework.mediaplayer.MediaTrack
+import dev.nucleusframework.mediaplayer.TrackType
 import dev.nucleusframework.mediaplayer.VideoPlayerState
 import dev.nucleusframework.mediaplayer.createVideoPlayerState
 import kotlinx.coroutines.CancellationException
@@ -128,15 +130,15 @@ class PlayerSession(
     screenScope: CoroutineScope,
     /** Makes this session's players; tests pass one that plays without video ([createVideoPlayerState] otherwise). */
     private val newPlayer: () -> VideoPlayerState = { createVideoPlayerState() },
-) {
+) : PlayerPlayback {
     /** This session's work, which [close] ends: the screen stays on through a show's episodes, one session each. */
     private val scope = CoroutineScope(screenScope.coroutineContext + Job(screenScope.coroutineContext[Job]))
 
-    val title: String get() = request.title
-    val episode: String? get() = request.subtitle
+    override val title: String get() = request.title
+    override val episode: String? get() = request.subtitle
 
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
-    val trailer: Boolean get() = request.trailer
+    override val trailer: Boolean get() = request.trailer
 
     /** The player the previous episode's session loaded for this one, if it did; it plays from where it waits. */
     private var handedOver: PreloadedPlayer? = if (request.trailer) null else PlayerHandoff.take(request.videoId)
@@ -146,7 +148,7 @@ class PlayerSession(
     private var preloaded: PreloadedPlayer? = null
     private var preloadJob: Job? = null
 
-    internal val intro = store.session.database.markersQueries.selectIntro(request.videoId)
+    override val intro = store.session.database.markersQueries.selectIntro(request.videoId)
         .asFlow()
         .mapToOneOrNull(IoDispatcher)
         .map { marker ->
@@ -155,7 +157,7 @@ class PlayerSession(
             }
         }
 
-    var error by mutableStateOf<String?>(null)
+    override var error by mutableStateOf<String?>(null)
         private set
     private var preparing by mutableStateOf(true)
 
@@ -173,7 +175,7 @@ class PlayerSession(
      * only whether play is wanted (it stays true while AVPlayer or the browser stalls for media) and
      * [VideoPlayerState.isLoading] says it waits; read this rather than either, so a stall shows as loading.
      */
-    val status: PlaybackStatus
+    override val status: PlaybackStatus
         get() {
             val opening = preparing || !player.hasMedia
             return playbackStatus(
@@ -187,19 +189,18 @@ class PlayerSession(
             )
         }
 
-    val loading: Boolean get() = status.loading
-    var introStart by mutableStateOf<Long?>(null)
+    override var introStart by mutableStateOf<Long?>(null)
         private set
-    var introOverride by mutableStateOf<IntroInterval?>(null)
+    override var introOverride by mutableStateOf<IntroInterval?>(null)
         private set
-    var introMessage by mutableStateOf<String?>(null)
+    override var introMessage by mutableStateOf<String?>(null)
         private set
-    var introSaving by mutableStateOf(false)
+    override var introSaving by mutableStateOf(false)
         private set
-    var ignoreSyncedManualIntro by mutableStateOf(false)
+    override var ignoreSyncedManualIntro by mutableStateOf(false)
         private set
 
-    val positionMs: Long get() = player.playback.positionMs.coerceAtLeast(0)
+    override val positionMs: Long get() = player.playback.positionMs.coerceAtLeast(0)
 
     /** The whole video's duration while its package is still being made ([PlayerStream.liveDurationSeconds]). */
     private var liveDurationMs by mutableStateOf<Long?>(null)
@@ -215,7 +216,7 @@ class PlayerSession(
         }
 
     /** The video's duration; while its package is still being made, the whole video's, beyond what exists. */
-    val durationMs: Long
+    override val durationMs: Long
         get() {
             val available = availableMs ?: return player.playback.durationMs.coerceAtLeast(0)
             return maxOf(liveDurationMs ?: 0L, available, player.playback.durationMs)
@@ -240,6 +241,34 @@ class PlayerSession(
         val available = availableMs ?: return positionMs
         return positionMs.coerceAtMost((available - LIVE_EDGE_MS).coerceAtLeast(0))
     }
+
+    override val tracks: List<PlayerTrack>
+        get() = player.tracks.mapNotNull { track ->
+            val kind = when (track.type) {
+                TrackType.AUDIO -> PlayerTrackKind.AUDIO
+                TrackType.TEXT -> PlayerTrackKind.TEXT
+                else -> return@mapNotNull null
+            }
+            PlayerTrack(kind, track.language, track.label, track.selected, track)
+        }
+
+    override fun selectTrack(track: PlayerTrack) {
+        (track.key as? MediaTrack)?.let(player::selectTrack)
+    }
+
+    override fun turnOffSubtitles() = player.clearTrackSelection(TrackType.TEXT)
+
+    override var speed: Float
+        get() = player.playbackSpeed
+        set(value) {
+            player.playbackSpeed = value
+        }
+
+    override var volume: Float
+        get() = player.volume
+        set(value) {
+            player.volume = value
+        }
 
     private val sends = Channel<Position>(Channel.CONFLATED)
     private val titleId = TitleId(request.titleId)
@@ -298,7 +327,7 @@ class PlayerSession(
         }
     }
 
-    fun load() {
+    override fun load() {
         loadJob?.cancel()
         val retryPosition = positionMs.takeIf { loaded }
         loaded = false
@@ -434,11 +463,21 @@ class PlayerSession(
         return if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
     }
 
+    override val aspect: Float?
+        get() {
+            val engine = player.playback
+            return if (engine.videoWidth > 0 && engine.videoHeight > 0) {
+                engine.videoWidth.toFloat() / engine.videoHeight
+            } else {
+                null
+            }
+        }
+
     /** Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. */
-    val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && settled
+    override val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && settled
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
-    internal suspend fun preview(): PlayerPreview = withContext(IoDispatcher) {
+    override suspend fun preview(): PlayerPreview = withContext(IoDispatcher) {
         val row = runCatching {
             store.session.database.titlesQueries.selectVideoById(request.videoId).awaitAsOneOrNull()
         }.getOrNull() ?: return@withContext PlayerPreview()
@@ -457,12 +496,12 @@ class PlayerSession(
     }
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
-    fun togglePlay() {
+    override fun togglePlay() {
         if (status.showsPause) pause() else play()
     }
 
     /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
-    fun play() {
+    override fun play() {
         val action = status.onPlay
         if (action == PlayAction.NONE) return
         wantsPlay = true
@@ -471,26 +510,24 @@ class PlayerSession(
         player.play()
     }
 
-    fun pause() {
+    override fun pause() {
         wantsPlay = false
         player.pause()
     }
 
-    fun seekTo(positionMs: Long) {
+    override fun seekTo(positionMs: Long) {
         val duration = durationMs
         if (duration <= 0) return
         ended = false
         player.playback.seekToMillis(withinAvailable(positionMs.coerceIn(0, duration)))
     }
 
-    fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
-
-    fun markIntroStart() {
+    override fun markIntroStart() {
         introStart = positionMs
         introMessage = "Seek to the end of the intro, then mark the end."
     }
 
-    fun markIntroEnd() {
+    override fun markIntroEnd() {
         val start = introStart ?: return
         val end = positionMs
         if (end <= start || end >= durationMs) {
@@ -500,9 +537,9 @@ class PlayerSession(
         saveIntro(IntroInterval(start, end, manual = true))
     }
 
-    fun clearIntro() = saveIntro(null)
+    override fun clearIntro() = saveIntro(null)
 
-    fun cancelIntro() {
+    override fun cancelIntro() {
         introStart = null
         introMessage = null
     }
@@ -576,9 +613,6 @@ class PlayerSession(
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
     }
 }
-
-/** What the player knows before the stream opens: the video's aspect ratio and the show's cover. */
-internal data class PlayerPreview(val aspect: Float? = null, val coverUrl: String? = null)
 
 /** How far short of the resume point the video may land and still count as there. */
 private const val RESUME_SLACK_MS = 2_000L

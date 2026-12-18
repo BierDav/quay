@@ -132,6 +132,15 @@ fun TvRemoteScope(
  */
 internal class TvFocusHost {
     var keyPresses = 0
+
+    /** How many focused items show focus themselves ([tvShowsOwnFocus]): while any does, the ring stays off. */
+    var ownFocus = 0
+
+    /**
+     * Tells the ring [ownFocus] changed, so it looks again at once even when no key moved focus (Back, a panel
+     * closing).
+     */
+    var onOwnFocusChanged: (() -> Unit)? = null
     var restorePage: (() -> Boolean)? = null
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
@@ -150,6 +159,28 @@ fun TvVerticalKeys(onKey: (KeyEvent) -> Boolean) {
         host.verticalFirst = handler
         onDispose { if (host.verticalFirst === handler) host.verticalFirst = null }
     }
+}
+
+/**
+ * Marks an item that shows focus itself, such as the player's glass controls, whose container fills: while it has
+ * focus on a TV, the remote's ring stays off it. Put it before the item's focus target (its `clickable`, say). Nothing
+ * off a TV.
+ */
+@Composable
+fun Modifier.tvShowsOwnFocus(): Modifier {
+    val host = LocalTvFocusHost.current ?: return this
+    var focused by remember { mutableStateOf(false) }
+    if (focused) {
+        DisposableEffect(host) {
+            host.ownFocus++
+            host.onOwnFocusChanged?.invoke()
+            onDispose {
+                host.ownFocus--
+                host.onOwnFocusChanged?.invoke()
+            }
+        }
+    }
+    return onFocusChanged { focused = it.isFocused }
 }
 
 @Suppress("CompositionLocalAllowlist") // Pages on a TV and the focus root above them coordinate who takes focus.
@@ -176,8 +207,13 @@ private fun TvFocusRoot(modifier: Modifier = Modifier, content: @Composable () -
     val focusManager = LocalFocusManager.current
     val root = remember { FocusRequester() }
     val focus = remember { TvRootFocus() }
-    val ring = remember { FocusRing() }
     val host = remember { TvFocusHost() }
+    val ring = remember(host) {
+        FocusRing { host.ownFocus > 0 }.also { ring ->
+            host.onOwnFocusChanged =
+                { ring.wake(glide = false) }
+        }
+    }
     // Nothing focused: keys from the remote would reach no screen. The root takes focus and passes it on.
     LaunchedEffect(focus) {
         snapshotFlow { focus.within }.collect { within ->
@@ -278,12 +314,12 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
 
 /**
  * The ring around the focused item, drawn over everything at the root, so every focusable item of the shared screens
- * shows focus the same way without drawing it itself. Compose doesn't say when the focused item moves, so the ring
- * looks every frame after each key press until focus has come to rest (gliding from item to item as the remote moves
- * it), and twice a second otherwise.
+ * shows focus the same way without drawing it itself; none while the item shows focus itself ([itemShowsFocus]).
+ * Compose doesn't say when the focused item moves, so the ring looks every frame after each key press until focus has
+ * come to rest (gliding from item to item as the remote moves it), and twice a second otherwise.
  */
 @Stable
-private class FocusRing {
+private class FocusRing(private val itemShowsFocus: () -> Boolean) {
     var focusedRect: () -> Rect? = { null }
     var size: () -> Size = { Size.Zero }
     var onRoot = false
@@ -333,7 +369,7 @@ private class FocusRing {
     }
 
     private fun measure(): Rect? {
-        if (onRoot) return null
+        if (onRoot || itemShowsFocus()) return null
         val rect = focusedRect() ?: return null
         return rect.takeUnless { it.isEmpty || it.covers(size()) }
     }

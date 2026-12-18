@@ -22,10 +22,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.VideoSize
@@ -36,41 +32,43 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.ui.player.VideoZoom
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.ln1p
 import kotlin.math.roundToInt
 
-internal enum class VideoZoom(val label: String) {
-    FIT("Fit"),
-    WIDTH("Fill width"),
-    HEIGHT("Fill height"),
-    SCREEN("Fill screen"),
-    ;
-
-    fun scale(viewport: IntSize, video: VideoSize, insets: VideoDisplayInsets = VideoDisplayInsets.Zero): Float {
-        if (viewport.width <= 0 || viewport.height <= 0) return 1f
-        if (video.width <= 0 || video.height <= 0 || video.pixelWidthHeightRatio <= 0f) return 1f
-        val aspect = video.width * video.pixelWidthHeightRatio / video.height
-        val fitWidth = minOf(viewport.width.toFloat(), viewport.height * aspect)
-        val fitHeight = fitWidth / aspect
-        val safeWidth = (viewport.width - insets.left - insets.right).coerceAtLeast(1f)
-        val safeHeight = (viewport.height - insets.top - insets.bottom).coerceAtLeast(1f)
-        val widthScale = safeWidth / fitWidth
-        val heightScale = viewport.height / fitHeight
-        return when (this) {
-            FIT -> minOf(safeWidth / fitWidth, safeHeight / fitHeight).coerceAtMost(1f)
-            WIDTH -> widthScale
-            HEIGHT -> heightScale
-            SCREEN -> maxOf(viewport.width / fitWidth, viewport.height / fitHeight)
-        }
+/**
+ * How much to scale the fitted video for this mode: Android scales the video's own view, so picture in picture and
+ * the ambient glow follow it; [insets] keep it clear of cutouts and rounded corners where the mode fits it in.
+ */
+internal fun VideoZoom.scale(
+    viewport: IntSize,
+    video: VideoSize,
+    insets: VideoDisplayInsets = VideoDisplayInsets.Zero,
+): Float {
+    if (viewport.width <= 0 || viewport.height <= 0) return 1f
+    if (video.width <= 0 || video.height <= 0 || video.pixelWidthHeightRatio <= 0f) return 1f
+    val aspect = video.width * video.pixelWidthHeightRatio / video.height
+    val fitWidth = minOf(viewport.width.toFloat(), viewport.height * aspect)
+    val fitHeight = fitWidth / aspect
+    val safeWidth = (viewport.width - insets.left - insets.right).coerceAtLeast(1f)
+    val safeHeight = (viewport.height - insets.top - insets.bottom).coerceAtLeast(1f)
+    val widthScale = safeWidth / fitWidth
+    val heightScale = viewport.height / fitHeight
+    return when (this) {
+        VideoZoom.FIT -> minOf(safeWidth / fitWidth, safeHeight / fitHeight).coerceAtMost(1f)
+        VideoZoom.WIDTH -> widthScale
+        VideoZoom.HEIGHT -> heightScale
+        VideoZoom.SCREEN -> maxOf(viewport.width / fitWidth, viewport.height / fitHeight)
     }
+}
 
-    fun translationX(insets: VideoDisplayInsets): Float = when (this) {
-        WIDTH -> (insets.left - insets.right) / 2f
-        FIT, HEIGHT, SCREEN -> 0f
-    }
+/** Filling the width, the video sits midway between the cutouts and rounded corners at either side. */
+internal fun VideoZoom.translationX(insets: VideoDisplayInsets): Float = when (this) {
+    VideoZoom.WIDTH -> (insets.left - insets.right) / 2f
+    VideoZoom.FIT, VideoZoom.HEIGHT, VideoZoom.SCREEN -> 0f
 }
 
 internal enum class PlayerLevel(val label: String) {
@@ -121,102 +119,37 @@ internal class PlayerLevels(private val activity: Activity) {
     }
 }
 
+/**
+ * What the brightness and volume swipes do, as accessibility actions; the shared player puts them on the video with
+ * its own seeks, as the video's node can carry only one list of them.
+ */
+internal fun levelActions(levels: PlayerLevels): List<CustomAccessibilityAction> =
+    PlayerLevel.entries.flatMap { level ->
+        listOf(
+            CustomAccessibilityAction("Increase " + level.label.lowercase()) {
+                levels.adjust(level, .1f)
+                true
+            },
+            CustomAccessibilityAction("Decrease " + level.label.lowercase()) {
+                levels.adjust(level, -.1f)
+                true
+            },
+        )
+    }
+
+/**
+ * The phone's own swipes on the video: up and down along the left edge set the screen's brightness, along the right
+ * edge the volume, each [feedback] shows while it lasts. The shared player handles taps and double taps; their
+ * accessibility actions are [levelActions].
+ */
 @Composable
-internal fun PlayerGestures(
-    levels: PlayerLevels,
-    toggleControls: () -> Unit,
-    seekBy: (Long) -> Unit,
-    feedback: (LevelFeedback?) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tap = rememberUpdatedState(toggleControls)
-    val seek = rememberUpdatedState(seekBy)
+internal fun Modifier.levelGestures(levels: PlayerLevels, feedback: (LevelFeedback?) -> Unit): Modifier {
     val report = rememberUpdatedState(feedback)
     val haptics = rememberLevelHaptics()
-    Box(
-        modifier.semantics {
-            contentDescription = "Video"
-            onClick("Show or hide player controls") {
-                tap.value()
-                true
-            }
-            customActions = PlayerLevel.entries.flatMap { level ->
-                listOf(
-                    CustomAccessibilityAction("Increase " + level.label.lowercase()) {
-                        levels.adjust(level, .1f)
-                        true
-                    },
-                    CustomAccessibilityAction("Decrease " + level.label.lowercase()) {
-                        levels.adjust(level, -.1f)
-                        true
-                    },
-                )
-            } + listOf(
-                CustomAccessibilityAction("Back 10 seconds") {
-                    seek.value(-10_000)
-                    true
-                },
-                CustomAccessibilityAction("Forward 10 seconds") {
-                    seek.value(10_000)
-                    true
-                },
-            )
-        }.pointerInput(Unit) {
-            coroutineScope {
-                var previous: VideoTap? = null
-                var pendingSingleTap: Job? = null
-                val doubleTapDistance = 72.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val up = awaitVideoTap(down)
-                    if (up == null) {
-                        previous = null
-                    } else {
-                        val current = VideoTap(up.position, up.uptimeMillis)
-                        val first = previous
-                        val right = current.position.x >= size.width / 2f
-                        val doubleTap = first != null &&
-                            current.at - first.at <= viewConfiguration.doubleTapTimeoutMillis &&
-                            (first.position.x >= size.width / 2f) == right &&
-                            (current.position - first.position).getDistance() <= doubleTapDistance
-                        if (doubleTap) {
-                            pendingSingleTap?.cancel()
-                            pendingSingleTap = null
-                            previous = null
-                            seek.value(if (right) 10_000 else -10_000)
-                        } else {
-                            previous = current
-                            pendingSingleTap?.cancel()
-                            pendingSingleTap = launch {
-                                delay(viewConfiguration.doubleTapTimeoutMillis)
-                                previous = null
-                                tap.value()
-                            }
-                        }
-                    }
-                }
-            }
-        }.pointerInput(levels, haptics) {
-            awaitEachGesture {
-                trackLevelGesture(levels, haptics) { report.value(it) }
-            }
-        },
-    )
-}
-
-private data class VideoTap(val position: Offset, val at: Long)
-
-private suspend fun AwaitPointerEventScope.awaitVideoTap(down: PointerInputChange): PointerInputChange? {
-    val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
-    while (true) {
-        val change = awaitPointerEvent().changes.singleOrNull()
-            ?.takeIf { it.id == down.id && !it.isConsumed && it.uptimeMillis < deadline } ?: return null
-        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) return null
-        if (change.changedToUp()) {
-            change.consume()
-            return change
+    return pointerInput(levels, haptics) {
+        awaitEachGesture {
+            trackLevelGesture(levels, haptics) { report.value(it) }
         }
-        if (awaitPointerEvent(PointerEventPass.Final).changes.any(PointerInputChange::isConsumed)) return null
     }
 }
 
