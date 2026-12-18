@@ -29,6 +29,7 @@ import androidx.media3.common.Player
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.aspect
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.playbackSlot
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.startPositionSeconds
+import io.github.bierdav.quay.PhonePlaybackActivity.Companion.startsPaused
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -66,7 +67,8 @@ class TvActivity : ComponentActivity() {
         player = TvPlayer(this, app).apply { onPlayerEvents = ::updatePip }
         pip = isInPictureInPictureMode
         // Recreated, it doesn't start again what the intent asked for once.
-        if (savedInstanceState == null) playFrom(intent)
+        val initialSlot = if (savedInstanceState == null) intent.playbackSlot() else null
+        if (initialSlot != null) playFrom(intent)
         setContent {
             val state by app.phoneAuth.state.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
@@ -89,8 +91,7 @@ class TvActivity : ComponentActivity() {
                             profileId = current.store.profileId.value,
                             supportsDownloads = false,
                             playHere = { request ->
-                                val slot = request.slot(current.store.profileId.value)
-                                player.play(current.store, slot, request.title, request.subtitle)
+                                player.play(current, request)
                             },
                         )
                         TvSession(
@@ -104,10 +105,13 @@ class TvActivity : ComponentActivity() {
                             uiState = uiState,
                         )
                     }
-                    // The player open when Quay went down opens again, playing only after a quick restart. Once per
-                    // process: if Android recreated the player itself, it took it first.
+                    // An explicit launch for this profile takes precedence over the saved player.
                     LaunchedEffect(uiState) {
-                        uiState.restorePlayback(current.store, session.platform)?.request?.let(session.platform::play)
+                        if (initialSlot?.profileId != current.store.profileId.value && player.playback == null) {
+                            uiState.restorePlayback(current.store, session.platform)?.request?.let { request ->
+                                if (player.playback == null) session.platform.play(request)
+                            }
+                        }
                     }
                     TvAuthState.SignedIn(session)
                 }
@@ -198,8 +202,19 @@ class TvActivity : ComponentActivity() {
             val state = app.phoneAuth.state.filterNot { it == PhoneAuthState.Starting }.first()
             val active = state as? PhoneAuthState.SignedIn ?: return@launch
             if (active.store.profileId.value != slot.profileId) return@launch
-            val title = intent.getStringExtra("title").orEmpty()
-            player.play(active.store, slot, title, intent.getStringExtra("episodeTitle"), intent.startPositionSeconds())
+            player.play(
+                active,
+                PlaybackRequest(
+                    titleId = slot.titleId,
+                    episodeId = slot.episodeId,
+                    videoId = slot.videoId,
+                    trailer = slot.trailer,
+                    title = intent.getStringExtra("title").orEmpty(),
+                    subtitle = intent.getStringExtra("episodeTitle"),
+                    startPositionSeconds = intent.startPositionSeconds(),
+                    startPaused = intent.startsPaused(),
+                ),
+            )
         }
     }
 
@@ -235,7 +250,7 @@ class TvActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        player.close()
+        player.release(clearSavedPlayer = isFinishing)
         super.onDestroy()
     }
 
@@ -296,8 +311,5 @@ class TvActivity : ComponentActivity() {
     internal companion object {
         /** How a title to play reaches the open TV app ([onNewIntent]) rather than a second one. */
         const val PLAY_FLAGS = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-
-        private fun PlaybackRequest.slot(profileId: String) =
-            PlaybackSlot(profileId, titleId, episodeId, videoId, trailer)
     }
 }
