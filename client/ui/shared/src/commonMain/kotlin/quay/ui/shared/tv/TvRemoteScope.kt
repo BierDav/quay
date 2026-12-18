@@ -135,6 +135,12 @@ internal class TvFocusHost {
 
     /** How many focused items show focus themselves ([tvShowsOwnFocus]): while any does, the ring stays off. */
     var ownFocus = 0
+
+    /**
+     * Tells the ring [ownFocus] changed, so it looks again at once even when no key moved focus (Back, a panel
+     * closing).
+     */
+    var onOwnFocusChanged: (() -> Unit)? = null
     var restorePage: (() -> Boolean)? = null
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
@@ -167,7 +173,11 @@ fun Modifier.tvShowsOwnFocus(): Modifier {
     if (focused) {
         DisposableEffect(host) {
             host.ownFocus++
-            onDispose { host.ownFocus-- }
+            host.onOwnFocusChanged?.invoke()
+            onDispose {
+                host.ownFocus--
+                host.onOwnFocusChanged?.invoke()
+            }
         }
     }
     return onFocusChanged { focused = it.isFocused }
@@ -198,7 +208,12 @@ private fun TvFocusRoot(modifier: Modifier = Modifier, content: @Composable () -
     val root = remember { FocusRequester() }
     val focus = remember { TvRootFocus() }
     val host = remember { TvFocusHost() }
-    val ring = remember(host) { FocusRing { host.ownFocus > 0 } }
+    val ring = remember(host) {
+        FocusRing { host.ownFocus > 0 }.also { ring ->
+            host.onOwnFocusChanged =
+                { ring.wake(glide = false) }
+        }
+    }
     // Nothing focused: keys from the remote would reach no screen. The root takes focus and passes it on.
     LaunchedEffect(focus) {
         snapshotFlow { focus.within }.collect { within ->
