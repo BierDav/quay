@@ -2,7 +2,9 @@
 SELECT v.id, t.imdb_id, coalesce(s.number, 0)::integer AS season, coalesce(e.number, 0)::integer AS episode,
        v.duration_seconds, EXISTS (
            SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'intro' AND m.source = 'skipdb'
-       ) AS has_community_intro
+       ) AS has_community_intro, EXISTS (
+           SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'outro' AND m.source = 'skipdb'
+       ) AS has_community_outro
 FROM videos v
 JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id
@@ -17,6 +19,14 @@ SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, 
 WHERE markers.source = 'skipdb'
   AND (markers.start_seconds, markers.end_seconds) IS DISTINCT FROM (EXCLUDED.start_seconds, EXCLUDED.end_seconds);
 
+-- name: UpsertCommunityOutro :exec
+INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
+VALUES ($1, 'outro', $2, $3, 'skipdb')
+ON CONFLICT (video_id, kind) DO UPDATE
+SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, updated_at = now()
+WHERE markers.source = 'skipdb'
+  AND (markers.start_seconds, markers.end_seconds) IS DISTINCT FROM (EXCLUDED.start_seconds, EXCLUDED.end_seconds);
+
 -- name: UpsertManualIntro :exec
 INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
 VALUES ($1, 'intro', $2, $3, 'manual')
@@ -25,3 +35,6 @@ SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, 
 
 -- name: RemoveIntroBySource :exec
 DELETE FROM markers WHERE video_id = $1 AND kind = 'intro' AND source = $2;
+
+-- name: RemoveCommunityOutro :exec
+DELETE FROM markers WHERE video_id = $1 AND kind = 'outro' AND source = 'skipdb';

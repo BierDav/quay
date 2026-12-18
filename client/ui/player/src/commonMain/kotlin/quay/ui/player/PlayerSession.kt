@@ -13,6 +13,7 @@ import dev.nucleusframework.mediaplayer.createVideoPlayerState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -67,6 +68,48 @@ interface PlayerBackend {
 }
 
 /**
+ * A player opened ahead for the episode that follows ([videoId]), paused where it will start ([startMs]) so it
+ * buffers; [PlayerHandoff] hands it to that episode's session, which plays it at once.
+ */
+class PreloadedPlayer internal constructor(
+    internal val videoId: String,
+    internal val player: VideoPlayerState,
+    internal val stream: PlayerStream,
+    internal val startMs: Long,
+    internal val watched: Boolean,
+) {
+    internal fun dispose() {
+        stream.release()
+        player.dispose()
+    }
+}
+
+/**
+ * Carries a [PreloadedPlayer] from the session that loaded it to the next episode's session. A player nobody takes
+ * within [UNCLAIMED_MS] (the next episode went to another device, say) is let go.
+ */
+internal object PlayerHandoff {
+    private var waiting: PreloadedPlayer? = null
+
+    fun put(preloaded: PreloadedPlayer, scope: CoroutineScope) {
+        waiting?.takeIf { it !== preloaded }?.dispose()
+        waiting = preloaded
+        scope.launch {
+            delay(UNCLAIMED_MS)
+            if (waiting === preloaded) {
+                waiting = null
+                preloaded.dispose()
+            }
+        }
+    }
+
+    /** The player preloaded for [videoId], which the caller owns from now on; null when there is none. */
+    fun take(videoId: String): PreloadedPlayer? = waiting?.takeIf { it.videoId == videoId }?.also { waiting = null }
+
+    private const val UNCLAIMED_MS = 10_000L
+}
+
+/**
  * One playback session: owns the Nucleus player (AVFoundation on macOS, the page's `<video>` in the
  * browser), resumes from the saved position, writes progress back to the local database, and edits
  * the intro marker.
@@ -77,14 +120,24 @@ class PlayerSession(
     private val backend: PlayerBackend,
     /** Outlives the player so the final progress write still lands after it closes. */
     private val hostScope: CoroutineScope,
-    private val scope: CoroutineScope,
+    screenScope: CoroutineScope,
 ) {
+    /** This session's work, which [close] ends: the screen stays on through a show's episodes, one session each. */
+    private val scope = CoroutineScope(screenScope.coroutineContext + Job(screenScope.coroutineContext[Job]))
+
     val title: String get() = request.title
     val episode: String? get() = request.subtitle
 
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     val trailer: Boolean get() = request.trailer
-    val player: VideoPlayerState = createVideoPlayerState()
+
+    /** The player the previous episode's session loaded for this one, if it did; it plays from where it waits. */
+    private var handedOver: PreloadedPlayer? = if (request.trailer) null else PlayerHandoff.take(request.videoId)
+    val player: VideoPlayerState = handedOver?.player ?: createVideoPlayerState()
+
+    /** The next episode's player while it loads ahead ([preload]), until it is handed on ([handOver]) or let go. */
+    private var preloaded: PreloadedPlayer? = null
+    private var preloadJob: Job? = null
 
     internal val intro = store.session.database.markersQueries.selectIntro(request.videoId)
         .asFlow()
@@ -207,6 +260,13 @@ class PlayerSession(
         preparing = true
         ended = false
         error = null
+        val ready = handedOver.also { handedOver = null }
+        if (ready != null && retryPosition == null && player.error == null) {
+            takeOver(ready)
+            return
+        }
+        // A preload that failed opens again the usual way, in the same player.
+        ready?.stream?.release()
         player.clearError()
         loadJob = scope.launch {
             try {
@@ -249,6 +309,70 @@ class PlayerSession(
                 preparing = false
             }
         }
+    }
+
+    /** Plays [ready], which the previous episode's session opened and seeked for this one. */
+    private fun takeOver(ready: PreloadedPlayer) {
+        stream = ready.stream
+        watched = ready.watched
+        startingPosition = ready.startMs
+        loaded = true
+        settled = true
+        preparing = false
+        if (wantsPlay) player.play()
+    }
+
+    /**
+     * Opens [next] in a second player, paused where it will start, so it buffers while this one plays on; a later
+     * call for another video replaces it. [handOver] passes it on.
+     */
+    fun preload(next: PlaybackRequest) {
+        if (trailer || next.trailer) return
+        if (preloaded?.videoId == next.videoId || preloadJob?.isActive == true) return
+        preloaded?.dispose()
+        preloaded = null
+        preloadJob = scope.launch {
+            var opened: PlayerStream? = null
+            var nextPlayer: VideoPlayerState? = null
+            try {
+                opened = backend.open(next.videoId)
+                val saved = withContext(IoDispatcher) {
+                    store.session.database.progressQueries
+                        .selectSlot(store.profileId.value, next.titleId, next.episodeId)
+                        .awaitAsOneOrNull()
+                }
+                val position = saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis() ?: 0L
+                val savedDuration = saved?.duration_seconds?.millis()
+                val start = if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
+                nextPlayer = createVideoPlayerState().apply { volume = player.volume }
+                nextPlayer.openUri(opened.url, InitialPlayerState.PAUSE)
+                if (start > 0) {
+                    snapshotFlow { nextPlayer.playback.durationMs }.first { it > 0 }
+                    nextPlayer.playback.seekToMillis(start)
+                }
+                preloaded = PreloadedPlayer(next.videoId, nextPlayer, opened, start, saved?.watched == true)
+            } catch (cancelled: CancellationException) {
+                nextPlayer?.dispose()
+                opened?.release()
+                throw cancelled
+            } catch (_: Exception) {
+                // The next episode opens the usual way instead.
+                nextPlayer?.dispose()
+                opened?.release()
+            }
+        }
+    }
+
+    /**
+     * Hands the player loaded for [next] ([preload]) on to [next]'s session, which the caller opens right after; a
+     * preload still under way is given up, and [next] opens the usual way.
+     */
+    fun handOver(next: PlaybackRequest) {
+        preloadJob?.cancel()
+        val ready = preloaded?.takeIf { it.videoId == next.videoId } ?: return
+        preloaded = null
+        ready.player.volume = player.volume
+        PlayerHandoff.put(ready, hostScope)
     }
 
     /**
@@ -362,21 +486,37 @@ class PlayerSession(
         }
     }
 
-    private fun savePosition() {
+    private fun savePosition(finished: Boolean = false) {
         if (trailer) return
         val duration = durationMs.takeIf { it > 0 } ?: return
         val position = positionMs.coerceIn(0, duration)
-        if (!loaded || (lastSave == null && position == startingPosition)) return
+        // Still where it resumed, it has nothing new to save, unless it is left for the next episode.
+        val unmoved = lastSave == null && position == startingPosition
+        if (!loaded || (unmoved && !finished)) return
         watched = watched || position >= duration * 0.9
         val snapshot = Position(position / 1_000.0, duration / 1_000.0, watched, Clock.System.now())
         if (lastSave?.seconds == snapshot.seconds && lastSave?.watched == snapshot.watched) return
         if (sends.trySend(snapshot).isSuccess) lastSave = snapshot
     }
 
+    /** Left from its credits for the next episode: it counts as watched, however early its credits start. */
+    fun finish() {
+        if (!loaded) return
+        watched = true
+        savePosition(finished = true)
+    }
+
     fun close() {
         loadJob?.cancel()
+        preloadJob?.cancel()
+        preloaded?.dispose()
+        preloaded = null
+        // Its player is this session's own, disposed below.
+        handedOver?.stream?.release()
+        handedOver = null
         savePosition()
         sends.close()
+        scope.cancel()
         stream?.release()
         stream = null
         player.onPlaybackEnded = {}

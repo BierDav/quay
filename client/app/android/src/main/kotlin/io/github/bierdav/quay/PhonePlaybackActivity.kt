@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import quay.ui.shared.PlaybackRequest
 import quay.ui.theme.QuayTheme
 
 internal data class PlaybackSlot(
@@ -52,7 +53,7 @@ internal data class PlaybackSlot(
 
 @OptIn(UnstableApi::class)
 class PhonePlaybackActivity : ComponentActivity() {
-    private var playback: PhonePlayback? = null
+    private var playback by mutableStateOf<PhonePlayback?>(null)
     private var mediaSession: MediaSession? = null
     private var videoView: View? = null
     private var lastPipParams: PipParams? = null
@@ -103,7 +104,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         app.connect.bind(session, ::finish)
         lifecycleScope.launch {
             while (true) {
-                app.connect.report(session)
+                playback?.let(app.connect::report)
                 delay(CONNECT_REPORT_MS)
             }
         }
@@ -124,33 +125,72 @@ class PhonePlaybackActivity : ComponentActivity() {
             .setCallback(PlaybackSessionCallback)
             .build()
         mediaSession = ms
-        session.player.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                updatePip()
-                app.connect.report(session)
-            }
-        })
+        watch(app, session)
         // Follows the shared status rather than player events: a stream that fails to open never reaches the player.
         lifecycleScope.launch {
-            snapshotFlow { session.status.controllable }.distinctUntilChanged().collect { controllable ->
+            snapshotFlow { playback?.status?.controllable == true }.distinctUntilChanged().collect { controllable ->
                 if (isFinishing) return@collect
                 if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
             }
         }
         setContent {
             QuayTheme {
-                PhonePlayerScreen(
-                    playback = session,
-                    pip = pip || pipTransition,
-                    canUsePip = supportsPip,
-                    close = ::finish,
-                    enterPip = ::enterPip,
-                    onVideoView = ::setVideoView,
-                    keys = playerKeys,
-                    tv = tv,
-                )
+                playback?.let { current ->
+                    PhonePlayerScreen(
+                        playback = current,
+                        pip = pip || pipTransition,
+                        canUsePip = supportsPip,
+                        close = ::finish,
+                        enterPip = ::enterPip,
+                        onVideoView = ::setVideoView,
+                        keys = playerKeys,
+                        tv = tv,
+                        // The remote has no way to the next episode's buttons yet; on a TV the credits play out.
+                        playNext = if (tv) null else { next -> playNext(app, active, next) },
+                    )
+                }
             }
         }
+        session.load()
+    }
+
+    /** Keeps the picture in picture window and Connect up to date with [session]'s player. */
+    private fun watch(app: QuayApplication, session: PhonePlayback) {
+        session.player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (playback !== session) return
+                updatePip()
+                app.connect.report(session)
+            }
+        })
+    }
+
+    /**
+     * Moves on to [next], the following episode, in this window: a new session takes over the player the current
+     * one loaded ahead for it, so it starts at once, and the notification, the lock screen and Connect follow along.
+     * The current session saves where it ended and closes.
+     */
+    private fun playNext(app: QuayApplication, active: PhoneAuthState.SignedIn, next: PlaybackRequest) {
+        val current = playback ?: return
+        val episodeId = next.episodeId ?: return
+        val slot = current.slot.copy(titleId = next.titleId, episodeId = episodeId, videoId = next.videoId)
+        val session = PhonePlayback(
+            app,
+            active.store,
+            slot,
+            next.title,
+            next.subtitle,
+            lifecycleScope,
+            handedOver = current.takePreload(next.videoId),
+        )
+        app.connect.unbind(current)
+        playback = session
+        app.connect.bind(session, ::finish)
+        watch(app, session)
+        mediaSession?.player = session.player
+        // Opened again (after Android reclaimed the window, say), it shows this episode.
+        intent = intent(this, slot, next.title, next.subtitle)
+        current.close()
         session.load()
     }
 

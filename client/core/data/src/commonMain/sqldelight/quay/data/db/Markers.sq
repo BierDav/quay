@@ -3,3 +3,9 @@ SELECT start_seconds, end_seconds, source
 FROM markers
 WHERE video_id = ? AND kind = 'intro'
 LIMIT 1;
+
+selectOutro:
+SELECT start_seconds, end_seconds, source
+FROM markers
+WHERE video_id = ? AND kind = 'outro'
+LIMIT 1;

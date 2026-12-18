@@ -45,14 +45,12 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.tvRememberFocus
 
@@ -161,10 +159,9 @@ internal fun TitleLogo(
     val logoUrl = tmdbArtworkUrl(logoPath, "w500")
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     if (logoUrl != null && !logoFailed) {
-        AsyncImage(
-            model = logoUrl,
+        TitleLogoImage(
+            url = logoUrl,
             contentDescription = name,
-            contentScale = ContentScale.Fit,
             alignment = if (centered) Alignment.BottomCenter else Alignment.BottomStart,
             onError = { logoFailed = true },
             modifier = modifier

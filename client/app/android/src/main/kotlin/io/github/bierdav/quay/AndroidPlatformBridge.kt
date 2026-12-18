@@ -3,6 +3,7 @@ package io.github.bierdav.quay
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import quay.api.QuayApiClient
 import quay.data.download.DownloadOrder
 import quay.ui.shared.PlaybackRequest
@@ -15,6 +16,11 @@ internal class AndroidPlatformBridge(
     private val profileId: String,
     /** False on a TV, which streams only, so the shared screens hide every download control. */
     override val supportsDownloads: Boolean = true,
+    /**
+     * Whether trailers play in Quay's own player: on a TV, where there is no YouTube app to hand them to. A phone
+     * opens them as YouTube links instead, in whichever app handles youtube.com ([openExternalUrl]).
+     */
+    override val playsTrailers: Boolean = !supportsDownloads,
 ) : QuayPlatformBridge {
     override val downloads = PhoneDownloads.engine.downloads
     override val pauseOnMetered = PhoneDownloads.pauseOnMetered
@@ -32,8 +38,6 @@ internal class AndroidPlatformBridge(
     override fun removeDownload(videoId: String) = PhoneDownloads.engine.remove(videoId)
     override fun retryDownload(videoId: String, order: DownloadOrder) = PhoneDownloads.engine.retry(videoId, order)
 
-    override val playsTrailers = true
-
     override fun play(request: PlaybackRequest) {
         context.startActivity(
             PhonePlaybackActivity.intent(
@@ -45,22 +49,20 @@ internal class AndroidPlatformBridge(
         )
     }
 
+    /**
+     * Opens [url] in the app that registered its domain, such as whichever YouTube app handles youtube.com, and in
+     * the browser only when no app did.
+     */
     override fun openExternalUrl(url: String) {
-        val uri = Uri.parse(url)
-        val view = Intent(Intent.ACTION_VIEW, uri)
-        // Prefer the YouTube app for trailers; fall back to whatever handles the link.
-        if (uri.host?.endsWith("youtube.com") == true &&
-            runCatching { context.startActivity(Intent(view).setPackage(YOUTUBE_PACKAGE)) }.isSuccess
-        ) {
-            return
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        // Before Android 11 the system picks the link's app itself, the user's default for the domain first.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val app = Intent(view).addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+            if (runCatching { context.startActivity(app) }.isSuccess) return
         }
         runCatching { context.startActivity(view) }
     }
 
     override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T =
         phoneAuth.withSignedInApi(profileId, block)
-
-    private companion object {
-        const val YOUTUBE_PACKAGE = "com.google.android.youtube"
-    }
 }

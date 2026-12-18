@@ -37,7 +37,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +47,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import quay.api.generated.models.HeroItemDTO
+import quay.ui.shared.screens.TitleLogoImage
 import quay.ui.shared.tmdbArtworkUrl
 
 internal val TV_HERO_HEIGHT = 380.dp
@@ -216,9 +216,9 @@ private fun TvHeroButtons(
 internal fun TvTitleLogo(logoPath: String?, name: String, modifier: Modifier = Modifier) {
     val logo = tmdbArtworkUrl(logoPath, "w500")
     if (logo != null) {
-        TvImage(
+        TitleLogoImage(
             url = logo,
-            contentScale = ContentScale.Fit,
+            contentDescription = name,
             alignment = Alignment.CenterStart,
             modifier = modifier.heightIn(max = 96.dp).widthIn(max = 360.dp).fillMaxWidth().height(96.dp),
         )

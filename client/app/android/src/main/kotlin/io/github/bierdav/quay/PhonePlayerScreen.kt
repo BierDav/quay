@@ -59,8 +59,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,7 +96,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
+import quay.player.PlaybackPhase
 import quay.player.PlaybackStatus
+import quay.ui.shared.NextEpisodeButtons
+import quay.ui.shared.NextEpisodeState
+import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.rememberNextEpisode
+import quay.ui.shared.rememberOutroStartMs
 import quay.ui.shared.tv.TV_SEEK_SETTLE_MS
 import quay.ui.shared.tv.TvSeek
 import kotlin.math.roundToLong
@@ -110,13 +118,16 @@ internal fun PhonePlayerScreen(
     modifier: Modifier = Modifier,
     keys: Flow<PlayerKey> = emptyFlow(),
     tv: Boolean = false,
+    /** Opens the next episode, offered in a show's credits; without it the player offers none. */
+    playNext: ((PlaybackRequest) -> Unit)? = null,
 ) {
     val player = playback.player
     val syncedIntro by playback.intro.collectAsStateWithLifecycle(null)
+    val clock = rememberPlayerClock(playback)
+    val next = rememberPhoneNextEpisode(playback, clock, playNext)
     val context = LocalActivity.current as Activity
     val levels = remember(context) { PlayerLevels(context) }
     LaunchedEffect(levels) { levels.applyVolumeChanges() }
-    val clock = rememberPlayerClock(playback)
     val overlay = remember(playback, tv) { PlayerOverlay(playback, tv) }
     var zoom by rememberSaveable { mutableStateOf(VideoZoom.FIT) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -191,9 +202,87 @@ internal fun PhonePlayerScreen(
                     gestureInsets = gestureInsets,
                 )
             }
+            PhoneNextEpisode(next, overlay.fullControls, safe, Modifier.align(Alignment.BottomEnd))
         }
     }
 }
+
+/**
+ * The next episode in [playback]'s credits ([rememberNextEpisode]), counting down while it plays (in picture in
+ * picture too); its player starts loading ahead of the credits ([PhonePlayback.preload]). None while it casts: the
+ * Cast device has the remote's controls, and the next episode is started from them. Where playback stands comes
+ * from the screen's [clock]: the player's own position is not state Compose can watch.
+ */
+@Composable
+private fun rememberPhoneNextEpisode(
+    playback: PhonePlayback,
+    clock: PlayerClock,
+    playNext: ((PlaybackRequest) -> Unit)?,
+): NextEpisodeState {
+    val store = playback.store
+    val slot = playback.slot
+    val request = remember(playback) {
+        PlaybackRequest(slot.titleId, slot.episodeId, slot.videoId, playback.title, playback.episode, slot.trailer)
+    }
+    val sampled by rememberUpdatedState(clock)
+    val next = rememberNextEpisode(
+        store = store,
+        request = request,
+        outroStartMs = rememberOutroStartMs(store, slot.videoId),
+        positionMs = { sampled.position },
+        durationMs = { sampled.duration },
+        counting = clock.playing || clock.status.phase == PlaybackPhase.ENDED,
+        enabled = playNext != null && !playback.isCasting,
+    ) { following ->
+        // Left from its credits, the episode counts as watched, however early they start.
+        playback.finish()
+        playNext?.invoke(following)
+    }
+    LaunchedEffect(next) {
+        snapshotFlow { next.preload }.collect { preload ->
+            val following = next.next
+            if (preload && following?.episodeId != null) {
+                playback.preload(
+                    slot.copy(
+                        titleId = following.titleId,
+                        episodeId = following.episodeId,
+                        videoId = following.videoId,
+                    ),
+                    following.title,
+                    following.subtitle,
+                )
+            }
+        }
+    }
+    return next
+}
+
+/** [next]'s buttons in the bottom corner, above the timeline while the [controls] show. */
+@Composable
+private fun PhoneNextEpisode(
+    next: NextEpisodeState,
+    controls: Boolean,
+    safe: PlayerInsets,
+    modifier: Modifier = Modifier,
+) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = next.visible,
+        modifier = modifier.padding(end = safe.side + 20.dp, bottom = safe.bottom + if (controls) 106.dp else 24.dp),
+        enter = fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 3 },
+        exit = fadeOut(motion.fastEffectsSpec()),
+    ) {
+        NextEpisodeButtons(
+            next,
+            container = Color.Transparent,
+            fill = playerInk.copy(alpha = NEXT_FILL_ALPHA),
+            ink = playerInk,
+            glass = { playerBackdrop(CircleShape, playerShade) },
+        )
+    }
+}
+
+private const val NEXT_FILL_ALPHA = 0.32f
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.PlayerOverlayLayer(
@@ -544,6 +633,8 @@ private fun VideoSurface(
             },
             modifier = Modifier.fillMaxSize().onSizeChanged(onViewportSize),
             update = {
+                // The next episode's session brings a player of its own.
+                it.player = player
                 // Kept on while play is wanted, through stalls for media too.
                 it.keepScreenOn = clock.status.showsPause
                 it.videoSurfaceView?.apply {

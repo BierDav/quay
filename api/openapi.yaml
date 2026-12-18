@@ -187,6 +187,7 @@ components:
             - stop
             - cast
             - pair
+            - volume
           type: string
         code:
           description: "For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."
@@ -208,6 +209,12 @@ components:
         receiverId:
           description: "For cast and pair: the receiver, one of the device's receivers."
           type: string
+        volume:
+          description: "For volume: the player's new volume, 0 to 1."
+          format: double
+          maximum: 1
+          minimum: 0
+          type: number
       required:
         - id
         - action
@@ -1259,6 +1266,7 @@ components:
             - stop
             - cast
             - pair
+            - volume
           type: string
         code:
           description: "For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."
@@ -1280,6 +1288,12 @@ components:
           description: "For cast and pair: the receiver, one of the device's receivers."
           maxLength: 256
           type: string
+        volume:
+          description: "For volume: the player's new volume, 0 to 1."
+          format: double
+          maximum: 1
+          minimum: 0
+          type: number
       required:
         - action
       type: object
