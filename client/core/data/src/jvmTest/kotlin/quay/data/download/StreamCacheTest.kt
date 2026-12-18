@@ -1,5 +1,6 @@
 package quay.data.download
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +67,26 @@ class StreamCacheTest {
         val before = server.requestsOf(server.segmentName("main", 10))
         assertEquals(Path(root, "v1", server.segmentName("main", 10)), session.file(server.segmentName("main", 10)))
         assertEquals(before, server.requestsOf(server.segmentName("main", 10)), "a cached segment was fetched again")
+    }
+
+    @Test
+    fun aSlowSegmentDoesNotHoldBackTheOnesAfterIt() = runBlocking<Unit> {
+        val slow = server.segmentName("main", 1)
+        val gate = CompletableDeferred<Unit>()
+        server.stalled[slow] = gate
+        try {
+            val cache = cache()
+            val session = play(cache, "v1")
+            session.position(0.0)
+            eventually("the segments after the slow one are cached while it still loads") {
+                (2 until 6).all { Path(root, "v1", server.segmentName("main", it)).exists() }
+            }
+            assertFalse(Path(root, "v1", slow).exists(), "the slow segment finished before its gate opened")
+            gate.complete(Unit)
+            eventually("the slow segment is cached once it arrives") { Path(root, "v1", slow).exists() }
+        } finally {
+            gate.complete(Unit)
+        }
     }
 
     @Test
