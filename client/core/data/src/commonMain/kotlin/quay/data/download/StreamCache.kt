@@ -35,6 +35,15 @@ import kotlin.time.Clock
 /** The stream cache's size unless the user picks another. */
 const val DEFAULT_STREAM_CACHE_BYTES: Long = 1L shl 30
 
+/** A video's master playlist at [url], of the package [packageId] (null when the server does not say). */
+data class StreamUrl(val url: String, val packageId: String? = null)
+
+/**
+ * The server now plays another package of the video than the session's: the session fails rather than mix the two,
+ * and the player opens the video again, in a new session.
+ */
+class StreamPackageChangedException : IllegalStateException("The server replaced the package this stream plays")
+
 /**
  * Keeps what the player streams on disk, up to [maxBytes]: every file a player asks for goes through it, and while
  * a video plays it fetches ahead of the playhead to the end of the video, as far as the size allows. It makes room
@@ -85,13 +94,14 @@ class StreamCache(
     /**
      * Starts caching [videoId], whose master playlist is at [masterUrl]; [refreshUrl] hands out a new one when the
      * old one expired. [packageId] names the package the server plays (null when it does not say): what is cached
-     * of another package of the video is dropped. Closes any earlier session of the same video.
+     * of another package of the video is dropped, and the session fails once a new URL is of another package.
+     * Closes any earlier session of the same video.
      */
     fun open(
         videoId: String,
         masterUrl: String,
         packageId: String? = null,
-        refreshUrl: suspend () -> String,
+        refreshUrl: suspend () -> StreamUrl,
     ): StreamSession {
         require(isSafeFileName(videoId)) { "Unexpected video ID" }
         val session = StreamSession(this, videoId, masterUrl, packageId, refreshUrl, opened.updateAndGet { it + 1 })
@@ -340,7 +350,7 @@ class StreamSession internal constructor(
     val videoId: String,
     private val masterUrl: String,
     private val packageId: String?,
-    private val refreshUrl: suspend () -> String,
+    private val refreshUrl: suspend () -> StreamUrl,
     /** The order sessions were opened in. */
     internal val number: Long,
 ) {
@@ -353,6 +363,9 @@ class StreamSession internal constructor(
     private val refreshLock = Mutex()
 
     @Volatile private var baseUrl = masterUrl
+
+    /** Set once the server plays another package of the video: no URL of this session's package is left. */
+    @Volatile private var packageChanged = false
     private val ready = CompletableDeferred<Boolean>()
     private val playhead = MutableStateFlow(0.0)
 
@@ -535,6 +548,9 @@ class StreamSession internal constructor(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (changed: StreamPackageChangedException) {
+            // The player stops at this package's end otherwise; failing lets it open the new one.
+            throw changed
         } catch (_: Exception) {
             // What is cached stays.
         }
@@ -743,7 +759,15 @@ class StreamSession internal constructor(
     }
 
     private suspend fun refresh(seen: String): String = refreshLock.withLock {
-        if (baseUrl == seen) baseUrl = refreshUrl()
+        if (packageChanged) throw StreamPackageChangedException()
+        if (baseUrl == seen) {
+            val fresh = refreshUrl()
+            if (packageId != null && fresh.packageId != packageId) {
+                packageChanged = true
+                throw StreamPackageChangedException()
+            }
+            baseUrl = fresh.url
+        }
         baseUrl
     }
 

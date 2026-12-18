@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -108,6 +109,12 @@ func newLiveFixture(t *testing.T) *liveFixture {
 			t.Skipf("%s is needed to package a video", executable)
 		}
 	}
+	return newUploadFixture(t)
+}
+
+// newUploadFixture is a liveFixture for tests that only use the database.
+func newUploadFixture(t *testing.T) *liveFixture {
+	t.Helper()
 	ctx := t.Context()
 	db := storetest.OpenTestStore(t)
 	q := db.Queries()
@@ -388,7 +395,7 @@ func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
 // carries on promptly after the one packaging the upload died.
 func TestLiveClaimHoldsAShortLease(t *testing.T) {
 	t.Parallel()
-	f := newLiveFixture(t)
+	f := newUploadFixture(t)
 	q := f.db.Queries()
 	data := bytes.Repeat([]byte{1}, int(3*f.service.chunkSize()))
 	video := f.create(t, "film.mkv", data)
@@ -433,6 +440,111 @@ func TestLiveClaimHoldsAShortLease(t *testing.T) {
 	}
 	if claimed.ID != video.ID || claimed.OldPackagingID == nil || *claimed.OldPackagingID != first {
 		t.Fatalf("claimed %s after %v, want %s after %s", claimed.ID, claimed.OldPackagingID, video.ID, first)
+	}
+}
+
+// A job ends once another worker took its claim over, or once its lease ran
+// out before a renewal went through, so it no longer publishes under a prefix
+// that is being cleaned up.
+func TestLeaseRenewalEndsAJobThatLostItsClaim(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	data := bytes.Repeat([]byte{1}, int(3*f.service.chunkSize()))
+	video := f.create(t, "film.mkv", data)
+	f.send(t, video, data, 0, f.service.chunkSize(), 0)
+	first := uuid.New()
+	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	renew := func(every time.Duration, claimed time.Time) error {
+		t.Helper()
+		job, stop := context.WithCancelCause(f.ctx)
+		defer stop(nil)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f.service.renewLease(job, video.ID, first, every, liveLease, claimed, stop, f.logger)
+		}()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the lease renewal did not end")
+		}
+		return context.Cause(job)
+	}
+
+	// Its lease ran out while no renewal went through.
+	if cause := renew(time.Hour, time.Now().Add(-liveLease)); !errors.Is(cause, errLeaseLost) {
+		t.Fatalf("a job past its lease goes on: %v", cause)
+	}
+
+	// Another worker claimed the upload after the lease ran out.
+	if _, err := f.db.Pool().Exec(f.ctx, "UPDATE videos SET lease_until = now() - interval '1 second' WHERE id = $1", video.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if cause := renew(10*time.Millisecond, time.Now()); !errors.Is(cause, errLeaseLost) {
+		t.Fatalf("a job whose claim was taken over goes on: %v", cause)
+	}
+}
+
+// A playback URL plays only the package it was issued for: once another
+// package of the video replaced it, the URL fails instead of mixing the two.
+func TestPlaybackURLIsBoundToItsPackage(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	q := f.db.Queries()
+	video, err := q.InsertUpload(f.ctx, sqlcgen.InsertUploadParams{ID: uuid.New(), TitleID: f.title, FileName: "film.mkv", SizeBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = q.QueueCompletedUpload(f.ctx, video.ID); err != nil {
+		t.Fatal(err)
+	}
+	attempt := uuid.New()
+	if _, err = q.ClaimVideo(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	first := videoPrefix(video.ID) + "/" + attempt.String()
+	second := videoPrefix(video.ID) + "/" + uuid.NewString()
+	for _, prefix := range []string{first, second} {
+		if err = f.storage.Put(f.ctx, prefix+"/master.m3u8", strings.NewReader(prefix), int64(len(prefix)), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = q.FinishPackagedVideo(f.ctx, sqlcgen.FinishPackagedVideoParams{
+		ID: video.ID, PackagingID: &attempt, S3Prefix: &first, PackageBytes: 1, Audio: model.TrackList{}, Subtitles: model.TrackList{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	early, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := f.streamText(t, early, "master.m3u8"); text != first {
+		t.Fatalf("the playback URL plays %q, want %q", text, first)
+	}
+
+	if count, replaceErr := q.ReplaceVideoPackage(f.ctx, sqlcgen.ReplaceVideoPackageParams{
+		ID: video.ID, PackageBytes: 1, NewPrefix: &second, OldPrefix: &first, Audio: model.TrackList{}, Subtitles: model.TrackList{},
+	}); replaceErr != nil || count != 1 {
+		t.Fatalf("replace the package: %d, %v", count, replaceErr)
+	}
+	token := strings.Split(strings.TrimPrefix(early.StreamURL, f.service.PublicURL+"/stream/"), "/")[0]
+	if _, _, err = f.service.OpenStream(f.ctx, token, "master.m3u8", 0); !store.IsNotFound(err) {
+		t.Fatalf("a playback URL plays a package it was not issued for: %v", err)
+	}
+	late, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if late.PackageID == early.PackageID {
+		t.Fatalf("the replacement package has the same ID %s", late.PackageID)
+	}
+	if text := f.streamText(t, late, "master.m3u8"); text != second {
+		t.Fatalf("a new playback URL plays %q, want %q", text, second)
 	}
 }
 

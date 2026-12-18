@@ -35,10 +35,17 @@ const (
 	packageLease = 95 * time.Minute
 	// A job packaging an upload as it arrives holds a short lease, renewed
 	// often, so another worker carries on promptly after the first one died.
-	liveLeaseRenewal        = 30 * time.Second
-	liveLease               = 3 * time.Minute
+	liveLeaseRenewal = 30 * time.Second
+	liveLease        = 3 * time.Minute
+	// leaseCallTimeout bounds one renewal, so a blocked query cannot use up the
+	// slack a lease leaves.
+	leaseCallTimeout        = 10 * time.Second
 	packageWriteConcurrency = 8
 )
+
+// errLeaseLost ends a packaging job whose claim another worker took over, or
+// whose lease ran out before it could be renewed.
+var errLeaseLost = errors.New("packaging lease lost")
 
 // RunWorker packages queued uploads and retries object cleanup until ctx ends.
 // Any number of workers can package side by side, since each claims a video
@@ -97,7 +104,8 @@ func (s *Service) runJob(ctx context.Context, scratch string, job sqlcgen.ClaimV
 
 	// On shutdown the writer has already stopped. Release its claim before
 	// exiting so the replacement can retry immediately without losing an attempt.
-	interrupted := ctx.Err() != nil
+	// A job that lost its lease gives back only what it still holds.
+	interrupted := ctx.Err() != nil || errors.Is(err, errLeaseLost)
 	recoveryCtx, stopRecovery := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stopRecovery()
 	recoveryErr := s.failPackage(recoveryCtx, job, attempt, prefix, interrupted, err)
@@ -124,41 +132,66 @@ func (s *Service) runPackage(
 		return errors.New("packaging attempts exhausted")
 	}
 	out := sqlcgen.FinishPackagedVideoParams{ID: job.ID, PackagingID: &attempt, S3Prefix: &prefix}
-	renewCtx, stopRenewal := context.WithCancel(ctx)
-	defer stopRenewal()
+	// The claim's lease started before this point, so counting from here
+	// would overrun it; one renewal interval of margin covers the gap.
+	claimed := time.Now()
+	jobCtx, stopJob := context.WithCancelCause(ctx)
+	defer stopJob(nil)
 	every, lease := leaseRenewal, packageLease
 	if live {
 		every, lease = liveLeaseRenewal, liveLease
 	}
-	go s.renewLease(renewCtx, job.ID, attempt, every, lease, logger)
+	go s.renewLease(jobCtx, job.ID, attempt, every, lease, claimed, stopJob, logger)
 	progress := newPackagingProgress(s.recordPackaging(job.ID, attempt), logger.With("video_id", job.ID))
-	if err := s.packageVideo(ctx, scratch, job, &out, progress, live, logger); err != nil {
-		return err
+	err := s.packageVideo(jobCtx, scratch, job, &out, progress, live, logger)
+	if err == nil {
+		err = s.finishPackage(jobCtx, job, out)
 	}
-	return s.finishPackage(ctx, job, out)
+	if cause := context.Cause(jobCtx); err != nil && errors.Is(cause, errLeaseLost) {
+		err = errors.Join(cause, err)
+	}
+	return err
 }
 
-// renewLease keeps a long packaging job's claim until ctx ends, so no other
-// worker takes the job over while it encodes: every interval, it extends the
-// lease to lease from now.
-func (s *Service) renewLease(ctx context.Context, id, attempt uuid.UUID, every, lease time.Duration, logger *slog.Logger) {
+// renewLease keeps a packaging job's claim until ctx ends, so no other worker
+// takes the job over while it encodes: every interval, it extends the lease to
+// lease from now. It ends the job through lost once another worker holds the
+// claim, or once the last lease confirmed (the first one at claimed) ran out.
+func (s *Service) renewLease(
+	ctx context.Context, id, attempt uuid.UUID, every, lease time.Duration, claimed time.Time,
+	lost context.CancelCauseFunc, logger *slog.Logger,
+) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
+	expiry := time.NewTimer(time.Until(claimed.Add(lease - every)))
+	defer expiry.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-expiry.C:
+			logger.Warn("packaging lease ran out before it could be renewed", "video_id", id)
+			lost(errLeaseLost)
+			return
 		case <-ticker.C:
 		}
-		count, err := s.DB.Queries().ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+		started := time.Now()
+		callCtx, cancel := context.WithTimeout(ctx, leaseCallTimeout)
+		count, err := s.DB.Queries().ExtendPackagingLease(callCtx, sqlcgen.ExtendPackagingLeaseParams{
 			LeaseSeconds: lease.Seconds(), ID: id, PackagingID: attempt,
 		})
+		cancel()
 		switch {
-		case err != nil && ctx.Err() == nil:
-			logger.Warn("could not extend packaging lease", "video_id", id, "error", err)
-		case err == nil && count == 0:
+		case err != nil:
+			if ctx.Err() == nil {
+				logger.Warn("could not extend packaging lease", "video_id", id, "error", err)
+			}
+		case count == 0:
 			logger.Warn("packaging lease was lost", "video_id", id)
+			lost(errLeaseLost)
 			return
+		default:
+			expiry.Reset(time.Until(started.Add(lease)))
 		}
 	}
 }

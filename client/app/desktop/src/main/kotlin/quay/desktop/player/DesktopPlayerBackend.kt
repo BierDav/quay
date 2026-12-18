@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import quay.data.download.StreamUrl
 import quay.data.sync.ProfileSyncStore
 import quay.desktop.DesktopAuth
 import quay.desktop.DesktopConnect
@@ -38,7 +39,7 @@ internal class DesktopPlayerBackend(
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId, profile) }.onFailure { hold.release() }.getOrThrow()
         val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl, remote.packageId) {
-            auth.startPlayback(videoId, profile).streamUrl
+            auth.startPlayback(videoId, profile).let { StreamUrl(it.streamUrl, it.packageId) }
         }
         val cached = try {
             session.awaitReady()
