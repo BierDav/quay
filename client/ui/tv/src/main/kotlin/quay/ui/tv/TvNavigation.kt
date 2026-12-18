@@ -1,6 +1,9 @@
 package quay.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
@@ -148,8 +152,9 @@ internal fun TvSignedInApp(
 }
 
 /**
- * The sidebar: a rail of icons that opens over the screen, with labels, while it has focus. It opens and closes in
- * one frame: Compose for TV's drawer animates its width and items for some 20 frames that each redraw the screen.
+ * The sidebar: a rail of icons that opens over the screen, with labels, while it has focus. It slides open and
+ * closed over [SIDEBAR_MOTION_MS] with only its items laid out again and the scrim fading in its own layer, where
+ * Compose for TV's drawer animated its width and items for some 20 frames that each laid out the screen beside it.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -162,9 +167,10 @@ private fun TvSidebar(
     content: @Composable () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    val scrim by animateFloatAsState(if (open) 1f else 0f, tween(SIDEBAR_MOTION_MS), label = "sidebar-scrim")
     Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(start = TvRailWidth)) { content() }
-        if (open) Box(Modifier.fillMaxSize().background(SidebarScrim))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrim }.background(SidebarScrim))
         Column(
             modifier = Modifier
                 .fillMaxHeight()
@@ -219,9 +225,14 @@ private fun TvSidebarItem(
         selected -> colors.onSecondaryContainer
         else -> colors.onSurface
     }.let { if (open || focused) it else it.copy(alpha = 0.8f) }
+    val width by animateDpAsState(
+        if (open) SidebarOpenWidth else SidebarIconWidth,
+        tween(SIDEBAR_MOTION_MS),
+        label = "sidebar-item-width",
+    )
     Row(
         modifier
-            .width(if (open) SidebarOpenWidth else SidebarIconWidth)
+            .width(width)
             .height(48.dp)
             .clip(CircleShape)
             .background(container)
@@ -237,7 +248,7 @@ private fun TvSidebarItem(
             Box(Modifier.width(SidebarIconWidth), contentAlignment = Alignment.Center) {
                 Icon(tab.icon, contentDescription = if (open) null else tab.label)
             }
-            if (open) Text(tab.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            if (open) Text(tab.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -245,3 +256,6 @@ private fun TvSidebarItem(
 /** A sidebar item's width: just its icon in the rail, with its label while open. */
 private val SidebarIconWidth = 56.dp
 private val SidebarOpenWidth = 256.dp
+
+/** How long the sidebar takes to open or close. */
+private const val SIDEBAR_MOTION_MS = 200

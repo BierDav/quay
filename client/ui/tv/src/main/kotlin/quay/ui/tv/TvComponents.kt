@@ -3,7 +3,6 @@ package quay.ui.tv
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +47,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import quay.ui.shared.tv.tvShowWhole
-import quay.ui.shared.tv.tvSnapScroll
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
 internal val TvSafeHorizontal = 48.dp
@@ -99,14 +97,16 @@ internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String, track:
 }
 
 /**
- * A titled horizontal row whose focus returns to the last focused card when D-pad moves back into it. Moving focus
- * into it shows the whole row, title included.
+ * A titled horizontal row. Moving focus into it shows the whole row, title included. With [restoreFocus], focus
+ * returns to the last focused card when D-pad moves back into it; without, it lands on the card nearest the one it
+ * comes from, so moving up and down through rows keeps to one column.
  */
 @Composable
 internal fun TvShelf(
     title: String?,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
+    restoreFocus: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth().tvShowWhole(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -120,7 +120,7 @@ internal fun TvShelf(
         }
         LazyRow(
             state = state,
-            modifier = Modifier.fillMaxWidth().focusRestorer().tvSnapScroll(state, Orientation.Horizontal),
+            modifier = Modifier.fillMaxWidth().then(if (restoreFocus) Modifier.focusRestorer() else Modifier),
             contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             content = content,
@@ -135,9 +135,9 @@ private const val FOCUSED_CARD_SCALE = 1.06f
  * A 10-foot artwork card: the image scales up and gains a bright border on focus, with its caption underneath.
  * [aspectRatio] is width / height (16:9 for landscape stills, 2:3 for posters).
  *
- * Focus shows at once, in one frame. Compose for TV's Card animates its scale and z-index on every focus change,
- * some 30 frames for the card that gains focus and the one that loses it, each a redraw of the whole screen that a
- * TV's chip can't keep up with.
+ * The card grows in a few frames that only redraw its own layer; its border and z-index change at once. Compose for
+ * TV's Card animates its scale and z-index on every focus change, some 30 frames for the card that gains focus and the
+ * one that loses it, each composing and redrawing the whole screen, which a TV's chip can't keep up with.
  */
 @Composable
 internal fun TvArtworkCard(
@@ -153,15 +153,15 @@ internal fun TvArtworkCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val grow = animateFocusScale(focused, FOCUSED_CARD_SCALE)
     val ring = MaterialTheme.colorScheme.onSurface
     Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(aspectRatio)
                 .zIndex(if (focused) 1f else 0f)
                 .graphicsLayer {
-                    val scale = if (focused) FOCUSED_CARD_SCALE else 1f
-                    scaleX = scale
-                    scaleY = scale
+                    scaleX = grow.value
+                    scaleY = grow.value
                 }
                 .clip(CardShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -247,12 +247,16 @@ internal fun TvProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** A full-bleed backdrop that fades into the background towards the start and bottom edges. */
+/**
+ * A full-bleed backdrop that fades into the background towards the start and bottom edges; [overImage] shows over the
+ * image and under the fades, such as a preview.
+ */
 @Composable
-internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier) {
+internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier, overImage: @Composable () -> Unit = {}) {
     val background = MaterialTheme.colorScheme.background
     Box(modifier) {
         TvImage(url, Modifier.fillMaxWidth().fillMaxHeight())
+        overImage()
         Box(
             Modifier.fillMaxWidth().fillMaxHeight().background(
                 Brush.horizontalGradient(

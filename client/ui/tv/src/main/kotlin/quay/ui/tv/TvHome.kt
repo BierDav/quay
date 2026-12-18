@@ -1,7 +1,6 @@
 package quay.ui.tv
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,13 +41,13 @@ import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.rememberContinueWatching
 import quay.ui.shared.screens.rememberHomeFeedState
 import quay.ui.shared.screens.rememberWatchlisted
-import quay.ui.shared.screens.resolveHeroPlayback
 import quay.ui.shared.screens.resolveHeroTitleId
 import quay.ui.shared.screens.tmdbLanguageTag
 import quay.ui.shared.tmdbArtworkUrl
-import quay.ui.shared.tv.tvSnapScroll
 
 internal const val HOME_INITIAL_FOCUS = "hero"
+
+private const val HOME_HERO_KEY = "hero"
 
 private val PosterWidth = 124.dp
 private val LandscapeWidth = 236.dp
@@ -57,7 +56,7 @@ private class HomeCallbacks(
     val openTitle: (String) -> Unit,
     val openCatalogItem: (CatalogItemDTO) -> Unit,
     val openHero: (HeroItemDTO) -> Unit,
-    val playHero: (HeroItemDTO) -> Unit,
+    val previewStream: suspend (videoId: String) -> String?,
 )
 
 /**
@@ -97,24 +96,17 @@ internal fun TvHomeScreen(
         openTitle = onOpenTitle,
         openCatalogItem = { item -> scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) } },
         openHero = { hero -> scope.launch { resolveHeroTitleId(platform, hero)?.let(onOpenTitle) } },
-        playHero = { hero ->
-            scope.launch {
-                val request = resolveHeroPlayback(session.store, hero)
-                if (request != null) {
-                    platform.play(request)
-                } else {
-                    resolveHeroTitleId(platform, hero)?.let(onOpenTitle)
-                }
-            }
+        previewStream = { videoId ->
+            runCatching { platform.withApi { it.videos.startPlayback(videoId).body().streamUrl } }.getOrNull()
         },
     )
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
+        modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = TvSafeVertical),
     ) {
-        item(key = "hero") {
+        item(key = HOME_HERO_KEY) {
             TvHomeHeader(
                 heroes = feed.heroes,
                 loading = feed.heroesLoading,
@@ -138,19 +130,34 @@ private fun TvHomeHeader(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val heroVisible by remember(listState) { derivedStateOf { listState.showsMostOf(HOME_HERO_KEY) } }
     Box(modifier.fillMaxWidth()) {
         if (heroes.isNotEmpty()) {
             TvHeroCarousel(
                 items = heroes,
                 focus = focus,
-                onPlay = callbacks.playHero,
-                onDetails = callbacks.openHero,
-                onFocus = { scope.launch { listState.scrollToItem(0) } },
+                visible = heroVisible,
+                onExplore = callbacks.openHero,
+                previewStream = callbacks.previewStream,
+                onFocus = { scope.launch { listState.animateScrollToItem(0) } },
             )
         } else {
             Spacer(Modifier.height(if (loading) TV_HERO_HEIGHT else TvSafeVertical))
         }
     }
+}
+
+/**
+ * Whether at least half of the item with [key] shows in the viewport. The lazy list can keep an item composed after
+ * it scrolls out of view, so composition alone doesn't say it's on screen.
+ */
+private fun LazyListState.showsMostOf(key: Any): Boolean {
+    val layout = layoutInfo
+    val item = layout.visibleItemsInfo.firstOrNull { it.key == key } ?: return false
+    if (item.size <= 0) return false
+    val shown =
+        minOf(item.offset + item.size, layout.viewportEndOffset) - maxOf(item.offset, layout.viewportStartOffset)
+    return shown * 2 >= item.size
 }
 
 private fun LazyListScope.homeRows(
@@ -163,7 +170,7 @@ private fun LazyListScope.homeRows(
 ) {
     if (continueWatching.isNotEmpty()) {
         item(key = "continue") {
-            TvShelf("Continue watching") {
+            TvShelf("Continue watching", restoreFocus = false) {
                 items(continueWatching.size, key = { continueWatching[it].title.id.value }) { index ->
                     val item = continueWatching[index]
                     val title = item.title
@@ -200,7 +207,7 @@ private fun LazyListScope.librarySection(
 ) {
     if (titles.isEmpty()) return
     item(key = key) {
-        TvShelf(title) {
+        TvShelf(title, restoreFocus = false) {
             items(titles.size, key = { titles[it].id.value }) { index ->
                 val summary = titles[index]
                 TvArtworkCard(
@@ -222,7 +229,7 @@ private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, ca
     items(feed.rows.size, key = { "feed:${feed.rows[it].source}|${feed.rows[it].title}" }) { index ->
         val row = feed.rows[index]
         val rowKey = "feed:${row.source}|${row.title}"
-        TvShelf(row.title) {
+        TvShelf(row.title, restoreFocus = false) {
             itemsIndexed(row.items, key = { _, item -> "${item.kind.value}:${item.tmdbId}" }) { rank, item ->
                 TvCatalogCard(row.style, rank, item, focus, rowKey, callbacks.openCatalogItem)
             }
