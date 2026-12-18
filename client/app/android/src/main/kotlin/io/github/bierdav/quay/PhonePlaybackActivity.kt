@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -171,6 +172,17 @@ class PhonePlaybackActivity : ComponentActivity() {
             snapshotFlow { playback?.status?.controllable == true }.distinctUntilChanged().collect { controllable ->
                 if (isFinishing) return@collect
                 if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
+            }
+        }
+        // Awake while play is wanted, through stalls and while a failed stream is tried again, so a TV doesn't
+        // fall asleep (and pause) while it waits for the stream to come back.
+        lifecycleScope.launch {
+            snapshotFlow { playback?.status?.showsPause == true }.distinctUntilChanged().collect { awake ->
+                if (awake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
         }
         setContent {
