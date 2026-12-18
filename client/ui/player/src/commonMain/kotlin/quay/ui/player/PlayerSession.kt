@@ -390,7 +390,14 @@ class PlayerSession(
             snapshotFlow {
                 recovery.failing && settled && !preparing && player.hasMedia && !player.isLoading &&
                     player.error == null && player.playback.durationMs > 0
-            }.collect { back -> if (back) recovery.recovered() }
+            }.collect { back ->
+                if (back) {
+                    recovery.recovered(startingPosition) { target ->
+                        player.playback.seekToMillis(target)
+                        lastPositionMs = target
+                    }
+                }
+            }
         }
         scope.launch {
             snapshotFlow { player.tracks }.collect { available ->

@@ -150,9 +150,14 @@ class PlaybackRecovery(
         if (failure != null) resumeMs = positionMs.coerceAtLeast(0)
     }
 
-    /** The stream plays again: the error goes, and once it has played for a while the pauses start short again. */
-    fun recovered() {
+    /**
+     * The stream plays again, opened at [startedAtMs]: the error goes, and once it has played for a while the pauses
+     * start short again. A seek since the try opened, which only moved [resumeMs], goes to [seek] first, so playback
+     * stands where the user asked rather than jumping back.
+     */
+    fun recovered(startedAtMs: Long?, seek: (positionMs: Long) -> Unit) {
         if (failure == null) return
+        resumeMs?.takeIf { it != startedAtMs }?.let(seek)
         failure = null
         resumeMs = null
         nextRetryAtMs = null
