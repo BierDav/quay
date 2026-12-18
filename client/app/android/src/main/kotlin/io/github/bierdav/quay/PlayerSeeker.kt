@@ -122,7 +122,13 @@ internal fun PlayerSeeker(
                 }
             },
     ) {
-        drawSeeker(displayedFraction, buffered, expanded = drag != null || focused)
+        drawSeeker(
+            displayedFraction,
+            buffered,
+            expanded = drag != null || focused,
+            remoteFocus =
+            focused && remote != null,
+        )
     }
 }
 
@@ -156,17 +162,19 @@ private fun remoteSeekKey(event: KeyEvent, remote: TvSeek, onPress: () -> Unit):
     return true
 }
 
-private fun DrawScope.drawSeeker(fraction: Float, bufferedFraction: Float, expanded: Boolean) {
+/** [remoteFocus]: a remote's focus is on it, which shows from the couch as a thicker track and a ringed thumb. */
+private fun DrawScope.drawSeeker(fraction: Float, bufferedFraction: Float, expanded: Boolean, remoteFocus: Boolean) {
     val inset = 10.dp.toPx()
     val left = Offset(inset, center.y)
     val right = Offset(size.width - inset, center.y)
     val span = right.x - left.x
     val buffered = Offset(left.x + span * bufferedFraction.coerceAtLeast(fraction), center.y)
     val thumb = Offset(left.x + span * fraction, center.y)
-    val trackWidth = 4.dp.toPx()
+    val trackWidth = (if (remoteFocus) 8.dp else 4.dp).toPx()
     drawLine(playerInk.copy(alpha = .28f), left, right, trackWidth, StrokeCap.Round)
     if (buffered.x > left.x) drawLine(playerInk.copy(alpha = .54f), left, buffered, trackWidth, StrokeCap.Round)
     if (thumb.x > left.x) drawLine(playerInk, left, thumb, trackWidth, StrokeCap.Round)
+    if (remoteFocus) drawCircle(playerInk.copy(alpha = .35f), 18.dp.toPx(), thumb)
     drawCircle(playerInk, if (expanded) inset else 8.dp.toPx(), thumb)
 }
 

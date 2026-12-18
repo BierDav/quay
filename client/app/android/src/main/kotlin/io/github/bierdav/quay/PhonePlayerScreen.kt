@@ -137,7 +137,7 @@ internal fun PhonePlayerScreen(
     BackHandler(overlay.settings) { overlay.closeSettings() }
     LaunchedEffect(overlay, keys) { keys.collect(overlay::onKey) }
     PlayerOverlayEffects(overlay, clock.playing, pip)
-    if (tv) PlayerRemoteEffects(overlay, pip)
+    if (tv) PlayerRemoteEffects(overlay, clock.playing, pip)
 
     val modeScales = remember(viewport, clock.videoSize, displayInsets) {
         VideoZoom.entries.map { it to it.scale(viewport, clock.videoSize, displayInsets) }
@@ -448,9 +448,9 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: 
  * the video once they hide.
  */
 @Composable
-private fun PlayerRemoteEffects(overlay: PlayerOverlay, pip: Boolean) {
-    // Back first hides the controls, then closes the player.
-    BackHandler(overlay.fullControls) { overlay.controls = false }
+private fun PlayerRemoteEffects(overlay: PlayerOverlay, playing: Boolean, pip: Boolean) {
+    // While it plays, Back first hides the controls, then closes the player. Paused, the controls stay, so it closes.
+    BackHandler(overlay.fullControls && playing) { overlay.controls = false }
     val next = overlay.focusNext
     val controls = overlay.fullControls
     LaunchedEffect(next, controls) {

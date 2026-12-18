@@ -35,10 +35,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.FilterChip
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -58,6 +54,7 @@ import quay.ui.shared.screens.processingText
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.resolveNextEpisode
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.tvShowWhole
 import quay.ui.shared.tv.tvSnapScroll
 
 internal const val TITLE_INITIAL_FOCUS = "title-play"
@@ -232,8 +229,10 @@ private fun TvTitleHeader(
     focus: TvFocusMemory,
     modifier: Modifier = Modifier,
 ) {
+    // Back up on the button, the whole header shows again, from the logo down, not just the button.
     Column(
         modifier = modifier
+            .tvShowWhole()
             .padding(start = TvSafeHorizontal, end = TvSafeHorizontal, top = 72.dp)
             .widthIn(max = 520.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -250,10 +249,10 @@ private fun TvTitleHeader(
             Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
         // A button that does nothing still keeps focus on this page while the title loads.
-        Button(
+        TvButton(
             onClick = { action.play?.invoke() },
             modifier = Modifier.restorableFocus(focus, TITLE_INITIAL_FOCUS),
-            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            contentPadding = TvButtonWithIconPadding,
         ) {
             if (action.play != null) Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
             Text(action.label, Modifier.padding(start = 8.dp))
@@ -265,7 +264,6 @@ private fun TvTitleHeader(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvSeasonEpisodes(
     titleId: String,
@@ -294,8 +292,8 @@ private fun TvSeasonEpisodes(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(seasons.keys.toList(), key = { it }) { number ->
-                    FilterChip(
-                        selected = number == season,
+                    TvButton(
+                        outlined = number != season,
                         // Like a TV tab row, focusing a season shows its episodes.
                         onClick = { selected = number },
                         modifier = Modifier

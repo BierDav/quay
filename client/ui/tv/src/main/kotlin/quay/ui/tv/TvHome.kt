@@ -25,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
@@ -233,7 +232,7 @@ private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, ca
     item(key = feedPageKey(page)) {
         if (feed.failed) {
             Box(Modifier.fillMaxWidth().padding(horizontal = TvSafeHorizontal)) {
-                Button(
+                TvButton(
                     onClick = feed.loadNextPage,
                     modifier = Modifier.restorableFocus(focus, "feed-retry"),
                 ) { Text("Retry suggestions") }

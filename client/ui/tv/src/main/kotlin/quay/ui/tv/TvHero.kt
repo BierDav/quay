@@ -41,13 +41,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.CarouselDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import quay.api.generated.models.HeroItemDTO
@@ -189,21 +186,22 @@ private fun TvHeroButtons(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (playable) {
-            Button(
+            TvButton(
                 onClick = onPlay,
                 modifier = Modifier.restorableFocus(focus, HOME_INITIAL_FOCUS),
-                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                contentPadding = TvButtonWithIconPadding,
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
                 Text("Play", Modifier.padding(start = 8.dp))
             }
         }
-        OutlinedButton(
+        TvButton(
             onClick = onDetails,
+            outlined = true,
             modifier = Modifier
                 .focusRequester(details)
                 .restorableFocus(focus, if (playable) "hero-details" else HOME_INITIAL_FOCUS),
-            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            contentPadding = TvButtonWithIconPadding,
         ) {
             Text("Details", Modifier.padding(end = 8.dp))
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, Modifier.size(20.dp))
