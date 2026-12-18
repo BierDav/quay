@@ -146,6 +146,9 @@ import quay.ui.shared.tv.TvVerticalKeys
 import kotlin.time.Clock
 
 private const val SEEK_STEP_MS = 10_000L
+
+/** How long the remote rests on the seeker before the video follows its thumb. */
+private const val TV_SEEK_SETTLE_MS = 800L
 private const val CONTROLS_TIMEOUT_MS = 3_000L
 
 /**
@@ -253,9 +256,9 @@ fun PlayerScreen(
     val tv = LocalTvMode.current
     // On a TV, whether the remote has moved focus from the video onto one of the HUD's controls.
     var onControls by remember { mutableStateOf(false) }
-    TvRemoteMediaKeys(overlay, close)
     TvPanelFocus(overlay)
     val enterControls = rememberEnterControls(overlay)
+    TvRemoteMediaKeys(overlay, enterControls, close)
     // Up and Down from the video go to the play button, whatever else the HUD shows; from a control they move focus.
     TvVerticalKeys { event -> !onControls && handleTvKey(event.key, overlay, onControls = false, enterControls) }
     PlayerOverlayEffects(overlay)
@@ -468,7 +471,7 @@ private fun handlePlayerKey(
     tv: Boolean,
     overlay: PlayerOverlay,
     onControls: Boolean,
-    enterControls: () -> Unit,
+    enterControls: (FocusRequester) -> Unit,
     fullscreen: FullscreenState,
     close: () -> Unit,
 ): Boolean = event.type == KeyEventType.KeyDown && if (tv) {
@@ -478,11 +481,17 @@ private fun handlePlayerKey(
 }
 
 /**
- * The remote on a TV, while the video has focus: OK plays and pauses, left and right seek, and up or down bring the
- * HUD up with focus on its play button, from where the D-pad reaches every control. While a control has focus the
- * keys are the control's and the D-pad's; Back returns to the video.
+ * The remote on a TV, while the video has focus: OK plays and pauses, up or down bring the HUD up with focus on its
+ * play button, from where the D-pad reaches every control, and left or right with focus on the seeker, which they
+ * then move along the video. While a control has focus the keys are the control's and the D-pad's; Back returns to
+ * the video.
  */
-private fun handleTvKey(key: Key, overlay: PlayerOverlay, onControls: Boolean, enterControls: () -> Unit): Boolean {
+private fun handleTvKey(
+    key: Key,
+    overlay: PlayerOverlay,
+    onControls: Boolean,
+    enterControls: (FocusRequester) -> Unit,
+): Boolean {
     if (onControls) {
         overlay.reveal()
         return false
@@ -493,30 +502,31 @@ private fun handleTvKey(key: Key, overlay: PlayerOverlay, onControls: Boolean, e
             overlay.reveal()
         }
 
-        Key.DirectionLeft -> overlay.seek(-SEEK_STEP_MS)
+        Key.DirectionLeft, Key.DirectionRight -> enterControls(overlay.seeker.focus)
 
-        Key.DirectionRight -> overlay.seek(SEEK_STEP_MS)
-
-        Key.DirectionUp, Key.DirectionDown -> enterControls()
+        Key.DirectionUp, Key.DirectionDown -> enterControls(overlay.controlsFocus)
 
         else -> return false
     }
     return true
 }
 
-/** Shows the HUD and, once it is laid out, moves focus onto its play button (or its first control without one). */
+/**
+ * Shows the HUD and, once it is laid out, moves focus onto one of its controls: the play button or the seeker (or its
+ * first control without them, while the video loads).
+ */
 @Composable
-private fun rememberEnterControls(overlay: PlayerOverlay): () -> Unit {
+private fun rememberEnterControls(overlay: PlayerOverlay): (FocusRequester) -> Unit {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     return remember(overlay, scope, focusManager) {
-        {
+        { target ->
             overlay.reveal()
             scope.launch {
                 // The HUD may be hidden and not composed yet: give it a frame to appear.
                 withFrameNanos {}
                 withFrameNanos {}
-                if (runCatching { overlay.controlsFocus.requestFocus() }.getOrDefault(false) != true) {
+                if (runCatching { target.requestFocus() }.getOrDefault(false) != true) {
                     focusManager.moveFocus(FocusDirection.Enter)
                 }
             }
@@ -547,13 +557,20 @@ private fun TvPanelFocus(overlay: PlayerOverlay) {
     }
 }
 
-/** A TV remote's media keys play, pause, seek and stop while the player shows. */
+/**
+ * A TV remote's media keys play, pause and stop while the player shows; rewind and fast-forward move the seeker, as
+ * the D-pad's left and right do on it, and put focus there.
+ */
 @Composable
-private fun TvRemoteMediaKeys(overlay: PlayerOverlay, close: () -> Unit) {
+private fun TvRemoteMediaKeys(overlay: PlayerOverlay, enterControls: (FocusRequester) -> Unit, close: () -> Unit) {
     val remote = LocalTvRemote.current ?: return
     val latestClose by rememberUpdatedState(close)
+    val latestEnter by rememberUpdatedState(enterControls)
     LaunchedEffect(remote, overlay) {
-        remote.mediaKeys.collect { key -> overlay.media(key, latestClose) }
+        remote.mediaKeys.collect { key ->
+            overlay.media(key, latestClose)
+            if (key == RemoteMediaKey.REWIND || key == RemoteMediaKey.FAST_FORWARD) latestEnter(overlay.seeker.focus)
+        }
     }
 }
 
@@ -623,6 +640,9 @@ private class PlayerOverlay(val playback: PlayerSession) {
     /** The play button, where a TV remote's focus lands when it moves from the video onto the HUD. */
     val controlsFocus = FocusRequester()
 
+    /** The seeker as a TV remote drives it. */
+    val seeker = TvSeeker(playback)
+
     fun media(key: RemoteMediaKey, close: () -> Unit) {
         val player = playback.player
         when (key) {
@@ -630,8 +650,8 @@ private class PlayerOverlay(val playback: PlayerSession) {
             RemoteMediaKey.PLAY -> if (!player.isPlaying) playback.togglePlay()
             RemoteMediaKey.PAUSE -> if (player.isPlaying) playback.togglePlay()
             RemoteMediaKey.STOP -> close()
-            RemoteMediaKey.REWIND -> seek(-SEEK_STEP_MS)
-            RemoteMediaKey.FAST_FORWARD -> seek(SEEK_STEP_MS)
+            RemoteMediaKey.REWIND -> seeker.step(forward = false, now = nowMillis())
+            RemoteMediaKey.FAST_FORWARD -> seeker.step(forward = true, now = nowMillis())
         }
         reveal()
     }
@@ -667,8 +687,9 @@ private class PlayerOverlay(val playback: PlayerSession) {
 @Composable
 private fun PlayerOverlayEffects(overlay: PlayerOverlay) {
     // The HUD follows the pointer: it hides shortly after the pointer rests anywhere but on the HUD.
-    LaunchedEffect(overlay.touch, overlay.panel, overlay.scrubbing, overlay.hoveredParts) {
-        val canAutoHide = overlay.panel == null && !overlay.scrubbing && overlay.hoveredParts == 0
+    val seeking = overlay.seeker.pendingMs
+    LaunchedEffect(overlay.touch, overlay.panel, overlay.scrubbing, overlay.hoveredParts, seeking) {
+        val canAutoHide = overlay.panel == null && !overlay.scrubbing && overlay.hoveredParts == 0 && seeking == null
         if (canAutoHide) {
             delay(CONTROLS_TIMEOUT_MS)
             overlay.controls = false
@@ -680,6 +701,13 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay) {
         if (overlay.cue != null) {
             delay(960)
             overlay.cue = null
+        }
+    }
+    // A TV remote's run of presses on the seeker seeks once, as soon as the remote rests.
+    LaunchedEffect(seeking) {
+        if (seeking != null) {
+            delay(TV_SEEK_SETTLE_MS)
+            overlay.seeker.commit()
         }
     }
 }
@@ -888,34 +916,47 @@ private fun PlayerTopBar(
                 close,
             )
         }
-        if (extras.hasConnect) {
-            PlayerIconButton(
-                Icons.Rounded.Devices,
-                "Play on",
-                { overlay.openPanel(PlayerPanel.CONNECT) },
-                Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.CONNECT)),
-            )
-        }
-        with(extras) { Actions() }
+        PlayerTopBarButtons(overlay, window, fullscreen, extras)
+    }
+}
+
+/** The top bar's buttons after the title: Connect and the host's (not on a TV), the panels, and full screen. */
+@Composable
+private fun RowScope.PlayerTopBarButtons(
+    overlay: PlayerOverlay,
+    window: PlayerWindow,
+    fullscreen: FullscreenState,
+    extras: PlayerExtras,
+) {
+    // A TV is where the video plays, already full screen: none of the ways to play it elsewhere or bigger.
+    val tv = LocalTvMode.current
+    if (extras.hasConnect && !tv) {
         PlayerIconButton(
-            Icons.Rounded.ClosedCaption,
-            "Audio and subtitles",
-            { overlay.openPanel(PlayerPanel.TRACKS) },
-            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.TRACKS)),
+            Icons.Rounded.Devices,
+            "Play on",
+            { overlay.openPanel(PlayerPanel.CONNECT) },
+            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.CONNECT)),
         )
+    }
+    if (!tv) with(extras) { Actions() }
+    PlayerIconButton(
+        Icons.Rounded.ClosedCaption,
+        "Audio and subtitles",
+        { overlay.openPanel(PlayerPanel.TRACKS) },
+        Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.TRACKS)),
+    )
+    PlayerIconButton(
+        Icons.Rounded.Settings,
+        "Playback settings",
+        { overlay.openPanel(PlayerPanel.SETTINGS) },
+        Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.SETTINGS)),
+    )
+    if (window.canFullscreen && !tv) {
         PlayerIconButton(
-            Icons.Rounded.Settings,
-            "Playback settings",
-            { overlay.openPanel(PlayerPanel.SETTINGS) },
-            Modifier.focusRequester(overlay.panelOpeners.getValue(PlayerPanel.SETTINGS)),
+            if (fullscreen.active) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+            if (fullscreen.active) "Exit full screen" else "Full screen",
+            fullscreen::toggle,
         )
-        if (window.canFullscreen) {
-            PlayerIconButton(
-                if (fullscreen.active) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                if (fullscreen.active) "Exit full screen" else "Full screen",
-                fullscreen::toggle,
-            )
-        }
     }
 }
 
@@ -929,8 +970,10 @@ private fun Timeline(
     skipIntro: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val position = playback.positionMs
+    // On a TV the time is where the remote has moved the seeker to, until the video gets there.
+    val position = overlay.seeker.pendingMs ?: playback.positionMs
     val duration = playback.durationMs
+    val tv = LocalTvMode.current
     Column(modifier.chromeHover(overlay)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TimePill(position, duration, showRemaining, toggleTime)
@@ -940,7 +983,7 @@ private fun Timeline(
         // The same gap however wide the HUD's margins grow.
         Spacer(Modifier.height(HudMarginWindowed))
         PlayerSeeker(
-            positionMs = position,
+            positionMs = playback.positionMs,
             durationMs = duration,
             onSeek = { playback.seekTo(it) },
             onScrub = { active ->
@@ -948,6 +991,11 @@ private fun Timeline(
                 if (!active) overlay.reveal()
             },
             modifier = Modifier.padding(start = SeekerInset, end = SeekerInset, bottom = SeekerInset),
+            tv = overlay.seeker.takeIf { tv },
+            onPress = {
+                playback.togglePlay()
+                overlay.reveal()
+            },
         )
     }
 }
@@ -1270,7 +1318,7 @@ private fun isLargeScreen(): Boolean {
     }
 }
 
-private fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
+internal fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
 
 /** The window's own fullscreen animation for chrome that moves with it; a snap where the window snaps. */
 private fun PlayerWindow.fullscreenMarginMotion(): FiniteAnimationSpec<Dp> =

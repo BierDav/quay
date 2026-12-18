@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -60,6 +61,7 @@ import quay.ui.resources.category_watchlist_empty
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
+import quay.ui.shared.tv.tvSnapScroll
 
 /**
  * Full-list grid screen opened from any Home category arrow button. Displays either a local library/watchlist
@@ -172,8 +174,10 @@ private fun LocalCategoryGrid(
                 )
             }
         } else {
+            val gridState = rememberLazyListState()
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().tvSnapScroll(gridState, Orientation.Vertical),
                 contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -294,7 +298,7 @@ private fun RemoteCategoryGrid(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
                 contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {

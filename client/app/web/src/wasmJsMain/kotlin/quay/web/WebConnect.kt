@@ -12,10 +12,14 @@ import kotlin.js.js
 /**
  * This page as a Quay Connect device. Each tab plays on its own, so each page gets an ID of its own. Not kept in
  * session storage: a duplicated tab copies that, and the two tabs would keep pushing each other offline. A reload
- * loses nothing by it, since the server forgets a device's playback with its stream anyway.
+ * loses nothing by it, since the server forgets a device's playback with its stream anyway. In TV mode ([tv]) it is a
+ * TV, named as the phone that signs it in calls it.
  */
-internal fun webConnectIdentity(): ConnectIdentity =
+internal fun webConnectIdentity(tv: Boolean): ConnectIdentity = if (tv) {
+    ConnectIdentity("web-" + randomDeviceId(), connectDeviceName(tvDeviceName()), ConnectDevice.Kind.TV)
+} else {
     ConnectIdentity("web-" + randomDeviceId(), connectDeviceName(browserDeviceName()), ConnectDevice.Kind.WEB)
+}
 
 /**
  * The device [profile] last watched on in this browser, in `localStorage`: unlike the tab's own ID it is the browser's

@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,6 +75,7 @@ import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.titleArtworkUrl
+import quay.ui.shared.tv.tvSnapScroll
 
 /** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
 data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
@@ -446,7 +448,7 @@ private fun HomeScreenBody(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
             verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = page.calculateBottomPadding() + 24.dp),
         ) {
