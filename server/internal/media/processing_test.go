@@ -2,8 +2,8 @@ package media
 
 import (
 	"context"
-	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"testing"
@@ -35,7 +35,7 @@ func (uploadStorage) PutPart(_ context.Context, _, _ string, _ int, _ int64, sou
 func (uploadStorage) Complete(context.Context, string, string, int64, int64) error { return nil }
 
 func (uploadStorage) Get(context.Context, string) (io.ReadSeekCloser, int64, time.Time, error) {
-	return nil, 0, time.Time{}, errors.New("not stored")
+	return nil, 0, time.Time{}, fs.ErrNotExist
 }
 
 func (uploadStorage) Abort(context.Context, string, string) error { return nil }

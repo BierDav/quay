@@ -642,8 +642,9 @@ scale and fail over by replica count alone.
   streams catalog and progress changes directly to all connected apps;
   PostgreSQL `LISTEN`/`NOTIFY` wakes `quay worker` replicas when new upload
   jobs are queued.
-- **Workers** package one video each at a time, so replicas on several
-  nodes package several at once. Archiving, restoring, evicting and the
+- **Workers** package one queued video each at a time, plus one upload
+  still arriving ([Packaging while it uploads](#upload-and-packaging)), so
+  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting and the
   SkipDB sync run only in the single `all` worker ([Archive](#archive));
   `package` workers only package and delete scheduled S3 objects (a second
   delete changes nothing).

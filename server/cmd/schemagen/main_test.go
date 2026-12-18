@@ -189,7 +189,10 @@ func TestSyncConfigKeepsProcessingApartFromPlayableVideos(t *testing.T) {
 		t.Fatalf("video_processing syncs in %s where %q, want what titles sync in (%s where %q)",
 			processing.Stream, processing.WhereClause, titles.Stream, titles.WhereClause)
 	}
-	want := []string{"id", "title_id", "episode_id", "state", "stage", "progress", "created_at", "updated_at"}
+	want := []string{
+		"id", "title_id", "episode_id", "state", "stage", "progress", "duration_seconds", "playable_seconds",
+		"created_at", "updated_at",
+	}
 	if strings.Join(processing.Columns, ",") != strings.Join(want, ",") {
 		t.Fatalf("video_processing syncs %v, want %v", processing.Columns, want)
 	}
