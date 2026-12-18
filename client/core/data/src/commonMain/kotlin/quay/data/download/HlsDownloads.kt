@@ -419,6 +419,7 @@ internal class HlsPackage(
             val names = LocalNames(reserved = setOf(HlsDownloads.ENTRY))
             if (!Hls.isMaster(masterText)) {
                 val media = Hls.parseMedia(masterText)
+                check(media.ended) { STILL_PACKAGED }
                 val files = (
                     media.initUris + media.segments.map {
                         it.uri
@@ -446,6 +447,8 @@ internal class HlsPackage(
                 val text = http.text(resolveUrl(masterUrl, ref))
                 texts.append('\n').append(text)
                 val media = Hls.parseMedia(text)
+                // A package still being made lists only part of the video; only a finished one is kept offline.
+                check(media.ended) { STILL_PACKAGED }
                 if (ref == variant.uri) estimatedBytes = estimateBytes(variant, media)
                 // Names within a playlist are relative to it; give each its own name in the flat folder.
                 val fileNames = mutableMapOf<String, String>()
@@ -472,5 +475,8 @@ internal class HlsPackage(
         }
 
         private const val BITS_PER_BYTE = 8
+
+        /** Why a package still being made (a playlist without `#EXT-X-ENDLIST`) is not downloaded. */
+        const val STILL_PACKAGED = "This video is still being packaged"
     }
 }

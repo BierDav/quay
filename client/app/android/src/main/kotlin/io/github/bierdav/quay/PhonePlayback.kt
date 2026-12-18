@@ -350,7 +350,7 @@ internal class PhonePlayback(
         var opened = false
         try {
             val playback = app.phoneAuth.startPlayback(slot.videoId, slot.profileId)
-            session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl) {
+            session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl, playback.packageId) {
                 app.phoneAuth.startPlayback(slot.videoId, slot.profileId).streamUrl
             }
             // A package the cache cannot read plays straight from the server.

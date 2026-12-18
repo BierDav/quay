@@ -83,6 +83,21 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun refusesAPackageStillBeingMade() = runBlocking<Unit> {
+        server.publish(2, ended = false)
+        val engine = downloads()
+        engine.enqueue("v1")
+        val failed = engine.awaitStatus("v1", DownloadStatus.FAILED)
+        assertEquals(HlsPackage.STILL_PACKAGED, failed.error)
+        assertNull(engine.localPlaylist("v1"))
+        assertEquals(
+            0,
+            server.requestsOf(server.segmentName("main", 0)),
+            "a segment of the unfinished package was fetched",
+        )
+    }
+
+    @Test
     fun failureKeepsWhatItGotAndRetryContinuesThere() = runBlocking<Unit> {
         val engine = downloads()
         val broken = server.segmentName("audio-1", 2)

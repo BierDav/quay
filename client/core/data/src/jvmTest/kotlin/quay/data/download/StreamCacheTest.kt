@@ -193,7 +193,7 @@ class StreamCacheTest {
             retryDelaysMs = emptyList(),
             liveReloadMs = 50,
         )
-        val session = cache.open("v1", growing.masterUrl()) { growing.masterUrl() }
+        val session = cache.open("v1", growing.masterUrl(), packageId = "a1") { growing.masterUrl() }
         assertTrue(session.awaitReady())
         assertTrue(session.live)
         session.file(session.entryName)
@@ -224,11 +224,20 @@ class StreamCacheTest {
 
         // Opened again once ready, what was cached while it was made stays.
         val before = growing.requestsOf(growing.segmentName("main", 3))
-        val again = cache.open("v1", growing.masterUrl()) { growing.masterUrl() }
+        val again = cache.open("v1", growing.masterUrl(), packageId = "a1") { growing.masterUrl() }
         assertTrue(again.awaitReady())
         assertFalse(again.live)
         again.file(growing.segmentName("main", 3))
         assertEquals(before, growing.requestsOf(growing.segmentName("main", 3)), "the package was cached anew")
+        again.close()
+
+        // Another package (a new packaging attempt) uses the same names; nothing cached of the old one is served.
+        val other = cache.open("v1", growing.masterUrl(), packageId = "a2") { growing.masterUrl() }
+        assertTrue(other.awaitReady())
+        other.file(growing.segmentName("main", 3))
+        val after = growing.requestsOf(growing.segmentName("main", 3))
+        assertTrue(after > before, "a segment of the old package was served")
+        other.close()
     }
 
     @Test

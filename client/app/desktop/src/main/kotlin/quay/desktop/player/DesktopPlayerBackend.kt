@@ -37,7 +37,7 @@ internal class DesktopPlayerBackend(
         if (local != null) return PlayerStream(local)
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId, profile) }.onFailure { hold.release() }.getOrThrow()
-        val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl) {
+        val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl, remote.packageId) {
             auth.startPlayback(videoId, profile).streamUrl
         }
         val cached = try {
