@@ -197,6 +197,12 @@ func (s *Service) renewLease(
 			logger.Warn("packaging lease was lost", "video_id", id)
 			lost(errLeaseLost)
 			return
+		case time.Now().After(confirmed):
+			// The renewal went through, but this job may have run past the
+			// lease it knew of meanwhile; another worker may hold the claim.
+			logger.Warn("packaging lease was renewed too late", "video_id", id)
+			lost(errLeaseLost)
+			return
 		default:
 			confirmed = started.Add(lease)
 			expiry.Reset(time.Until(confirmed))
