@@ -89,9 +89,13 @@
             android:name=".TvLoginActivity"
             android:exported="false" />
 
+        <!-- Plays in its own window (docked in a corner, or in picture in picture), so resizing must not recreate it. -->
         <activity
             android:name=".TvActivity"
-            android:exported="true">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
