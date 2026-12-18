@@ -88,7 +88,9 @@ internal fun NowPlaying(
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(auth, platform.profile) { DesktopPlayerBackend(auth, platform.profile) }
     request?.let { current ->
-        key(current) {
+        // One player per show: the next episode takes over the window as it stands (full screen, say), while
+        // the player itself starts a new session for it.
+        key(current.titleId, current.trailer) {
             PlayerScreen(
                 request = current,
                 store = store,
@@ -96,6 +98,7 @@ internal fun NowPlaying(
                 hostScope = hostScope,
                 window = window,
                 close = platform::closePlayer,
+                playNext = platform::play,
                 extras = { session ->
                     ConnectPlayerEffect(connect.connect, connect.receiver, current, session, platform::closePlayer)
                     rememberDesktopPlayerExtras(session, window, connect, platform::closePlayer)

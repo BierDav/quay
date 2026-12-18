@@ -130,6 +130,7 @@ type Querier interface {
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
+	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error
 	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	// Swaps in a package made again from the current one (with its bars cut out).
@@ -148,6 +149,7 @@ type Querier interface {
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
+	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
 	UpsertManualIntro(ctx context.Context, arg UpsertManualIntroParams) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)

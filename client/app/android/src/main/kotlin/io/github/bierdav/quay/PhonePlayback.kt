@@ -26,12 +26,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.db.Progress
 import quay.data.download.StreamHold
 import quay.data.download.StreamSession
 import quay.data.model.EpisodeId
@@ -56,29 +58,25 @@ internal data class IntroInterval(val startMs: Long, val endMs: Long, val manual
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PhonePlayback(
     private val app: QuayApplication,
-    private val store: ProfileSyncStore,
+    internal val store: ProfileSyncStore,
     internal val slot: PlaybackSlot,
     val title: String,
     val episode: String?,
-    private val scope: CoroutineScope,
+    hostScope: CoroutineScope,
     /** Where to start instead of the saved position: set when playback moved here from another device. */
     private val startPositionSeconds: Double? = null,
+    /** The player the previous episode's session loaded for this one ([preload]); it plays from where it waits. */
+    private var handedOver: PhonePreload? = null,
 ) : Player.Listener {
+    /** This session's work, which [close] ends: the activity plays on with the next episode's session. */
+    private val scope = CoroutineScope(hostScope.coroutineContext + Job(hostScope.coroutineContext[Job]))
+
     /** The phone's own player; [player] hands playback to it whenever no Cast session runs. */
-    private val localPlayer: ExoPlayer = ExoPlayer.Builder(app)
-        // Streams from the server go through the stream cache while [cacheSession] is open.
-        .setMediaSourceFactory(DefaultMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBackBuffer(30_000, true)
-                .build(),
-        )
-        .setSeekBackIncrementMs(10_000)
-        .setSeekForwardIncrementMs(10_000)
-        .build().apply {
-            setAudioAttributes(AudioAttributes.DEFAULT, true)
-            setHandleAudioBecomingNoisy(true)
-        }
+    private val localPlayer: ExoPlayer = handedOver?.player ?: phoneExoPlayer(app)
+
+    /** The next episode's player while it loads ahead ([preload]), until [takePreload] hands it on or it is let go. */
+    private var preloaded: PhonePreload? = null
+    private var preloadJob: Job? = null
 
     /** What the screen, the media session and the notification control: the phone, or a Cast device. */
     val player: Player = PhoneCast.player(app, localPlayer).apply { addListener(this@PhonePlayback) }
@@ -210,34 +208,25 @@ internal class PhonePlayback(
         loaded = false
         opening = true
         error = null
+        val ready = handedOver.also { handedOver = null }
+        if (ready != null && retryPosition == null && ready.player.playerError == null) {
+            takeOver(ready)
+            return
+        }
+        // A preload that failed opens again the usual way, in the same player.
+        ready?.source?.release()
         loadJob = scope.launch {
             try {
-                val source = openSource()
+                releaseSource()
+                val source = openSource(slot)
+                streamHold = source.hold
+                cacheSession = source.cache
                 castable = source.castable
-                val saved = if (trailer) {
-                    null
-                } else {
-                    withContext(Dispatchers.IO) {
-                        store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
-                            .awaitAsOneOrNull()
-                    }
-                }
+                val saved = savedProgress(slot)
                 watched = watched || saved?.watched == true
-                val localPosition = saved?.position_seconds?.millis()
-                val handedOver = startPositionSeconds?.millis()
-                startingPosition = retryPosition ?: handedOver ?: localPosition ?: source.serverPosition?.millis() ?: 0L
-                val savedDuration = saved?.duration_seconds?.millis()
-                val fresh = retryPosition == null && handedOver == null
-                if (fresh && savedDuration != null && startingPosition >= savedDuration - 1_000) {
-                    startingPosition = 0L
-                }
-                val item = MediaItem.Builder()
-                    .setMediaId(slot.videoId)
-                    .setUri(source.uri)
-                    .setMimeType(source.mimeType)
-                    .setMediaMetadata(metadata())
-                    .build()
-                player.setMediaItem(item, startingPosition)
+                startingPosition = retryPosition ?: startPositionSeconds?.millis()
+                    ?: freshStart(saved, source.serverPosition)
+                player.setMediaItem(mediaItem(slot, source, metadata(slot, title, episode)), startingPosition)
                 loaded = true
                 player.playWhenReady = wantsPlay
                 player.prepare()
@@ -252,48 +241,134 @@ internal class PhonePlayback(
         }
     }
 
-    /**
-     * Where the video plays from: a download, the server's stream, or for a trailer YouTube itself, which the
-     * phone resolves on its own because YouTube's stream URLs only work from the address that asked for them.
-     */
-    private suspend fun openSource(): Source {
+    /** What this profile last saved for [slot]; none for a trailer. */
+    private suspend fun savedProgress(slot: PlaybackSlot): Progress? = if (slot.trailer) {
+        null
+    } else {
+        withContext(Dispatchers.IO) {
+            store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
+                .awaitAsOneOrNull()
+        }
+    }
+
+    /** Where a video starts afresh: where it was [saved], else where the [server] saw it, else at the start. */
+    private fun freshStart(saved: Progress?, server: Double?): Long {
+        val position = saved?.position_seconds?.millis() ?: server?.millis() ?: 0L
+        val duration = saved?.duration_seconds?.millis()
+        // Watched to the very end, it starts over.
+        return if (duration != null && position >= duration - 1_000) 0L else position
+    }
+
+    /** Plays [ready], which the previous episode's session opened and prepared for this one. */
+    private fun takeOver(ready: PhonePreload) {
+        streamHold = ready.source.hold
+        cacheSession = ready.source.cache
+        castable = ready.source.castable
+        watched = ready.watched
+        startingPosition = ready.startMs
+        loaded = true
+        opening = false
+        // What it learned while it waited came before this session listened.
+        flags = PlayerFlags(player)
+        tracks = player.currentTracks
+        player.playWhenReady = wantsPlay
+    }
+
+    private fun releaseSource() {
         streamHold?.release()
         streamHold = null
         cacheSession?.close()
         cacheSession = null
-        if (trailer) {
-            streamHold = PhoneDownloads.gate.holdForStream()
-            val stream = youtube.resolve(slot.videoId)
+    }
+
+    /**
+     * Opens [next] in a second player, prepared and paused where it will start, so it buffers while this one plays
+     * on. Not while casting: the Cast device loads the next episode itself. [takePreload] hands it on.
+     */
+    fun preload(next: PlaybackSlot, nextTitle: String, nextEpisode: String?) {
+        if (trailer || next.trailer || isCasting) return
+        if (preloaded?.videoId == next.videoId || preloadJob?.isActive == true) return
+        preloaded?.release()
+        preloaded = null
+        preloadJob = scope.launch {
+            var source: Source? = null
+            var nextPlayer: ExoPlayer? = null
+            try {
+                source = openSource(next)
+                val saved = savedProgress(next)
+                val start = freshStart(saved, source.serverPosition)
+                val item = mediaItem(next, source, metadata(next, nextTitle, nextEpisode))
+                nextPlayer = phoneExoPlayer(app).apply {
+                    volume = localPlayer.volume
+                    setMediaItem(item, start)
+                    playWhenReady = false
+                    prepare()
+                }
+                preloaded = PhonePreload(next.videoId, nextPlayer, source, start, saved?.watched == true)
+            } catch (cancelled: CancellationException) {
+                nextPlayer?.release()
+                source?.release()
+                throw cancelled
+            } catch (_: Exception) {
+                // The next episode opens the usual way instead.
+                nextPlayer?.release()
+                source?.release()
+            }
+        }
+    }
+
+    /** The player [preload]ed for [videoId], which the caller owns from now on; null when it is not ready. */
+    fun takePreload(videoId: String): PhonePreload? {
+        preloadJob?.cancel()
+        return preloaded?.takeIf { it.videoId == videoId }?.also { preloaded = null }
+    }
+
+    /**
+     * Where [slot]'s video plays from: a download, the server's stream, or for a trailer YouTube itself, which the
+     * phone resolves on its own because YouTube's stream URLs only work from the address that asked for them. The
+     * source holds what it opened until [Source.release].
+     */
+    private suspend fun openSource(slot: PlaybackSlot): Source {
+        if (slot.trailer) {
+            val hold = PhoneDownloads.gate.holdForStream()
+            val stream = runCatching { youtube.resolve(slot.videoId) }.onFailure { hold.release() }.getOrThrow()
             val type = if (stream.hls) MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4
-            return Source(Uri.parse(stream.url), type, serverPosition = null, castable = false)
+            return Source(Uri.parse(stream.url), type, serverPosition = null, castable = false, hold = hold)
         }
         val localUri = PhoneDownloads.localPlaylistUri(slot.videoId)
         if (localUri != null) {
             return Source(localUri, MimeTypes.APPLICATION_M3U8, serverPosition = null, castable = false)
         }
-        streamHold = PhoneDownloads.gate.holdForStream()
-        val playback = app.phoneAuth.startPlayback(slot.videoId, slot.profileId)
-        val session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl) {
-            app.phoneAuth.startPlayback(slot.videoId, slot.profileId).streamUrl
+        val hold = PhoneDownloads.gate.holdForStream()
+        var session: StreamSession? = null
+        var opened = false
+        try {
+            val playback = app.phoneAuth.startPlayback(slot.videoId, slot.profileId)
+            session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl) {
+                app.phoneAuth.startPlayback(slot.videoId, slot.profileId).streamUrl
+            }
+            // A package the cache cannot read plays straight from the server.
+            if (!session.awaitReady()) {
+                session.close()
+                session = null
+            }
+            val uri = Uri.parse(playback.streamUrl)
+            opened = true
+            return Source(uri, MimeTypes.APPLICATION_M3U8, playback.positionSeconds, castable = true, hold, session)
+        } finally {
+            if (!opened) {
+                session?.close()
+                hold.release()
+            }
         }
-        cacheSession = session
-        // A package the cache cannot read plays straight from the server.
-        if (!session.awaitReady()) {
-            session.close()
-            cacheSession = null
-        }
-        val uri = Uri.parse(playback.streamUrl)
-        return Source(uri, MimeTypes.APPLICATION_M3U8, playback.positionSeconds, castable = true)
     }
-
-    private class Source(val uri: Uri, val mimeType: String, val serverPosition: Double?, val castable: Boolean)
 
     /**
      * What the media notification, the lock screen and a Cast receiver show: the episode (or the film) over the
      * show's name, and the episode still or the title's backdrop.
      */
-    private suspend fun metadata(): MediaMetadata {
-        val artwork = if (trailer) {
+    private suspend fun metadata(slot: PlaybackSlot, title: String, episode: String?): MediaMetadata {
+        val artwork = if (slot.trailer) {
             null
         } else {
             withContext(Dispatchers.IO) {
@@ -422,11 +497,13 @@ internal class PhonePlayback(
         }
     }
 
-    fun savePosition() {
+    fun savePosition(finished: Boolean = false) {
         if (trailer) return
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val position = player.currentPosition.coerceIn(0, duration)
-        if (!loaded || (lastSave == null && position == startingPosition)) return
+        // Still where it resumed, it has nothing new to save, unless it is left for the next episode.
+        val unmoved = lastSave == null && position == startingPosition
+        if (!loaded || (unmoved && !finished)) return
         watched = watched || position >= duration * 0.9
         val snapshot = Position(position / 1_000.0, duration / 1_000.0, watched, Clock.System.now())
         if (lastSave?.seconds == snapshot.seconds && lastSave?.watched == snapshot.watched) return
@@ -435,17 +512,35 @@ internal class PhonePlayback(
 
     fun close() {
         loadJob?.cancel()
-        streamHold?.release()
-        streamHold = null
-        cacheSession?.close()
-        cacheSession = null
+        preloadJob?.cancel()
+        preloaded?.release()
+        preloaded = null
+        // Its player is this session's own, released below.
+        handedOver?.source?.release()
+        handedOver = null
+        releaseSource()
         savePosition()
         sends.close()
+        scope.cancel()
         player.removeListener(this)
         player.release()
     }
 
+    /** Left from its credits for the next episode: it counts as watched, however early its credits start. */
+    fun finish() {
+        if (!loaded) return
+        watched = true
+        savePosition(finished = true)
+    }
+
     private data class Position(val seconds: Double, val duration: Double, val watched: Boolean, val at: Instant)
+
+    private fun mediaItem(slot: PlaybackSlot, source: Source, metadata: MediaMetadata): MediaItem = MediaItem.Builder()
+        .setMediaId(slot.videoId)
+        .setUri(source.uri)
+        .setMimeType(source.mimeType)
+        .setMediaMetadata(metadata)
+        .build()
 
     /** What [status] takes from the player besides its position. */
     private data class PlayerFlags(val state: Int, val playWhenReady: Boolean, val isPlaying: Boolean) {
@@ -459,3 +554,51 @@ internal class PhonePlayback(
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
     }
 }
+
+/** Where a video plays from, and what it holds open for it ([hold], [cache]) until [release]. */
+internal class Source(
+    val uri: Uri,
+    val mimeType: String,
+    val serverPosition: Double?,
+    val castable: Boolean,
+    val hold: StreamHold? = null,
+    val cache: StreamSession? = null,
+) {
+    fun release() {
+        cache?.close()
+        hold?.release()
+    }
+}
+
+/**
+ * A player opened ahead for the episode that follows ([videoId]), prepared and paused where it will start
+ * ([startMs]) so it buffers; [PhonePlayback.takePreload] hands it to that episode's session.
+ */
+internal class PhonePreload(
+    val videoId: String,
+    val player: ExoPlayer,
+    val source: Source,
+    val startMs: Long,
+    val watched: Boolean,
+) {
+    fun release() {
+        player.release()
+        source.release()
+    }
+}
+
+/** The phone's own ExoPlayer: streams from the server go through the stream cache while one of its sessions is open. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder(app)
+    .setMediaSourceFactory(DefaultMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
+    .setLoadControl(
+        DefaultLoadControl.Builder()
+            .setBackBuffer(30_000, true)
+            .build(),
+    )
+    .setSeekBackIncrementMs(10_000)
+    .setSeekForwardIncrementMs(10_000)
+    .build().apply {
+        setAudioAttributes(AudioAttributes.DEFAULT, true)
+        setHandleAudioBecomingNoisy(true)
+    }

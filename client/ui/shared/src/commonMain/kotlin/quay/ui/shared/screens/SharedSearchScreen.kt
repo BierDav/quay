@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -33,12 +36,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.data.sync.ProfileSyncStore
@@ -51,6 +59,7 @@ import quay.ui.resources.search_results
 import quay.ui.resources.search_trending
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
+import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvSnapScroll
 
 /**
@@ -74,6 +83,8 @@ fun SharedSearchScreen(
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val searchFocus = rememberSearchFocus(focusRequest, onSearchFocus)
+    val gridState = rememberLazyGridState()
+    KeyboardFollowsScroll(gridState, searchFocus)
 
     val lang = tmdbLanguageTag()
 
@@ -91,6 +102,8 @@ fun SharedSearchScreen(
             }
         }.getOrDefault(emptyList())
         loading = false
+        // New results start from their top, as a fresh list would.
+        gridState.requestScrollToItem(0)
     }
 
     ProvideTitleActions(store, platform, onOpenTitle) {
@@ -138,7 +151,6 @@ fun SharedSearchScreen(
                     )
 
                     else -> {
-                        val gridState = rememberLazyGridState()
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minPosterWidth),
                             state = gridState,
@@ -172,6 +184,41 @@ fun SharedSearchScreen(
 }
 
 private fun searchResultKey(item: CatalogItemDTO): String = "${item.kind}-${item.tmdbId}"
+
+/**
+ * While the on-screen keyboard is up for the search field ([field]), scrolling the results away from their top puts
+ * it away, to show more of them; scrolling back to the top brings it back with the field focused, so typing carries
+ * on. A keyboard the user put away themselves stays away. A TV's remote moves through the results with focus, and a
+ * hardware keyboard has nothing to put away, so neither changes.
+ */
+@Composable
+private fun KeyboardFollowsScroll(grid: LazyGridState, field: FocusRequester) {
+    if (LocalTvMode.current) return
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val imeVisible by rememberUpdatedState(WindowInsets.ime.getBottom(LocalDensity.current) > 0)
+    var putAway by remember { mutableStateOf(false) }
+    LaunchedEffect(grid) {
+        snapshotFlow { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 }
+            .distinctUntilChanged()
+            .collect { atTop ->
+                when {
+                    !atTop && imeVisible && grid.isScrollInProgress -> {
+                        putAway = true
+                        keyboard?.hide()
+                        focus.clearFocus()
+                    }
+
+                    // Only the user's own scroll back up: the grid growing as the keyboard goes can land it at the
+                    // top too, which is no scroll back.
+                    atTop && putAway && grid.isScrollInProgress && grid.lastScrolledBackward -> {
+                        putAway = false
+                        if (runCatching { field.requestFocus() }.isSuccess) keyboard?.show()
+                    }
+                }
+            }
+    }
+}
 
 @Composable
 private fun rememberSearchFocus(focusRequest: Int, onSearchFocus: () -> Unit): FocusRequester {

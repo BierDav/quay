@@ -231,6 +231,9 @@ internal class AirPlayRelay(
 
         // A stop while the Mac still connects to a TV gives that up, rather than start it after.
         override fun stop() = if (active || connecting) this@AirPlayRelay.stop() else local.stop()
+
+        // The TV keeps its own volume, on its own remote.
+        override fun volume(level: Double) = if (active) Unit else local.volume(level)
     }
 
     /**

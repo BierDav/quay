@@ -1249,11 +1249,11 @@ private fun StickyHeaderTitle(name: String, logoPath: String?, modifier: Modifie
     val logoUrl = tmdbArtworkUrl(logoPath, "w300")
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     if (logoUrl != null && !logoFailed) {
-        AsyncImage(
-            model = logoUrl,
+        TitleLogoImage(
+            url = logoUrl,
             contentDescription = name,
-            contentScale = ContentScale.Fit,
             alignment = Alignment.CenterStart,
+            background = MaterialTheme.colorScheme.surface,
             onError = { logoFailed = true },
             modifier = modifier.height(40.dp).widthIn(max = 220.dp),
         )

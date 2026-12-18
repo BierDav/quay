@@ -49,11 +49,12 @@ type sendConnectCommandInput struct {
 	DeviceID string `path:"deviceId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_-]+$"`
 	Body     struct {
 		From            string         `json:"from,omitempty" maxLength:"64" doc:"The sending device, one of the profile's online devices, so it can tell its own commands apart."`
-		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop,cast,pair"`
+		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop,cast,pair,volume"`
 		Media           *connect.Media `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 		PositionSeconds *float64       `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
 		ReceiverID      string         `json:"receiverId,omitempty" maxLength:"256" doc:"For cast and pair: the receiver, one of the device's receivers."`
 		Code            string         `json:"code,omitempty" pattern:"^[0-9]{4,8}$" doc:"For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."`
+		Volume          *float64       `json:"volume,omitempty" minimum:"0" maximum:"1" doc:"For volume: the player's new volume, 0 to 1."`
 	}
 }
 
@@ -192,7 +193,7 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 		}
 		cmd, err := h.Send(p.ProfileID, input.DeviceID, connect.Command{
 			From: input.Body.From, Action: input.Body.Action, Media: input.Body.Media, PositionSeconds: input.Body.PositionSeconds,
-			ReceiverID: input.Body.ReceiverID, Code: input.Body.Code,
+			ReceiverID: input.Body.ReceiverID, Code: input.Body.Code, Volume: input.Body.Volume,
 		})
 		if err != nil {
 			return nil, connectError(err)

@@ -269,7 +269,10 @@ private fun QuayAppContent(
             } else {
                 BarShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             }
-            ShellConnectOverlay(bar, session.store, wide, chrome.windowInsets, connect.cast)
+            ShellConnectOverlay(bar, session.store, wide, chrome.windowInsets, connect.cast) { titleId ->
+                val page = QuayRoute.TitleDetail(titleId)
+                if (backStack.lastOrNull() != page) backStack.add(page)
+            }
         }
     }
 }
@@ -295,7 +298,7 @@ internal fun RailShell(
     val insets = chrome.windowInsets
     val ime = chrome.imeInsets
     val pagePadding = remember(insets, ime, density, bottomClearance) {
-        RailPagePadding(insets.union(ime), density, QuayRail.Width, bottomClearance)
+        RailPagePadding(insets, density, QuayRail.Width, bottomClearance, ime)
     }
     val haze = rememberHazeState()
     // On a TV the rail's scrim doesn't blur the pages, so they needn't be recorded for it either.
@@ -353,13 +356,13 @@ internal fun BarShell(
     val density = LocalDensity.current
     val insets = chrome.windowInsets
     val ime = chrome.imeInsets
-    // A page's content ends above the bar, or above the keyboard where that rises higher.
-    val pageInsets = remember(insets, ime) {
+    // A page's content ends above the bar and the Connect bar on it, or above the keyboard where that rises higher.
+    val pageInsets = remember(insets) {
         val bar = insets.only(WindowInsetsSides.Bottom).add(WindowInsets(bottom = NavigationBarHeight))
-        insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top).union(bar).union(ime)
+        insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top).union(bar)
     }
-    val pagePadding = remember(pageInsets, density, bottomClearance) {
-        RailPagePadding(pageInsets, density, 0.dp, bottomClearance)
+    val pagePadding = remember(pageInsets, ime, density, bottomClearance) {
+        RailPagePadding(pageInsets, density, 0.dp, bottomClearance, ime)
     }
     val haze = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
@@ -427,6 +430,7 @@ internal fun ShellConnectOverlay(
     wide: Boolean,
     insets: WindowInsets,
     cast: ConnectCastTargets? = null,
+    onOpenTitle: ((titleId: String) -> Unit)? = null,
 ) {
     if (connect == null) return
     if (wide) {
@@ -439,6 +443,7 @@ internal fun ShellConnectOverlay(
             )
                 .padding(start = QuayRail.Width),
             cast = cast,
+            onOpenTitle = onOpenTitle,
         )
     } else {
         ConnectOverlay(
@@ -447,6 +452,7 @@ internal fun ShellConnectOverlay(
             wide = false,
             barBottom = NavigationBarHeight + insets.asPaddingValues().calculateBottomPadding(),
             cast = cast,
+            onOpenTitle = onOpenTitle,
         )
     }
 }
