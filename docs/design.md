@@ -315,6 +315,10 @@ S3 is never reachable from outside, so Quay serves the files itself.
    (with the upload's progress beside it), start from the saved position or
    the start rather than the end, show the whole video's duration on the
    seek bar, and keep seeks a few seconds short of the end of what exists.
+   When playback reaches that end, the player waits for more rather than
+   failing: Android gives such a playlist 100 target durations (ten minutes,
+   as long as the worker waits on the upload) before it counts as stuck,
+   where Media3 would give up after 3.5.
    Media3 and AVPlayer reload the playlists themselves; the stream cache
    reads them again whenever the player asks and every 6 s, and fetches
    ahead only the segments they list. Such a video is neither downloaded
