@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,13 +46,18 @@ import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
 import quay.data.model.TitleKind
 import quay.data.model.VideoProcessing
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.importCatalogItem
+import quay.ui.shared.screens.launchTrailer
 import quay.ui.shared.screens.processingText
 import quay.ui.shared.screens.rememberTitleScreenData
+import quay.ui.shared.screens.rememberTitleTrailer
 import quay.ui.shared.screens.resolveNextEpisode
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.tvShowWhole
@@ -114,6 +120,12 @@ internal fun TvTitleScreen(
     }
     val action = titleAction(data.videos, show, data.episodes, nextEpisode, episodeProgress, data.progress, play)
         .orProcessing(data.processing[null].takeUnless { show })
+    // Like the other platforms' title page, whether or not the title plays yet. A TV plays the trailer in Quay's
+    // own player and has no browser for the YouTube search the others fall back to, so the button waits for one.
+    val trailer = rememberTitleTrailer(titleId, platform)
+    val openTrailer = trailer?.takeIf { name.isNotBlank() }?.let {
+        { launchTrailer(platform, titleId, name, summary?.year, it) }
+    }
 
     val listState = rememberLazyListState()
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
@@ -147,6 +159,7 @@ internal fun TvTitleScreen(
                     ) + data.title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }.take(3),
                     overview = data.title?.overview?.resolve(language).orEmpty(),
                     action = action,
+                    onOpenTrailer = openTrailer,
                     focus = focus,
                 )
             }
@@ -226,6 +239,7 @@ private fun TvTitleHeader(
     metadata: List<String>,
     overview: String,
     action: TitleAction,
+    onOpenTrailer: (() -> Unit)?,
     focus: TvFocusMemory,
     modifier: Modifier = Modifier,
 ) {
@@ -248,14 +262,27 @@ private fun TvTitleHeader(
         if (overview.isNotBlank()) {
             Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
-        // A button that does nothing still keeps focus on this page while the title loads.
-        TvButton(
-            onClick = { action.play?.invoke() },
-            modifier = Modifier.restorableFocus(focus, TITLE_INITIAL_FOCUS),
-            contentPadding = TvButtonWithIconPadding,
-        ) {
-            if (action.play != null) Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
-            Text(action.label, Modifier.padding(start = 8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // A button that does nothing still keeps focus on this page while the title loads.
+            TvButton(
+                onClick = { action.play?.invoke() },
+                modifier = Modifier.restorableFocus(focus, TITLE_INITIAL_FOCUS),
+                contentPadding = TvButtonWithIconPadding,
+            ) {
+                if (action.play != null) Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
+                Text(action.label, Modifier.padding(start = 8.dp))
+            }
+            onOpenTrailer?.let {
+                TvButton(
+                    onClick = it,
+                    outlined = true,
+                    modifier = Modifier.restorableFocus(focus, "title-trailer"),
+                    contentPadding = TvButtonWithIconPadding,
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
+                    Text(quayString(Res.string.title_trailer), Modifier.padding(start = 8.dp))
+                }
+            }
         }
         action.progress?.let { TvProgressBar(it, Modifier.width(220.dp)) }
         action.note?.let {
