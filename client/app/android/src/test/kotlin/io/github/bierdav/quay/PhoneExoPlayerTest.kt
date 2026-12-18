@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -124,12 +125,20 @@ class PhoneExoPlayerTest {
             .setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION)
             .build()
         val player = play(cache(), item, clock)
+        do {
+            val timeline = TestPlayerRunHelper.advance(player).untilTimelineChanges()
+        } while (timeline.getWindow(0, Timeline.Window()).isPlaceholder)
+        // Media3 has read the first playlist; it has not changed since.
         val start = clock.elapsedRealtime()
 
-        // Stock HLS gives a playlist up as stuck after three and a half target durations (3.5 s here).
-        TestPlayerRunHelper.advance(player).untilBackgroundThreadCondition {
-            clock.elapsedRealtime() - start >= UNCHANGED_MS
+        // Stock HLS gives a playlist up as stuck when it reloads it unchanged three and a half target durations (3.5 s
+        // here) after it last changed. Media3 asks for the next reload only once it has processed the last one, so a
+        // second request past UNCHANGED_MS means it processed an unchanged reload well past that.
+        val lateReloads = AtomicInteger()
+        server.onRequest = { name ->
+            if (name == "live.m3u8" && clock.elapsedRealtime() - start >= UNCHANGED_MS) lateReloads.incrementAndGet()
         }
+        TestPlayerRunHelper.advance(player).untilBackgroundThreadCondition { lateReloads.get() >= 2 }
         assertNull(player.playerError, "the unchanged playlist did not stop playback")
         assertEquals(Player.STATE_BUFFERING, player.playbackState, "it waits for more")
 
@@ -182,6 +191,9 @@ class PhoneExoPlayerTest {
         val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
         private val counts = ConcurrentHashMap<String, AtomicInteger>()
 
+        /** Called with each requested file's name, on the server's thread, before it answers. */
+        @Volatile var onRequest: (String) -> Unit = {}
+
         /** What it serves, by file name; a test may add or replace files while it runs. */
         val files = ConcurrentHashMap(
             listOf("index.m3u8", "segment0.ts", "segment1.ts").associateWith { name ->
@@ -193,6 +205,7 @@ class PhoneExoPlayerTest {
             createContext("/$VIDEO_ID/") { exchange ->
                 val name = exchange.requestURI.path.substringAfterLast('/')
                 counts.getOrPut(name, ::AtomicInteger).incrementAndGet()
+                onRequest(name)
                 val body = files[name]?.takeUnless { name in missing }
                 exchange.use {
                     if (body == null) {

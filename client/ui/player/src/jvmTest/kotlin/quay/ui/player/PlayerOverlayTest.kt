@@ -46,6 +46,7 @@ import quay.ui.shared.tv.TvRemoteScope
 import java.io.File
 import java.nio.file.Files
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -126,10 +127,11 @@ class PlayerOverlayTest {
             scrub(from = 0.5f, to = 0.75f)
             capture("phone-seeking")
             release()
+            // The track starts and ends a thumb's inset (10 dp) inside the seeker, which moves 75% of it by a little.
             val seek = fake.session.seeks.single()
             assertTrue(
-                seek in DURATION_MS / 2..DURATION_MS,
-                "the video follows the seeker to where it was let go: $seek",
+                abs(seek - DURATION_MS * 3 / 4) <= DURATION_MS / 50,
+                "the video follows the seeker to where it was let go, 75% in: $seek",
             )
 
             fake.session.fail()

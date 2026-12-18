@@ -46,4 +46,6 @@ kotlin {
 // Compose's runDesktopComposeUiTest keeps kotlinx's default one-minute runTest timeout; CPU rendering on CI is slow.
 tasks.withType<Test>().configureEach {
     systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
+    // `./gradlew … -Dquay.screenshotDir=<dir>` reaches Gradle, not the forked test JVMs; pass it on to them.
+    providers.systemProperty("quay.screenshotDir").orNull?.let { systemProperty("quay.screenshotDir", it) }
 }
