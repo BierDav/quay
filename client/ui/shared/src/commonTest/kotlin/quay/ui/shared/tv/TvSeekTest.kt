@@ -50,6 +50,16 @@ class TvSeekTest {
     }
 
     @Test
+    fun aPressAtEitherEndStillCountsSoTheVideoWaitsForTheRemoteToRest() {
+        val seek = TvSeek({ 3_000L }, { 60_000L }, {})
+        seek.step(forward = false, now = 0)
+        val before = seek.presses
+        seek.step(forward = false, now = 100)
+        assertEquals(0L, seek.pendingMs)
+        assertEquals(before + 1, seek.presses)
+    }
+
+    @Test
     fun nothingMovesWhileTheLengthIsUnknown() {
         val seek = TvSeek({ 0L }, { 0L }, {})
         seek.step(forward = true, now = 0)

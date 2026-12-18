@@ -200,7 +200,9 @@ private fun TvHeroButtons(
             outlined = true,
             modifier = Modifier
                 .focusRequester(details)
-                .restorableFocus(focus, if (playable) "hero-details" else HOME_INITIAL_FOCUS),
+                // Its own key whatever the slide, so Back from a page it opened finds it after paging.
+                .restorableFocus(focus, "hero-details")
+                .then(if (playable) Modifier else Modifier.restorableFocus(focus, HOME_INITIAL_FOCUS, track = false)),
             contentPadding = TvButtonWithIconPadding,
         ) {
             Text("Details", Modifier.padding(end = 8.dp))

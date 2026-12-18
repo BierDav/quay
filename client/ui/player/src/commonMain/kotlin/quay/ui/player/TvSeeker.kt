@@ -18,6 +18,9 @@ internal class TvSeeker(playback: PlayerSession) {
     /** Where the thumb has been moved to and the video hasn't followed yet; null while it shows the playhead. */
     val pendingMs: Long? get() = seek.pendingMs
 
+    /** Counts presses, so the wait for the remote to rest starts over on each. */
+    val presses: Int get() = seek.presses
+
     /** Moves the thumb one step [forward] or back; [now] in milliseconds tells a held key from separate presses. */
     fun step(forward: Boolean, now: Long) = seek.step(forward, now)
 

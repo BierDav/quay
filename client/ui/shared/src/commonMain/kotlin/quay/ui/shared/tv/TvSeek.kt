@@ -2,6 +2,7 @@ package quay.ui.shared.tv
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -33,6 +34,10 @@ class TvSeek(
     var pendingMs by mutableStateOf<Long?>(null)
         private set
 
+    /** Counts [step]s, so the wait for the remote to rest starts over on every press, even one at either end. */
+    var presses by mutableIntStateOf(0)
+        private set
+
     private var lastStepAt = Long.MIN_VALUE
     private var run = 0
 
@@ -40,6 +45,7 @@ class TvSeek(
     fun step(forward: Boolean, now: Long) {
         val duration = durationMs()
         if (duration <= 0) return
+        presses++
         run = if (now - lastStepAt < RUN_GAP_MS) run + 1 else 0
         lastStepAt = now
         val step = tvSeekStep(duration, run)

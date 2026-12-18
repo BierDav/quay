@@ -703,7 +703,7 @@ private fun PlayerOverlayEffects(overlay: PlayerOverlay) {
         }
     }
     // A TV remote's run of presses on the seeker seeks once, as soon as the remote rests.
-    LaunchedEffect(seeking) {
+    LaunchedEffect(seeking, overlay.seeker.presses) {
         if (seeking != null) {
             delay(TV_SEEK_SETTLE_MS)
             overlay.seeker.commit()
