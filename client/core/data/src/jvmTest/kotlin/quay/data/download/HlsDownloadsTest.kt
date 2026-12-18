@@ -157,7 +157,7 @@ class HlsDownloadsTest {
         engine.remove("v1")
         withTimeout(10_000) { while (Path(root, "v1").exists()) kotlinx.coroutines.delay(10) }
         assertFalse("v1" in engine.downloads.value)
-        assertFalse(engine.running.value)
+        withTimeout(10_000) { engine.running.first { !it } }
     }
 
     @Test
