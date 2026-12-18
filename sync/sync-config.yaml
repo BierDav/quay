@@ -36,9 +36,11 @@ streams:
         FROM videos
         WHERE state = 'ready'
       # Videos on their way (uploading, waiting, packaging or failed), for the
-      # processing indicator only: playable videos stay the ready rows above.
+      # processing indicator, and to play the start of one whose package is
+      # published as it is made (playable_seconds > 0) before it is ready.
       - SELECT
-          id, title_id, episode_id, state, stage, progress, created_at, updated_at
+          id, title_id, episode_id, state, stage, progress, duration_seconds,
+          playable_seconds, created_at, updated_at
         FROM video_processing
       - SELECT
           id, video_id, kind, start_seconds, end_seconds, source, created_at, updated_at

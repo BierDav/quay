@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,12 +40,13 @@ const (
 // of its own. Unless PackageOnly is set, it runs the archive tiers as well,
 // which only one worker may do.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
+	var tiers sync.WaitGroup
+	defer tiers.Wait()
+	tiers.Go(func() { s.runLive(ctx, scratch, logger) })
 	if s.Archive != nil && !s.PackageOnly {
-		var tiers sync.WaitGroup
 		tiers.Go(func() { s.runArchive(ctx, logger) })
 		tiers.Go(func() { s.runRestore(ctx, logger) })
 		tiers.Go(func() { s.runEvict(ctx, logger) })
-		defer tiers.Wait()
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -73,12 +76,21 @@ func (s *Service) packageNext(ctx context.Context, scratch string, logger *slog.
 	if err != nil {
 		return false, fmt.Errorf("claim video: %w", err)
 	}
+	return true, s.runJob(ctx, scratch, job, attempt, false, logger)
+}
+
+// runJob packages a claimed video, live while it uploads, and gives the video
+// back when that fails.
+func (s *Service) runJob(ctx context.Context, scratch string, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, live bool, logger *slog.Logger) error {
 	prefix := videoPrefix(job.ID) + "/" + attempt.String()
 	jobCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
 	defer cancel()
-	err = s.runPackage(jobCtx, scratch, job, attempt, prefix, logger)
+	err := s.runPackage(jobCtx, scratch, job, attempt, prefix, live, logger)
 	if err == nil {
-		return true, nil
+		if live {
+			s.cutBarsAfterLive(jobCtx, scratch, job.ID, logger)
+		}
+		return nil
 	}
 
 	// On shutdown the writer has already stopped. Release its claim before
@@ -86,14 +98,33 @@ func (s *Service) packageNext(ctx context.Context, scratch string, logger *slog.
 	interrupted := ctx.Err() != nil
 	recoveryCtx, stopRecovery := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stopRecovery()
-	recoveryErr := s.failPackage(recoveryCtx, job, attempt, prefix, interrupted)
+	recoveryErr := s.failPackage(recoveryCtx, job, attempt, prefix, interrupted, err)
 	if interrupted {
-		return true, recoveryErr
+		return recoveryErr
 	}
-	return true, fmt.Errorf("package video %s: %w", job.ID, errors.Join(err, recoveryErr))
+	if live && recoveryErr == nil && (errors.Is(err, errNotStreamable) || errors.Is(err, errUploadStalled)) {
+		logger.Info("packaging the video once its upload is complete", "video_id", job.ID, "reason", err)
+		return nil
+	}
+	return fmt.Errorf("package video %s: %w", job.ID, errors.Join(err, recoveryErr))
 }
 
-func (s *Service) runPackage(ctx context.Context, scratch string, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, logger *slog.Logger) error {
+// cutBarsAfterLive looks for black bars in a package made while it uploaded,
+// once it is ready, and swaps in one without them, as `quay trim-bars` does:
+// players may already play the package, so it is not made again beforehand.
+func (s *Service) cutBarsAfterLive(ctx context.Context, scratch string, id uuid.UUID, logger *slog.Logger) {
+	video, err := s.DB.Queries().GetVideo(ctx, id)
+	if err != nil || video.State != model.VideoStateReady || video.CropCheckedAt != nil {
+		return
+	}
+	if _, err := s.trimVideo(ctx, scratch, video, false, logger); err != nil && ctx.Err() == nil {
+		logger.Warn("could not look for black bars in a live package", "video_id", id, "error", err)
+	}
+}
+
+func (s *Service) runPackage(
+	ctx context.Context, scratch string, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, live bool, logger *slog.Logger,
+) error {
 	if job.OldPackagingID != nil {
 		oldPrefix := videoPrefix(job.ID) + "/" + job.OldPackagingID.String()
 		if cleanupErr := s.DB.Queries().ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: oldPrefix, Prefix: true}); cleanupErr != nil {
@@ -108,7 +139,7 @@ func (s *Service) runPackage(ctx context.Context, scratch string, job sqlcgen.Cl
 	defer stopRenewal()
 	go s.renewLease(renewCtx, job.ID, attempt, logger)
 	progress := newPackagingProgress(s.recordPackaging(job.ID, attempt), logger.With("video_id", job.ID))
-	if err := s.packageVideo(ctx, scratch, &out, progress, logger); err != nil {
+	if err := s.packageVideo(ctx, scratch, job, &out, progress, live, logger); err != nil {
 		return err
 	}
 	return s.finishPackage(ctx, job, out)
@@ -171,11 +202,16 @@ func (s *Service) finishPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, 
 		if count != 1 {
 			return errors.New("packaging lease changed")
 		}
-		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: sourceKey(job.ID)})
+		return scheduleSourceCleanup(ctx, q, job.ID, nil)
 	})
 }
 
-func (s *Service) failPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, interrupted bool) error {
+// failPackage gives a video back after its packaging attempt failed with
+// cause. An attempt on an upload still arriving counts for nothing: the upload
+// is packaged once it is complete instead (or, interrupted, live again).
+func (s *Service) failPackage(
+	ctx context.Context, job sqlcgen.ClaimVideoRow, attempt uuid.UUID, prefix string, interrupted bool, cause error,
+) error {
 	return s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		// Check the ready prefix before cleanup in case COMMIT succeeded and its acknowledgement was lost.
 		current, err := q.LockVideo(ctx, job.ID)
@@ -184,6 +220,18 @@ func (s *Service) failPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, at
 		}
 		if current.S3Prefix != nil && *current.S3Prefix == prefix {
 			return nil
+		}
+		if current.State == model.VideoStateUploading || (current.State == model.VideoStatePackaging && errors.Is(cause, errNotStreamable)) {
+			var live *bool
+			if !interrupted {
+				live = new(bool)
+			}
+			if _, releaseErr := q.ReleaseLivePackaging(ctx, sqlcgen.ReleaseLivePackagingParams{
+				ID: job.ID, PackagingID: attempt, LivePackaging: live,
+			}); releaseErr != nil {
+				return releaseErr
+			}
+			return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true})
 		}
 		if interrupted {
 			if requeueErr := q.RequeueInterruptedPackage(ctx, sqlcgen.RequeueInterruptedPackageParams{ID: job.ID, PackagingID: &attempt}); requeueErr != nil {
@@ -198,7 +246,7 @@ func (s *Service) failPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, at
 			return err
 		}
 		if count == 1 && job.Attempts >= 3 {
-			if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: sourceKey(job.ID)}); err != nil {
+			if err := scheduleSourceCleanup(ctx, q, job.ID, nil); err != nil {
 				return err
 			}
 		}
@@ -309,38 +357,111 @@ func probeSource(ctx context.Context, input []string) (probeResult, error) {
 }
 
 func (s *Service) packageVideo(
-	ctx context.Context, scratch string, out *sqlcgen.FinishPackagedVideoParams, progress *packagingProgress, logger *slog.Logger,
+	ctx context.Context, scratch string, job sqlcgen.ClaimVideoRow, out *sqlcgen.FinishPackagedVideoParams,
+	progress *packagingProgress, live bool, logger *slog.Logger,
 ) error {
 	started := time.Now()
 	progress.Stage(ctx, stageProbing, false)
-	source, err := s.Storage.OpenSource(ctx, sourceKey(out.ID))
-	if err != nil {
-		return errors.New("could not open staged source")
-	}
 	dir, err := os.MkdirTemp(scratch, "quay-package-")
 	if err != nil {
 		return fmt.Errorf("create packaging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-
-	input := sourceInput(source.String(), false)
-	probe, err := probeSource(ctx, input)
+	source, err := s.openSource(ctx, job, live)
 	if err != nil {
 		return err
 	}
-	if err = remux(ctx, dir, input, probe, out, nil, progress); err != nil {
-		return err
+	defer source.Close()
+
+	probe, err := probeSource(ctx, source.input)
+	if err != nil {
+		return errors.Join(source.err(), err)
 	}
-	if err = cutBars(ctx, dir, input, probe, out, progress, logger); err != nil {
+	var publisher *livePublisher
+	if live {
+		publisher = s.newLivePublisher(dir, out, job.SizeBytes, logger)
+	}
+	if err = remux(ctx, dir, source.input, probe, out, nil, progress, publisher); err != nil {
+		return errors.Join(source.err(), err)
+	}
+	var published map[string]int64
+	if live {
+		// ffmpeg takes a source that stopped early for one that ended.
+		if err = source.err(); err != nil {
+			return err
+		}
+		if !source.chunks.readToEnd() {
+			return errors.New("ffmpeg stopped before the end of the source")
+		}
+		if out.DurationSeconds == nil {
+			if out.DurationSeconds, err = liveDuration(dir); err != nil {
+				return err
+			}
+		}
+		published = publisher.published()
+	} else if err = cutBars(ctx, dir, source.input, probe, out, progress, logger); err != nil {
 		return err
 	}
 	packaged := time.Now()
-	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix, progress)
+	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix, progress, published)
 	if err == nil {
-		logger.Info("stored HLS package", "video_id", out.ID, "bytes", out.PackageBytes, "cropped", out.Crop != nil,
+		logger.Info("stored HLS package", "video_id", out.ID, "bytes", out.PackageBytes, "cropped", out.Crop != nil, "live", live,
 			"package_ms", packaged.Sub(started).Milliseconds(), "store_ms", time.Since(packaged).Milliseconds())
 	}
 	return err
+}
+
+// packageSource is where ffmpeg reads a video being packaged.
+type packageSource struct {
+	input  []string
+	chunks *chunkSource
+	watch  *uploadWatch
+}
+
+// openSource opens the upload of job for ffmpeg: its chunks, served while
+// they arrive, or the object of an upload made before chunks. Live, it reads
+// front to back, and fails with errNotStreamable for a source that cannot.
+func (s *Service) openSource(ctx context.Context, job sqlcgen.ClaimVideoRow, live bool) (*packageSource, error) {
+	first, size, _, err := s.Storage.Get(ctx, chunkKey(job.ID, 0))
+	if errors.Is(err, fs.ErrNotExist) && !live {
+		url, urlErr := s.Storage.OpenSource(ctx, sourceKey(job.ID))
+		if urlErr != nil {
+			return nil, errors.New("could not open staged source")
+		}
+		return &packageSource{input: sourceInput(url.String(), false)}, nil
+	}
+	if err != nil {
+		return nil, errors.New("could not open staged source")
+	}
+	sniffed := streamable(readerAt{first}, size)
+	_ = first.Close()
+	if live && !sniffed {
+		return nil, errNotStreamable
+	}
+	watch := newUploadWatch(s.DB, job)
+	chunks, err := s.openChunkSource(ctx, job, watch)
+	if err != nil {
+		return nil, err
+	}
+	input := sourceInput(chunks.url, false)
+	if live {
+		input = liveInput(chunks.url)
+	}
+	return &packageSource{input: input, chunks: chunks, watch: watch}, nil
+}
+
+// err returns why reading the upload failed, if it did.
+func (p *packageSource) err() error {
+	if p.watch == nil {
+		return nil
+	}
+	return p.watch.err()
+}
+
+func (p *packageSource) Close() {
+	if p.chunks != nil {
+		_ = p.chunks.Close()
+	}
 }
 
 // cutBars looks for black bars in the package in dir and, when the video has
@@ -374,16 +495,18 @@ func cutBars(
 		return err
 	}
 	out.Crop = crop
-	return remux(ctx, dir, input, probe, out, crop, progress)
+	return remux(ctx, dir, input, probe, out, crop, progress, nil)
 }
 
 // remux packages the source into dir as HLS. The video stream is copied when
 // its codec plays everywhere and nothing is cut out of it; otherwise it is
 // encoded, with crop (when set) cut out. It reports how far ffmpeg is to
-// progress (which can be nil) as the packaging or encoding stage.
+// progress (which can be nil) as the packaging or encoding stage. With live
+// set, the playlists are EVENT playlists while ffmpeg runs, which live
+// publishes as they grow, and VOD playlists once it is done.
 func remux(
 	ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams,
-	crop *model.VideoCrop, progress *packagingProgress,
+	crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
 ) error {
 	out.Video = nil
 	subtitles := setPackageMetadata(out, probe)
@@ -399,11 +522,12 @@ func remux(
 	args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
 	args, encoded := appendVideoCodec(args, out.Video, sourcePixFmt(probe), crop)
 	args = appendAudioCodecs(args, out.Audio)
-	args = appendPlaylists(args, out.Audio, subtitles)
+	args = appendPlaylists(args, out.Audio, subtitles, live != nil)
 	stage := stagePackaging
 	if encoded {
 		stage = stageEncoding
-	} else {
+	} else if live == nil {
+		// A live package takes as long as its upload; a stalled upload ends it.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, packagingTimeout)
 		defer cancel()
@@ -417,8 +541,22 @@ func remux(
 		duration := *out.DurationSeconds
 		report = func(seconds float64) { progress.Update(ctx, seconds/duration) }
 	}
-	if packageErr := runFFmpeg(command, report); packageErr != nil {
+	stopLive := func() {}
+	if live != nil {
+		liveCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); live.run(liveCtx) }()
+		stopLive = func() { cancel(); <-done }
+	}
+	packageErr := runFFmpeg(command, report)
+	stopLive()
+	if packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
+	}
+	if live != nil {
+		if err := finishPlaylists(dir); err != nil {
+			return err
+		}
 	}
 	return addSubtitlePlaylists(dir, out)
 }
@@ -471,8 +609,11 @@ func clearDir(dir string) error {
 }
 
 // publishFiles stores the package in dir under prefix, reporting the share of
-// its bytes stored so far to progress (which can be nil).
-func (s *Service) publishFiles(ctx context.Context, dir, prefix string, progress *packagingProgress) (int64, error) {
+// its bytes stored so far to progress (which can be nil). Files in stored, by
+// name and size, are there already. Segments go first, then the playlists,
+// and the master playlist last, so a player that reads the package while it
+// is stored (a live package) never finds a file missing.
+func (s *Service) publishFiles(ctx context.Context, dir, prefix string, progress *packagingProgress, stored map[string]int64) (int64, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return 0, err
@@ -485,8 +626,8 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string, progress
 	if _, err := os.Stat(filepath.Join(dir, "master.m3u8")); err != nil {
 		return 0, errors.New("HLS master playlist was not produced")
 	}
-	var total int64
-	files := make([]os.FileInfo, 0, len(entries))
+	var total, pending int64
+	var waves [3][]os.FileInfo
 	for _, entry := range entries {
 		contentType := packageContentType(entry.Name())
 		if !entry.Type().IsRegular() || contentType == "" {
@@ -497,28 +638,41 @@ func (s *Service) publishFiles(ctx context.Context, dir, prefix string, progress
 			return 0, err
 		}
 		total += info.Size()
-		files = append(files, info)
+		if size, done := stored[info.Name()]; done && size == info.Size() {
+			continue
+		}
+		pending += info.Size()
+		wave := 0
+		switch {
+		case info.Name() == "master.m3u8":
+			wave = 2
+		case strings.HasSuffix(info.Name(), ".m3u8"):
+			wave = 1
+		}
+		waves[wave] = append(waves[wave], info)
 	}
 	progress.Stage(ctx, stagePublishing, true)
-	var stored atomic.Int64
-	writes, writeCtx := errgroup.WithContext(ctx)
-	writes.SetLimit(packageWriteConcurrency)
-	for _, info := range files {
-		if writeCtx.Err() != nil {
-			break
+	var done atomic.Int64
+	for _, files := range waves {
+		writes, writeCtx := errgroup.WithContext(ctx)
+		writes.SetLimit(packageWriteConcurrency)
+		for _, info := range files {
+			if writeCtx.Err() != nil {
+				break
+			}
+			writes.Go(func() error {
+				if err := s.publishFile(writeCtx, root, prefix, info, packageContentType(info.Name())); err != nil {
+					return err
+				}
+				if pending > 0 {
+					progress.Update(writeCtx, float64(done.Add(info.Size()))/float64(pending))
+				}
+				return nil
+			})
 		}
-		writes.Go(func() error {
-			if err := s.publishFile(writeCtx, root, prefix, info, packageContentType(info.Name())); err != nil {
-				return err
-			}
-			if total > 0 {
-				progress.Update(writeCtx, float64(stored.Add(info.Size()))/float64(total))
-			}
-			return nil
-		})
-	}
-	if err := writes.Wait(); err != nil {
-		return 0, err
+		if err := writes.Wait(); err != nil {
+			return 0, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err

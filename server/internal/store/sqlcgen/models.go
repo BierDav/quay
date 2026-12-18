@@ -280,6 +280,7 @@ type Video struct {
 	PackageBytes  int64
 	Crop          *model.VideoCrop
 	CropCheckedAt *time.Time
+	LivePackaging *bool
 }
 
 type VideoArchive struct {
@@ -305,9 +306,11 @@ type VideoProcessing struct {
 	TitleID   uuid.UUID
 	EpisodeID *uuid.UUID
 	// quay:type=VideoState
-	State     model.VideoState
-	Stage     *string
-	Progress  *float64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	State           model.VideoState
+	Stage           *string
+	Progress        *float64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DurationSeconds *float64
+	PlayableSeconds *float64
 }

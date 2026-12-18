@@ -1,0 +1,407 @@
+package media
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store"
+	"github.com/BierDav/quay/server/internal/store/sqlcgen"
+	"github.com/BierDav/quay/server/internal/store/storetest"
+)
+
+// memoryStorage keeps objects in memory and counts the playlists it stored.
+type memoryStorage struct {
+	Storage
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func newMemoryStorage() *memoryStorage { return &memoryStorage{objects: map[string][]byte{}} }
+
+func (m *memoryStorage) Put(_ context.Context, key string, source io.Reader, size int64, _ string) error {
+	data, err := io.ReadAll(source)
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) != size {
+		return io.ErrUnexpectedEOF
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.objects[key] = data
+	return nil
+}
+
+type memoryObject struct{ *bytes.Reader }
+
+func (memoryObject) Close() error { return nil }
+
+func (m *memoryStorage) Get(_ context.Context, key string) (io.ReadSeekCloser, int64, time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data, ok := m.objects[key]
+	if !ok {
+		return nil, 0, time.Time{}, fs.ErrNotExist
+	}
+	return memoryObject{bytes.NewReader(data)}, int64(len(data)), time.Time{}, nil
+}
+
+func (m *memoryStorage) Remove(_ context.Context, key string, prefix bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for object := range m.objects {
+		if object == key || (prefix && strings.HasPrefix(object, key+"/")) {
+			delete(m.objects, object)
+		}
+	}
+	return nil
+}
+
+func (*memoryStorage) Abort(context.Context, string, string) error { return nil }
+
+func (m *memoryStorage) text(key string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return string(m.objects[key])
+}
+
+func (m *memoryStorage) has(key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.objects[key]
+	return ok
+}
+
+// liveFixture is a database with a film to upload to, and a service that
+// takes uploads in chunks of 256 KiB.
+type liveFixture struct {
+	ctx     context.Context //nolint:containedctx // The test's context.
+	db      *store.Store
+	storage *memoryStorage
+	service *Service
+	profile uuid.UUID
+	token   uuid.UUID
+	title   uuid.UUID
+	scratch string
+	logger  *slog.Logger
+}
+
+func newLiveFixture(t *testing.T) *liveFixture {
+	t.Helper()
+	for _, executable := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(executable); err != nil {
+			t.Skipf("%s is needed to package a video", executable)
+		}
+	}
+	ctx := t.Context()
+	db := storetest.OpenTestStore(t)
+	q := db.Queries()
+	profile, err := q.UpsertProfile(ctx, sqlcgen.UpsertProfileParams{OidcSubject: "ferry", Username: "ferry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := q.CreateToken(ctx, sqlcgen.CreateTokenParams{
+		ProfileID: profile.ID, Kind: model.TokenKindSession, Name: "phone", Hash: []byte(uuid.NewString()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	film, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindMovie, TmdbID: 1, OriginalTitle: "Film", OriginalLanguage: "en", Genres: model.LocalizedTextList{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := newMemoryStorage()
+	return &liveFixture{
+		ctx: ctx, db: db, storage: storage, profile: profile.ID, token: token.ID, title: film.ID, scratch: t.TempDir(),
+		service: &Service{
+			DB: db, Storage: storage, chunkBytes: 256 << 10,
+			StreamKey: bytes.Repeat([]byte{7}, 32), PublicURL: "https://quay.example.test",
+		},
+		logger: slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{Level: slog.LevelInfo})),
+	}
+}
+
+type testWriter struct{ t *testing.T }
+
+func (w testWriter) Write(p []byte) (int, error) {
+	w.t.Log(strings.TrimSpace(string(p)))
+	return len(p), nil
+}
+
+// makeVideo encodes a 40-second test picture with an English and a German
+// tone into name, in the container its extension names: about 2.5 MB, so 9
+// chunks or more.
+func makeVideo(t *testing.T, name string) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	//nolint:gosec // Fixed synthetic fixture and a test-owned path.
+	command := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440",
+		"-f", "lavfi", "-i", "sine=frequency=550", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+		"-t", "40", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "400k", "-g", "50",
+		"-c:a", "aac", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=deu", path)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("make %s: %v: %s", name, err, output)
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // A test-owned path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func (f *liveFixture) create(t *testing.T, name string, data []byte) sqlcgen.Video {
+	t.Helper()
+	video, err := f.service.Create(f.ctx, UploadRequest{
+		TitleID: f.title, ProfileID: f.profile, FileName: name, Size: int64(len(data)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return video
+}
+
+// send appends the chunks of data from the one at offset, until end.
+func (f *liveFixture) send(t *testing.T, video sqlcgen.Video, data []byte, offset, end int64, pause time.Duration) {
+	t.Helper()
+	chunk := f.service.chunkSize()
+	for ; offset < end; offset += chunk {
+		length := min(chunk, int64(len(data))-offset)
+		if _, err := f.service.Append(f.ctx, video.ID, f.profile, offset, length, bytes.NewReader(data[offset:offset+length])); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(pause)
+	}
+}
+
+func (f *liveFixture) waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s", what)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (f *liveFixture) video(t *testing.T, id uuid.UUID) sqlcgen.Video {
+	t.Helper()
+	video, err := f.db.Queries().GetVideo(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return video
+}
+
+// streamText reads a file of a video through a playback URL, as a player does.
+func (f *liveFixture) streamText(t *testing.T, playback PlaybackStart, name string) string {
+	t.Helper()
+	stream, err := url.Parse(playback.StreamURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Split(strings.TrimPrefix(stream.Path, "/stream/"), "/")[0]
+	file, _, err := f.service.OpenStream(f.ctx, token, name, 0)
+	if err != nil {
+		t.Fatalf("open %s: %v", name, err)
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	data := makeVideo(t, "film.mkv")
+	chunk := f.service.chunkSize()
+	if int64(len(data)) < 6*chunk {
+		t.Fatalf("the video has only %d bytes", len(data))
+	}
+	video := f.create(t, "film.mkv", data)
+	// Two chunks arrive; the rest waits.
+	f.send(t, video, data, 0, 2*chunk, 0)
+
+	workerCtx, stop := context.WithCancel(f.ctx)
+	worker := make(chan struct{})
+	go func() { defer close(worker); f.service.runLive(workerCtx, f.scratch, f.logger) }()
+	defer func() { stop(); <-worker }()
+
+	q := f.db.Queries()
+	f.waitFor(t, "the start of the video can play", func() bool {
+		row, err := q.GetVideoProcessing(f.ctx, video.ID)
+		return err == nil && row.PlayableSeconds != nil && *row.PlayableSeconds > 0
+	})
+	early := f.video(t, video.ID)
+	if early.State != model.VideoStateUploading || early.ReceivedBytes != 2*chunk || early.PackagingID == nil {
+		t.Fatalf("while playable, the video is %s with %d bytes and attempt %v", early.State, early.ReceivedBytes, early.PackagingID)
+	}
+	processing, err := q.GetVideoProcessing(f.ctx, video.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processing.State != model.VideoStateUploading || processing.DurationSeconds == nil || *processing.DurationSeconds < 39 {
+		t.Fatalf("clients see %s with duration %v", processing.State, processing.DurationSeconds)
+	}
+	if *processing.PlayableSeconds >= *processing.DurationSeconds {
+		t.Fatalf("%v of %v seconds play before most of the upload arrived", *processing.PlayableSeconds, *processing.DurationSeconds)
+	}
+
+	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !playback.Live || playback.DurationSeconds == nil || *playback.DurationSeconds < 39 {
+		t.Fatalf("playback of the live package: live %v, duration %v", playback.Live, playback.DurationSeconds)
+	}
+	master := f.streamText(t, playback, "master.m3u8")
+	main := f.streamText(t, playback, "main.m3u8")
+	if !strings.Contains(main, "#EXT-X-PLAYLIST-TYPE:EVENT") || strings.Contains(main, "#EXT-X-ENDLIST") {
+		t.Fatalf("the live playlist is not a growing EVENT playlist:\n%s", main)
+	}
+	if names := masterPlaylists(master); len(names) != 3 || !strings.Contains(master, `AUDIO="group_audio"`) {
+		t.Fatalf("the live master playlist does not name the video and both audio tracks:\n%s", master)
+	}
+	// Every file a published playlist names is there to read.
+	liveFiles, _ := playlistFiles(main)
+	for _, playlist := range masterPlaylists(master) {
+		files, _ := playlistFiles(f.streamText(t, playback, playlist))
+		for _, name := range files {
+			f.streamText(t, playback, name)
+		}
+	}
+
+	// The rest arrives, a chunk at a time.
+	f.send(t, video, data, 2*chunk, int64(len(data)), 300*time.Millisecond)
+	f.waitFor(t, "the video is ready", func() bool { return f.video(t, video.ID).State == model.VideoStateReady })
+	ready := f.video(t, video.ID)
+	livePrefix := videoPrefix(video.ID) + "/" + early.PackagingID.String()
+	if ready.S3Prefix == nil || *ready.S3Prefix != livePrefix || ready.Attempts != 1 {
+		t.Fatalf("ready at %v after %d attempts, want %s after 1", ready.S3Prefix, ready.Attempts, livePrefix)
+	}
+	if ready.DurationSeconds == nil || *ready.DurationSeconds < 39 || len(ready.Audio) != 2 || ready.Audio[1].Language != "deu" {
+		t.Fatalf("ready video has duration %v and audio %+v", ready.DurationSeconds, ready.Audio)
+	}
+	final := f.storage.text(livePrefix + "/main.m3u8")
+	if !strings.Contains(final, "#EXT-X-PLAYLIST-TYPE:VOD") || !strings.HasSuffix(strings.TrimSpace(final), "#EXT-X-ENDLIST") {
+		t.Fatalf("the finished playlist is not VOD:\n%s", final)
+	}
+	finalFiles, _ := playlistFiles(final)
+	if len(finalFiles) <= len(liveFiles) || !slicesHavePrefix(finalFiles, liveFiles) {
+		t.Fatalf("the finished playlist %v does not go on from the live one %v", finalFiles, liveFiles)
+	}
+	f.waitFor(t, "black bars were looked for", func() bool { return f.video(t, video.ID).CropCheckedAt != nil })
+
+	// The chunks go once the package is done.
+	f.service.cleanMedia(f.ctx, f.logger)
+	if f.storage.has(chunkKey(video.ID, 0)) {
+		t.Fatal("the upload's chunks are still stored")
+	}
+}
+
+func slicesHavePrefix(list, prefix []string) bool {
+	if len(prefix) > len(list) {
+		return false
+	}
+	for i := range prefix {
+		if list[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	data := makeVideo(t, "film.mp4")
+	if streamable(bytes.NewReader(data), int64(len(data))) {
+		t.Fatal("ffmpeg wrote the MP4's index at its start")
+	}
+	chunk := f.service.chunkSize()
+	video := f.create(t, "film.mp4", data)
+	f.send(t, video, data, 0, 2*chunk, 0)
+
+	worked, err := f.service.packageLive(f.ctx, f.scratch, f.logger)
+	if !worked || err != nil {
+		t.Fatalf("live packaging: worked %v, error %v", worked, err)
+	}
+	waiting := f.video(t, video.ID)
+	if waiting.State != model.VideoStateUploading || waiting.LivePackaging == nil || *waiting.LivePackaging ||
+		waiting.PackagingID != nil || waiting.Attempts != 0 {
+		t.Fatalf("after the live try, the video is %s, live %v, attempt %v, attempts %d",
+			waiting.State, waiting.LivePackaging, waiting.PackagingID, waiting.Attempts)
+	}
+	if worked, err = f.service.packageLive(f.ctx, f.scratch, f.logger); worked || err != nil {
+		t.Fatalf("the upload was tried live again: %v, %v", worked, err)
+	}
+	if _, err = f.service.Playback(f.ctx, video.ID, f.profile, f.token); !store.IsNotFound(err) {
+		t.Fatalf("an upload with nothing published plays: %v", err)
+	}
+
+	f.send(t, video, data, 2*chunk, int64(len(data)), 0)
+	if state := f.video(t, video.ID).State; state != model.VideoStateQueued {
+		t.Fatalf("the complete upload is %s, want queued", state)
+	}
+	if worked, err = f.service.packageNext(f.ctx, f.scratch, f.logger); !worked || err != nil {
+		t.Fatalf("packaging: worked %v, error %v", worked, err)
+	}
+	ready := f.video(t, video.ID)
+	if ready.State != model.VideoStateReady || ready.Attempts != 1 || ready.S3Prefix == nil {
+		t.Fatalf("the video is %s after %d attempts", ready.State, ready.Attempts)
+	}
+	final := f.storage.text(*ready.S3Prefix + "/main.m3u8")
+	if !strings.Contains(final, "#EXT-X-PLAYLIST-TYPE:VOD") || !strings.Contains(final, "#EXT-X-ENDLIST") {
+		t.Fatalf("the playlist is not VOD:\n%s", final)
+	}
+}
+
+func TestStreamableSources(t *testing.T) {
+	t.Parallel()
+	box := func(kind string, size uint32) []byte {
+		b := make([]byte, size)
+		binary.BigEndian.PutUint32(b, size)
+		copy(b[4:8], kind)
+		return b
+	}
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	ts := make([]byte, 400)
+	ts[0], ts[188], ts[376] = 0x47, 0x47, 0x47
+	for _, test := range []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"matroska", []byte{0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0}, true},
+		{"mpeg-ts", ts, true},
+		{"mp4 with its index first", join(box("ftyp", 24), box("free", 8), box("moov", 100), box("mdat", 100)), true},
+		{"mp4 with its index last", join(box("ftyp", 24), box("mdat", 100), box("moov", 100)), false},
+		{"mp4 cut before its index", join(box("ftyp", 24), box("free", 8)), false},
+		{"avi", []byte("RIFF\x00\x00\x00\x00AVI LIST"), false},
+	} {
+		if got := streamable(bytes.NewReader(test.data), int64(len(test.data))); got != test.want {
+			t.Errorf("%s: streamable %v, want %v", test.name, got, test.want)
+		}
+	}
+}

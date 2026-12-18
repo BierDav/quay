@@ -40,12 +40,7 @@ func Open(endpoint, name, accessKey, secretKey string) (*Bucket, error) {
 	return &Bucket{client: client, name: name}, nil
 }
 
-// Begin starts a private multipart upload.
-func (b *Bucket) Begin(ctx context.Context, key string) (string, error) {
-	return b.client.NewMultipartUpload(ctx, b.name, key, minio.PutObjectOptions{ContentType: "application/octet-stream"})
-}
-
-// PutPart sends a single fixed-size upload part without buffering it in the API.
+// PutPart sends a single fixed-size part of an upload begun before uploads were stored chunk by chunk.
 func (b *Bucket) PutPart(ctx context.Context, key, uploadID string, part int, size int64, source io.Reader) error {
 	_, err := b.client.PutObjectPart(ctx, b.name, key, uploadID, part, source, size, minio.PutObjectPartOptions{
 		DisableContentSha256: true,
@@ -98,9 +93,12 @@ func (b *Bucket) Abort(ctx context.Context, key, uploadID string) error {
 	return err
 }
 
-// Put publishes one file from a completed package.
+// Put stores one object, such as a chunk of an upload or a file of a
+// package, in a single request that streams source without buffering it.
 func (b *Bucket) Put(ctx context.Context, key string, source io.Reader, size int64, contentType string) error {
-	_, err := b.client.Client.PutObject(ctx, b.name, key, source, size, minio.PutObjectOptions{ContentType: contentType})
+	_, err := b.client.Client.PutObject(ctx, b.name, key, source, size, minio.PutObjectOptions{
+		ContentType: contentType, DisableMultipart: true, DisableContentSha256: true,
+	})
 	return err
 }
 

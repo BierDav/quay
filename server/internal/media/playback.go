@@ -27,25 +27,38 @@ const (
 // ErrStreamUnauthorized indicates that a playback URL is invalid or expired.
 var ErrStreamUnauthorized = errors.New("invalid playback token")
 
+// PlaybackStart is where a player opens a video.
+type PlaybackStart struct {
+	// StreamURL is the private URL of the master playlist.
+	StreamURL string
+	// PositionSeconds is the profile's saved position.
+	PositionSeconds float64
+	// DurationSeconds is how long the whole video is, when known.
+	DurationSeconds *float64
+	// Live is set while the package is still being made: its playlists grow
+	// until they end, and only what they list can be played.
+	Live bool
+}
+
 // Playback creates a private playback URL and returns the profile's saved position.
-func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid.UUID) (string, float64, error) {
+func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid.UUID) (PlaybackStart, error) {
 	if len(s.StreamKey) < 32 || s.PublicURL == "" {
-		return "", 0, errors.New("playback is not configured")
+		return PlaybackStart{}, errors.New("playback is not configured")
 	}
-	v, err := s.readyVideo(ctx, videoID)
+	v, live, err := s.playableVideo(ctx, videoID)
 	if err != nil {
-		return "", 0, err
+		return PlaybackStart{}, err
 	}
-	if s.Archive != nil {
+	if s.Archive != nil && !live {
 		if playErr := s.markPlayed(ctx, v); playErr != nil {
-			return "", 0, playErr
+			return PlaybackStart{}, playErr
 		}
 	}
 	progress, err := s.DB.Queries().GetProgressByID(ctx, sqlcgen.GetProgressByIDParams{
 		ID: model.ProgressSlotID(profileID, v.TitleID, v.EpisodeID), ProfileID: profileID,
 	})
 	if err != nil && !store.IsNotFound(err) {
-		return "", 0, err
+		return PlaybackStart{}, err
 	}
 	var claims [streamClaimsSize]byte
 	copy(claims[0:16], videoID[:])
@@ -53,7 +66,10 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 	copy(claims[32:48], tokenID[:])
 	binary.BigEndian.PutUint64(claims[48:], uint64(time.Now().Add(streamLifetime).Unix())) //nolint:gosec // Current Unix time and expiry are positive.
 	token := base64.RawURLEncoding.EncodeToString(append(claims[:], s.streamMAC(claims[:])...))
-	return strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8", progress.PositionSeconds, nil
+	return PlaybackStart{
+		StreamURL:       strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8",
+		PositionSeconds: progress.PositionSeconds, DurationSeconds: v.DurationSeconds, Live: live,
+	}, nil
 }
 
 // OpenStream authenticates a playback URL and opens one file of its package,
@@ -87,15 +103,35 @@ func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video,
 	if !valid {
 		return sqlcgen.Video{}, ErrStreamUnauthorized
 	}
-	return s.readyVideo(ctx, uuid.UUID(raw[0:16]))
+	v, _, err := s.playableVideo(ctx, uuid.UUID(raw[0:16]))
+	return v, err
 }
 
-func (s *Service) readyVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Video, error) {
+// playableVideo returns a ready video, or one whose package is published as it
+// is made (live) once some of it can play. A live video has the prefix of the
+// attempt making it, which is its prefix once it is ready, and the duration
+// of the whole video from the probe.
+func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Video, bool, error) {
 	v, err := s.DB.Queries().GetVideo(ctx, id)
-	if err == nil && (v.State != model.VideoStateReady || v.S3Prefix == nil || *v.S3Prefix == "") {
-		return sqlcgen.Video{}, pgx.ErrNoRows
+	if err != nil {
+		return sqlcgen.Video{}, false, err
 	}
-	return v, err
+	if v.State == model.VideoStateReady && v.S3Prefix != nil && *v.S3Prefix != "" {
+		return v, false, nil
+	}
+	if (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) &&
+		v.PackagingID != nil && v.LivePackaging != nil && *v.LivePackaging {
+		processing, err := s.DB.Queries().GetVideoProcessing(ctx, id)
+		if err != nil && !store.IsNotFound(err) {
+			return sqlcgen.Video{}, false, err
+		}
+		if err == nil && processing.PlayableSeconds != nil && *processing.PlayableSeconds > 0 {
+			prefix := videoPrefix(id) + "/" + v.PackagingID.String()
+			v.S3Prefix, v.DurationSeconds = &prefix, processing.DurationSeconds
+			return v, true, nil
+		}
+	}
+	return sqlcgen.Video{}, false, pgx.ErrNoRows
 }
 
 func (s *Service) streamMAC(claims []byte) []byte {
