@@ -380,6 +380,12 @@ class StreamSession internal constructor(
     /** Files a player waits for now, with how many requests wait for each. */
     private val pinned = MutableStateFlow<Map<String, Int>>(emptyMap())
 
+    /**
+     * Files fetching ahead failed on lately, with when (epoch milliseconds) to try them again: until then the workers
+     * fetch the files after them, so one segment the server can't serve holds back none of the rest.
+     */
+    private val failedAhead = MutableStateFlow<Map<String, Long>>(emptyMap())
+
     @Volatile private var segments: List<CachedSegment> = emptyList()
 
     @Volatile private var inits: Map<String, List<String>> = emptyMap()
@@ -397,20 +403,41 @@ class StreamSession internal constructor(
         .takeIf(::isSafeFileName) ?: "master.m3u8"
 
     /** Starts once [after], an earlier session of the same video, stopped writing to its folder. */
+    @Suppress("TooGenericExceptionCaught") // Which failures may pass is isTransientDownloadFailure's to say.
     internal fun start(after: StreamSession?) {
         job.invokeOnCompletion {
             if (after == null) stopped.complete() else after.stopped.invokeOnCompletion { stopped.complete() }
         }
         cache.launchIn(this) {
             after?.stopped?.join()
-            ready.complete(runCatching { prepare() }.getOrElse { if (it is CancellationException) throw it else false })
+            try {
+                ready.complete(prepare())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // Offline or a busy server: the player tries again with a new session. Anything else means the
+                // package can't be read, and the player streams it directly.
+                if (isTransientDownloadFailure(failure)) ready.completeExceptionally(failure) else ready.complete(false)
+            }
         }
         repeat(PREFETCH_WORKERS) { cache.launchIn(this) { prefetch() } }
         cache.launchIn(this) { followLive() }
     }
 
-    /** Whether the cache can serve this video; false when its package could not be read, so play it directly. */
+    /**
+     * Whether the cache can serve this video; false when its package could not be read, so play it directly. Throws
+     * what stopped it from reading the package when that may pass (no network, a busy server): open it again later.
+     */
     suspend fun awaitReady(): Boolean = ready.await()
+
+    /** [awaitReady], but false rather than a failure: whether there is anything to fetch ahead. */
+    private suspend fun readyToFetch(): Boolean = try {
+        awaitReady()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
 
     /** Tells the cache where the playhead is now. */
     fun position(seconds: Double) {
@@ -585,28 +612,34 @@ class StreamSession internal constructor(
      */
     @Suppress("TooGenericExceptionCaught") // A failed fetch ahead is tried again later; playback asks on its own.
     private suspend fun prefetch() {
-        if (!awaitReady()) return
+        // Without the package's playlists there is nothing to fetch; the player opens a new session.
+        if (!readyToFetch()) return
         while (currentScopeActive()) {
             val seen = changes.value
             // Picked and marked in flight in one step, so the next worker picks the file after it.
             val next = pickLock.withLock {
                 cache.trim()
                 // In flight before the cache: a fetch is on disk before it leaves the flight, so one of the two has it.
-                val busy = inflight.value.keys
-                nextMissing(cache.sizes(videoId), busy)?.let { startFetch(it.first) }
+                val now = Clock.System.now().toEpochMilliseconds()
+                val busy = inflight.value.keys + failedAhead.value.filterValues { it > now }.keys
+                nextMissing(cache.sizes(videoId), busy)?.let { (name, _) -> name to startFetch(name) }
             }
             if (next == null) {
                 // Also look again once what the player just read is no longer protected.
                 withTimeoutOrNull(PROTECT_MS) { changes.first { it != seen } }
                 continue
             }
+            val (name, fetch) = next
             try {
-                next.await()
+                fetch.await()
+                failedAhead.update { it - name }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: NoRoomException) {
                 withTimeoutOrNull(PROTECT_MS) { changes.first { it != seen } }
             } catch (_: Exception) {
+                // Tried again in a while, for as long as the video plays; the other workers carry on past it.
+                failedAhead.update { it + (name to Clock.System.now().toEpochMilliseconds() + PREFETCH_RETRY_MS) }
                 delay(PREFETCH_RETRY_MS)
             }
         }
