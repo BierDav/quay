@@ -1,7 +1,11 @@
 package quay.ui.tv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -17,7 +21,6 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.ProfileChoice
-import quay.ui.shared.tv.TvSnapScrolling
 import quay.ui.theme.QuayPalette
 import quay.ui.theme.rememberQuayTypographyTokens
 
@@ -117,6 +120,7 @@ class TvConnectAccess(val isAllowed: () -> Boolean, val allow: () -> Unit)
  * 10-foot Android TV root: sign-in, then Home and title pages driven by the D-pad, reusing [HomeViewModel] and the
  * shared data layer from `:ui:shared` inside Compose for TV's `androidx.tv.material3.MaterialTheme`.
  */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec
 @Composable
 fun QuayTvApp(
     auth: TvAuthState,
@@ -131,12 +135,19 @@ fun QuayTvApp(
         colorScheme = QuayTvDarkColorScheme,
         typography = rememberQuayTvTypography(),
     ) {
-        // Lists jump to the item the remote focuses instead of gliding there, which the TV's chip can't keep up with.
         Surface(modifier = modifier.fillMaxSize()) {
-            TvSnapScrolling { QuayTvContent(auth, homeState, signIn, onSignOut, profiles) }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides TvFocusScroll) {
+                QuayTvContent(auth, homeState, signIn, onSignOut, profiles)
+            }
         }
     }
 }
+
+/**
+ * How lists glide to the item the remote focuses: only as far as shows it, as on a phone. Android TV's own rule keeps
+ * the focused item 30% from the edge, so every press scrolled and redrew the rows on the TV's slow chip.
+ */
+private object TvFocusScroll : BringIntoViewSpec
 
 @Composable
 private fun QuayTvContent(
