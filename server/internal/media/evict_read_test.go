@@ -190,6 +190,9 @@ func (f *evictFixture) serve(t *testing.T, header http.Header, start StreamStart
 	if afterOpen != nil {
 		afterOpen()
 	}
+	// As the stream handler does: without a Content-Type, ServeContent would
+	// sniff the file's start wherever .m4s has no registered type.
+	response.Header().Set("Content-Type", "video/iso.segment")
 	http.ServeContent(response, request, evictSegment, modified, file)
 	return response
 }

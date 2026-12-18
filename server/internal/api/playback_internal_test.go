@@ -65,6 +65,9 @@ func TestStreamStartIsWhereServeContentReads(t *testing.T) {
 			}
 			content := &firstRead{Reader: bytes.NewReader(make([]byte, size)), at: -1}
 			response := httptest.NewRecorder()
+			// As the stream handler does: without a Content-Type, ServeContent
+			// would sniff the file's start wherever .m4s has no registered type.
+			response.Header().Set("Content-Type", "video/iso.segment")
 			http.ServeContent(response, request, "segment.m4s", modified, content)
 			if response.Code != c.code || content.at != start {
 				t.Errorf("ServeContent answered %d from %d; want %d from %d", response.Code, content.at, c.code, start)
