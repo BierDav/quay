@@ -84,11 +84,17 @@ class StreamCache(
 
     /**
      * Starts caching [videoId], whose master playlist is at [masterUrl]; [refreshUrl] hands out a new one when the
-     * old one expired. Closes any earlier session of the same video.
+     * old one expired. [packageId] names the package the server plays (null when it does not say): what is cached
+     * of another package of the video is dropped. Closes any earlier session of the same video.
      */
-    fun open(videoId: String, masterUrl: String, refreshUrl: suspend () -> String): StreamSession {
+    fun open(
+        videoId: String,
+        masterUrl: String,
+        packageId: String? = null,
+        refreshUrl: suspend () -> String,
+    ): StreamSession {
         require(isSafeFileName(videoId)) { "Unexpected video ID" }
-        val session = StreamSession(this, videoId, masterUrl, refreshUrl, opened.updateAndGet { it + 1 })
+        val session = StreamSession(this, videoId, masterUrl, packageId, refreshUrl, opened.updateAndGet { it + 1 })
         var previous: StreamSession? = null
         sessions.update { current ->
             previous = current[videoId]
@@ -141,6 +147,16 @@ class StreamCache(
         lastUsed[videoId] = now
         SystemFileSystem.createDirectories(dir(videoId))
         Path(dir(videoId), USED).writeText(now.toString())
+    }
+
+    /** The package whose files are cached of [videoId], when known. */
+    internal suspend fun packageOf(videoId: String): String? =
+        lock.withLock { Path(dir(videoId), PACKAGE).readTextOrNull()?.trim()?.ifEmpty { null } }
+
+    /** Records that the files cached of [videoId] are of package [packageId]. */
+    internal suspend fun setPackage(videoId: String, packageId: String) = lock.withLock {
+        SystemFileSystem.createDirectories(dir(videoId))
+        Path(dir(videoId), PACKAGE).writeTextAtomically(packageId)
     }
 
     /** Forgets everything cached of [videoId]: its package changed. */
@@ -295,6 +311,7 @@ class StreamCache(
 
     private companion object {
         const val USED = ".used"
+        const val PACKAGE = ".package"
         const val KEEP_BEHIND_SECONDS = 60.0
         const val LIVE_RELOAD_MS = 6_000L
         val STREAM_RETRY_DELAYS_MS = listOf(500L, 1_000L, 2_000L, 4_000L)
@@ -322,6 +339,7 @@ class StreamSession internal constructor(
     private val cache: StreamCache,
     val videoId: String,
     private val masterUrl: String,
+    private val packageId: String?,
     private val refreshUrl: suspend () -> String,
     /** The order sessions were opened in. */
     internal val number: Long,
@@ -449,11 +467,8 @@ class StreamSession internal constructor(
             if (!refs.all(::isSafeFileName)) return false
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
         }
-        val dir = cache.dir(videoId)
-        val changed = playlists.any { (name, text) ->
-            Path(dir, name).readTextOrNull()?.let { !Hls.continues(it, text) } == true
-        }
-        if (changed) cache.reset(videoId)
+        if (changedSinceCached(playlists)) cache.reset(videoId)
+        if (packageId != null) cache.setPackage(videoId, packageId)
         cache.touch(videoId)
         val parsed = mutableMapOf<String, HlsMediaPlaylist>()
         for ((name, text) in playlists) {
@@ -465,6 +480,20 @@ class StreamSession internal constructor(
         }
         adopt(parsed)
         return true
+    }
+
+    /**
+     * Whether what is cached of the video is of another package than [playlists]. Files of another package (a new
+     * packaging attempt, which may reuse the names) are never mixed in; a growing playlist continues only within the
+     * package that made it.
+     */
+    private suspend fun changedSinceCached(playlists: Map<String, String>): Boolean {
+        val dir = cache.dir(videoId)
+        val cachedPackage = cache.packageOf(videoId)
+        val samePackage = packageId != null && cachedPackage == packageId
+        return cachedPackage != packageId || playlists.any { (name, text) ->
+            Path(dir, name).readTextOrNull()?.let { if (samePackage) !Hls.continues(it, text) else it != text } == true
+        }
     }
 
     private fun HlsMediaPlaylist.isSafe() = (initUris + segments.map { it.uri }).all(::isSafeFileName)
