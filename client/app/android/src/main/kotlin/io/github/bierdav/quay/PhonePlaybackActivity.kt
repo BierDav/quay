@@ -174,17 +174,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                 if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
             }
         }
-        // Awake while play is wanted, through stalls and while a failed stream is tried again, so a TV doesn't
-        // fall asleep (and pause) while it waits for the stream to come back.
-        lifecycleScope.launch {
-            snapshotFlow { playback?.status?.showsPause == true }.distinctUntilChanged().collect { awake ->
-                if (awake) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-            }
-        }
+        keepScreenOnWhilePlaying { playback }
         setContent {
             QuayTheme {
                 playback?.let { current ->
@@ -489,3 +479,16 @@ internal fun seekButtons(): List<CommandButton> = listOf(
         .setSlots(CommandButton.SLOT_FORWARD)
         .build(),
 )
+
+/** Keeps playback in front through buffering and retries while the viewer still wants it to play. */
+internal fun ComponentActivity.keepScreenOnWhilePlaying(playback: () -> PhonePlayback?) {
+    lifecycleScope.launch {
+        snapshotFlow { playback()?.status?.showsPause == true }.distinctUntilChanged().collect { awake ->
+            if (awake) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+}
