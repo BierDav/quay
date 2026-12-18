@@ -14,8 +14,10 @@ import androidx.tv.material3.darkColorScheme
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.tv.TvSnapScrolling
 import quay.ui.theme.QuayPalette
 import quay.ui.theme.rememberQuayTypographyTokens
 
@@ -129,26 +131,38 @@ fun QuayTvApp(
         colorScheme = QuayTvDarkColorScheme,
         typography = rememberQuayTvTypography(),
     ) {
+        // Lists jump to the item the remote focuses instead of gliding there, which the TV's chip can't keep up with.
         Surface(modifier = modifier.fillMaxSize()) {
-            when (auth) {
-                TvAuthState.Loading -> TvLoadingScreen()
+            TvSnapScrolling { QuayTvContent(auth, homeState, signIn, onSignOut, profiles) }
+        }
+    }
+}
 
-                is TvAuthState.ChoosingProfile -> profiles?.let { TvProfilePicker(auth.profiles, auth.error, it) }
+@Composable
+private fun QuayTvContent(
+    auth: TvAuthState,
+    homeState: HomeUiState,
+    signIn: TvSignIn,
+    onSignOut: () -> Unit,
+    profiles: TvProfiles?,
+) {
+    when (auth) {
+        TvAuthState.Loading -> TvLoadingScreen()
 
-                is TvAuthState.SignedOut ->
-                    TvSignInScreen(
-                        auth.server,
-                        auth.error,
-                        signIn,
-                        onBack = profiles?.takeIf {
-                            auth.canGoBack
-                        }?.let { it::back },
-                    )
+        is TvAuthState.ChoosingProfile -> profiles?.let { TvProfilePicker(auth.profiles, auth.error, it) }
 
-                is TvAuthState.SignedIn -> key(auth.session.store) {
-                    TvSignedInApp(auth.session, homeState, onSignOut)
-                }
-            }
+        is TvAuthState.SignedOut ->
+            TvSignInScreen(
+                auth.server,
+                auth.error,
+                signIn,
+                onBack = profiles?.takeIf {
+                    auth.canGoBack
+                }?.let { it::back },
+            )
+
+        is TvAuthState.SignedIn -> key(auth.session.store) {
+            TvSignedInApp(auth.session, homeState, onSignOut)
         }
     }
 }

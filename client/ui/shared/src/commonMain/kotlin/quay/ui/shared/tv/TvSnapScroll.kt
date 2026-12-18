@@ -1,8 +1,12 @@
 package quay.ui.shared.tv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -14,15 +18,58 @@ import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.relocation.BringIntoViewModifierNode
 import androidx.compose.ui.relocation.bringIntoView
+import androidx.compose.ui.unit.toSize
 import kotlin.math.abs
 
 /**
- * On a TV, scrolls this container at once, in one frame, to show the item the remote moves focus to: as little as
- * shows it, as Compose would, without the glide. Goes on the container just before its scrolling ([state]'s
- * `verticalScroll`, or a lazy list's own modifier). Off a TV it leaves scrolling to Compose.
+ * Turns off Compose's own scrolling to the focused item under [content], so the containers there that have
+ * [tvSnapScroll] jump to it instead. Compose glides there on a spring of a few dozen frames, on Android TV keeping
+ * the focused item 30% from the edge, so every press scrolls; on a TV's slow chip each of those frames lays out
+ * and draws the rows again. [TvRemoteScope] sets it up for the web app's TV mode.
+ */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec
+@Composable
+fun TvSnapScrolling(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides TvNoFocusScroll, content = content)
+}
+
+/**
+ * Under [TvSnapScrolling], scrolls this container at once, in one frame, to show the item the remote moves focus
+ * to: as little as shows it, as Compose would, without the glide. Goes on the container just before its scrolling
+ * ([state]'s `verticalScroll`, or a lazy list's own modifier). Elsewhere it leaves scrolling to Compose.
  */
 fun Modifier.tvSnapScroll(state: ScrollableState, orientation: Orientation): Modifier =
     this then TvSnapScrollElement(state, orientation)
+
+/**
+ * Asks the containers around this one to show all of it when the remote moves focus to an item inside, instead of
+ * only that item: a row of cards shows with its title.
+ */
+fun Modifier.tvShowWhole(): Modifier = this then TvShowWholeElement
+
+private object TvShowWholeElement : ModifierNodeElement<TvShowWholeNode>() {
+    override fun create() = TvShowWholeNode()
+
+    override fun update(node: TvShowWholeNode) = Unit
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tvShowWhole"
+    }
+
+    override fun equals(other: Any?) = other === this
+
+    override fun hashCode() = "tvShowWhole".hashCode()
+}
+
+private class TvShowWholeNode :
+    Modifier.Node(),
+    BringIntoViewModifierNode {
+    override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
+        if (!isAttached) return
+        val size = requireLayoutCoordinates().size.toSize()
+        bringIntoView { Rect(Offset.Zero, size) }
+    }
+}
 
 private class TvSnapScrollElement(private val state: ScrollableState, private val orientation: Orientation) :
     ModifierNodeElement<TvSnapScrollNode>() {
@@ -54,13 +101,16 @@ private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orie
         val child = boundsProvider() ?: return
         if (!childCoordinates.isAttached) return
         val local = Rect(own.localPositionOf(childCoordinates, child.topLeft), child.size)
-        val distance = if (currentValueOf(LocalTvMode)) snapDistance(local, own) else 0f
+        val distance = if (snaps()) snapDistance(local, own) else 0f
         val scrolled = if (distance != 0f) state.scrollBy(distance) else 0f
         // Then the containers around this one, with the item where this one has just moved it.
         val shift = if (orientation == Orientation.Vertical) Offset(0f, -scrolled) else Offset(-scrolled, 0f)
         val shifted = local.translate(shift)
         bringIntoView { shifted }
     }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun snaps() = currentValueOf(LocalBringIntoViewSpec) === TvNoFocusScroll
 
     private fun snapDistance(item: Rect, own: LayoutCoordinates): Float = if (orientation == Orientation.Vertical) {
         scrollDistance(item.top, item.height, own.size.height.toFloat())

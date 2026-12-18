@@ -142,13 +142,12 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.LocalTvRemote
 import quay.ui.shared.tv.RemoteMediaKey
+import quay.ui.shared.tv.TV_SEEK_SETTLE_MS
 import quay.ui.shared.tv.TvVerticalKeys
 import kotlin.time.Clock
 
 private const val SEEK_STEP_MS = 10_000L
 
-/** How long the remote rests on the seeker before the video follows its thumb. */
-private const val TV_SEEK_SETTLE_MS = 800L
 private const val CONTROLS_TIMEOUT_MS = 3_000L
 
 /**
