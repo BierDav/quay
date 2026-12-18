@@ -1,19 +1,28 @@
 package quay.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -28,6 +37,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -35,14 +45,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.DrawerValue
-import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.ModalNavigationDrawer
-import androidx.tv.material3.NavigationDrawerItem
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import androidx.tv.material3.rememberDrawerState
 import quay.ui.shared.home.HomeUiState
 
 /** Room the collapsed sidebar takes on the left of every top-level screen. */
@@ -140,7 +148,11 @@ internal fun TvSignedInApp(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
+/**
+ * The sidebar: a rail of icons that opens over the screen, with labels, while it has focus. It opens and closes in
+ * one frame: Compose for TV's drawer animates its width and items for some 20 frames that each redraw the screen.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TvSidebar(
     selected: TvTab,
@@ -150,34 +162,82 @@ private fun TvSidebar(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        scrimBrush = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.9f), Color.Transparent)),
-        modifier = modifier,
-        drawerContent = {
-            Column(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(horizontal = 12.dp, vertical = TvSafeVertical)
-                    .selectableGroup()
-                    // Entering the sidebar lands on the open destination, not on whichever icon is nearest.
-                    .focusProperties { enter = { selectedFocus } }
-                    .focusGroup()
-                    .onFocusChanged { onFocusChange(it.hasFocus) },
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            ) {
-                TvTab.entries.forEach { tab ->
-                    NavigationDrawerItem(
-                        selected = tab == selected,
-                        onClick = { onSelect(tab) },
-                        leadingContent = { Icon(tab.icon, contentDescription = null) },
-                        modifier = if (tab == selected) Modifier.focusRequester(selectedFocus) else Modifier,
-                    ) { Text(tab.label) }
-                }
-            }
-        },
-    ) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(start = TvRailWidth)) { content() }
+        if (open) Box(Modifier.fillMaxSize().background(SidebarScrim))
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 12.dp, vertical = TvSafeVertical)
+                .selectableGroup()
+                // Entering the sidebar lands on the open destination, not on whichever icon is nearest.
+                .focusProperties { enter = { selectedFocus } }
+                .focusGroup()
+                .onFocusChanged {
+                    open = it.hasFocus
+                    onFocusChange(it.hasFocus)
+                },
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            TvTab.entries.forEach { tab ->
+                TvSidebarItem(
+                    tab = tab,
+                    selected = tab == selected,
+                    open = open,
+                    onClick = { onSelect(tab) },
+                    modifier = if (tab == selected) Modifier.focusRequester(selectedFocus) else Modifier,
+                )
+            }
+        }
     }
 }
+
+/** Darkens the screen behind the open sidebar, most on the left where its labels are. */
+private val SidebarScrim = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.9f), Color.Transparent))
+
+/** One destination: its icon, and its label while the sidebar is [open]; light while focused. */
+@Composable
+private fun TvSidebarItem(
+    tab: TvTab,
+    selected: Boolean,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val container = when {
+        focused -> colors.onSurface
+        selected -> colors.surfaceVariant.copy(alpha = 0.8f)
+        else -> Color.Transparent
+    }
+    val ink = if (focused) colors.inverseOnSurface else colors.onSurface.copy(alpha = 0.8f)
+    Row(
+        modifier
+            .width(if (open) SidebarOpenWidth else SidebarIconWidth)
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(container)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides ink) {
+            Box(Modifier.width(SidebarIconWidth), contentAlignment = Alignment.Center) {
+                Icon(tab.icon, contentDescription = if (open) null else tab.label)
+            }
+            if (open) Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
+    }
+}
+
+/** A sidebar item's width: just its icon in the rail, with its label while open. */
+private val SidebarIconWidth = 56.dp
+private val SidebarOpenWidth = 256.dp
