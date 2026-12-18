@@ -2,8 +2,8 @@ package media
 
 import (
 	"context"
-	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"testing"
@@ -17,12 +17,15 @@ import (
 	"github.com/BierDav/quay/server/internal/store/storetest"
 )
 
-// uploadStorage takes multipart uploads and forgets their bytes.
+// uploadStorage takes uploads and forgets their bytes.
 type uploadStorage struct {
 	Storage
 }
 
-func (uploadStorage) Begin(context.Context, string) (string, error) { return "multipart", nil }
+func (uploadStorage) Put(_ context.Context, _ string, source io.Reader, _ int64, _ string) error {
+	_, err := io.Copy(io.Discard, source)
+	return err
+}
 
 func (uploadStorage) PutPart(_ context.Context, _, _ string, _ int, _ int64, source io.Reader) error {
 	_, err := io.Copy(io.Discard, source)
@@ -32,7 +35,7 @@ func (uploadStorage) PutPart(_ context.Context, _, _ string, _ int, _ int64, sou
 func (uploadStorage) Complete(context.Context, string, string, int64, int64) error { return nil }
 
 func (uploadStorage) Get(context.Context, string) (io.ReadSeekCloser, int64, time.Time, error) {
-	return nil, 0, time.Time{}, errors.New("not stored")
+	return nil, 0, time.Time{}, fs.ErrNotExist
 }
 
 func (uploadStorage) Abort(context.Context, string, string) error { return nil }
@@ -159,7 +162,9 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 		wantProcessing(ctx, t, db, first.ID, model.VideoStatePackaging, stageEncoding, 0.61)
 
 		// Renewing the lease keeps the progress; an attempt that lost the video stores nothing.
-		if _, leaseErr := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{ID: first.ID, PackagingID: &packaging}); leaseErr != nil {
+		if _, leaseErr := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+			LeaseSeconds: packageLease.Seconds(), ID: first.ID, PackagingID: packaging,
+		}); leaseErr != nil {
 			t.Fatal(leaseErr)
 		}
 		stale := service.recordPackaging(first.ID, uuid.New())

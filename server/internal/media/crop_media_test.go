@@ -73,7 +73,7 @@ func packageLocal(ctx context.Context, t *testing.T, source string) (string, sql
 		t.Fatal(err)
 	}
 	var out sqlcgen.FinishPackagedVideoParams
-	if err := remux(ctx, dir, input, probe, &out, nil, nil); err != nil {
+	if err := remux(ctx, dir, input, probe, &out, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return dir, out, input, probe
@@ -186,7 +186,7 @@ func (d dirStorage) Get(_ context.Context, key string) (io.ReadSeekCloser, int64
 
 func (d dirStorage) Put(_ context.Context, key string, source io.Reader, _ int64, _ string) error {
 	path := filepath.Join(d.root, filepath.FromSlash(key))
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // A key under the test's scratch directory.
 		return err
 	}
 	return writeFile(path, source)

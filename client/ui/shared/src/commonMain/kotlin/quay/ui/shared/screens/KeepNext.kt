@@ -12,6 +12,13 @@ import quay.ui.shared.QuayPlatformBridge
 
 internal fun SelectShowEpisodes.ref() = EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id)
 
+/**
+ * [ref] for downloads: an episode whose package is still being made ([SelectShowEpisodes.live]) plays, but has
+ * nothing to download until it is ready.
+ */
+internal fun SelectShowEpisodes.downloadRef() =
+    EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id.takeUnless { live })
+
 /** How notifications name an episode's download. */
 internal fun episodeDownloadLabel(showName: String, episode: EpisodeRef) =
     "$showName S${episode.seasonNumber}E${episode.episodeNumber}"
@@ -34,7 +41,7 @@ internal suspend fun keepNextFrom(
     if (!platform.supportsDownloads || !platform.isSeriesTracked(titleId)) return
     val episodes = withContext(IoDispatcher) {
         store.session.database.titlesQueries.selectShowEpisodes(titleId).awaitAsList()
-    }.map { it.ref() }
+    }.map { it.downloadRef() }
     // Keep next may have been turned off while the episodes loaded.
     if (!platform.isSeriesTracked(titleId)) return
     val plan = smartDownloadPlan(episodes, episodeId, platform.downloads.value.keys, SMART_DOWNLOAD_WINDOW)

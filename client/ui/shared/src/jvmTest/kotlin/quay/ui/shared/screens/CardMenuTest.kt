@@ -202,6 +202,7 @@ class CardMenuTest {
                                     air_date = null,
                                     runtime_minutes = 58,
                                     video_id = null,
+                                    live = false,
                                 ),
                                 epProgress = null,
                                 epDownload = null,

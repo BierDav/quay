@@ -35,6 +35,15 @@ import kotlin.time.Clock
 /** The stream cache's size unless the user picks another. */
 const val DEFAULT_STREAM_CACHE_BYTES: Long = 1L shl 30
 
+/** A video's master playlist at [url], of the package [packageId] (null when the server does not say). */
+data class StreamUrl(val url: String, val packageId: String? = null)
+
+/**
+ * The server now plays another package of the video than the session's: the session fails rather than mix the two,
+ * and the player opens the video again, in a new session.
+ */
+class StreamPackageChangedException : IllegalStateException("The server replaced the package this stream plays")
+
 /**
  * Keeps what the player streams on disk, up to [maxBytes]: every file a player asks for goes through it, and while
  * a video plays it fetches ahead of the playhead to the end of the video, as far as the size allows. It makes room
@@ -52,6 +61,8 @@ class StreamCache(
     private val http: HlsHttp = HlsHttp(),
     private val keepBehindSeconds: Double = KEEP_BEHIND_SECONDS,
     private val retryDelaysMs: List<Long> = STREAM_RETRY_DELAYS_MS,
+    /** How often the playlists of a package still being made are read again for the segments added since. */
+    internal val liveReloadMs: Long = LIVE_RELOAD_MS,
 ) {
     private val lock = Mutex()
     private var index: MutableMap<String, MutableMap<String, Long>>? = null
@@ -82,11 +93,18 @@ class StreamCache(
 
     /**
      * Starts caching [videoId], whose master playlist is at [masterUrl]; [refreshUrl] hands out a new one when the
-     * old one expired. Closes any earlier session of the same video.
+     * old one expired. [packageId] names the package the server plays (null when it does not say): what is cached
+     * of another package of the video is dropped, and the session fails once a new URL is of another package.
+     * Closes any earlier session of the same video.
      */
-    fun open(videoId: String, masterUrl: String, refreshUrl: suspend () -> String): StreamSession {
+    fun open(
+        videoId: String,
+        masterUrl: String,
+        packageId: String? = null,
+        refreshUrl: suspend () -> StreamUrl,
+    ): StreamSession {
         require(isSafeFileName(videoId)) { "Unexpected video ID" }
-        val session = StreamSession(this, videoId, masterUrl, refreshUrl, opened.updateAndGet { it + 1 })
+        val session = StreamSession(this, videoId, masterUrl, packageId, refreshUrl, opened.updateAndGet { it + 1 })
         var previous: StreamSession? = null
         sessions.update { current ->
             previous = current[videoId]
@@ -139,6 +157,16 @@ class StreamCache(
         lastUsed[videoId] = now
         SystemFileSystem.createDirectories(dir(videoId))
         Path(dir(videoId), USED).writeText(now.toString())
+    }
+
+    /** The package whose files are cached of [videoId], when known. */
+    internal suspend fun packageOf(videoId: String): String? =
+        lock.withLock { Path(dir(videoId), PACKAGE).readTextOrNull()?.trim()?.ifEmpty { null } }
+
+    /** Records that the files cached of [videoId] are of package [packageId]. */
+    internal suspend fun setPackage(videoId: String, packageId: String) = lock.withLock {
+        SystemFileSystem.createDirectories(dir(videoId))
+        Path(dir(videoId), PACKAGE).writeTextAtomically(packageId)
     }
 
     /** Forgets everything cached of [videoId]: its package changed. */
@@ -293,7 +321,9 @@ class StreamCache(
 
     private companion object {
         const val USED = ".used"
+        const val PACKAGE = ".package"
         const val KEEP_BEHIND_SECONDS = 60.0
+        const val LIVE_RELOAD_MS = 6_000L
         val STREAM_RETRY_DELAYS_MS = listOf(500L, 1_000L, 2_000L, 4_000L)
     }
 }
@@ -310,12 +340,17 @@ internal data class CachedSegment(
 /**
  * One video playing through the [StreamCache]. The player reads every file through [file], by the name it has in
  * the server's flat package folder; [position] tells the cache where the playhead is.
+ *
+ * A package the server still makes ([live]) has playlists that grow until they end: the session reads them again
+ * whenever the player asks for one and every [StreamCache.liveReloadMs], and fetches ahead only what they list, so
+ * segments that do not exist yet are never asked for.
  */
 class StreamSession internal constructor(
     private val cache: StreamCache,
     val videoId: String,
     private val masterUrl: String,
-    private val refreshUrl: suspend () -> String,
+    private val packageId: String?,
+    private val refreshUrl: suspend () -> StreamUrl,
     /** The order sessions were opened in. */
     internal val number: Long,
 ) {
@@ -328,6 +363,9 @@ class StreamSession internal constructor(
     private val refreshLock = Mutex()
 
     @Volatile private var baseUrl = masterUrl
+
+    /** Set once the server plays another package of the video: no URL of this session's package is left. */
+    @Volatile private var packageChanged = false
     private val ready = CompletableDeferred<Boolean>()
     private val playhead = MutableStateFlow(0.0)
 
@@ -346,6 +384,14 @@ class StreamSession internal constructor(
 
     @Volatile private var inits: Map<String, List<String>> = emptyMap()
 
+    /** Every media playlist as last read, by name. */
+    @Volatile private var media: Map<String, HlsMediaPlaylist> = emptyMap()
+
+    /** Whether a playlist of the package has not ended: the server still makes it. */
+    @Volatile var live: Boolean = false
+        private set
+    private val reloadLock = Mutex()
+
     /** The master playlist's name; the player opens the video at this name. */
     val entryName: String = masterUrl.substringBefore('#').substringBefore('?').substringAfterLast('/')
         .takeIf(::isSafeFileName) ?: "master.m3u8"
@@ -360,6 +406,7 @@ class StreamSession internal constructor(
             ready.complete(runCatching { prepare() }.getOrElse { if (it is CancellationException) throw it else false })
         }
         repeat(PREFETCH_WORKERS) { cache.launchIn(this) { prefetch() } }
+        cache.launchIn(this) { followLive() }
     }
 
     /** Whether the cache can serve this video; false when its package could not be read, so play it directly. */
@@ -398,6 +445,8 @@ class StreamSession internal constructor(
             requested.update { it + name }
             wake()
         }
+        // A player reads the playlists of a package still being made again and again, for what was added since.
+        if (live && name.endsWith(".m3u8")) reloadForPlayer(name)
         // What the player asks for stays while it is fetched and a while after, until the player read it, even
         // ahead of where the playhead is.
         pinned.update { it + (name to (it[name] ?: 0) + 1) }
@@ -431,23 +480,99 @@ class StreamSession internal constructor(
             if (!refs.all(::isSafeFileName)) return false
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
         }
-        val dir = cache.dir(videoId)
-        val changed = playlists.any { (name, text) -> Path(dir, name).readTextOrNull()?.let { it != text } == true }
-        if (changed) cache.reset(videoId)
+        if (changedSinceCached(playlists)) cache.reset(videoId)
+        if (packageId != null) cache.setPackage(videoId, packageId)
         cache.touch(videoId)
-        val timeline = mutableListOf<CachedSegment>()
-        val initsByPlaylist = mutableMapOf<String, List<String>>()
+        val parsed = mutableMapOf<String, HlsMediaPlaylist>()
         for ((name, text) in playlists) {
             cache.putText(videoId, name, text)
             if (name == entryName && Hls.isMaster(text)) continue
-            val media = Hls.parseMedia(text)
-            if (!(media.initUris + media.segments.map { it.uri }).all(::isSafeFileName)) return false
-            initsByPlaylist[name] = media.initUris
-            media.segments.mapTo(timeline) { CachedSegment(videoId, it.uri, name, it.startSeconds, it.endSeconds) }
+            val playlist = Hls.parseMedia(text)
+            if (!playlist.isSafe()) return false
+            parsed[name] = playlist
         }
-        segments = timeline.sortedWith(compareBy({ it.start }, { it.playlist }))
-        inits = initsByPlaylist
+        adopt(parsed)
         return true
+    }
+
+    /**
+     * Whether what is cached of the video is of another package than [playlists]. Files of another package (a new
+     * packaging attempt, which may reuse the names) are never mixed in; a growing playlist continues only within the
+     * package that made it.
+     */
+    private suspend fun changedSinceCached(playlists: Map<String, String>): Boolean {
+        val dir = cache.dir(videoId)
+        val cachedPackage = cache.packageOf(videoId)
+        val samePackage = packageId != null && cachedPackage == packageId
+        return cachedPackage != packageId || playlists.any { (name, text) ->
+            Path(dir, name).readTextOrNull()?.let { if (samePackage) !Hls.continues(it, text) else it != text } == true
+        }
+    }
+
+    private fun HlsMediaPlaylist.isSafe() = (initUris + segments.map { it.uri }).all(::isSafeFileName)
+
+    /** Takes [playlists] as the package's timeline, and whether it is [live]. */
+    private fun adopt(playlists: Map<String, HlsMediaPlaylist>) {
+        media = playlists
+        segments = playlists.flatMap { (name, playlist) ->
+            playlist.segments.map { CachedSegment(videoId, it.uri, name, it.startSeconds, it.endSeconds) }
+        }.sortedWith(compareBy({ it.start }, { it.playlist }))
+        inits = playlists.mapValues { it.value.initUris }
+        live = playlists.values.any { !it.ended }
+    }
+
+    /** Reads the playlists of a package still being made again, until they all ended. */
+    @Suppress("TooGenericExceptionCaught") // A failed read is tried again at the next turn.
+    private suspend fun followLive() {
+        if (!awaitReady()) return
+        while (currentScopeActive() && live) {
+            delay(cache.liveReloadMs)
+            try {
+                reload(media.keys)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Played from what is cached until the server answers again.
+            }
+        }
+    }
+
+    /** Reads [name] again for the player; a failure serves what is cached, as a player tolerates a stale one. */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun reloadForPlayer(name: String) {
+        try {
+            if (name == entryName) {
+                cache.putText(videoId, name, withFreshUrl { cache.fetchText(resolveUrl(it, name)) })
+            } else {
+                reload(listOf(name))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (changed: StreamPackageChangedException) {
+            // The player stops at this package's end otherwise; failing lets it open the new one.
+            throw changed
+        } catch (_: Exception) {
+            // What is cached stays.
+        }
+    }
+
+    /** Reads the media playlists [names] again and takes what they list now. */
+    private suspend fun reload(names: Collection<String>) = reloadLock.withLock {
+        val updated = media.toMutableMap()
+        for (name in names) {
+            val text = withFreshUrl { cache.fetchText(resolveUrl(it, name)) }
+            val playlist = Hls.parseMedia(text)
+            if (!playlist.isSafe()) continue
+            cache.putText(videoId, name, text)
+            updated[name] = playlist
+        }
+        val wasLive = live
+        adopt(updated)
+        if (wasLive && !live) {
+            // The finished package's master playlist names its subtitles too.
+            cache.putText(videoId, entryName, withFreshUrl { cache.fetchText(resolveUrl(it, entryName)) })
+        }
+        wake()
     }
 
     /** Makes sure two workers fetching ahead never pick the same file. */
@@ -634,7 +759,15 @@ class StreamSession internal constructor(
     }
 
     private suspend fun refresh(seen: String): String = refreshLock.withLock {
-        if (baseUrl == seen) baseUrl = refreshUrl()
+        if (packageChanged) throw StreamPackageChangedException()
+        if (baseUrl == seen) {
+            val fresh = refreshUrl()
+            if (packageId != null && fresh.packageId != packageId) {
+                packageChanged = true
+                throw StreamPackageChangedException()
+            }
+            baseUrl = fresh.url
+        }
         baseUrl
     }
 

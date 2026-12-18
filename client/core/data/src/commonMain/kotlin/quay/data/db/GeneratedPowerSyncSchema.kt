@@ -276,6 +276,8 @@ public val QuayPowerSyncSchema: Schema = Schema(
             Column.text("state"),
             Column.text("stage"),
             Column.real("progress"),
+            Column.real("duration_seconds"),
+            Column.real("playable_seconds"),
             Column.text("created_at"),
             Column.text("updated_at"),
         ),

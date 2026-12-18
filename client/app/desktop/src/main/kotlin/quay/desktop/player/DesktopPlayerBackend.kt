@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import quay.data.download.StreamUrl
 import quay.data.sync.ProfileSyncStore
 import quay.desktop.DesktopAuth
 import quay.desktop.DesktopConnect
@@ -37,8 +38,8 @@ internal class DesktopPlayerBackend(
         if (local != null) return PlayerStream(local)
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId, profile) }.onFailure { hold.release() }.getOrThrow()
-        val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl) {
-            auth.startPlayback(videoId, profile).streamUrl
+        val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl, remote.packageId) {
+            auth.startPlayback(videoId, profile).let { StreamUrl(it.streamUrl, it.packageId) }
         }
         val cached = try {
             session.awaitReady()
@@ -47,9 +48,11 @@ internal class DesktopPlayerBackend(
             hold.release()
             throw cancelled
         }
+        // A package the server still makes grows until it ends; the player shows the whole video's duration.
+        val live = if (remote.live == true) remote.durationSeconds ?: 0.0 else null
         if (!cached) {
             session.close()
-            return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release)
+            return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release, liveDurationSeconds = live)
         }
         return PlayerStream(
             url = LocalHlsServer.streamUrl(session),
@@ -61,6 +64,7 @@ internal class DesktopPlayerBackend(
             },
             shareUrl = remote.streamUrl,
             onPosition = session::position,
+            liveDurationSeconds = live,
         )
     }
 

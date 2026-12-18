@@ -283,7 +283,10 @@ internal class DesktopAuth(
      */
     suspend fun downloadStreamUrl(videoId: String): String = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Not signed in.")
-        startPlayback(videoId, session.profileId).streamUrl
+        val playback = startPlayback(videoId, session.profileId)
+        // Only a ready package is downloaded, never one still being made.
+        check(playback.live != true) { "This video is still being packaged" }
+        playback.streamUrl
     }
 
     /**
