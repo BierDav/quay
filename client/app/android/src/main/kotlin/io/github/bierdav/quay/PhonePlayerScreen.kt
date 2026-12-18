@@ -90,13 +90,13 @@ internal fun PhonePlayerScreen(
     playNext: ((PlaybackRequest) -> Unit)? = null,
 ) {
     val remote = remember { TvRemote() }
-    LaunchedEffect(remote, keys) { keys.collect { remote.press(it.media) } }
     val next = rememberPhoneNextEpisode(playback, playNext)
     val activity = LocalActivity.current as Activity
     val levels = remember(activity) { PlayerLevels(activity) }
     LaunchedEffect(levels) { levels.applyVolumeChanges() }
     var level by remember { mutableStateOf<LevelFeedback?>(null) }
     val hud = rememberPlayerHud(playback)
+    LaunchedEffect(remote, hud, keys) { keys.collect { key -> key.media?.let(remote::press) ?: hud.reveal() } }
     val extras = rememberPhonePlayerExtras(playback, pip, canUsePip && !tv, enterPip)
     val video = remember { PhoneVideoState() }
     val displayInsets = if (pip) VideoDisplayInsets.Zero else videoDisplayInsetsPx()
@@ -131,6 +131,7 @@ internal fun PhonePlayerScreen(
                     level = it
                 }
             },
+            videoActions = if (tv) emptyList() else remember(levels) { levelActions(levels) },
             overlay = {
                 PlayerLevelHud(
                     level,

@@ -22,10 +22,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.VideoSize
@@ -124,27 +120,33 @@ internal class PlayerLevels(private val activity: Activity) {
 }
 
 /**
+ * What the brightness and volume swipes do, as accessibility actions; the shared player puts them on the video with
+ * its own seeks, as the video's node can carry only one list of them.
+ */
+internal fun levelActions(levels: PlayerLevels): List<CustomAccessibilityAction> =
+    PlayerLevel.entries.flatMap { level ->
+        listOf(
+            CustomAccessibilityAction("Increase " + level.label.lowercase()) {
+                levels.adjust(level, .1f)
+                true
+            },
+            CustomAccessibilityAction("Decrease " + level.label.lowercase()) {
+                levels.adjust(level, -.1f)
+                true
+            },
+        )
+    }
+
+/**
  * The phone's own swipes on the video: up and down along the left edge set the screen's brightness, along the right
- * edge the volume, each [feedback] shows while it lasts. The shared player handles taps and double taps.
+ * edge the volume, each [feedback] shows while it lasts. The shared player handles taps and double taps; their
+ * accessibility actions are [levelActions].
  */
 @Composable
 internal fun Modifier.levelGestures(levels: PlayerLevels, feedback: (LevelFeedback?) -> Unit): Modifier {
     val report = rememberUpdatedState(feedback)
     val haptics = rememberLevelHaptics()
-    return semantics {
-        customActions = PlayerLevel.entries.flatMap { level ->
-            listOf(
-                CustomAccessibilityAction("Increase " + level.label.lowercase()) {
-                    levels.adjust(level, .1f)
-                    true
-                },
-                CustomAccessibilityAction("Decrease " + level.label.lowercase()) {
-                    levels.adjust(level, -.1f)
-                    true
-                },
-            )
-        }
-    }.pointerInput(levels, haptics) {
+    return pointerInput(levels, haptics) {
         awaitEachGesture {
             trackLevelGesture(levels, haptics) { report.value(it) }
         }

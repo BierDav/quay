@@ -215,9 +215,9 @@ internal class TrafficLightLayout(metrics: TrafficLightMetrics) {
 
 /**
  * What the video under the HUD is to do: scale as [zoom] says, and keep its subtitles [subtitleBottom] above the
- * bottom edge, clear of the timeline while the [hudVisible].
+ * bottom edge, clear of the timeline while the HUD shows.
  */
-class PlayerVideoFrame(val zoom: VideoZoom, val hudVisible: Boolean, val subtitleBottom: Dp)
+class PlayerVideoFrame(val zoom: VideoZoom, val subtitleBottom: Dp)
 
 /**
  * The player's screen, the same on every platform: the HUD with its gradients, title, morphing play button, seeker
@@ -228,8 +228,9 @@ class PlayerVideoFrame(val zoom: VideoZoom, val hudVisible: Boolean, val subtitl
  *
  * [hud] is the HUD's state ([rememberPlayerHud]), [extras] what the platform adds (picture in picture, AirPlay and
  * Cast, where the video plays while it isn't here), and [next] the next episode, offered in a show's credits.
- * [gestureModifier] adds the host's touch gestures to the video's own (Android's brightness and volume swipes), [overlay]
- * draws over the HUD what those show, and the HUD keeps clear of [insets] (a phone's cutouts and rounded corners).
+ * [gestureModifier] adds the host's touch gestures to the video's own (Android's brightness and volume swipes), with
+ * [videoActions] as their accessibility actions beside the seeks, [overlay] draws over the HUD what those show, and the
+ * HUD keeps clear of [insets] (a phone's cutouts and rounded corners).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // The screen's layers, as they stack.
@@ -241,6 +242,7 @@ fun PlayerScaffold(
     close: () -> Unit,
     modifier: Modifier = Modifier,
     gestureModifier: Modifier = Modifier,
+    videoActions: List<CustomAccessibilityAction> = emptyList(),
     next: NextEpisodeState? = null,
     extras: PlayerExtras = PlayerExtras.None,
     insets: WindowInsets = WindowInsets(0),
@@ -280,11 +282,22 @@ fun PlayerScaffold(
     // while the host asks, e.g. with its AirPlay menu open.
     val hostPins = extras.elsewhere != null || extras.pinsControls
     val hudPinned = hostPins || hud.pinnedBy(onControls)
+    // On a TV, once the HUD times out with the remote on one of its controls, focus goes back to the video and the
+    // HUD hides with it, rather than the focused control keeping it over the video.
+    LaunchedEffect(tv, onControls, hud.controls) {
+        if (tv && onControls && !hud.controls) runCatching { focus.requestFocus() }
+    }
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hudVisible = !videoOnly && (hudPinned || heldWhile(fullscreen.settling, hud.controls && hud.panel == null))
     val titleOnly = hud.titleOnly && !hostPins
     val loading = rememberSteadyLoading(playback.loading)
-    val back = playerBackHandler(hud, { onControls }, { runCatching { focus.requestFocus() } }, close)
+    val back = playerBackHandler(
+        hud,
+        onControls = { onControls },
+        hudUp = { tv && !hostPins && hud.controls && !hud.titleOnly },
+        toVideo = { runCatching { focus.requestFocus() } },
+        close = close,
+    )
     val backProgress = (back.transitionState as? NavigationEventTransitionState.InProgress)?.latestEvent?.progress ?: 0f
     val lights = remember(window) {
         window.takeIf {
@@ -316,11 +329,11 @@ fun PlayerScaffold(
         // A TV's web engine can't afford the HUD's live blur: its controls sit on their plain tint there. Picture in
         // picture shows none of the HUD.
         Box(Modifier.fillMaxSize().hazeSourceUnless(tv || videoOnly, haze)) {
-            video(PlayerVideoFrame(hud.zoom, hudVisible && !titleOnly, subtitleBottom), Modifier.fillMaxSize())
+            video(PlayerVideoFrame(hud.zoom, subtitleBottom), Modifier.fillMaxSize())
             PlayerCover(preview.coverUrl, extras.elsewhere != null, playback.showsVideo, Modifier.matchParentSize())
         }
         if (videoOnly) return@Box
-        PlayerTapLayer(playback, hud, window, fullscreen, Modifier.matchParentSize(), gestureModifier)
+        PlayerTapLayer(playback, hud, window, fullscreen, Modifier.matchParentSize(), gestureModifier, videoActions)
         CompositionLocalProvider(LocalPlayerBackdrop provides haze.takeUnless { tv }) {
             PlayerChrome(
                 playback = playback,
@@ -483,8 +496,11 @@ private fun rememberPointerInside(hud: PlayerHud, window: PlayerWindow, fullscre
 /**
  * Clicks on the video pause and double-clicks go fullscreen. On a touch screen a tap shows or hides the HUD instead,
  * and a double tap on either half seeks ten seconds back or on. Windowed on macOS, dragging the video moves the
- * window. [gestureModifier] adds the host's own.
+ * window. [gestureModifier] adds the host's own gestures, and [hostActions] their accessibility actions: the node has
+ * one list of them, so they go in with the seeks rather than in a semantics block of their own, which would replace
+ * them.
  */
+@Suppress("LongParameterList") // The video's gestures: the HUD's, the window's and the host's.
 @Composable
 private fun PlayerTapLayer(
     playback: PlayerPlayback,
@@ -493,6 +509,7 @@ private fun PlayerTapLayer(
     fullscreen: FullscreenState,
     modifier: Modifier = Modifier,
     gestureModifier: Modifier = Modifier,
+    hostActions: List<CustomAccessibilityAction> = emptyList(),
 ) {
     var touched by remember { mutableStateOf(false) }
     Box(
@@ -511,7 +528,7 @@ private fun PlayerTapLayer(
                     hud.seek(SEEK_STEP_MS)
                     true
                 },
-            )
+            ) + hostActions
         }.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
@@ -543,29 +560,38 @@ private fun PlayerTapLayer(
 
 /**
  * Back (the swipe, the mouse's back button, the browser's Esc, a TV remote's Back) closes a side card, following the
- * swipe as it goes, then on a TV takes focus from the HUD's controls back to the video ([toVideo]), and otherwise
- * closes the player; never the screens underneath. [onControls] says whether a HUD control has a TV remote's focus.
+ * swipe as it goes, then on a TV takes focus from the HUD's controls back to the video ([toVideo]) and hides the HUD
+ * while it is up over the video ([hudUp], as OK on the video brings it up to pause), and otherwise closes the player;
+ * never the screens underneath. [onControls] says whether a HUD control has a TV remote's focus. While only the title
+ * shows, as playback starts, Back closes at once.
  */
 @Composable
-private fun playerBackHandler(hud: PlayerHud, onControls: () -> Boolean, toVideo: () -> Unit, close: () -> Unit) =
-    rememberNavigationEventState(NavigationEventInfo.None).also { back ->
-        NavigationBackHandler(
-            back,
-            isBackEnabled = true,
-            onBackCompleted = {
-                when {
-                    hud.panel != null -> hud.closePanel()
+private fun playerBackHandler(
+    hud: PlayerHud,
+    onControls: () -> Boolean,
+    hudUp: () -> Boolean,
+    toVideo: () -> Unit,
+    close: () -> Unit,
+) = rememberNavigationEventState(NavigationEventInfo.None).also { back ->
+    NavigationBackHandler(
+        back,
+        isBackEnabled = true,
+        onBackCompleted = {
+            when {
+                hud.panel != null -> hud.closePanel()
 
-                    onControls() -> {
-                        toVideo()
-                        hud.hideNow()
-                    }
-
-                    else -> close()
+                onControls() -> {
+                    toVideo()
+                    hud.hideNow()
                 }
-            },
-        )
-    }
+
+                hudUp() -> hud.hideNow()
+
+                else -> close()
+            }
+        },
+    )
+}
 
 /** Whether focus is on something inside this node rather than on the node itself. */
 private fun FocusState.isOnChild(): Boolean = hasFocus && !isFocused
