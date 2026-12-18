@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -73,10 +74,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
@@ -120,7 +123,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -148,6 +150,7 @@ import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.LocalTvRemote
 import quay.ui.shared.tv.RemoteMediaKey
 import quay.ui.shared.tv.TvVerticalKeys
+import quay.ui.shared.tv.tvShowsOwnFocus
 import kotlin.time.Clock
 
 private const val SEEK_STEP_MS = 10_000L
@@ -756,8 +759,8 @@ private fun SkipIntro(
         enter = fadeIn(motion.fastEffectsSpec()),
         exit = fadeOut(motion.fastEffectsSpec()),
     ) {
-        GlassChip(onClick = { interval?.let { skip(it.endMs) } }) {
-            Text("Skip intro", color = playerInk, style = MaterialTheme.typography.labelLarge)
+        GlassChip(onClick = { interval?.let { skip(it.endMs) } }) { ink ->
+            Text("Skip intro", color = ink, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -1022,14 +1025,8 @@ private fun PlayerTopBar(
     ) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             PlayerBackButton(
-                buildAnnotatedString {
-                    append(playback.title)
-                    playback.episode?.let { episode ->
-                        withStyle(SpanStyle(color = playerInk.copy(alpha = 0.72f), fontWeight = FontWeight.Normal)) {
-                            append(" · $episode")
-                        }
-                    }
-                },
+                playback.title,
+                playback.episode,
                 close,
                 remote.onGloballyPositioned {
                     val bounds = it.boundsInRoot()
@@ -1133,52 +1130,69 @@ private fun TimePill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassChip(onClick = onToggle, modifier = modifier.widthIn(min = 120.dp)) {
+    GlassChip(onClick = onToggle, modifier = modifier.widthIn(min = 120.dp)) { ink ->
         val shown = if (remaining) "−" + timestamp(duration - position + 999) else timestamp(position)
         Text(
             text = shown + " / " + timestamp(duration),
-            color = playerInk,
+            color = ink,
             style = MaterialTheme.typography.labelLarge,
         )
     }
 }
 
-/** A pill of the play button's glass, as tall as an icon button's circle, for the timeline's row. */
+/**
+ * A pill of the play button's glass, as tall as an icon button's circle, for the timeline's row; focused, it fills
+ * ([focusFill]) and [content] draws in the ink it passes.
+ */
 @Composable
-private fun GlassChip(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun GlassChip(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable (Color) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val fill = focusFill(source)
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = BackButtonHeight)
             .playerBackdrop(CircleShape)
+            .drawBehind { drawRect(playerInk.copy(alpha = fill)) }
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick)
+            .tvShowsOwnFocus()
+            .clickable(source, LocalIndication.current, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
-    ) { content() }
+    ) { content(inkOver(fill)) }
 }
 
 /**
- * The back arrow and the title as one button, its glass pill showing on hover like the icon buttons'; a TV's focus
- * ring goes around both.
+ * The back arrow and the [title] (with the [episode]) as one button, its glass pill showing on hover like the icon
+ * buttons', and filling around both when it has focus.
  */
 @Composable
-private fun PlayerBackButton(title: AnnotatedString, click: () -> Unit, modifier: Modifier = Modifier) {
+private fun PlayerBackButton(title: String, episode: String?, click: () -> Unit, modifier: Modifier = Modifier) {
     val source = remember { MutableInteractionSource() }
+    val fill = focusFill(source)
+    val ink = inkOver(fill)
     Box(
         modifier.height(BackButtonHeight)
             .pointerHoverIcon(PointerIcon.Hand)
+            .tvShowsOwnFocus()
             .clickable(source, indication = null, role = Role.Button, onClickLabel = "Back", onClick = click),
         contentAlignment = Alignment.CenterStart,
     ) {
-        HoverGlass(source, CircleShape, Modifier.matchParentSize())
+        HoverGlass(source, CircleShape, fill, Modifier.matchParentSize())
         Row(
             Modifier.padding(start = BackIconInset, end = BackButtonEnd),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = playerInk)
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = ink)
             Text(
-                title,
-                color = playerInk,
+                buildAnnotatedString {
+                    append(title)
+                    episode?.let {
+                        withStyle(SpanStyle(color = ink.copy(alpha = 0.72f), fontWeight = FontWeight.Normal)) {
+                            append(" · $it")
+                        }
+                    }
+                },
+                color = ink,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1188,41 +1202,56 @@ private fun PlayerBackButton(title: AnnotatedString, click: () -> Unit, modifier
     }
 }
 
-/** An icon in a 48 dp target whose 40 dp glass circle shows on hover: the player's top-bar button. */
+/**
+ * An icon in a 48 dp target whose 40 dp glass circle shows on hover and fills when it has focus: the player's top-bar
+ * button.
+ */
 @Composable
 fun PlayerIconButton(icon: ImageVector, label: String, click: () -> Unit, modifier: Modifier = Modifier) {
-    PlayerIconButton(label, click, modifier) { Icon(icon, contentDescription = null, tint = playerInk) }
+    PlayerIconButton(label, click, modifier) { Icon(icon, contentDescription = null, tint = PlayerIconInk) }
 }
 
-/** [PlayerIconButton] around an icon the host draws itself, in [PlayerIconInk]. */
+/** [PlayerIconButton] around an icon the host draws itself, in [PlayerIconInk], which turns dark on the focus fill. */
 @Composable
 fun PlayerIconButton(label: String, click: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
+    val fill = focusFill(source)
     Box(
         modifier.size(IconButtonTarget)
             .pointerHoverIcon(PointerIcon.Hand)
+            .tvShowsOwnFocus()
             .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = click)
             .semantics(mergeDescendants = true) { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        HoverGlass(source, CircleShape, Modifier.size(BackButtonHeight))
-        icon()
+        HoverGlass(source, CircleShape, fill, Modifier.size(BackButtonHeight))
+        CompositionLocalProvider(LocalPlayerIconInk provides inkOver(fill)) { icon() }
     }
 }
 
-/** The color of the player's icons and text. */
-val PlayerIconInk: Color get() = playerInk
+/** The color of the player's icons and text; on a focused button's fill, dark. */
+val PlayerIconInk: Color @Composable get() = LocalPlayerIconInk.current
 
-/** The play button's glass, faded in while the pointer is on the button [source] belongs to. */
+@Suppress("CompositionLocalAllowlist") // A host's icon in a player button follows the button's focus.
+private val LocalPlayerIconInk = staticCompositionLocalOf { playerInk }
+
+/**
+ * The play button's glass, faded in while the pointer is on the button [source] belongs to, and the ink filling it
+ * [fill] of the way while the button has focus.
+ */
 @Composable
-private fun HoverGlass(source: InteractionSource, shape: Shape, modifier: Modifier = Modifier) {
+private fun HoverGlass(source: InteractionSource, shape: Shape, fill: Float, modifier: Modifier = Modifier) {
     val hovered by source.collectIsHoveredAsState()
     val opacity by animateFloatAsState(
         if (hovered) 1f else 0f,
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "hover-glass",
     )
-    if (opacity > 0f) Box(modifier.graphicsLayer { alpha = opacity }.playerBackdrop(shape))
+    if (opacity <= 0f && fill <= 0f) return
+    Box(modifier) {
+        if (opacity > 0f) Box(Modifier.matchParentSize().graphicsLayer { alpha = opacity }.playerBackdrop(shape))
+        if (fill > 0f) Box(Modifier.matchParentSize().graphicsLayer { alpha = fill }.clip(shape).background(playerInk))
+    }
 }
 
 @Composable
