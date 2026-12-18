@@ -4,6 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -68,12 +71,26 @@ private val ROUND_RING_MAX = 64.dp
 /** A focused item that covers this much of the screen both ways (the player's video) gets no ring. */
 private const val FULL_SCREEN_SHARE = 0.99f
 
-/** How many frames the ring follows focus after a key press (a second at 60 Hz), and how often it looks otherwise. */
+/**
+ * After a key press the ring follows focus every frame until it has held still for [SETTLE_FRAMES] frames, for at
+ * most [AWAKE_FRAMES] (a second at 60 Hz); otherwise it looks every [IDLE_LOOK_MS]. Each frame it asks for is a frame
+ * the TV draws whole, so it asks for no more than it needs.
+ */
+private const val SETTLE_FRAMES = 6
 private const val AWAKE_FRAMES = 60
 private const val IDLE_LOOK_MS = 500L
 
 /** How briskly the ring travels to the next item. */
 private const val RING_SPRING = Spring.StiffnessMediumLow
+
+/**
+ * What [TvRemoteScope] gives the scrolling containers under it: they don't scroll to the focused item themselves.
+ * Compose would glide them there on a spring of a few dozen frames, each of which a TV's web engine draws the whole
+ * screen for; [tvSnapScroll] moves them there at once instead.
+ */
+internal object TvNoFocusScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
 
 /**
  * Runs [content] as a TV app driven by [remote]: the D-pad moves focus between whatever the screens make focusable,
@@ -82,6 +99,7 @@ private const val RING_SPRING = Spring.StiffnessMediumLow
  * Something always holds focus, so the remote never presses keys into nothing: when the focused item goes away,
  * focus returns to the screen's first item.
  */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec, for scrolling that snaps to focus.
 @Composable
 fun TvRemoteScope(
     remote: TvRemote,
@@ -105,6 +123,7 @@ fun TvRemoteScope(
         LocalNavigationEventDispatcherOwner provides owner,
         LocalTvMode provides true,
         LocalTvRemote provides remote,
+        LocalBringIntoViewSpec provides TvNoFocusScroll,
     ) {
         TvFocusRoot(modifier, content)
     }
@@ -264,8 +283,8 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
 /**
  * The ring around the focused item, drawn over everything at the root, so every focusable item of the shared screens
  * shows focus the same way without drawing it itself. Compose doesn't say when the focused item moves, so the ring
- * looks every frame for a moment after each key press (gliding from item to item as the remote moves focus and
- * following the rows as they scroll), and twice a second otherwise.
+ * looks every frame after each key press until focus has come to rest (gliding from item to item as the remote moves
+ * it), and twice a second otherwise.
  */
 @Stable
 private class FocusRing {
@@ -286,10 +305,18 @@ private class FocusRing {
         var glide = false
         var travel: Job? = null
         while (true) {
-            repeat(AWAKE_FRAMES) {
+            var frames = 0
+            var still = 0
+            while (frames < AWAKE_FRAMES && (still < SETTLE_FRAMES || travel?.isActive == true)) {
+                frames++
+                still++
                 val next = withFrameNanos { measure() }
-                wakes.tryReceive().getOrNull()?.let { glide = glide || it }
+                wakes.tryReceive().getOrNull()?.let {
+                    glide = glide || it
+                    still = 0
+                }
                 if (next != target) {
+                    still = 0
                     target = next
                     travel?.cancel()
                     travel = null

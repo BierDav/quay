@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -170,6 +171,7 @@ import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvSnapScroll
 
 /** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
 internal const val SMART_DOWNLOAD_WINDOW = 5
@@ -453,7 +455,8 @@ fun SharedTitleScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState)),
+                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState))
+                        .tvSnapScroll(listState, Orientation.Vertical),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
                 ) {

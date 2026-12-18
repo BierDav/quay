@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -49,6 +51,7 @@ import quay.ui.resources.search_results
 import quay.ui.resources.search_trending
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.pagePadding
+import quay.ui.shared.tv.tvSnapScroll
 
 /**
  * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
@@ -134,27 +137,32 @@ fun SharedSearchScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
-                    else -> LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minPosterWidth),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                    ) {
-                        items(results, key = ::searchResultKey) { item ->
-                            CatalogPosterCard(
-                                item = item,
-                                modifier = resultModifier(searchResultKey(item)),
-                                onClick = {
-                                    if (!opening) {
-                                        opening = true
-                                        scope.launch {
-                                            val titleId = importCatalogItem(platform, item)
-                                            opening = false
-                                            if (titleId != null) onOpenTitle(titleId)
+                    else -> {
+                        val gridState = rememberLazyGridState()
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minPosterWidth),
+                            state = gridState,
+                            modifier = Modifier.tvSnapScroll(gridState, Orientation.Vertical),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                        ) {
+                            items(results, key = ::searchResultKey) { item ->
+                                CatalogPosterCard(
+                                    item = item,
+                                    modifier = resultModifier(searchResultKey(item)),
+                                    onClick = {
+                                        if (!opening) {
+                                            opening = true
+                                            scope.launch {
+                                                val titleId = importCatalogItem(platform, item)
+                                                opening = false
+                                                if (titleId != null) onOpenTitle(titleId)
+                                            }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
