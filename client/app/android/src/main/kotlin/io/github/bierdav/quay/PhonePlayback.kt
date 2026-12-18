@@ -78,8 +78,12 @@ internal class PhonePlayback(
     private var preloaded: PhonePreload? = null
     private var preloadJob: Job? = null
 
-    /** What the screen, the media session and the notification control: the phone, or a Cast device. */
-    val player: Player = PhoneCast.player(app, localPlayer).apply { addListener(this@PhonePlayback) }
+    /**
+     * What the screen, the media session and the notification control: the phone, or a Cast device; for a video
+     * still being made, with the whole video's duration and seeks kept within what exists.
+     */
+    private val livePlayer = LivePackagePlayer(PhoneCast.player(app, localPlayer))
+    val player: Player = livePlayer.apply { addListener(this@PhonePlayback) }
 
     /** Whether the video plays on a Cast device rather than on the phone. */
     val isCasting: Boolean get() = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
@@ -222,6 +226,7 @@ internal class PhonePlayback(
                 streamHold = source.hold
                 cacheSession = source.cache
                 castable = source.castable
+                livePlayer.fullDurationMs = source.liveDurationMs
                 val saved = savedProgress(slot)
                 watched = watched || saved?.watched == true
                 startingPosition = retryPosition ?: startPositionSeconds?.millis()
@@ -264,6 +269,7 @@ internal class PhonePlayback(
         streamHold = ready.source.hold
         cacheSession = ready.source.cache
         castable = ready.source.castable
+        livePlayer.fullDurationMs = ready.source.liveDurationMs
         watched = ready.watched
         startingPosition = ready.startMs
         loaded = true
@@ -354,7 +360,17 @@ internal class PhonePlayback(
             }
             val uri = Uri.parse(playback.streamUrl)
             opened = true
-            return Source(uri, MimeTypes.APPLICATION_M3U8, playback.positionSeconds, castable = true, hold, session)
+            // A video still being made plays as it grows, but is not cast: a receiver would play it as live TV.
+            val live = playback.live == true
+            return Source(
+                uri,
+                MimeTypes.APPLICATION_M3U8,
+                playback.positionSeconds,
+                castable = !live,
+                hold,
+                session,
+                liveDurationMs = if (live) playback.durationSeconds?.millis() ?: 0L else null,
+            )
         } finally {
             if (!opened) {
                 session?.close()
@@ -540,6 +556,7 @@ internal class PhonePlayback(
         .setUri(source.uri)
         .setMimeType(source.mimeType)
         .setMediaMetadata(metadata)
+        .apply { if (source.liveDurationMs != null) setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION) }
         .build()
 
     /** What [status] takes from the player besides its position. */
@@ -555,7 +572,10 @@ internal class PhonePlayback(
     }
 }
 
-/** Where a video plays from, and what it holds open for it ([hold], [cache]) until [release]. */
+/**
+ * Where a video plays from, and what it holds open for it ([hold], [cache]) until [release]. [liveDurationMs] is
+ * set for a video whose package is still being made: how long the whole video is (0 when unknown).
+ */
 internal class Source(
     val uri: Uri,
     val mimeType: String,
@@ -563,6 +583,7 @@ internal class Source(
     val castable: Boolean,
     val hold: StreamHold? = null,
     val cache: StreamSession? = null,
+    val liveDurationMs: Long? = null,
 ) {
     fun release() {
         cache?.close()

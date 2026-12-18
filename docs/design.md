@@ -33,8 +33,8 @@ and fall back to the other, then to the original title.
 | `titles` | `id`, `kind` (`movie`/`show`), `tmdb_id`, `imdb_id`, `original_title`, `original_language`, `name`, `overview`, `tagline`, `genres`, `year`, `runtime_minutes`, `poster`, `backdrop`, `logo`, `status` (ended, returning), `fetched_at`, `added_at` | unique `(kind, tmdb_id)`. Only titles somebody added. |
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
-| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
-| `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown) | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, the worker the stage and its progress (at most every 2 s, per 1 %); gone once the video is ready |
+| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
+| `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, the worker the stage and its progress (at most every 2 s, per 1 %) and, while it publishes a package as it makes it, how much of the video plays ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
 | `skip_segments` | `id` plus SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
@@ -131,26 +131,54 @@ kind of token, and signing out a device is deleting a row.
 ```
 uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
          ── PATCH /v1/uploads/{id} (Upload-Offset, chunks of 64 MiB; HEAD to resume)
-                    │ server: each chunk is one part of an S3 multipart upload
+                    │ server: each chunk is an object of its own
                     ▼
-            S3 uploads/<video id>          videos.state = queued, NOTIFY
-                    │
-   worker ── claims the job ── ffprobe ─► plan ─► ffmpeg (reads the upload over HTTP from S3)
-                    │                                   │ HLS into its scratch
-                    ▼                                   ▼
-            deletes uploads/<id>  ◄── state = ready ── S3 videos/<video id>/
-                                      older video of the slot deleted, markers set
+            S3 uploads/<video id>.chunks/000000, 000001, …
+                    │ first chunk in: a worker claims it (live)      last chunk in: queued, NOTIFY
+                    ▼
+   worker ── reads the chunks front to back, waiting for each ── ffprobe ─► plan ─► ffmpeg
+                    │                                   │ EVENT playlists into its scratch
+                    ▼                                   ▼ every finished segment, then the playlists
+            deletes the chunks  ◄── state = ready ── S3 videos/<video id>/<attempt>/ ◄── players
+                                      playlists VOD, older video of the slot deleted, markers set
 ```
 
 - **Upload:** resumable, in the style of tus. The server writes nothing to
-  local disk: every chunk goes straight into an S3 multipart upload under
-  `uploads/`, and a client that lost the connection asks with `HEAD` and
-  carries on from the last complete chunk. When the last byte is in, the
-  server completes the object and queues the video. Quay refuses an upload
+  local disk: every chunk goes straight into S3 as an object of its own
+  under `uploads/<id>.chunks/`, and a client that lost the connection asks
+  with `HEAD` and carries on from the last complete chunk (a chunk sent
+  again replaces the one stored). When the last byte is in, the server
+  queues the video. Uploads begun before chunks were stored on their own
+  (one S3 multipart upload, `s3_upload_id`) finish as they began, and are
+  packaged once complete. Quay refuses an upload
   that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`, summed
   from `videos.size_bytes`; an upload counts twice until it is packaged).
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
+- **Packaging while it uploads:** besides the queue, every worker packages
+  one upload at a time as it arrives. It claims an upload once its first
+  chunk is in (the video stays `uploading`; `live_packaging` true), serves
+  the chunks to ffmpeg on the loopback interface as one file whose reads
+  wait for the next chunk, and has ffmpeg read it front to back
+  (`-seekable 0`) into EVENT playlists. Every 2 s it stores each segment
+  that a playlist lists (ffmpeg lists one once it is complete), then the
+  playlists, then the master playlist, and records how many seconds play
+  (`video_processing.playable_seconds`, beside the probe's
+  `duration_seconds`). ffmpeg writes the master playlist only at the end,
+  once it measured each variant's bandwidth, so until then the worker
+  stores one with the same variants and a bandwidth estimated from the
+  upload's size. When the last chunk arrives the video turns `packaging`
+  under the same attempt; once ffmpeg ends, the playlists become VOD,
+  subtitles are added, the rest is stored, and the video is `ready` at the
+  prefix it played from. Black bars are looked for only then, and cut as
+  `quay trim-bars` does, by swapping in a new package. Matroska and WebM,
+  MPEG-TS and MP4 with its index (`moov`) first can be read front to back;
+  any other source (an MP4 with its index at the end, AVI) is released at
+  once (`live_packaging` false) and packaged from the queue once complete.
+  An upload with no new chunk for 10 minutes is released the same way. A
+  released attempt does not count against the three, and its prefix is
+  deleted. Players read the package of a live attempt through `/stream`
+  like any other; archive and eviction only ever see `ready` packages.
 - **Worker:** `quay worker`, the same image as a second Deployment, so
   packaging never slows the API and can run on the node with the most CPU.
   It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
@@ -158,8 +186,10 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   ahead, so a new season's first episode does not wait for a whole season
   queued before it) and keeps a lease on it; a worker that dies leaves the lease to run out,
   and the job starts again from the upload (three attempts, then `failed`).
-  `ffprobe` and `ffmpeg` read the upload through a short-lived internal S3
-  URL with range requests, so the worker's scratch only holds the output.
+  `ffprobe` and `ffmpeg` read the upload with range requests from S3 (the
+  chunks served on the loopback interface, or a short-lived internal S3 URL
+  for an upload from before chunks), so the worker's scratch only holds the
+  output.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
   and Dolby Vision metadata kept). Anything else is encoded to H.264
   (`libx264 -crf 20`), which should be rare. Every video also gets a 720p
@@ -198,11 +228,13 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   Tesseract (language data for the track's language) into WebVTT and marked
   `ocr`, since HLS players only show text.
 - **Output:** HLS v7, fMP4 segments of about 6 s, a VOD playlist per
-  rendition and `master.m3u8`, all with relative URIs. Nothing is ever
-  encoded while playing.
-- **Done:** the worker uploads the package to `videos/<video id>/`, marks the
-  video `ready`, deletes the upload and an older video of the slot, and sets
-  the skip markers ([Skip markers](#skip-markers)).
+  rendition and `master.m3u8`, all with relative URIs (EVENT playlists
+  while a package is published as it is made). Nothing is ever encoded
+  while playing.
+- **Done:** the worker uploads the package to `videos/<video id>/<attempt>/`
+  (segments first, the master playlist last), marks the video `ready`,
+  deletes the upload's chunks and an older video of the slot, and sets the
+  skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
   pack and the row; the slot stays.
 
@@ -264,7 +296,10 @@ playback of an evicted package ── each file is a ranged read of the pack
 S3 is never reachable from outside, so Quay serves the files itself.
 
 1. The app calls `POST /v1/videos/{id}/playback` and gets
-   `/stream/<token>/master.m3u8` and the saved position.
+   `/stream/<token>/master.m3u8` and the saved position. A video whose
+   package is still being made plays too once some of it is published
+   (`playable_seconds` > 0): the response says `live` and gives the whole
+   video's `durationSeconds`.
 2. The token is an HMAC over video, profile and expiry (12 h), so the
    stream URL works in any player without custom headers (ExoPlayer,
    AVPlayer, a cast receiver), and the relative URIs in the playlists carry
@@ -275,6 +310,15 @@ S3 is never reachable from outside, so Quay serves the files itself.
 4. The app reports progress every 10 s and on pause and stop
    (`PUT /v1/progress`). Past 90 %, or once in the outro, a slot counts as
    watched.
+5. A live package has EVENT playlists that grow until they end. The apps
+   offer Play as soon as `video_processing.playable_seconds` is above 0
+   (with the upload's progress beside it), start from the saved position or
+   the start rather than the end, show the whole video's duration on the
+   seek bar, and keep seeks a few seconds short of the end of what exists.
+   Media3 and AVPlayer reload the playlists themselves; the stream cache
+   reads them again whenever the player asks and every 6 s, and fetches
+   ahead only the segments they list. Such a video is neither downloaded
+   nor cast until it is ready. Its subtitles join once it is ready.
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
@@ -584,8 +628,9 @@ scale and fail over by replica count alone.
   the callback may land on a different replica than the login.
 - **Sessions and API tokens** are looked up by hash in PostgreSQL; stream
   tokens are HMACs every replica can check with the shared key.
-- **Uploads** go chunk by chunk into S3 multipart uploads, so each chunk may
-  reach a different replica.
+- **Uploads** go chunk by chunk into S3, one object per chunk, so each
+  chunk may reach a different replica, and a worker on any node can read
+  each chunk as soon as it is stored.
 - **Jobs** are claimed with `FOR UPDATE SKIP LOCKED` and leases; periodic
   tasks (TMDB refresh, SkipDB sync, expiring rows and abandoned uploads) run
   on whichever replica holds a PostgreSQL advisory lock.

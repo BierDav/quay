@@ -182,6 +182,56 @@ class StreamCacheTest {
     }
 
     @Test
+    fun followsAPackageStillBeingMade() = runBlocking<Unit> {
+        val growing = FakeHlsServer(segments = 40, segmentBytes = 1_000, published = 4)
+        val cache = StreamCache(
+            root,
+            scope,
+            Dispatchers.IO,
+            maxBytes,
+            HlsHttp(growing.client),
+            retryDelaysMs = emptyList(),
+            liveReloadMs = 50,
+        )
+        val session = cache.open("v1", growing.masterUrl()) { growing.masterUrl() }
+        assertTrue(session.awaitReady())
+        assertTrue(session.live)
+        session.file(session.entryName)
+        session.file("main.m3u8")
+        session.file("audio-0.m3u8")
+        session.position(0.0)
+        fun cachedMain() = (0 until 40).filter { Path(root, "v1", growing.segmentName("main", it)).exists() }
+        eventually("what exists is cached") { cachedMain().size == 4 }
+        delay(300)
+        assertEquals(
+            0,
+            growing.requestsOf(growing.segmentName("main", 4)),
+            "a segment that does not exist was asked for",
+        )
+
+        growing.publish(10, ended = false)
+        eventually("new segments are fetched ahead") { cachedMain().size == 10 }
+        assertTrue(Path(root, "v1", "main.m3u8").readTextOrNull().orEmpty().contains(growing.segmentName("main", 9)))
+        // What the player reads of the playlist is what exists now.
+        growing.publish(12, ended = false)
+        val playlist = session.file("main.m3u8").readTextOrNull().orEmpty()
+        assertTrue(playlist.contains(growing.segmentName("main", 11)), "the player got a stale playlist")
+
+        growing.publish(40, ended = true)
+        eventually("the finished package is cached") { cachedMain().size == 40 && !session.live }
+        assertTrue(Path(root, "v1", "master.m3u8").readTextOrNull().orEmpty().contains("subtitles-0.m3u8"))
+        session.close()
+
+        // Opened again once ready, what was cached while it was made stays.
+        val before = growing.requestsOf(growing.segmentName("main", 3))
+        val again = cache.open("v1", growing.masterUrl()) { growing.masterUrl() }
+        assertTrue(again.awaitReady())
+        assertFalse(again.live)
+        again.file(growing.segmentName("main", 3))
+        assertEquals(before, growing.requestsOf(growing.segmentName("main", 3)), "the package was cached anew")
+    }
+
+    @Test
     fun matchesOnlyTheStreamItWasOpenedFor() {
         val cache = cache()
         val session = cache.open("v1", server.masterUrl()) { server.masterUrl() }

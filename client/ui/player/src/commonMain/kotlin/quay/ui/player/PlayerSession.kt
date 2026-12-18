@@ -52,6 +52,11 @@ class PlayerStream(
     val shareUrl: String = url,
     /** Told where the playhead is, about every second, so a stream cache knows what to keep and fetch. */
     val onPosition: (Double) -> Unit = {},
+    /**
+     * Set while the server still makes the video's package: how long the whole video is (0 when unknown). Its
+     * playlists grow until they end, and only what they list plays.
+     */
+    val liveDurationSeconds: Double? = null,
 )
 
 /** Where the shared player gets its streams and saves intro markers; each app has its own. */
@@ -193,7 +198,46 @@ class PlayerSession(
         private set
 
     val positionMs: Long get() = player.playback.positionMs.coerceAtLeast(0)
-    val durationMs: Long get() = player.playback.durationMs.coerceAtLeast(0)
+
+    /** The whole video's duration while its package is still being made ([PlayerStream.liveDurationSeconds]). */
+    private var liveDurationMs by mutableStateOf<Long?>(null)
+
+    /**
+     * How much of a video still being made exists: the end of what the player can seek in while it plays it as a
+     * growing (live) stream; null once its playlists ended, and for any other video.
+     */
+    private val availableMs: Long?
+        get() {
+            if (liveDurationMs == null || !player.playback.isLive) return null
+            return player.playback.seekableEndMs.coerceAtLeast(0)
+        }
+
+    /** The video's duration; while its package is still being made, the whole video's, beyond what exists. */
+    val durationMs: Long
+        get() {
+            val available = availableMs ?: return player.playback.durationMs.coerceAtLeast(0)
+            return maxOf(liveDurationMs ?: 0L, available, player.playback.durationMs)
+        }
+
+    /** Whether the player knows where it can seek: the video's duration, or what exists of a growing one. */
+    private fun VideoPlayerState.canSeek(): Boolean =
+        playback.durationMs > 0 || (playback.isLive && playback.seekableEndMs > 0)
+
+    /**
+     * Seeks to [startMs] once the player knows where it can seek, within what exists of a growing package; a
+     * growing package would otherwise open at its end, as live streams do.
+     */
+    private suspend fun VideoPlayerState.seekWhenReady(startMs: Long) {
+        snapshotFlow { canSeek() }.first { it }
+        val end = playback.seekableEndMs.takeIf { playback.isLive }
+        playback.seekToMillis(end?.let { startMs.coerceAtMost((it - LIVE_EDGE_MS).coerceAtLeast(0)) } ?: startMs)
+    }
+
+    /** [positionMs] within what exists of a video still being made, a little before its end. */
+    private fun withinAvailable(positionMs: Long): Long {
+        val available = availableMs ?: return positionMs
+        return positionMs.coerceAtMost((available - LIVE_EDGE_MS).coerceAtLeast(0))
+    }
 
     private val sends = Channel<Position>(Channel.CONFLATED)
     private val titleId = TitleId(request.titleId)
@@ -274,6 +318,7 @@ class PlayerSession(
                 stream = null
                 val opened = if (trailer) backend.openTrailer(request.videoId) else backend.open(request.videoId)
                 stream = opened
+                liveDurationMs = opened.liveDurationSeconds?.millis()
                 val saved = if (trailer) {
                     null
                 } else {
@@ -291,9 +336,11 @@ class PlayerSession(
                 )
                 player.openUri(opened.url, if (wantsPlay) InitialPlayerState.PLAY else InitialPlayerState.PAUSE)
                 loaded = true
-                if (startingPosition > 0) {
+                // A growing package opens at its end, as live streams do; it plays from the start or where it stood.
+                if (startingPosition > 0 || liveDurationMs != null) {
                     // AVPlayer drops seeks issued before the item knows its duration.
-                    snapshotFlow { durationMs }.first { it > 0 }
+                    snapshotFlow { player.canSeek() }.first { it }
+                    startingPosition = withinAvailable(startingPosition)
                     player.playback.seekToMillis(startingPosition)
                     // The frame it opened on would flash before the one it resumes at; give the seek a moment.
                     withTimeoutOrNull(RESUME_WAIT_MS) {
@@ -314,6 +361,7 @@ class PlayerSession(
     /** Plays [ready], which the previous episode's session opened and seeked for this one. */
     private fun takeOver(ready: PreloadedPlayer) {
         stream = ready.stream
+        liveDurationMs = ready.stream.liveDurationSeconds?.millis()
         watched = ready.watched
         startingPosition = ready.startMs
         loaded = true
@@ -346,10 +394,7 @@ class PlayerSession(
                 val start = if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
                 nextPlayer = createVideoPlayerState().apply { volume = player.volume }
                 nextPlayer.openUri(opened.url, InitialPlayerState.PAUSE)
-                if (start > 0) {
-                    snapshotFlow { nextPlayer.playback.durationMs }.first { it > 0 }
-                    nextPlayer.playback.seekToMillis(start)
-                }
+                if (start > 0 || opened.liveDurationSeconds != null) nextPlayer.seekWhenReady(start)
                 preloaded = PreloadedPlayer(next.videoId, nextPlayer, opened, start, saved?.watched == true)
             } catch (cancelled: CancellationException) {
                 nextPlayer?.dispose()
@@ -433,7 +478,7 @@ class PlayerSession(
         val duration = durationMs
         if (duration <= 0) return
         ended = false
-        player.playback.seekToMillis(positionMs.coerceIn(0, duration))
+        player.playback.seekToMillis(withinAvailable(positionMs.coerceIn(0, duration)))
     }
 
     fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
@@ -538,3 +583,6 @@ private const val RESUME_SLACK_MS = 2_000L
 
 /** How long the cover waits for the resume seek to land before showing whatever the video shows. */
 private const val RESUME_WAIT_MS = 2_000L
+
+/** How far before the end of what exists of a growing package a seek past it lands, so playback does not stall. */
+private const val LIVE_EDGE_MS = 3_000L

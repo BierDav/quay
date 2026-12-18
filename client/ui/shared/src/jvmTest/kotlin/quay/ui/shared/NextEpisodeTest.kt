@@ -16,6 +16,7 @@ class NextEpisodeTest {
         air_date = null,
         runtime_minutes = 50,
         video_id = if (video) "v$season-$number" else null,
+        live = false,
     )
 
     @Test
