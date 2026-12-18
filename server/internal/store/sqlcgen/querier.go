@@ -118,7 +118,9 @@ type Querier interface {
 	MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams) (int64, error)
 	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
 	MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) error
-	MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error
+	// Evicts the package FindEvictionCandidate chose, unless it was evicted or
+	// replaced since.
+	MarkVideoEvicted(ctx context.Context, arg MarkVideoEvictedParams) (int64, error)
 	// Playing keeps a cached package; an evicted one is restored.
 	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error)

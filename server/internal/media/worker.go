@@ -47,10 +47,10 @@ const (
 // whose lease ran out before it could be renewed.
 var errLeaseLost = errors.New("packaging lease lost")
 
-// RunWorker packages queued uploads and retries object cleanup until ctx ends.
-// Any number of workers can package side by side, since each claims a video
-// of its own. Unless PackageOnly is set, it runs the archive tiers as well,
-// which only one worker may do.
+// RunWorker packages queued uploads until ctx ends. Any number of workers can
+// package side by side, since each claims a video of its own. Unless
+// PackageOnly is set, it also retries object cleanup and runs the archive
+// tiers, which only one worker may do.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
 	var tiers sync.WaitGroup
 	defer tiers.Wait()
@@ -63,7 +63,12 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		s.cleanMedia(ctx, logger)
+		// Only the single archiving worker cleans media: a restore writes back
+		// into an evicted prefix once its cleanup row is gone, so a second
+		// worker acting on a stale row could delete the restored files.
+		if !s.PackageOnly {
+			s.cleanMedia(ctx, logger)
+		}
 		worked, err := s.packageNext(ctx, scratch, logger)
 		if err != nil {
 			logger.Warn("media worker operation failed", "error", err)
