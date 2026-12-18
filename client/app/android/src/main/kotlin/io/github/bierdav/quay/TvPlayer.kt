@@ -48,6 +48,7 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
 
     init {
         val scope = activity.lifecycleScope
+        activity.keepScreenOnWhilePlaying { playback }
         scope.launch {
             while (true) {
                 playback?.let(app.connect::report)
