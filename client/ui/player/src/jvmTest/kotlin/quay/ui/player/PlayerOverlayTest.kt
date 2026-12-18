@@ -137,8 +137,8 @@ class PlayerOverlayTest {
 
             fake.session.fail()
             idle(TICK_MS)
-            assertTrue(texts("Playback stopped.").isNotEmpty(), "the failure shows")
-            assertTrue(texts("Retry").isNotEmpty(), "with a way to retry")
+            assertTrue(texts("Can't reach the server").isNotEmpty(), "the failure shows")
+            assertTrue(texts("Try now").isNotEmpty(), "with a way to try again at once")
             capture("phone-error")
         }
 
@@ -186,7 +186,8 @@ class PlayerOverlayTest {
 
             fake.session.fail()
             idle(TICK_MS)
-            assertTrue(texts("Playback stopped.").isNotEmpty(), "the failure shows")
+            assertTrue(texts("Can't reach the server").isNotEmpty(), "the failure shows")
+            assertTrue(texts("Try now").isEmpty(), "the remote's play button tries again; the card takes no focus")
             capture("tv-error")
         }
 
