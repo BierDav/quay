@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -659,6 +660,9 @@ private fun TitleHero(
     val wide = summary != null
     val background = MaterialTheme.colorScheme.background
     val scrim = if (wide) HeroScrim.WIDE else HeroScrim.NARROW
+    val artworkUrl = artwork?.let(::titleArtworkUrl)
+    val logoBackdrop = rememberLogoBackdrop(artworkUrl)
+    var artworkReady by remember(artworkUrl) { mutableStateOf(false) }
     val page = pagePadding()
     val direction = LocalLayoutDirection.current
     val pageStart = page.calculateStartPadding(direction)
@@ -666,26 +670,34 @@ private fun TitleHero(
     BoxWithConstraints(
         Modifier.fillMaxWidth().heightIn(min = if (wide) 560.dp else 480.dp).testTag(TITLE_HERO_TAG),
     ) {
-        artwork?.let { TitleArtwork(it, Modifier.matchParentSize().heroScrim(scrim, background)) }
-        if (summary != null) {
-            Box(
-                Modifier.align(Alignment.BottomStart)
-                    .padding(start = pageStart, top = 120.dp, bottom = 24.dp)
-                    .widthIn(max = minOf(560.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
-                    .fillMaxWidth(),
-            ) {
-                summary()
-            }
-        } else if (name.isNotBlank() || onOpenTrailer != null) {
-            // On narrow layouts the trailer and the logo sit low on the artwork, the summary below it.
-            Column(
-                Modifier.align(Alignment.BottomCenter)
-                    .padding(start = pageStart + 24.dp, end = pageEnd + 24.dp, bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                onOpenTrailer?.let { TrailerButton(it) }
-                if (name.isNotBlank()) TitleLogo(name = name, logoPath = logoPath, large = false, centered = true)
+        artwork?.let {
+            TitleArtwork(
+                it,
+                Modifier.matchParentSize().sampleLogoBackdrop(logoBackdrop, artworkReady).heroScrim(scrim, background),
+                onReady = { artworkReady = true },
+            )
+        }
+        CompositionLocalProvider(LocalLogoBackdrop provides logoBackdrop) {
+            if (summary != null) {
+                Box(
+                    Modifier.align(Alignment.BottomStart)
+                        .padding(start = pageStart, top = 120.dp, bottom = 24.dp)
+                        .widthIn(max = minOf(560.dp, (maxWidth - pageStart - pageEnd) * 0.58f))
+                        .fillMaxWidth(),
+                ) {
+                    summary()
+                }
+            } else if (name.isNotBlank() || onOpenTrailer != null) {
+                // On narrow layouts the trailer and the logo sit low on the artwork, the summary below it.
+                Column(
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(start = pageStart + 24.dp, end = pageEnd + 24.dp, bottom = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    onOpenTrailer?.let { TrailerButton(it) }
+                    if (name.isNotBlank()) TitleLogo(name = name, logoPath = logoPath, large = false, centered = true)
+                }
             }
         }
     }

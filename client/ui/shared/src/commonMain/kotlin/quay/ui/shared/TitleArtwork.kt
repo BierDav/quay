@@ -18,9 +18,10 @@ fun titleArtworkUrl(title: TitleSummary): String? =
     tmdbArtworkUrl(title.backdrop, "w780") ?: tmdbArtworkUrl(title.poster.resolve("en"), "w780")
 
 @Composable
-fun TitleArtwork(title: TitleSummary, modifier: Modifier = Modifier) {
+fun TitleArtwork(title: TitleSummary, modifier: Modifier = Modifier, onReady: () -> Unit = {}) {
     AsyncImage(
         model = titleArtworkUrl(title),
+        onSuccess = { onReady() },
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -49,12 +50,14 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.screens.LocalLogoBackdrop
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.launchTrailer
 import quay.ui.shared.screens.processingText
+import quay.ui.shared.screens.rememberLogoBackdrop
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.rememberTitleTrailer
 import quay.ui.shared.screens.resolveNextEpisode
@@ -132,14 +135,12 @@ internal fun TvTitleScreen(
     }
     val dim by animateFloatAsState(if (scrolled) 0.65f else 0f, label = "backdrop-dim")
     val background = MaterialTheme.colorScheme.background
+    val artworkUrl = summary?.let {
+        tmdbArtworkUrl(it.backdrop, "w1280") ?: tmdbArtworkUrl(it.poster.resolve(language), "w780")
+    }
+    val logoBackdrop = rememberLogoBackdrop(artworkUrl)
     Box(modifier.fillMaxSize()) {
-        TvBackdrop(
-            url = summary?.let {
-                tmdbArtworkUrl(it.backdrop, "w1280")
-                    ?: tmdbArtworkUrl(it.poster.resolve(language), "w780")
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        TvBackdrop(artworkUrl, logoBackdrop, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(background))
         LazyColumn(
             state = listState,
@@ -148,18 +149,22 @@ internal fun TvTitleScreen(
             contentPadding = PaddingValues(bottom = TvSafeVertical),
         ) {
             item(key = "header") {
-                TvTitleHeader(
-                    name = name,
-                    logoPath = summary?.logo?.resolve(language)?.takeIf { it.isNotBlank() },
-                    metadata = listOfNotNull(
-                        summary?.year?.toString(),
-                        data.title?.runtimeMinutes?.takeIf { !show && it > 0 }?.let { "$it min" },
-                    ) + data.title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }.take(3),
-                    overview = data.title?.overview?.resolve(language).orEmpty(),
-                    action = action,
-                    onOpenTrailer = openTrailer,
-                    focus = focus,
-                )
+                CompositionLocalProvider(LocalLogoBackdrop provides logoBackdrop) {
+                    TvTitleHeader(
+                        name = name,
+                        logoPath = summary?.logo?.resolve(language)?.takeIf { it.isNotBlank() },
+                        metadata = listOfNotNull(
+                            summary?.year?.toString(),
+                            data.title?.runtimeMinutes?.takeIf { !show && it > 0 }?.let { "$it min" },
+                        ) + data.title?.genres.orEmpty().map {
+                            it.resolve(language)
+                        }.filter { it.isNotBlank() }.take(3),
+                        overview = data.title?.overview?.resolve(language).orEmpty(),
+                        action = action,
+                        onOpenTrailer = openTrailer,
+                        focus = focus,
+                    )
+                }
             }
             if (show && data.episodes.isNotEmpty()) {
                 item(key = "episodes") {

@@ -1,14 +1,18 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
@@ -17,28 +21,27 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.times
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import quay.ui.shared.connect.contrastOf
 import quay.ui.shared.connect.readablePixels
+import quay.ui.shared.connect.relativeLuminance
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -68,9 +71,12 @@ internal sealed interface LogoInk {
         }
     }
 
+    /** Signed shade adjustments measured against the actual artwork. */
+    data class ShadeParts(val amounts: Map<Int, Float>) : LogoInk
+
     /** The filter that draws the logo so, on [background] in [ink]. */
     fun filter(ink: Color): ColorFilter? = when (this) {
-        Original, is LiftParts -> null
+        Original, is LiftParts, is ShadeParts -> null
 
         Recolor -> ColorFilter.tint(ink, BlendMode.SrcIn)
 
@@ -182,57 +188,62 @@ private fun Painter.samplePixels(width: Int, height: Int): IntArray? = runCatchi
     IntArray(width * height) { map[it % width, it / width].toArgb() }
 }.getOrNull()
 
-/** The low-resolution outline follows the visible pixels and leaves the gaps in the logo open. */
-private data class LogoShadow(val picture: Size, val alignment: Alignment, val pixels: IntArray) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val fitted = picture * ContentScale.Fit.computeScaleFactor(picture, size)
-        val box = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        val at = alignment.align(IntSize(fitted.width.roundToInt(), fitted.height.roundToInt()), box, layoutDirection)
-        val height = pixels.size / SHADOW_WIDTH
-        val dx = fitted.width / SHADOW_WIDTH
-        val dy = fitted.height / height
-        val path = Path()
-        for (row in 0 until height) {
-            val top = at.y + row * dy
-            var left = 0
-            while (left < SHADOW_WIDTH) {
-                if (Color(pixels[row * SHADOW_WIDTH + left]).alpha < HALF) {
-                    left++
-                    continue
-                }
-                var right = left + 1
-                while (right < SHADOW_WIDTH && Color(pixels[row * SHADOW_WIDTH + right]).alpha >= HALF) right++
-                path.addRect(Rect(at.x + left * dx, top, at.x + right * dx, top + dy))
-                left = right
+/** Groups significant logo colours and compares solid edges with the adjacent artwork. */
+private fun artworkInk(logo: LogoSample, backdrop: (Float, Float) -> Color): LogoInk {
+    val pixels = logo.pixels.map(::Color)
+    val solid = pixels.filter { it.alpha >= HALF }
+    if (solid.isEmpty()) return LogoInk.Original
+    val groups = solid.groupingBy { it.hueKey() }.eachCount()
+    val edges = mutableMapOf<Int, MutableList<LogoEdge>>()
+    for ((index, ink) in pixels.withIndex()) {
+        val group = ink.hueKey()
+        if (groups.getOrElse(group) { 0 } < solid.size * ARTWORK_GROUP_SHARE) continue
+        val x = index % logo.width
+        val y = index / logo.width
+        for ((dx, dy) in EDGE_DIRECTIONS) {
+            val nextX = x + dx
+            val nextY = y + dy
+            if (nextX in 0 until logo.width && nextY in 0 until logo.height &&
+                pixels[nextY * logo.width + nextX].alpha >= HALF
+            ) {
+                continue
             }
+            val beside = backdrop((nextX + 0.5f) / logo.width, (nextY + 0.5f) / logo.height)
+            edges.getOrPut(group) { mutableListOf() }.add(LogoEdge(ink, beside.relativeLuminance()))
         }
-        return Outline.Generic(path)
     }
+    val shades = edges.mapValues { (_, samples) -> logoShade(samples) }.filterValues { it != 0f }
+    return if (shades.isEmpty()) LogoInk.Original else LogoInk.ShadeParts(shades)
 }
 
-private fun Size.heightAt(width: Int): Int = (width * height / this.width).roundToInt().coerceAtLeast(1)
+private data class LogoSample(val width: Int, val height: Int, val pixels: IntArray)
 
-private fun Painter.liftParts(ink: Color, treatment: LogoInk.LiftParts): Painter {
+private fun Painter.logoSample(maxEdge: Int): LogoSample? {
     val size = intrinsicSize
-    val scale = min(1f, MAX_LOGO_EDGE / max(size.width, size.height))
+    if (!size.isSpecified || size.isEmpty()) return null
+    val scale = min(1f, maxEdge / max(size.width, size.height))
     val width = (size.width * scale).roundToInt().coerceAtLeast(1)
     val height = (size.height * scale).roundToInt().coerceAtLeast(1)
-    val pixels = samplePixels(width, height) ?: return this
-    for (index in pixels.indices) pixels[index] = treatment.colour(Color(pixels[index]), ink).toArgb()
+    return samplePixels(width, height)?.let { LogoSample(width, height, it) }
+}
+
+private fun Painter.recolour(ink: Color, treatment: LogoInk): Painter {
+    if (treatment !is LogoInk.LiftParts && treatment !is LogoInk.ShadeParts) return this
+    val (width, height, pixels) = logoSample(MAX_LOGO_EDGE) ?: return this
+    for (index in pixels.indices) {
+        val pixel = Color(pixels[index])
+        val adjusted = when (treatment) {
+            is LogoInk.LiftParts -> treatment.colour(pixel, ink)
+            is LogoInk.ShadeParts -> pixel.shadeLogoPixel(treatment.amounts[pixel.hueKey(includeEdges = true)] ?: 0f)
+        }
+        if (adjusted != pixel) pixels[index] = adjusted.toArgb()
+    }
     return BitmapPainter(logoBitmap(pixels, width, height))
 }
 
 internal expect fun logoBitmap(pixels: IntArray, width: Int, height: Int): ImageBitmap
 
-private fun Painter.shadowFor(treatment: LogoInk, alignment: Alignment): LogoShadow? {
-    val size = intrinsicSize
-    if (treatment == LogoInk.Original || !size.isSpecified || size.isEmpty()) return null
-    return samplePixels(SHADOW_WIDTH, size.heightAt(SHADOW_WIDTH).coerceAtMost(SHADOW_WIDTH))?.let {
-        LogoShadow(size, alignment, it)
-    }
-}
-
-/** A title's logo, inked for the page and given a close shadow wherever lettering needed help. */
+/** A title's logo, adjusted where needed to read against the artwork already behind it. */
 @Composable
 fun TitleLogoImage(
     url: String,
@@ -244,41 +255,57 @@ fun TitleLogoImage(
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val context = LocalPlatformContext.current
+    val backdrop = LocalLogoBackdrop.current
+    val direction = LocalLayoutDirection.current
     val request = remember(url, context) { ImageRequest.Builder(context).data(url).readablePixels().build() }
-    var treatment by remember(url, background, ink) { mutableStateOf<LogoInk?>(null) }
-    var shadow by remember(url, alignment) { mutableStateOf<LogoShadow?>(null) }
-    AsyncImage(
-        model = request,
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Fit,
-        alignment = alignment,
-        colorFilter = treatment?.filter(ink),
-        alpha = if (treatment == null) 0f else 1f,
-        transform = { state ->
-            if (state is AsyncImagePainter.State.Success) {
-                val painter = state.painter
-                val size = painter.intrinsicSize
-                val sampled = painter.samplePixels(SAMPLE_WIDTH, SAMPLE_HEIGHT)
-                val found = sampled?.let { logoInk(it, background, ink) } ?: LogoInk.Original
-                treatment = found
-                shadow = painter.shadowFor(found, alignment)
-                if (found is LogoInk.LiftParts && size.isSpecified && !size.isEmpty()) {
-                    state.copy(painter = painter.liftParts(ink, found))
-                } else {
-                    state
-                }
-            } else {
-                state
+    val loader = rememberAsyncImagePainter(request)
+    val state by loader.state.collectAsState()
+    val painter = (state as? AsyncImagePainter.State.Success)?.painter
+    val reportError by rememberUpdatedState(onError)
+    LaunchedEffect(state) { if (state is AsyncImagePainter.State.Error) reportError() }
+    var bounds by remember(url, backdrop) { mutableStateOf<Rect?>(null) }
+    val art = backdrop?.pixels
+    val artBounds = backdrop?.bounds?.takeUnless { it.isEmpty }
+    val fitted = remember(painter, bounds, alignment, direction) {
+        bounds?.let { painter?.fittedLogoBounds(it, alignment, direction) }
+    }
+    val placement = if (fitted != null && artBounds != null) fitted to artBounds else null
+    val sample = remember(painter) { painter?.logoSample(ARTWORK_LOGO_EDGE) }
+    val treatment = remember(painter, sample, art, placement, background, ink) {
+        if (sample != null && art != null && placement != null) {
+            val (logoBounds, backdropBounds) = placement
+            artworkInk(sample) { x, y ->
+                val artX = (logoBounds.left + x * logoBounds.width - backdropBounds.left) / backdropBounds.width
+                val artY = (logoBounds.top + y * logoBounds.height - backdropBounds.top) / backdropBounds.height
+                art.at(artX, artY)?.compositeOver(background) ?: background
             }
-        },
-        onState = { if (it is AsyncImagePainter.State.Error) onError() },
-        modifier = shadow?.let {
-            modifier.dropShadow(it, Shadow(radius = 4.dp, color = background, spread = 5.dp))
-        } ?: modifier,
+        } else {
+            painter?.samplePixels(SAMPLE_WIDTH, SAMPLE_HEIGHT)?.let { logoInk(it, background, ink) } ?: LogoInk.Original
+        }
+    }
+    val rendered = remember(painter, treatment, ink) { painter?.recolour(ink, treatment) }
+    Image(
+        painter = rendered ?: loader,
+        contentDescription = contentDescription,
+        modifier = if (backdrop == null) modifier else modifier.onGloballyPositioned { bounds = it.logoBoundsInRoot() },
+        alignment = alignment,
+        contentScale = ContentScale.Fit,
+        colorFilter = treatment.filter(ink),
     )
 }
 
-private const val SHADOW_WIDTH = 192
+private fun Painter.fittedLogoBounds(bounds: Rect, alignment: Alignment, direction: LayoutDirection): Rect? {
+    val source = intrinsicSize
+    if (!source.isSpecified || source.isEmpty() || bounds.isEmpty) return null
+    val fitted = source * ContentScale.Fit.computeScaleFactor(source, bounds.size)
+    val box = IntSize(bounds.width.roundToInt(), bounds.height.roundToInt())
+    val at = alignment.align(IntSize(fitted.width.roundToInt(), fitted.height.roundToInt()), box, direction)
+    return Rect(bounds.topLeft + Offset(at.x.toFloat(), at.y.toFloat()), fitted)
+}
+
+private val EDGE_DIRECTIONS = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+private const val ARTWORK_LOGO_EDGE = 192
+private const val ARTWORK_GROUP_SHARE = 0.08f
 private const val MAX_LOGO_EDGE = 768
 private const val MIN_ALPHA = 0.01f
 
