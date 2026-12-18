@@ -127,7 +127,7 @@ private fun WebApp(
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
                 val platform = remember(state.store) { WebPlatformBridge(auth, state.store.profileId.value) }
-                val connect = rememberWebConnect(platform, hostScope)
+                val connect = rememberWebConnect(platform, hostScope, tv)
                 val playing by platform.nowPlaying.collectAsStateWithLifecycle()
                 val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)
                 QuayApp(

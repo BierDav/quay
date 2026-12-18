@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.hoverable
@@ -47,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -56,6 +59,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -195,7 +203,9 @@ private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, s
 
 /**
  * The mobile seeker, adapted for a pointer: hovering only grows the line and thumb, smoothly. A drag grows them
- * at once, as on touch, and shows the timestamp it would seek to above the thumb.
+ * at once, as on touch, and shows the timestamp it would seek to above the thumb. On a TV ([tv]) the remote can
+ * focus it: left and right move the thumb (see [TvSeeker]), with the time it would seek to above it, and OK seeks
+ * there at once, or plays and pauses ([onPress]) when the thumb is on the playhead.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -205,14 +215,19 @@ internal fun PlayerSeeker(
     onSeek: (Long) -> Unit,
     onScrub: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    tv: TvSeeker? = null,
+    onPress: () -> Unit = {},
 ) {
     val scrubbing = rememberUpdatedState(onScrub)
+    var focused by remember { mutableStateOf(false) }
     val seek = rememberUpdatedState(onSeek)
     var drag by remember { mutableStateOf<Float?>(null) }
     var width by remember { mutableIntStateOf(0) }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val position = if (durationMs > 0) (positionMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
+    val pending = tv?.pendingMs
+    val thumbMs = pending ?: positionMs
+    val position = if (durationMs > 0) (thumbMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
     val shown = drag ?: position
     val inset = with(LocalDensity.current) { SeekInset.toPx() }
     val track = SeekTrack(inset, width)
@@ -222,8 +237,8 @@ internal fun PlayerSeeker(
     val growSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val dragging = drag != null
     var wasDragging by remember { mutableStateOf(false) }
-    LaunchedEffect(dragging, hovered) {
-        val target = if (dragging || hovered) 1f else 0f
+    LaunchedEffect(dragging, hovered, focused) {
+        val target = if (dragging || hovered || focused) 1f else 0f
         val pressChanged = dragging != wasDragging
         wasDragging = dragging
         if (pressChanged) growth.snapTo(target) else growth.animateTo(target, growSpec)
@@ -242,12 +257,13 @@ internal fun PlayerSeeker(
             layout(constraints.maxWidth, line) { content.place(-end, line / 2 - lineCenter) }
         },
     ) {
-        val dragged = drag
-        if (dragged != null && durationMs > 0) {
-            SeekPreview(durationMs, dragged, track.xAt(dragged))
+        val previewed = drag ?: position.takeIf { pending != null }
+        if (previewed != null && durationMs > 0) {
+            SeekPreview(durationMs, previewed, track.xAt(previewed))
         }
         Canvas(
             Modifier.fillMaxWidth().padding(top = SeekPreviewRoom).height(SeekTouchHeight)
+                .then(if (tv != null) Modifier.tvSeekKeys(tv, onPress) { focused = it } else Modifier)
                 .onSizeChanged { width = it.width }
                 .hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
@@ -276,6 +292,35 @@ internal fun PlayerSeeker(
         }
     }
 }
+
+/**
+ * The remote on the focused seeker: left and right step the thumb, OK seeks to it or, with the thumb on the playhead,
+ * plays and pauses. Focus leaving it seeks to wherever the thumb was moved.
+ */
+private fun Modifier.tvSeekKeys(seeker: TvSeeker, onPress: () -> Unit, onFocus: (Boolean) -> Unit): Modifier =
+    focusRequester(seeker.focus)
+        .onFocusChanged {
+            onFocus(it.isFocused)
+            if (!it.isFocused) seeker.commit()
+        }
+        .onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+            when (event.key) {
+                Key.DirectionLeft -> seeker.step(forward = false, now = nowMillis())
+
+                Key.DirectionRight -> seeker.step(forward = true, now = nowMillis())
+
+                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> if (seeker.pendingMs != null) {
+                    seeker.commit()
+                } else {
+                    onPress()
+                }
+
+                else -> return@onKeyEvent false
+            }
+            true
+        }
+        .focusable()
 
 /** The seeker's line, the room its thumb needs past either end, its touch area, and room for the preview. */
 private val SeekLineHeight = 4.dp

@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import quay.ui.shared.tv.tvSnapScroll
 
 /**
  * A horizontal shelf of cards that, flung, comes to rest with a card at its start: right at the [contentPadding]'s
@@ -24,7 +26,7 @@ internal fun ShelfRow(
     content: LazyListScope.() -> Unit,
 ) {
     LazyRow(
-        modifier = modifier,
+        modifier = modifier.tvSnapScroll(state, Orientation.Horizontal),
         state = state,
         contentPadding = contentPadding,
         horizontalArrangement = horizontalArrangement,

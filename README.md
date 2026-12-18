@@ -19,7 +19,7 @@ features under active build.
 | [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
 | [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
-| [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app: building, installing, TV mode |
+| [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app, no longer maintained: building, installing, TV mode |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
 | [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |
 
@@ -30,7 +30,7 @@ api/       Generated OpenAPI 3.1 contract (code-first from Go Huma handlers)
 sync/      PowerSync edition 3 sync streams (sync-config.yaml)
 server/    Go server & worker (`quay server | worker | migrate | openapi`), sqlc, schemagen
 client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, macOS Nucleus, browser Wasm)
-tizen/     Samsung TV (Tizen) launcher packaged as Quay.wgt; opens the hosted web app in TV mode
+tizen/     Samsung TV (Tizen) launcher packaged as Quay.wgt; opens the hosted web app in TV mode (no longer maintained)
 docs/      Architecture, data layer, and metadata specifications
 ```
 

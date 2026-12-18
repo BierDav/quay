@@ -131,11 +131,17 @@ internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerR
 }
 
 @Composable
-internal fun rememberWebConnect(platform: WebPlatformBridge, scope: CoroutineScope): WebConnect {
-    val connect = remember(platform) {
+internal fun rememberWebConnect(platform: WebPlatformBridge, scope: CoroutineScope, tv: Boolean): WebConnect {
+    val connect = remember(platform, tv) {
         val receiver = ConnectPlayerReceiver(open = platform::play)
-        val quayConnect =
-            QuayConnect(webConnectIdentity(), ApiConnectServer(platform), scope, store = WebWatchOn(platform.profile))
+        val quayConnect = QuayConnect(
+            webConnectIdentity(tv),
+            ApiConnectServer(platform),
+            scope,
+            // A TV is the screen in front of whoever presses Play on its remote.
+            alwaysPlayHere = tv,
+            store = WebWatchOn(platform.profile),
+        )
         WebConnect(quayConnect, receiver).also {
             it.connect.receiver = receiver
         }
