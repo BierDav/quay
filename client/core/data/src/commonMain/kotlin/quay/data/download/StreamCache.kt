@@ -466,7 +466,9 @@ class StreamSession internal constructor(
             // Picked and marked in flight in one step, so the next worker picks the file after it.
             val next = pickLock.withLock {
                 cache.trim()
-                nextMissing(cache.sizes(videoId))?.let { startFetch(it.first) }
+                // In flight before the cache: a fetch is on disk before it leaves the flight, so one of the two has it.
+                val busy = inflight.value.keys
+                nextMissing(cache.sizes(videoId), busy)?.let { startFetch(it.first) }
             }
             if (next == null) {
                 // Also look again once what the player just read is no longer protected.
@@ -488,10 +490,9 @@ class StreamSession internal constructor(
     private fun currentScopeActive() = scope.isActive
 
     /** The nearest file at or after the playhead that is not cached yet, of the renditions the player uses. */
-    private fun nextMissing(cached: Map<String, Long>): Pair<String, Double>? {
+    private fun nextMissing(cached: Map<String, Long>, busy: Set<String>): Pair<String, Double>? {
         val wanted = requested.value
         val position = playhead.value
-        val busy = inflight.value
         wanted.flatMap { inits[it].orEmpty() }.firstOrNull { it !in cached && it !in busy }?.let {
             return it to
                 INIT_START
