@@ -508,6 +508,26 @@ and macOS.
   inside the safe area, past a display cutout and between the system bars,
   while the scrim and the pages run under the cutout to the physical edge.
   Pages start their content beside the rail through `LocalPagePadding`.
+- **Coming back after a restart:** each app keeps, per server and profile
+  and on the device only (SharedPreferences, a file in the Mac's
+  Application Support, `localStorage`), its open pages, how far each is
+  scrolled (and the key of the row at the top), the season and search on
+  them, the item focused on a TV, and the open player's video, position and
+  whether it played (`UiStateKeeper`). It saves on every navigation, once a
+  scroll settles, every few seconds while a video plays, at once on play
+  and pause, and on the way down, when it also notes the time it went down
+  (Android: the last activity stopping; the Mac: the window closing and
+  again the JVM shutdown hook for the fleet's SIGTERM; the browser:
+  `pagehide`). Writes are numbered so a save that overlaps the shutdown
+  hook never replaces what the hook wrote. On launch the pages and the
+  player come back; the player plays on by itself only if it was playing
+  and the app went down at most a minute ago (the fleet's update restart),
+  and otherwise, or with no exit on record (a crash), opens paused where it
+  was. A title or video gone since (or that the server says is gone) is
+  left out; state that can't be read, or that another version wrote, is
+  ignored and the app opens on Home. Downloads note on disk that they are
+  wanted as they are queued and carry on after a restart from wherever
+  they waited; ones that failed or were removed stay so.
 - **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
   picture-in-picture); on macOS AVPlayer through Nucleus's media player
   (`VideoPlayerSurface`, zero-copy GPU video), since Compose Desktop has

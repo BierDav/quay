@@ -17,6 +17,7 @@ import quay.data.sync.ProfileSyncStore
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.player.FullscreenTransition
+import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
@@ -25,6 +26,7 @@ import quay.ui.player.PointerActivity
 import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.QuayConnect
+import quay.ui.shared.restore.UiStateKeeper
 import quay.web.cast.WebCastTargets
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
@@ -85,7 +87,10 @@ internal class WebPlayerWindow : PlayerWindow {
     }
 }
 
-/** Shows the full-window player over the app while the bridge has something to play. */
+/**
+ * Shows the full-window player over the app while the bridge has something to play, and keeps what it plays in
+ * [uiState] so a reload reopens it.
+ */
 @Composable
 internal fun NowPlaying(
     platform: WebPlatformBridge,
@@ -94,6 +99,7 @@ internal fun NowPlaying(
     hostScope: CoroutineScope,
     window: WebPlayerWindow,
     connect: WebConnect,
+    uiState: UiStateKeeper? = null,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(auth, platform.profile) { WebPlayerBackend(auth, platform.profile) }
@@ -110,6 +116,7 @@ internal fun NowPlaying(
                 close = platform::closePlayer,
                 playNext = platform::play,
                 extras = { session ->
+                    KeepPlayerState(uiState, current, session)
                     val extras = rememberWebPlayerExtras(session, connect)
                     // While casting, the paused page player is not what plays: Connect leaves it alone.
                     ConnectPlayerEffect(

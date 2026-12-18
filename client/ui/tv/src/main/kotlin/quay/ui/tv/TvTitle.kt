@@ -27,7 +27,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRestorer
@@ -49,6 +48,8 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
@@ -125,7 +126,8 @@ internal fun TvTitleScreen(
         { launchTrailer(platform, titleId, name, summary?.year, it) }
     }
 
-    val listState = rememberLazyListState()
+    // Scrolled back to where it was in the last run; focus follows to the item that had it.
+    val listState = rememberPageListState()
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
     val scrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160 }
@@ -168,7 +170,11 @@ internal fun TvTitleScreen(
             }
             if (recommendations.isNotEmpty()) {
                 item(key = "more") {
-                    TvShelf("More like this") {
+                    TvShelf(
+                        title = "More like this",
+                        focus = focus,
+                        focusKeys = recommendations.map { "more:${it.kind.value}:${it.tmdbId}" },
+                    ) {
                         items(recommendations, key = { "${it.kind.value}:${it.tmdbId}" }) { item ->
                             TvArtworkCard(
                                 imageUrl = tmdbArtworkUrl(item.poster, "w342"),
@@ -302,14 +308,20 @@ private fun TvSeasonEpisodes(
 ) {
     val episodes = data.episodes
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
-    var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
+    // The season picked comes back with the page after a restart.
+    var selected by rememberPageSeason(titleId)
     val season = selected?.takeIf { it in seasons }
         ?: nextEpisode?.season_number?.takeIf { it in seasons }
         ?: seasons.keys.first()
     val seasonEpisodes = seasons.getValue(season)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (seasons.size > 1) {
+            val seasonState = rememberLazyListState()
+            val seasonKeys = remember(seasons) { seasons.keys.map { "season:$it" } }
+            // A season picked off screen takes focus again after a restart, as an episode does ([TvShelf]).
+            ScrollToRestoredFocus(focus, seasonState, seasonKeys)
             LazyRow(
+                state = seasonState,
                 modifier = Modifier.fillMaxWidth().focusRestorer(),
                 contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -334,11 +346,14 @@ private fun TvSeasonEpisodes(
         }
         key(season) {
             val rowState = rememberLazyListState()
+            val focusKeys = seasonEpisodes.map { "episode:${it.id}" }
             LaunchedEffect(Unit) {
+                // An episode that is to take focus again, after a restart, is scrolled to instead ([TvShelf]).
+                if (focus.restoreKey in focusKeys) return@LaunchedEffect
                 val index = seasonEpisodes.indexOfFirst { it.id == nextEpisode?.id }
                 if (index > 0) rowState.scrollToItem(index)
             }
-            TvShelf(title = null, state = rowState) {
+            TvShelf(title = null, state = rowState, focus = focus, focusKeys = focusKeys) {
                 items(seasonEpisodes, key = { it.id }) { episode ->
                     val processing = data.processing[episode.id]
                     TvEpisodeCard(episode, episodeProgress[episode.id], processing, language, focus, play)

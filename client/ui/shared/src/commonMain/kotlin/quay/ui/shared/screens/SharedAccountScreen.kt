@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
@@ -91,6 +90,7 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.QuaySession
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pairing.SignInTvSection
+import quay.ui.shared.restore.rememberPageScrollState
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvSnapScroll
 
@@ -107,7 +107,7 @@ fun SharedAccountScreen(
     val powerSync = session.store.powerSync
     val sync by powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(initialValue = powerSync.currentStatus)
     val pauseOnMetered by platform.pauseOnMetered.collectAsStateWithLifecycle()
-    val scroll = rememberScrollState()
+    val scroll = rememberPageScrollState()
     Column(
         modifier = modifier.fillMaxSize()
             .padding(pagePadding())

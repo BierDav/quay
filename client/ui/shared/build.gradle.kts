@@ -27,7 +27,8 @@ kotlin {
             implementation(libs.compose.material3.navigation.suite)
             implementation(libs.compose.material.icons.extended)
             implementation(libs.compose.components.resources)
-            implementation(libs.navigation3.ui)
+            // api: QuayRoute, which apps and the TV build and keep, is a NavKey.
+            api(libs.navigation3.ui)
             api(libs.lifecycle.viewmodel)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.lifecycle.viewmodel.navigation3)

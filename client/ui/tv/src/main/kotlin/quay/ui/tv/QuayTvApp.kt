@@ -20,6 +20,7 @@ import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.tv.TvPlayerDock
 import quay.ui.theme.QuayPalette
@@ -108,6 +109,8 @@ data class TvSession(
     val connectAccess: TvConnectAccess? = null,
     /** Leaves this profile for the profile picker; null where the TV has none. */
     val onSwitchProfile: (() -> Unit)? = null,
+    /** Where the app stood when it last quit, to open there again, and keeps where it stands now. */
+    val uiState: UiStateKeeper? = null,
 )
 
 /**
@@ -176,7 +179,9 @@ private fun QuayTvContent(
                 }?.let { it::back },
             )
 
-        is TvAuthState.SignedIn -> key(auth.session.store) {
+        // Saved pages and choices belong to one server's profile: another profile signed in after Android recreated
+        // the activity starts clean instead of taking over the one before.
+        is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
             TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
         }
     }

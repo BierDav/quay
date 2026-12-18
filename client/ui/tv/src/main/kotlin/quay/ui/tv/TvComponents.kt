@@ -46,6 +46,7 @@ import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import quay.ui.shared.restore.PageMemory
 import quay.ui.shared.tv.tvShowWhole
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
@@ -66,8 +67,12 @@ internal class TvFocusMemory(initialKey: String?) {
     var focusedKey: String? = null
         private set
 
+    /** Where the focused item is kept across launches, so the page comes back to it after a restart. */
+    var page: PageMemory? = null
+
     fun onFocused(key: String) {
         focusedKey = key
+        page?.focus = key
     }
 
     /** Requests focus for the last focused item, or [fallback] when nothing on the screen had focus yet. */
@@ -100,6 +105,7 @@ internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String, track:
  * A titled horizontal row. Moving focus into it shows the whole row, title included. With [restoreFocus], focus
  * returns to the last focused card when D-pad moves back into it; without, it lands on the card nearest the one it
  * comes from, so moving up and down through rows keeps to one column.
+ * When [focus] requests a card outside the visible range, the row uses [focusKeys] to scroll it into view.
  */
 @Composable
 internal fun TvShelf(
@@ -107,8 +113,11 @@ internal fun TvShelf(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     restoreFocus: Boolean = true,
+    focus: TvFocusMemory? = null,
+    focusKeys: List<String> = emptyList(),
     content: LazyListScope.() -> Unit,
 ) {
+    if (focus != null) ScrollToRestoredFocus(focus, state, focusKeys)
     Column(modifier = modifier.fillMaxWidth().tvShowWhole(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (title != null) {
             Text(
@@ -125,6 +134,19 @@ internal fun TvShelf(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             content = content,
         )
+    }
+}
+
+/** Scrolls [state] to the item of [focusKeys] that [memory] waits to focus, unless it is on screen already. */
+@Composable
+internal fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, focusKeys: List<String>) {
+    val restore = memory.restoreKey
+    LaunchedEffect(state, restore, focusKeys) {
+        val index = focusKeys.indexOf(restore)
+        if (index < 0) return@LaunchedEffect
+        // Laid out first, so what the row shows is known.
+        withFrameNanos {}
+        if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
     }
 }
 
