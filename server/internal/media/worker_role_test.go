@@ -22,6 +22,14 @@ type barrierStorage struct {
 	name    string
 	opened  chan<- string
 	release <-chan struct{}
+	removes *atomic.Int64
+}
+
+// Remove counts the worker's attempts to clean media and never succeeds, so
+// the cleanup row stays for every worker that would act on it.
+func (s barrierStorage) Remove(context.Context, string, bool) error {
+	s.removes.Add(1)
+	return errors.New("test remove")
 }
 
 func (s barrierStorage) OpenSource(ctx context.Context, key string) (*url.URL, error) {
@@ -70,6 +78,10 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Each pass of the media cleanup tries to remove this prefix.
+	if _, err := db.Pool().Exec(ctx, `INSERT INTO media_cleanup (object_key, prefix) VALUES ('stuck', true)`); err != nil {
+		t.Fatal(err)
+	}
 	// Each pass of the archive tier tries to delete this pack from Drive.
 	if _, err := db.Pool().Exec(ctx, `INSERT INTO archive_cleanup (archive_file_id) VALUES ('stuck')`); err != nil {
 		t.Fatal(err)
@@ -79,16 +91,17 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 	release := make(chan struct{})
 	type replica struct {
 		archive *stuckArchive
+		removes *atomic.Int64
 		stop    context.CancelFunc
 		done    chan struct{}
 	}
 	replicas := make([]*replica, 2)
 	for i, name := range []string{"all", "package"} {
 		workerCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-		r := &replica{archive: &stuckArchive{}, stop: stop, done: make(chan struct{})}
+		r := &replica{archive: &stuckArchive{}, removes: new(atomic.Int64), stop: stop, done: make(chan struct{})}
 		replicas[i] = r
 		service := &Service{
-			DB: db, Storage: barrierStorage{name: name, opened: opened, release: release},
+			DB: db, Storage: barrierStorage{name: name, opened: opened, release: release, removes: r.removes},
 			Archive: r.archive, PackageOnly: name == "package",
 		}
 		scratch := t.TempDir()
@@ -129,6 +142,14 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 	}
 	if n := packager.archive.deletes.Load(); n != 0 {
 		t.Fatalf("the packaging-only worker ran the archive tier %d times", n)
+	}
+	// A restore writes back into an evicted prefix once its cleanup row is
+	// gone, so only one worker may act on those rows.
+	if all.removes.Load() == 0 {
+		t.Fatal("the worker with every tier never cleaned media")
+	}
+	if n := packager.removes.Load(); n != 0 {
+		t.Fatalf("the packaging-only worker cleaned media %d times", n)
 	}
 
 	var attempted int
