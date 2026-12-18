@@ -21,6 +21,8 @@ internal class AndroidPlatformBridge(
      * opens them as YouTube links instead, in whichever app handles youtube.com ([openExternalUrl]).
      */
     override val playsTrailers: Boolean = !supportsDownloads,
+    /** Plays in the activity's own player instead of opening [PhonePlaybackActivity]: the TV's, which can dock. */
+    private val playHere: ((PlaybackRequest) -> Unit)? = null,
 ) : QuayPlatformBridge {
     override val downloads = PhoneDownloads.engine.downloads
     override val pauseOnMetered = PhoneDownloads.pauseOnMetered
@@ -39,6 +41,7 @@ internal class AndroidPlatformBridge(
     override fun retryDownload(videoId: String, order: DownloadOrder) = PhoneDownloads.engine.retry(videoId, order)
 
     override fun play(request: PlaybackRequest) {
+        playHere?.let { return it(request) }
         context.startActivity(
             PhonePlaybackActivity.intent(
                 context = context,

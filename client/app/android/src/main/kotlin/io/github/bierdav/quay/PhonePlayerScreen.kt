@@ -146,8 +146,14 @@ internal fun PhonePlayerScreen(
     }
     if (tv) {
         // The remote's Back goes to the player as on every TV, through the remote: left to Compose, it would only move
-        // focus out of the focused control, and the TV's focus would hand it straight back.
-        TvRemoteScope(remote, onExit = close, modifier = Modifier.onPreviewKeyEvent { it.backTo(remote) }) { screen() }
+        // focus out of the focused control, and the TV's focus would hand it straight back. Showing only the video
+        // (docked in a corner of the TV's pages, say), it leaves the remote's focus and Back to the screens around it.
+        TvRemoteScope(
+            remote,
+            onExit = close,
+            modifier = Modifier.onPreviewKeyEvent { it.backTo(remote) },
+            active = !pip,
+        ) { screen() }
     } else {
         CompositionLocalProvider(LocalTvRemote provides remote) { screen() }
     }

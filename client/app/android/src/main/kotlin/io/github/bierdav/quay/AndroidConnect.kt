@@ -39,7 +39,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The phone's or TV's Quay Connect, one per process: online while the signed-in app is in front or plays,
- * carrying out commands in [PhonePlaybackActivity], and reporting what it plays.
+ * carrying out commands in [PhonePlaybackActivity] (on a TV, [TvActivity]'s player), and reporting what it plays.
  *
  * A TV is a receiver first, like a Cast device: it stays online while its screen is on, also while the
  * screensaver or another app is in front ([ConnectPresenceService] keeps Quay running then), so a phone can pick it.
@@ -106,15 +106,16 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
             return
         }
         closePlayer()
-        app.startActivity(
-            PhonePlaybackActivity.intent(
-                context = app,
-                slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
-                title = request.title,
-                episodeTitle = request.subtitle,
-                startPositionSeconds = request.startPositionSeconds,
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        val player = PhonePlaybackActivity.intent(
+            context = app,
+            slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
+            title = request.title,
+            episodeTitle = request.subtitle,
+            startPositionSeconds = request.startPositionSeconds,
         )
+        // A TV plays in its app's own window, which docks the player and goes into picture in picture with it.
+        if (isTv) player.setClass(app, TvActivity::class.java).addFlags(TvActivity.PLAY_FLAGS)
+        app.startActivity(player.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun init() {
