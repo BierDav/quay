@@ -580,6 +580,8 @@ class StreamSession internal constructor(
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
         val start = segments.firstOrNull { it.name == name }?.start ?: INIT_START
+        // Another fetch of it may have finished since the caller last looked: fetch it only once.
+        if (cache.has(videoId, name)) return dest
 
         // Fetched ahead, it may only take room it has; what the player waits for always gets it.
         suspend fun reserve(bytes: Long) = cache.reserve(bytes, start.takeIf { name !in pinned.value })
