@@ -144,6 +144,12 @@
     <string name="connect_play">Play</string>
     <string name="connect_pause">Pause</string>
     <string name="connect_collapse">Collapse</string>
+    <string name="player_next_episode">Next episode</string>
+    <string name="player_watch_credits">Watch credits</string>
+    <string name="connect_volume">Volume</string>
+    <string name="connect_devices">Devices</string>
+    <string name="connect_back">Back</string>
+    <string name="connect_open_title">Open %1$s</string>
     <string name="connect_cast_header">Cast to</string>
     <string name="connect_cast_kind">Google Cast</string>
     <string name="connect_cast_any">A TV or speaker with Chromecast</string>

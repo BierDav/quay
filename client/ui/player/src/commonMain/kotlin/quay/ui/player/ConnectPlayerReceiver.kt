@@ -80,6 +80,10 @@ class ConnectPlayerReceiver(private val open: (PlaybackRequest) -> Unit) : Conne
     override fun stop() {
         if (here != null) close()
     }
+
+    override fun volume(level: Double) {
+        here?.player?.volume = level.toFloat()
+    }
 }
 
 /**
@@ -108,7 +112,7 @@ fun ConnectPlayerEffect(
     LaunchedEffect(connect, session) {
         snapshotFlow {
             if (currentAway()) return@snapshotFlow null
-            request.toConnectPlayback(session.status)
+            request.toConnectPlayback(session.status, session.player.volume.toDouble())
         }.collect(connect::report)
     }
 }

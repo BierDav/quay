@@ -645,6 +645,31 @@ func TestPairCommandsAreChecked(t *testing.T) {
 	}
 }
 
+func TestVolumeCommandsCarryALevel(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	tv := mustConnect(t, h, profile, "tv", KindTV)
+	level := 0.4
+	if _, err := h.Send(profile, "tv", Command{Action: ActionVolume, Volume: &level}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := nextCommand(t, tv); cmd.Action != ActionVolume || cmd.Volume == nil || *cmd.Volume != level {
+		t.Fatalf("tv got %+v", cmd)
+	}
+	loud, negative := 1.5, -0.1
+	for name, cmd := range map[string]Command{
+		"no level":         {Action: ActionVolume},
+		"above one":        {Action: ActionVolume, Volume: &loud},
+		"below zero":       {Action: ActionVolume, Volume: &negative},
+		"level on a pause": {Action: ActionPause, Volume: &level},
+	} {
+		if _, err := h.Send(profile, "tv", cmd); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
 func TestCastGoesToTheDeviceThatReachesTheReceiver(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHub()

@@ -54,12 +54,13 @@ const (
 	ActionStop   Action = "stop"
 	ActionCast   Action = "cast"
 	ActionPair   Action = "pair"
+	ActionVolume Action = "volume"
 )
 
 // Valid reports whether a is one of the known actions.
 func (a Action) Valid() bool {
 	switch a {
-	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast, ActionPair:
+	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast, ActionPair, ActionVolume:
 		return true
 	}
 	return false
@@ -141,11 +142,12 @@ type Device struct {
 type Command struct {
 	ID              string   `json:"id" doc:"Unique per command."`
 	From            string   `json:"from,omitempty" doc:"The device that sent it, if it said."`
-	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast,pair"`
+	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast,pair,volume"`
 	Media           *Media   `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 	PositionSeconds *float64 `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
 	ReceiverID      string   `json:"receiverId,omitempty" doc:"For cast and pair: the receiver, one of the device's receivers."`
 	Code            string   `json:"code,omitempty" doc:"For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."`
+	Volume          *float64 `json:"volume,omitempty" minimum:"0" maximum:"1" doc:"For volume: the player's new volume, 0 to 1."`
 }
 
 // Errors the hub returns.
@@ -687,7 +689,14 @@ func validateCommand(cmd Command) error {
 		if cmd.PositionSeconds == nil {
 			return ErrInvalid
 		}
+	case ActionVolume:
+		if cmd.Volume == nil || !finiteNonNegative(*cmd.Volume) || *cmd.Volume > 1 {
+			return ErrInvalid
+		}
 	case ActionPause, ActionResume, ActionStop:
+	}
+	if cmd.Action != ActionVolume && cmd.Volume != nil {
+		return ErrInvalid
 	}
 	if cmd.Action != ActionCast && cmd.Action != ActionPair && cmd.ReceiverID != "" {
 		return ErrInvalid

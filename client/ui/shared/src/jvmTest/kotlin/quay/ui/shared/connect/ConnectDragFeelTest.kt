@@ -42,7 +42,7 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
             release()
             assertEquals(opened, barTop(), 0.5f, "let go, it went back open")
 
-            tapCover()
+            tapHeader()
             awaitClosed(f)
             val down = gives(closed, PULL).map { -it }
             assertTrue(
@@ -109,7 +109,7 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
             val f = overlay(wide = false)
             val range = measureRange(f)
             val closed = barTop()
-            open(f)
+            expand(f)
             // The cursor rests on the open bar's header while two fingers swipe down frame by frame: the header
             // sinks below the cursor long before the swipe ends, leaving it over the page.
             val cursor = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot.center
@@ -135,7 +135,7 @@ internal class ConnectDragFeelTest : ConnectOverlayHarness() {
         runDesktopComposeUiTest(420, 860) {
             val f = overlay(wide = false)
             val range = measureRange(f)
-            open(f)
+            expand(f)
             val units = range * 0.7f / (wheelStep.value * density.density)
             onNodeWithTag(DEVICES_TAG).performMouseInput {
                 moveTo(center)

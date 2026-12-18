@@ -68,7 +68,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
                     "Bedroom speaker",
                 ).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 onNodeWithText("Kitchen TV").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
-                tapCover()
+                tapHeader()
                 awaitClosed(f)
                 waitUntil(timeoutMillis = 3_000) { cast.looking == 0 }
                 f.scope.cancel()

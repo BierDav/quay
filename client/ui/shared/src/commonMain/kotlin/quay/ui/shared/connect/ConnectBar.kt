@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -37,8 +38,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -67,6 +68,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +80,7 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.ConnectDevice
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.connect_open_title
 import quay.ui.resources.connect_pause
 import quay.ui.resources.connect_play
 import quay.ui.resources.connect_this_device
@@ -89,7 +92,7 @@ import quay.ui.resources.connect_watch_on
  * The bar's content: the show's cover, what plays with its episode beside it, the device it plays on and
  * play/pause. Its fill, the gestures (seek sideways, open and close up and down), the tap and the shape are the
  * caller's. While a drag seeks, the device line shows the time it seeks to. [stagger] fades the parts in one after
- * another as the bar arrives; while [expanded], the cover shows that a tap folds the bar again.
+ * another as the bar arrives; while [expanded], the cover is a button to the show's page ([onOpenTitle]).
  *
  * With nothing [playing] on it, the bar is a quiet device select: the [device] to watch on, its icon where the cover
  * goes and a caret where play/pause goes.
@@ -105,7 +108,10 @@ internal fun ConnectBar(
     modifier: Modifier = Modifier,
     stagger: List<Float> = List(STAGGERED) { 1f },
     expanded: Boolean = false,
+    onOpenTitle: (() -> Unit)? = null,
 ) {
+    val opens = expanded && playing != null && onOpenTitle != null
+    val openLabel = playing?.let { quayString(Res.string.connect_open_title, it.playback.title) }.orEmpty()
     Row(
         modifier.fillMaxSize().padding(start = sizes.inset, end = (sizes.height - PLAY_SIZE) / 2),
         verticalAlignment = Alignment.CenterVertically,
@@ -114,10 +120,18 @@ internal fun ConnectBar(
         ConnectCover(
             look,
             corner = sizes.coverCorner,
-            modifier = Modifier.height(sizes.cover).staggered(stagger[0]),
+            modifier = Modifier.height(sizes.cover).staggered(stagger[0]).then(
+                if (opens) {
+                    Modifier.clip(RoundedCornerShape(sizes.coverCorner))
+                        .clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpenTitle)
+                        .testTag(COVER_TAG)
+                } else {
+                    Modifier
+                },
+            ),
         ) {
             IdleIcon(device.takeIf { playing == null }, look.tint.accent)
-            CollapseHint(expanded && playing != null)
+            OpenHint(opens)
         }
         Column(Modifier.weight(1f).staggered(stagger[1]), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             AnimatedTitle(playing)
@@ -163,9 +177,9 @@ private fun OpenCaret(expanded: Boolean) {
     )
 }
 
-/** Over the cover while the bar is open: a slight dim and a chevron pointing down, for the tap that folds it. */
+/** Over the cover while the bar is open: a slight dim and an arrow, for the tap that opens the show's page. */
 @Composable
-private fun BoxScope.CollapseHint(visible: Boolean) {
+private fun BoxScope.OpenHint(visible: Boolean) {
     val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
         visible = visible,
@@ -178,14 +192,14 @@ private fun BoxScope.CollapseHint(visible: Boolean) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Rounded.KeyboardArrowDown,
+                Icons.AutoMirrored.Rounded.OpenInNew,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(HINT_SIZE).animateEnterExit(
                     enter = scaleIn(motion.defaultSpatialSpec(), initialScale = 0.4f) +
-                        slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },
+                        slideInVertically(motion.defaultSpatialSpec()) { it / 2 },
                     exit = scaleOut(motion.fastSpatialSpec(), targetScale = 0.4f) +
-                        slideOutVertically(motion.fastSpatialSpec()) { -it / 2 },
+                        slideOutVertically(motion.fastSpatialSpec()) { it / 2 },
                 ),
             )
         }
@@ -591,9 +605,12 @@ internal fun throughListTag(deviceId: String) = "connect-through-$deviceId"
 
 private val THROUGH_INDENT = 24.dp
 private const val QUARTER_TURN = 90f
-internal const val HINT_TAG = "connect-collapse-hint"
+internal const val HINT_TAG = "connect-open-hint"
 
-/** Enough dim that the white chevron keeps 3:1 even over a sunlit cover. */
+/** The open bar's cover, a button to the show's page. */
+internal const val COVER_TAG = "connect-cover"
+
+/** Enough dim that the white arrow keeps 3:1 even over a sunlit cover. */
 private const val HINT_DIM = 0.45f
 private val HINT_SIZE = 24.dp
 internal val PLAY_SIZE = 48.dp

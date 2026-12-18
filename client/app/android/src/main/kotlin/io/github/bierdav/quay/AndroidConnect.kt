@@ -91,6 +91,8 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
             onMain { player()?.player?.seekTo((positionSeconds * MILLIS).toLong()) }
 
         override fun stop() = onMain { if (player() != null) closePlayer() }
+
+        override fun volume(level: Double) = onMain { player()?.player?.volume = level.toFloat() }
     }
 
     /** Whether [playback] belongs to the open profile, whose Connect may report it. */

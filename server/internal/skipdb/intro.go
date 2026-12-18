@@ -38,12 +38,18 @@ type segment struct {
 
 type introIndex map[episodeKey][]segment
 
-// Run refreshes the public intro index and matches ready videos without
-// sending library or viewing activity to SkipDB.
+// index holds the approved intros and outros of each episode slot.
+type index struct {
+	intros introIndex
+	outros introIndex
+}
+
+// Run refreshes the public intro and outro index and matches ready videos
+// without sending library or viewing activity to SkipDB.
 func Run(ctx context.Context, db *store.Store, logger *slog.Logger) {
 	ticker := time.NewTicker(2 * time.Minute)
 	defer ticker.Stop()
-	var index introIndex
+	var index *index
 	var nextFetch time.Time
 	for ctx.Err() == nil {
 		if time.Now().After(nextFetch) {
@@ -69,7 +75,7 @@ func Run(ctx context.Context, db *store.Store, logger *slog.Logger) {
 	}
 }
 
-func fetch(ctx context.Context) (introIndex, error) {
+func fetch(ctx context.Context) (*index, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dumpURL, nil)
@@ -93,27 +99,37 @@ func fetch(ctx context.Context) (introIndex, error) {
 	if len(dump.Segments) == 0 {
 		return nil, errors.New("SkipDB dump has no segments")
 	}
-	index := make(introIndex)
+	found := &index{intros: make(introIndex), outros: make(introIndex)}
 	for _, s := range dump.Segments {
-		if s.Kind == "intro" && s.Status == "approved" && s.Start >= 0 && s.End > s.Start && s.Duration >= s.End {
-			key := episodeKey{s.IMDB, s.Season, s.Episode}
-			index[key] = append(index[key], s)
+		if s.Status != "approved" || s.Start < 0 || s.End <= s.Start || s.Duration < s.End {
+			continue
+		}
+		key := episodeKey{s.IMDB, s.Season, s.Episode}
+		switch s.Kind {
+		case "intro":
+			found.intros[key] = append(found.intros[key], s)
+		case "outro":
+			found.outros[key] = append(found.outros[key], s)
 		}
 	}
-	if len(index) == 0 {
+	if len(found.intros) == 0 {
 		return nil, errors.New("SkipDB dump has no usable intros")
 	}
-	return index, nil
+	return found, nil
 }
 
-func syncIntros(ctx context.Context, q *sqlcgen.Queries, index introIndex) error {
+func syncIntros(ctx context.Context, q *sqlcgen.Queries, index *index) error {
 	slots, err := q.ListIntroSlots(ctx)
 	if err != nil {
 		return err
 	}
 	for _, slot := range slots {
 		key := episodeKey{*slot.ImdbID, slot.Season, slot.Episode}
-		start, end, ok := match(index[key], *slot.DurationSeconds*1_000)
+		length := *slot.DurationSeconds * 1_000
+		if err = syncOutro(ctx, q, slot, index.outros[key], length); err != nil {
+			return err
+		}
+		start, end, ok := match(index.intros[key], length)
 		if ok {
 			err = q.UpsertCommunityIntro(ctx, sqlcgen.UpsertCommunityIntroParams{
 				VideoID: slot.ID, StartSeconds: start / 1_000, EndSeconds: end / 1_000,
@@ -128,7 +144,34 @@ func syncIntros(ctx context.Context, q *sqlcgen.Queries, index introIndex) error
 	return nil
 }
 
+// syncOutro keeps the SkipDB outro of slot in step with the dump; a manual
+// one is never touched.
+func syncOutro(ctx context.Context, q *sqlcgen.Queries, slot sqlcgen.ListIntroSlotsRow, candidates []segment,
+	length float64,
+) error {
+	start, end, ok := matchOutro(candidates, length)
+	switch {
+	case ok:
+		return q.UpsertCommunityOutro(ctx, sqlcgen.UpsertCommunityOutroParams{
+			VideoID: slot.ID, StartSeconds: start / 1_000, EndSeconds: end / 1_000,
+		})
+	case slot.HasCommunityOutro:
+		return q.RemoveCommunityOutro(ctx, slot.ID)
+	}
+	return nil
+}
+
+// matchOutro matches like match, except that credits may run to the video's
+// very end: an outro that ends at or past it after aligning ends with it.
+func matchOutro(candidates []segment, length float64) (start, end float64, found bool) {
+	return matchSegment(candidates, length, true)
+}
+
 func match(candidates []segment, length float64) (start, end float64, found bool) {
+	return matchSegment(candidates, length, false)
+}
+
+func matchSegment(candidates []segment, length float64, toEnd bool) (start, end float64, found bool) {
 	const palScale = 23.976 / 25
 	bestDistance := math.Inf(1)
 	bestScore := math.Inf(-1)
@@ -146,7 +189,11 @@ func match(candidates []segment, length float64) (start, end float64, found bool
 		default:
 			continue
 		}
-		if in >= out || out >= length || distance > bestDistance || (distance == bestDistance && s.Score <= bestScore) {
+		if toEnd {
+			out = min(out, length)
+		}
+		outside := in >= out || (!toEnd && out >= length)
+		if outside || distance > bestDistance || (distance == bestDistance && s.Score <= bestScore) {
 			continue
 		}
 		start, end, found = in, out, true

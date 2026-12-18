@@ -263,6 +263,41 @@ class QuayRailTest {
         }
     }
 
+    @Test
+    fun `the keyboard covers the Connect bar, so a page clears only the keyboard`() {
+        val insets = WindowInsets(bottom = 48.dp)
+        val connect = 88.dp
+        for (wide in listOf(true, false)) {
+            for (keyboard in listOf(0.dp, 300.dp)) {
+                var pageBottom = (-1).dp
+                runDesktopComposeUiTest(if (wide) 1280 else 412, 860, testTimeout = 2.minutes) {
+                    setContent {
+                        QuayTheme {
+                            Surface {
+                                val ime = WindowInsets(bottom = keyboard)
+                                val chrome = ShellChrome(windowInsets = insets, imeInsets = ime)
+                                val page: @Composable () -> Unit = {
+                                    pageBottom = pagePadding().calculateBottomPadding()
+                                }
+                                val items = testItems()
+                                val home = TopLevelDestination.HOME
+                                if (wide) {
+                                    RailShell(items, home, {}, chrome, bottomClearance = connect, pages = page)
+                                } else {
+                                    BarShell(items, home, {}, chrome, bottomClearance = connect, pages = page)
+                                }
+                            }
+                        }
+                    }
+                    waitForIdle()
+                }
+                val bars = if (wide) 48.dp else 48.dp + 80.dp
+                val expected = if (keyboard > 0.dp) keyboard else bars + connect
+                assertEquals(expected, pageBottom, "wide=$wide, keyboard=$keyboard")
+            }
+        }
+    }
+
     /** The white page shows through the scrim at [pixel]: lighter than the bare page, but darkened. */
     private fun assertPageUnderScrim(pixel: Color) {
         val page = QuayDarkColors.background
