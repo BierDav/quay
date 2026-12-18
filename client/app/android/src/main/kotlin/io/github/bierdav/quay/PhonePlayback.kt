@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import quay.data.db.Progress
 import quay.data.download.StreamHold
 import quay.data.download.StreamSession
+import quay.data.download.StreamUrl
 import quay.data.model.EpisodeId
 import quay.data.model.MarkerSource
 import quay.data.model.TitleId
@@ -351,7 +352,7 @@ internal class PhonePlayback(
         try {
             val playback = app.phoneAuth.startPlayback(slot.videoId, slot.profileId)
             session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl, playback.packageId) {
-                app.phoneAuth.startPlayback(slot.videoId, slot.profileId).streamUrl
+                app.phoneAuth.startPlayback(slot.videoId, slot.profileId).let { StreamUrl(it.streamUrl, it.packageId) }
             }
             // A package the cache cannot read plays straight from the server.
             if (!session.awaitReady()) {

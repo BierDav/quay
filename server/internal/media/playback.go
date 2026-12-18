@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"strings"
@@ -21,12 +22,18 @@ import (
 )
 
 const (
-	streamLifetime   = 12 * time.Hour
-	streamClaimsSize = 3*16 + 8
+	streamLifetime = 12 * time.Hour
+	// A token holds the video, profile and token IDs, its expiry, and a tag of
+	// the package it was issued for.
+	streamClaimsSize = 3*16 + 8 + 16
 )
 
 // ErrStreamUnauthorized indicates that a playback URL is invalid or expired.
 var ErrStreamUnauthorized = errors.New("invalid playback token")
+
+// errStreamReplaced fails a playback URL issued for another package of its
+// video than the one it plays now, so it never mixes two packages' files.
+var errStreamReplaced = fmt.Errorf("the playback URL's package was replaced: %w", pgx.ErrNoRows)
 
 // PlaybackStart is where a player opens a video.
 type PlaybackStart struct {
@@ -68,7 +75,9 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 	copy(claims[0:16], videoID[:])
 	copy(claims[16:32], profileID[:])
 	copy(claims[32:48], tokenID[:])
-	binary.BigEndian.PutUint64(claims[48:], uint64(time.Now().Add(streamLifetime).Unix())) //nolint:gosec // Current Unix time and expiry are positive.
+	binary.BigEndian.PutUint64(claims[48:56], uint64(time.Now().Add(streamLifetime).Unix())) //nolint:gosec // Current Unix time and expiry are positive.
+	packageTag := streamPackageTag(*v.S3Prefix)
+	copy(claims[56:], packageTag[:])
 	token := base64.RawURLEncoding.EncodeToString(append(claims[:], s.streamMAC(claims[:])...))
 	return PlaybackStart{
 		StreamURL:       strings.TrimRight(s.PublicURL, "/") + "/stream/" + token + "/master.m3u8",
@@ -109,7 +118,19 @@ func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video,
 		return sqlcgen.Video{}, ErrStreamUnauthorized
 	}
 	v, _, err := s.playableVideo(ctx, uuid.UUID(raw[0:16]))
-	return v, err
+	if err != nil {
+		return sqlcgen.Video{}, err
+	}
+	if packageTag := streamPackageTag(*v.S3Prefix); !hmac.Equal(raw[56:streamClaimsSize], packageTag[:]) {
+		return sqlcgen.Video{}, errStreamReplaced
+	}
+	return v, nil
+}
+
+// streamPackageTag names the package at prefix in a playback token.
+func streamPackageTag(prefix string) [16]byte {
+	sum := sha256.Sum256([]byte(prefix))
+	return [16]byte(sum[:16])
 }
 
 // playableVideo returns a ready video, or one whose package is published as it
