@@ -14,6 +14,9 @@ import (
 type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
+	// An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
+	// Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
+	ClaimLiveVideo(ctx context.Context, packagingID uuid.UUID) (ClaimLiveVideoRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
 	// Oldest first, except that a film, or an episode of a season, with nothing
 	// ready yet goes ahead: the first episode of a new season is playable while
@@ -118,8 +121,12 @@ type Querier interface {
 	PairingMisses(ctx context.Context, profileID uuid.UUID) (int32, error)
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
+	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
+	// Stores how much of a package published as it is made can play, while its attempt holds the video. It takes no
+	// lock on the video, which an upload holds while it stores a chunk; the trigger clears both for a new attempt.
+	RecordLivePackage(ctx context.Context, arg RecordLivePackageParams) (int64, error)
 	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
 	// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
 	RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error)
@@ -128,6 +135,9 @@ type Querier interface {
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
+	// Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
+	// the upload is complete (requeued at once when it already is), NULL lets another worker try again.
+	ReleaseLivePackaging(ctx context.Context, arg ReleaseLivePackagingParams) (int64, error)
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
 	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error

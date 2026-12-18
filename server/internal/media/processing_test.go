@@ -17,12 +17,15 @@ import (
 	"github.com/BierDav/quay/server/internal/store/storetest"
 )
 
-// uploadStorage takes multipart uploads and forgets their bytes.
+// uploadStorage takes uploads and forgets their bytes.
 type uploadStorage struct {
 	Storage
 }
 
-func (uploadStorage) Begin(context.Context, string) (string, error) { return "multipart", nil }
+func (uploadStorage) Put(_ context.Context, _ string, source io.Reader, _ int64, _ string) error {
+	_, err := io.Copy(io.Discard, source)
+	return err
+}
 
 func (uploadStorage) PutPart(_ context.Context, _, _ string, _ int, _ int64, source io.Reader) error {
 	_, err := io.Copy(io.Discard, source)
