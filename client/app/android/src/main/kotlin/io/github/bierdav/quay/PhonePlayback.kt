@@ -276,6 +276,7 @@ internal class PhonePlayback(
         bufferedMs = player.bufferedPosition.takeIf { duration > 0 }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Any failure to open shows the same message; the log says which.
     override fun load() {
         loadJob?.cancel()
         val retryPosition = player.currentPosition.takeIf { loaded }
@@ -311,7 +312,9 @@ internal class PhonePlayback(
             } catch (cancelled: CancellationException) {
                 // A newer load took over; it says when it opened.
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                // Why it failed (such as the server out of reach) shows only in the log; the screen says it did.
+                Log.w("QuayPlayback", "Could not start playback", failure)
                 error = "Could not start playback."
                 opening = false
             }
@@ -764,14 +767,35 @@ internal class PhonePreload(
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder(app)
     .setMediaSourceFactory(LivePackageMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
-    .setLoadControl(
-        DefaultLoadControl.Builder()
-            .setBackBuffer(30_000, true)
-            .build(),
-    )
+    .setLoadControl(phoneLoadControl(Runtime.getRuntime().maxMemory()))
     .setSeekBackIncrementMs(10_000)
     .setSeekForwardIncrementMs(10_000)
     .build().apply {
         setAudioAttributes(AudioAttributes.DEFAULT, true)
         setHandleAudioBecomingNoisy(true)
     }
+
+/**
+ * The memory budget for media buffered ahead in [phoneExoPlayer]. The target is a quarter of the app's heap
+ * ([maxHeapBytes]), bounded by ExoPlayer's minimum and its default budget for a stream with video and audio. The
+ * default budget (about 144 MB) is meant for a stream arriving at network speed. The cache serves it from disk, so a
+ * high-bitrate video filled it within seconds and took the app past its heap. What lies further ahead stays on disk.
+ *
+ * It keeps no back buffer: what was buffered counts toward the same bytes, so a back buffer could fill the whole
+ * budget and stop loading ahead. A seek back reads from the stream cache, which keeps the last minute on disk.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun phoneLoadControl(maxHeapBytes: Long): DefaultLoadControl = DefaultLoadControl.Builder()
+    .setTargetBufferBytes(playerBufferBytes(maxHeapBytes))
+    .build()
+
+/** The bytes of media [phoneLoadControl] buffers, for an app whose heap may grow to [maxHeapBytes]. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun playerBufferBytes(maxHeapBytes: Long): Int = (maxHeapBytes / HEAP_SHARE_FOR_PLAYER_BUFFER)
+    .coerceIn(
+        DefaultLoadControl.DEFAULT_MIN_BUFFER_SIZE.toLong(),
+        (DefaultLoadControl.DEFAULT_VIDEO_BUFFER_SIZE + DefaultLoadControl.DEFAULT_AUDIO_BUFFER_SIZE).toLong(),
+    ).toInt()
+
+/** The player's buffer takes one part in this many of the heap: two players (one preloading) still leave half. */
+private const val HEAP_SHARE_FOR_PLAYER_BUFFER = 4L
