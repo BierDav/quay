@@ -175,6 +175,12 @@ internal class PhonePlayback(
     /** Where a seek asked for before the video could seek goes, once it can. */
     private var pendingSeekMs: Long? = null
 
+    /**
+     * Where a growing package was opened to start, until the player knows what exists of it: ExoPlayer starts
+     * wherever asked, even past what exists, and would wait there until the package grows that far.
+     */
+    private var restoreMs: Long? = null
+
     // The player's position is no state Compose can watch; [sample] copies it a few times a second.
     override var positionMs by mutableLongStateOf(0L)
         private set
@@ -309,6 +315,7 @@ internal class PhonePlayback(
         loadJob?.cancel()
         val retrying = recovery.failing
         loaded = false
+        restoreMs = null
         opening = true
         if (!retrying) rendered = false
         val ready = handedOver.also { handedOver = null }
@@ -333,6 +340,7 @@ internal class PhonePlayback(
                 startingPosition = recovery.resumeMs?.takeIf { retrying } ?: retryPosition
                     ?: startPositionSeconds?.millis() ?: freshStart(saved, source.serverPosition)
                 val item = mediaItem(slot, source, metadata)
+                restoreMs = startingPosition.takeIf { source.liveDurationMs != null }
                 player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
                 loaded = true
                 player.playWhenReady = wantsPlay
@@ -515,7 +523,10 @@ internal class PhonePlayback(
         // Back after a failure: the stream opened again and has media to play where it resumed, or where the user
         // seeked to since, once the item can seek.
         if (state == Player.STATE_READY && loaded) {
+            restoreMs = null
             recovery.recovered(startingPosition) { target ->
+                // Where the try already stands, when a seek since went past what exists of the video.
+                if (livePlayer.withinAvailable(target) == startingPosition) return@recovered
                 pendingSeekMs = target
                 applyPendingSeek()
             }
@@ -567,8 +578,21 @@ internal class PhonePlayback(
         // A media control can pause or play the player directly, while the stream opens too.
         if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) wantsPlay = player.playWhenReady
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+            startWithinAvailable()
             applyPendingSeek()
         }
+    }
+
+    /** Moves a growing package's start back within what exists of it, once the player knows how much that is. */
+    private fun startWithinAvailable() {
+        val target = restoreMs ?: return
+        if (!loaded || livePlayer.availableMs == null) return
+        restoreMs = null
+        val within = livePlayer.withinAvailable(target)
+        if (within == target) return
+        startingPosition = within
+        player.seekTo(within)
+        sample()
     }
 
     private fun applyPendingSeek() {

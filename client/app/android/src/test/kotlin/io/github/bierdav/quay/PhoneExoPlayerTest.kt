@@ -148,6 +148,40 @@ class PhoneExoPlayerTest {
         assertEquals(1, server.requests("segment1.ts"), "the segment that arrived later played")
     }
 
+    @Test
+    fun `a position past what exists of a growing package lands within it, and its duration is the whole video's`() {
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = false).encodeToByteArray()
+        val item = MediaItem.Builder()
+            .setUri(server.url("live.m3u8"))
+            .setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION)
+            .build()
+        val exo = play(cache(), item)
+        val live = LivePackagePlayer(exo).apply { fullDurationMs = FULL_DURATION_MS }
+        // Until the player read the playlist, it knows nothing of what exists.
+        assertNull(live.availableMs)
+        assertEquals(RESTORED_MS, live.withinAvailable(RESTORED_MS))
+        do {
+            val timeline = TestPlayerRunHelper.advance(exo).untilTimelineChanges()
+        } while (timeline.getWindow(0, Timeline.Window()).isPlaceholder)
+
+        val available = checkNotNull(live.availableMs) { "what exists of the growing package" }
+        assertTrue(available in 1..FIXTURE_MS, "available $available")
+        assertEquals(FULL_DURATION_MS, live.duration, "the seek bar spans the whole video")
+        val within = (available - LivePackagePlayer.LIVE_EDGE_MS).coerceAtLeast(0)
+        assertEquals(within, live.withinAvailable(RESTORED_MS))
+
+        // Where a retry resumes, past what exists so far, goes through the clamp rather than waiting there.
+        live.seekTo(RESTORED_MS)
+        assertTrue(exo.currentPosition <= available, "it stands at ${exo.currentPosition}, past $available")
+        assertNull(exo.playerError)
+
+        // Once the package is whole, it is a plain video again and seeks pass through.
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = true).encodeToByteArray()
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertNull(live.availableMs)
+        assertEquals(RESTORED_MS, live.withinAvailable(RESTORED_MS))
+    }
+
     /** No waits between the cache's retries, so a 404 fails at once. */
     private fun cache() = StreamCache(
         root = Path(root.path),
@@ -231,6 +265,15 @@ class PhoneExoPlayerTest {
         const val CACHE_BYTES = 64L * 1024 * 1024
         const val HTTP_OK = 200
         const val HTTP_NOT_FOUND = 404
+
+        /** The fixture's length: two one-second segments. */
+        const val FIXTURE_MS = 2_000L
+
+        /** The whole video's duration, as the server's probe says while its package is still being made. */
+        const val FULL_DURATION_MS = 600_000L
+
+        /** Where a retry resumes, far past what exists of the growing fixture. */
+        const val RESTORED_MS = 60_000L
 
         /** How long the growing playlist stays unchanged: far past stock HLS's 3.5 s, within the app's patience. */
         const val UNCHANGED_MS = 30_000L

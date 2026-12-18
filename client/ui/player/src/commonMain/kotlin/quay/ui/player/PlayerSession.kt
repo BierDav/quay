@@ -385,16 +385,19 @@ class PlayerSession(
                 }
             }
         }
-        // Back: the stream opened again, stands where it resumes and has media to play.
+        // Back: the stream opened again, stands where it resumes and has media to play. A package still being made
+        // has no duration, only what exists of it so far.
         scope.launch {
             snapshotFlow {
                 recovery.failing && settled && !preparing && player.hasMedia && !player.isLoading &&
-                    player.error == null && player.playback.durationMs > 0
+                    player.error == null && player.canSeek()
             }.collect { back ->
                 if (back) {
                     recovery.recovered(startingPosition) { target ->
-                        player.playback.seekToMillis(target)
-                        lastPositionMs = target
+                        val within = withinAvailable(target)
+                        // Where the try already stands, when a seek since went past what exists of the video.
+                        if (within != startingPosition) player.playback.seekToMillis(within)
+                        lastPositionMs = within
                     }
                 }
             }

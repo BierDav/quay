@@ -414,6 +414,10 @@ class StreamSession internal constructor(
                 ready.complete(prepare())
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (changed: StreamPackageChangedException) {
+                // The server plays another package now: the player opens it anew, with its own URL and package, not
+                // this one's URL directly.
+                ready.completeExceptionally(changed)
             } catch (failure: Exception) {
                 // Offline or a busy server: the player tries again with a new session. Anything else means the
                 // package can't be read, and the player streams it directly.
@@ -426,7 +430,9 @@ class StreamSession internal constructor(
 
     /**
      * Whether the cache can serve this video; false when its package could not be read, so play it directly. Throws
-     * what stopped it from reading the package when that may pass (no network, a busy server): open it again later.
+     * what stopped it from reading the package when that may pass (no network, a busy server), and
+     * [StreamPackageChangedException] when the server replaced the package meanwhile: open it again later, with a
+     * new URL.
      */
     suspend fun awaitReady(): Boolean = ready.await()
 
@@ -551,7 +557,7 @@ class StreamSession internal constructor(
     /** Reads the playlists of a package still being made again, until they all ended. */
     @Suppress("TooGenericExceptionCaught") // A failed read is tried again at the next turn.
     private suspend fun followLive() {
-        if (!awaitReady()) return
+        if (!readyToFetch()) return
         while (currentScopeActive() && live) {
             delay(cache.liveReloadMs)
             try {

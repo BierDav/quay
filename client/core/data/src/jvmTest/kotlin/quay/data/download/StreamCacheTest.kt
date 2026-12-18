@@ -275,6 +275,29 @@ class StreamCacheTest {
     }
 
     @Test
+    fun anotherPackageWhileItOpensIsAFailureToTryAgainNotTheOldUrlToPlayDirectly() = runBlocking<Unit> {
+        val growing = FakeHlsServer(segments = 40, segmentBytes = 1_000, published = 4)
+        val cache = StreamCache(
+            root,
+            scope,
+            Dispatchers.IO,
+            maxBytes,
+            HlsHttp(growing.client),
+            retryDelaysMs = emptyList(),
+            liveReloadMs = 60_000,
+        )
+        // The URL the player got expired before the cache read the package, and the server plays another one now.
+        val stale = growing.masterUrl()
+        growing.token = "token-2"
+        val session = cache.open("v1", stale, packageId = "a1") { StreamUrl(growing.masterUrl(), "a2") }
+        assertFailsWith<StreamPackageChangedException>("the player learns to ask for the new package") {
+            session.awaitReady()
+        }
+        assertEquals(0, growing.requestsOf(growing.segmentName("main", 0)), "the old package was fetched ahead")
+        session.close()
+    }
+
+    @Test
     fun aServerThatIsDownWhileItOpensIsAFailureToTryAgainNotAPackageToPlayDirectly() = runBlocking<Unit> {
         val cache = cache()
         server.failing["master.m3u8"] = 503
