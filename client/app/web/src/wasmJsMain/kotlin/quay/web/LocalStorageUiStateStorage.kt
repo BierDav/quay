@@ -31,7 +31,8 @@ internal class LocalStorageUiStateStorage : UiStateStorage {
 /**
  * Saves [keeper] with the time the page went away or out of sight: a reload or closing the tab ends it, and stays
  * as saved until the page shows again (from the browser's back-forward cache); switching to another tab only notes
- * the time, as the browser may discard the page from there without another word, or show it again.
+ * the time, as the browser may discard the page from there without another word, or show it again. Shown again
+ * either way, the page saves without that time.
  */
 @Composable
 internal fun SaveUiStateOnPageHide(keeper: UiStateKeeper) {
@@ -52,6 +53,7 @@ private fun addPageHideListener(onHide: () -> Unit, onPageHide: () -> Unit, onPa
             if (event.type === 'pagehide') onPageHide();
             else if (event.type === 'pageshow') onPageShow();
             else if (document.visibilityState === 'hidden') onHide();
+            else onPageShow();
         };
         window.addEventListener('pagehide', listener);
         window.addEventListener('pageshow', listener);

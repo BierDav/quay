@@ -267,12 +267,13 @@ class HlsDownloads(
                     )
                 }
 
-                // Queued, or waiting for a network or the server, when the app quit: nothing of it is saved yet.
-                Path(dir, PENDING).exists() -> dir.name to DownloadState(
+                // Queued, or waiting for a network or the server, when the app quit, or failed before it got to the
+                // package: nothing of it is saved yet.
+                Path(dir, PENDING).exists() || Path(dir, FAILED).exists() -> dir.name to DownloadState(
                     DownloadStatus.FAILED,
                     0f,
                     label,
-                    error = INTERRUPTED,
+                    error = Path(dir, FAILED).readTextOrNull()?.takeIf { it.isNotBlank() } ?: INTERRUPTED,
                     order = order,
                 )
 
@@ -372,6 +373,14 @@ class HlsDownloads(
         }
     }
 
+    /**
+     * Deletes the package files in [dir], for another package to replace them, but keeps the record of the download
+     * ([RECORD]), so a restart while it starts over still takes it up again in its place in the queue.
+     */
+    internal fun clearPackage(dir: Path) {
+        for (file in dir.children()) if (file.name !in RECORD) file.deleteRecursively()
+    }
+
     private fun set(videoId: String, change: (DownloadState) -> DownloadState) {
         states.update { current -> current[videoId]?.let { current + (videoId to change(it)) } ?: current }
     }
@@ -385,7 +394,7 @@ class HlsDownloads(
         currentCoroutineContext().ensureActive()
         // Files from an earlier try stay while the package is the same; a repackaged video starts over.
         if (Path(dir, SOURCE).readTextOrNull() != pkg.signature) {
-            dir.deleteRecursively()
+            clearPackage(dir)
             SystemFileSystem.createDirectories(dir)
             Path(dir, PENDING).writeText("")
             Path(dir, SOURCE).writeText(pkg.signature)
@@ -484,6 +493,9 @@ class HlsDownloads(
 
         /** Marks a download the user removed, whose files are on their way out. */
         const val REMOVED = ".removed"
+
+        /** What notes that a download is wanted, and as what: kept when its package files are replaced. */
+        val RECORD = setOf(PENDING, LABEL, ORDER)
 
         /** What a download the app quit in the middle of says on the Downloads page until it carries on. */
         const val INTERRUPTED = "Stopped before it finished"

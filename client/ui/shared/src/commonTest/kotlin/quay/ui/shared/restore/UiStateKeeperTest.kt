@@ -316,6 +316,47 @@ class UiStateKeeperTest {
     }
 
     @Test
+    fun comingBackClearsTheExitOnDisk() {
+        val storage = FakeStorage()
+        val clock = Clock()
+        val keeper = keeper(storage, clock)
+        keeper.updatePlayer(episode)
+        keeper.saveAndFreeze()
+        // The quit was called off, or the page came back from the browser's cache; then the app crashed.
+        keeper.thaw()
+        assertNull(SavedUiCodec.decode(storage.text)?.exitedAtMs)
+        assertFalse(assertNotNull(keeper(storage, clock).takeRestoredPlayback()).autoplay)
+    }
+
+    @Test
+    fun claimingTheLastRunsPlayerClearsItsExitOnDisk() {
+        val storage = FakeStorage()
+        val clock = Clock()
+        keeper(storage, clock).apply {
+            updatePlayer(episode)
+            saveAndFreeze()
+        }
+        assertTrue(assertNotNull(keeper(storage, clock).takeRestoredPlayback()).autoplay)
+        // That run crashed while it checked the video was still there: the next opens it paused, where it was.
+        val again = assertNotNull(keeper(storage, clock).takeRestoredPlayback())
+        assertFalse(again.autoplay)
+        assertEquals(episode.positionMs, again.player.positionMs)
+    }
+
+    @Test
+    fun theFirstUpdateOfThePlayerSaves() {
+        val storage = FakeStorage()
+        val clock = Clock()
+        keeper(storage, clock).apply {
+            updatePlayer(episode.copy(playing = false))
+            saveAndFreeze()
+        }
+        // The restored video opens paused and the user seeks it before anything else saved in this run.
+        keeper(storage, clock).updatePlayer(episode.copy(playing = false, positionMs = 100_000L))
+        assertEquals(100_000L, SavedUiCodec.decode(storage.text)?.player?.positionMs)
+    }
+
+    @Test
     fun aFailedWriteLosesOnlyThatWrite() {
         val storage = object : UiStateStorage {
             var fail = true

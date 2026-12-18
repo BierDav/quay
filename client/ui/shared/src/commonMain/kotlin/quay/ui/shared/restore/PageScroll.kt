@@ -3,6 +3,8 @@ package quay.ui.shared.restore
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -72,15 +74,61 @@ fun rememberPageSeason(titleId: String): MutableState<Long?> {
     return season
 }
 
-/** A [LazyListState] that goes back to where the page was scrolled in the last run, and remembers where it is. */
+/**
+ * The keys a page's list gives its items, in order, as the list builds them ([pageItems]): with them, the row the
+ * last run left the page at is found by its key even off screen, as when new shelves load in above it.
+ */
+class PageItemKeys {
+    internal var keys: List<String?> = emptyList()
+
+    internal fun indexOf(key: String): Int? = keys.indexOf(key).takeIf { it >= 0 }
+}
+
+/** Builds the list's items with [content], noting their keys in [keys] for [rememberPageListState]. */
+fun LazyListScope.pageItems(keys: PageItemKeys, content: LazyListScope.() -> Unit) {
+    val noting = KeyNotingScope(this)
+    noting.content()
+    keys.keys = noting.keys
+}
+
+/** Passes every item on to [scope], noting its key. */
+private class KeyNotingScope(private val scope: LazyListScope) : LazyListScope by scope {
+    val keys = mutableListOf<String?>()
+
+    override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
+        keys += scrollKeyOf(key)
+        scope.item(key, contentType, content)
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable LazyItemScope.(index: Int) -> Unit,
+    ) {
+        repeat(count) { keys += scrollKeyOf(key?.invoke(it)) }
+        scope.items(count, key, contentType, itemContent)
+    }
+
+    override fun stickyHeader(key: Any?, contentType: Any?, content: @Composable LazyItemScope.(Int) -> Unit) {
+        keys += scrollKeyOf(key)
+        scope.stickyHeader(key, contentType, content)
+    }
+}
+
+/**
+ * A [LazyListState] that goes back to where the page was scrolled in the last run, and remembers where it is. With
+ * [itemKeys], which the list fills ([pageItems]), it finds the row it was at by its key wherever it moved.
+ */
 @Composable
-fun rememberPageListState(): LazyListState {
+fun rememberPageListState(itemKeys: PageItemKeys? = null): LazyListState {
     val state = rememberLazyListState()
     val memory = LocalPageMemory.current ?: return state
-    LaunchedEffect(state, memory) {
+    LaunchedEffect(state, memory, itemKeys) {
         memory.keepScroll(
             itemCount = { state.layoutInfo.totalItemsCount },
             visibleItems = { state.layoutInfo.visibleItemsInfo.map { it.index to scrollKeyOf(it.key) } },
+            indexOfKey = { key -> itemKeys?.indexOf(key) },
             scrollTo = { index, offset -> state.scrollToItem(index, offset) },
             interactions = state.interactionSource.interactions,
             settled = {
@@ -150,8 +198,9 @@ internal suspend fun PageMemory.keepScroll(
     scrollTo: suspend (index: Int, offset: Int) -> Unit,
     interactions: Flow<Interaction>,
     settled: () -> ScrollPosition?,
+    indexOfKey: (key: String) -> Int? = { null },
 ) = coroutineScope {
-    launch { restoreScroll(itemCount, visibleItems, scrollTo, interactions) }
+    launch { restoreScroll(itemCount, visibleItems, scrollTo, interactions, indexOfKey) }
     snapshotFlow { settled() }.filterNotNull().collect { position ->
         if (pendingScroll == null) {
             scrollIndex = position.index
@@ -162,24 +211,25 @@ internal suspend fun PageMemory.keepScroll(
 }
 
 /**
- * Scrolls back to [PageMemory.pendingScroll]: to the item with its key once the list shows it, or else to its
- * index. A list that is still loading is followed to its end as items come in, which also makes a feed that loads
- * as it scrolls load more. Where the index is there but holds another item (a placeholder, or a row that moved),
- * the page waits for the list to change and looks again, and settles for the index once the list stays put for
- * [SCROLL_KEY_SETTLE_MS]. It stops once the place is found, the user drags the page, or
- * [SCROLL_RESTORE_TIMEOUT_MS] passes.
+ * Scrolls back to [PageMemory.pendingScroll]: to the item with its key once the list shows it or has it
+ * ([indexOfKey], from the list's items), or else to its index. A list that is still loading is followed to its end
+ * as items come in, which also makes a feed that loads as it scrolls load more. Where the index is there but holds
+ * another item (a placeholder, or a row that moved), the page waits for the list to change and looks again, and
+ * settles for the index once the list stays put for [SCROLL_KEY_SETTLE_MS]. It stops once the place is found, the
+ * user drags the page, or [SCROLL_RESTORE_TIMEOUT_MS] passes.
  */
 internal suspend fun PageMemory.restoreScroll(
     itemCount: () -> Int,
     visibleItems: () -> List<VisibleItem>,
     scrollTo: suspend (index: Int, offset: Int) -> Unit,
     interactions: Flow<Interaction>,
+    indexOfKey: (key: String) -> Int? = { null },
 ) {
     val target = pendingScroll ?: return
     try {
         withTimeoutOrNull(SCROLL_RESTORE_TIMEOUT_MS) {
             coroutineScope {
-                val restoring = launch { seek(target, itemCount, visibleItems, scrollTo) }
+                val restoring = launch { seek(target, itemCount, visibleItems, indexOfKey, scrollTo) }
                 val user = launch {
                     interactions.first { it is DragInteraction.Start }
                     restoring.cancel()
@@ -197,12 +247,15 @@ private suspend fun seek(
     target: ScrollPosition,
     itemCount: () -> Int,
     visibleItems: () -> List<VisibleItem>,
+    indexOfKey: (key: String) -> Int?,
     scrollTo: suspend (index: Int, offset: Int) -> Unit,
 ) {
     var shown = 0
     while (true) {
         val count = snapshotFlow { itemCount() }.first { it > shown }
-        val found = target.key?.let { key -> visibleItems().firstOrNull { it.second == key }?.first }
+        val found = target.key?.let { key ->
+            visibleItems().firstOrNull { it.second == key }?.first ?: indexOfKey(key)?.takeIf { it < count }
+        }
         if (found != null) {
             scrollTo(found, target.offset)
             return

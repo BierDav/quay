@@ -73,6 +73,8 @@ import quay.ui.shared.gutters
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.restore.PageItemKeys
+import quay.ui.shared.restore.pageItems
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tv.tvSnapScroll
@@ -370,7 +372,9 @@ fun SharedHomeScreen(
     val language = contentLanguage()
     val langTag = tmdbLanguageTag()
     val scope = rememberCoroutineScope()
-    val listState = rememberPageListState()
+    // Home's rows, by key: the shelf it was at is found again where more shelves load in above it.
+    val itemKeys = remember { PageItemKeys() }
+    val listState = rememberPageListState(itemKeys)
 
     val continueWatching = rememberContinueWatching(store, homeState.titles, language)
     val watchlisted = rememberWatchlisted(store, homeState.titles)
@@ -408,6 +412,7 @@ fun SharedHomeScreen(
             feed = feed,
             heroVisible = heroVisible,
             listState = listState,
+            itemKeys = itemKeys,
             language = language,
             platform = platform,
             store = store,
@@ -425,6 +430,7 @@ private fun HomeScreenBody(
     feed: HomeFeedState,
     heroVisible: Boolean,
     listState: LazyListState,
+    itemKeys: PageItemKeys,
     language: String,
     platform: QuayPlatformBridge,
     store: ProfileSyncStore,
@@ -452,84 +458,86 @@ private fun HomeScreenBody(
             verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = page.calculateBottomPadding() + 24.dp),
         ) {
-            if (feed.heroes.isNotEmpty()) {
-                item(key = "hero") {
-                    HomeHeroCarousel(
-                        items = feed.heroes,
-                        heroVisible = heroVisible,
-                        wideLayout = wide,
-                        height = heroHeight,
-                        horizontalPadding = pad,
-                        platform = platform,
-                        store = store,
-                        onOpenDetails = callbacks.onOpenHeroDetails,
-                        onPlayPreviewTitle = callbacks.onPlayHeroTitle,
-                    )
+            pageItems(itemKeys) {
+                if (feed.heroes.isNotEmpty()) {
+                    item(key = "hero") {
+                        HomeHeroCarousel(
+                            items = feed.heroes,
+                            heroVisible = heroVisible,
+                            wideLayout = wide,
+                            height = heroHeight,
+                            horizontalPadding = pad,
+                            platform = platform,
+                            store = store,
+                            onOpenDetails = callbacks.onOpenHeroDetails,
+                            onPlayPreviewTitle = callbacks.onPlayHeroTitle,
+                        )
+                    }
+                } else if (feed.heroesLoading) {
+                    item(key = "hero-loading") { HeroSkeleton(heroHeight, wide, pad) }
+                } else {
+                    item(key = "top-spacer") {
+                        Spacer(Modifier.height(page.calculateTopPadding() + 8.dp))
+                    }
                 }
-            } else if (feed.heroesLoading) {
-                item(key = "hero-loading") { HeroSkeleton(heroHeight, wide, pad) }
-            } else {
-                item(key = "top-spacer") {
-                    Spacer(Modifier.height(page.calculateTopPadding() + 8.dp))
-                }
-            }
 
-            if (continueWatching.isNotEmpty()) {
-                item(key = "continue-watching") {
-                    ContinueWatchingRow(
-                        items = continueWatching,
+                if (continueWatching.isNotEmpty()) {
+                    item(key = "continue-watching") {
+                        ContinueWatchingRow(
+                            items = continueWatching,
+                            cardWidth = cardWidth,
+                            horizontalPadding = pad,
+                            language = language,
+                            onSelect = callbacks.onSelectTitle,
+                        )
+                    }
+                }
+
+                if (watchlisted.isNotEmpty()) {
+                    item(key = "watchlist") {
+                        LibraryShelfRow(
+                            title = watchlistTitle,
+                            titles = watchlisted,
+                            cardWidth = libraryCardWidth,
+                            horizontalPadding = pad,
+                            language = language,
+                            onSelect = callbacks.onSelectTitle,
+                            onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
+                        )
+                    }
+                }
+
+                when {
+                    homeState.isLoading -> item(key = "library-loading") {
+                        SkeletonShelf(cardWidth = libraryCardWidth, aspectRatio = 16f / 10f, horizontalPadding = pad)
+                    }
+
+                    homeState.titles.isNotEmpty() -> item(key = "library") {
+                        LibraryShelfRow(
+                            title = libraryTitle,
+                            titles = homeState.titles,
+                            cardWidth = libraryCardWidth,
+                            horizontalPadding = pad,
+                            language = language,
+                            onSelect = callbacks.onSelectTitle,
+                            onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
+                        )
+                    }
+                }
+
+                items(feed.rows, key = { row -> "${row.source}|${row.title}" }) { row ->
+                    HomeFeedRow(
+                        row = row,
+                        posterWidth = posterWidth,
                         cardWidth = cardWidth,
                         horizontalPadding = pad,
-                        language = language,
-                        onSelect = callbacks.onSelectTitle,
+                        onSelect = callbacks.onOpenCatalogItem,
+                        onSeeAll = { callbacks.onOpenCategory(row.title, row.source) },
                     )
                 }
+
+                feedLoadingItems(feed, posterWidth, cardWidth, pad)
             }
-
-            if (watchlisted.isNotEmpty()) {
-                item(key = "watchlist") {
-                    LibraryShelfRow(
-                        title = watchlistTitle,
-                        titles = watchlisted,
-                        cardWidth = libraryCardWidth,
-                        horizontalPadding = pad,
-                        language = language,
-                        onSelect = callbacks.onSelectTitle,
-                        onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
-                    )
-                }
-            }
-
-            when {
-                homeState.isLoading -> item(key = "library-loading") {
-                    SkeletonShelf(cardWidth = libraryCardWidth, aspectRatio = 16f / 10f, horizontalPadding = pad)
-                }
-
-                homeState.titles.isNotEmpty() -> item(key = "library") {
-                    LibraryShelfRow(
-                        title = libraryTitle,
-                        titles = homeState.titles,
-                        cardWidth = libraryCardWidth,
-                        horizontalPadding = pad,
-                        language = language,
-                        onSelect = callbacks.onSelectTitle,
-                        onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
-                    )
-                }
-            }
-
-            items(feed.rows, key = { row -> "${row.source}|${row.title}" }) { row ->
-                HomeFeedRow(
-                    row = row,
-                    posterWidth = posterWidth,
-                    cardWidth = cardWidth,
-                    horizontalPadding = pad,
-                    onSelect = callbacks.onOpenCatalogItem,
-                    onSeeAll = { callbacks.onOpenCategory(row.title, row.source) },
-                )
-            }
-
-            feedLoadingItems(feed, posterWidth, cardWidth, pad)
         }
     }
 }
