@@ -1,0 +1,168 @@
+package quay.ui.shared.screens
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import quay.ui.shared.connect.contrastOf
+import quay.ui.shared.connect.readablePixels
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * How a title's logo is inked so it reads on Quay's dark pages. TMDB's logos are transparent PNGs drawn for whatever
+ * the studio had in mind, and some are black or dark ("The Other Woman"), which vanish on a dark hero. Quay looks at
+ * the logo's own pixels once it loads: when too little of it stands out from [background], a logo of one colour
+ * (black or grey lettering) is recoloured in the page's [ink], keeping its shape and edges; a coloured one is lifted
+ * towards the ink only as far as it takes to read, so a dark red stays red. Logos that already read stay as they are.
+ */
+internal sealed interface LogoInk {
+    /** The logo reads as it is. */
+    data object Original : LogoInk
+
+    /** The logo is of one colour: it is drawn wholly in the ink. */
+    data object Recolor : LogoInk
+
+    /** A coloured logo, lifted [amount] of the way (0 to 1) towards the ink. */
+    data class Lift(val amount: Float) : LogoInk
+
+    /** The filter that draws the logo so, on [background] in [ink]. */
+    fun filter(ink: Color): ColorFilter? = when (this) {
+        Original -> null
+
+        Recolor -> ColorFilter.tint(ink, BlendMode.SrcIn)
+
+        is Lift -> {
+            val keep = 1f - amount
+            ColorFilter.lighting(
+                multiply = Color(keep, keep, keep),
+                add = Color(ink.red * amount, ink.green * amount, ink.blue * amount),
+            )
+        }
+    }
+}
+
+/**
+ * The [LogoInk] for a logo of [pixels] (ARGB) on [background], with [ink] the page's text colour. Only pixels at least
+ * half opaque count. It reads when [READABLE_SHARE] of them keep [MIN_CONTRAST] against the background, as large
+ * text must; a logo with no such pixels at all is left alone.
+ */
+internal fun logoInk(pixels: IntArray, background: Color, ink: Color): LogoInk {
+    val shown = pixels.map(::Color).filter { it.alpha >= HALF }
+    if (shown.isEmpty()) return LogoInk.Original
+    fun reads(lift: Float, contrast: Double = MIN_CONTRAST): Boolean {
+        val readable = shown.count { contrastOf(lerp(it.copy(alpha = 1f), ink, lift), background) >= contrast }
+        return readable >= shown.size * READABLE_SHARE
+    }
+    if (reads(0f)) return LogoInk.Original
+    val colourful = shown.count { it.saturation() >= COLOURFUL } >= shown.size * COLOURFUL_SHARE
+    if (!colourful) return LogoInk.Recolor
+    // The least lift that makes it read, to a hundredth, aiming a little past the minimum so that rounding to 8 bits
+    // and smoothing the logo's edges as it is scaled do not drop it back under.
+    var low = 0f
+    var high = 1f
+    repeat(LIFT_STEPS) {
+        val middle = (low + high) / 2
+        if (reads(middle, LIFT_CONTRAST)) high = middle else low = middle
+    }
+    return LogoInk.Lift(high)
+}
+
+private fun Color.saturation(): Float {
+    val hi = max(red, max(green, blue))
+    val lo = min(red, min(green, blue))
+    return if (hi <= 0f) 0f else (hi - lo) / hi
+}
+
+/** The logo's pixels, drawn small: enough to tell its colours apart. */
+private fun Painter.samplePixels(): IntArray? = runCatching {
+    val bitmap = ImageBitmap(SAMPLE_WIDTH, SAMPLE_HEIGHT)
+    CanvasDrawScope().draw(
+        Density(1f),
+        LayoutDirection.Ltr,
+        Canvas(bitmap),
+        Size(SAMPLE_WIDTH.toFloat(), SAMPLE_HEIGHT.toFloat()),
+    ) { draw(size) }
+    val map = bitmap.toPixelMap()
+    IntArray(SAMPLE_WIDTH * SAMPLE_HEIGHT) { map[it % SAMPLE_WIDTH, it / SAMPLE_WIDTH].toArgb() }
+}.getOrNull()
+
+/** What each logo turned out to need, by URL, so a logo seen before is inked right from its first frame. */
+private val inks = mutableMapOf<String, LogoInk>()
+
+/**
+ * A title's logo from [url], inked so it reads on [background] ([LogoInk]); [onError] when it does not load. The
+ * caller sizes it.
+ */
+@Composable
+fun TitleLogoImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
+    background: Color = MaterialTheme.colorScheme.background,
+    onError: () -> Unit = {},
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val context = LocalPlatformContext.current
+    val request = remember(url, context) { ImageRequest.Builder(context).data(url).readablePixels().build() }
+    var logoInk by remember(url) { mutableStateOf(inks[url]) }
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        alignment = alignment,
+        colorFilter = logoInk?.filter(ink),
+        // Hidden until it is known how to ink it, so a dark logo never flashes up unreadable.
+        alpha = if (logoInk == null) 0f else 1f,
+        onSuccess = { state ->
+            if (logoInk == null) {
+                val found = state.painter.samplePixels()?.let { logoInk(it, background, ink) } ?: LogoInk.Original
+                inks[url] = found
+                logoInk = found
+            }
+        },
+        onError = { onError() },
+        modifier = modifier,
+    )
+}
+
+/** WCAG's minimum for large text and graphics. */
+private const val MIN_CONTRAST = 3.0
+
+/** What a lifted logo aims for: [MIN_CONTRAST] with headroom. */
+private const val LIFT_CONTRAST = 3.3
+
+/** How much of a logo must keep [MIN_CONTRAST] for it to read: its letters, if not every shadow or outline. */
+private const val READABLE_SHARE = 0.6f
+
+/** A pixel this saturated has a colour of its own. */
+private const val COLOURFUL = 0.25f
+
+/** A logo with this much colour in it is coloured rather than black or grey lettering. */
+private const val COLOURFUL_SHARE = 0.3f
+private const val HALF = 0.5f
+private const val LIFT_STEPS = 7
+private const val SAMPLE_WIDTH = 96
+private const val SAMPLE_HEIGHT = 32

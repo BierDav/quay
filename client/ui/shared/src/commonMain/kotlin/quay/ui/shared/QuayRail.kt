@@ -117,8 +117,10 @@ internal fun gutters(gutter: Dp): PaddingValues {
 internal fun pageSides(): PaddingValues = gutters(0.dp)
 
 /**
- * A page's padding beside the rail: [insets] on every side, plus the rail's width on the start side. Read lazily,
- * so an inset that changes (rotation, the keyboard) relayouts the pages that use it without recomposing the shell.
+ * A page's padding beside the rail: [insets] on every side, plus the rail's width on the start side, and at the
+ * bottom whichever rises higher: [insets] and the Connect bar above them ([bottom]), or the keyboard ([ime]), which
+ * covers both. Read lazily, so an inset that changes (rotation, the keyboard) relayouts the pages that use it without
+ * recomposing the shell.
  */
 @Stable
 internal class RailPagePadding(
@@ -127,6 +129,7 @@ internal class RailPagePadding(
     private val rail: Dp,
     /** What the page keeps clear of below its insets: the Connect bar, while it shows. */
     private val bottom: Dp = 0.dp,
+    private val ime: WindowInsets = WindowInsets(0),
 ) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
         side(insets.getLeft(density, layoutDirection), layoutDirection == LayoutDirection.Ltr)
@@ -136,16 +139,19 @@ internal class RailPagePadding(
 
     override fun calculateTopPadding(): Dp = with(density) { insets.getTop(this).toDp() }
 
-    override fun calculateBottomPadding(): Dp = with(density) { insets.getBottom(this).toDp() } + bottom
+    override fun calculateBottomPadding(): Dp = with(density) {
+        maxOf(insets.getBottom(this).toDp() + bottom, ime.getBottom(this).toDp())
+    }
 
     private fun side(inset: Int, start: Boolean): Dp = with(density) { inset.toDp() } + if (start) rail else 0.dp
 
     override fun equals(other: Any?): Boolean =
         other is RailPagePadding && other.insets == insets && other.density == density && other.rail == rail &&
-            other.bottom == bottom
+            other.bottom == bottom && other.ime == ime
 
     override fun hashCode(): Int =
-        ((insets.hashCode() * 31 + density.hashCode()) * 31 + rail.hashCode()) * 31 + bottom.hashCode()
+        (((insets.hashCode() * 31 + density.hashCode()) * 31 + rail.hashCode()) * 31 + bottom.hashCode()) * 31 +
+            ime.hashCode()
 }
 
 /**

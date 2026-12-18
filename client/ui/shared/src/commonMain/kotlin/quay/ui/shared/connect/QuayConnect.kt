@@ -39,6 +39,9 @@ interface ConnectReceiver {
     fun resume()
     fun seek(positionSeconds: Double)
     fun stop()
+
+    /** Sets the open player's volume, 0 to 1; a receiver without one leaves it alone. */
+    fun volume(level: Double) {}
 }
 
 /** Another device's playback as the controls show it: [positionSeconds] advances on its own while it plays. */
@@ -223,23 +226,22 @@ class QuayConnect(
         val target = receiver ?: return
         when (command.action) {
             ConnectCommand.Action.PLAY -> command.media?.let { target.play(it.toRequest(command.positionSeconds)) }
-
             ConnectCommand.Action.PAUSE -> target.pause()
-
             ConnectCommand.Action.RESUME -> target.resume()
-
             ConnectCommand.Action.SEEK -> command.positionSeconds?.let(target::seek)
-
             ConnectCommand.Action.STOP -> target.stop()
-
-            ConnectCommand.Action.CAST -> command.receiverId?.let { id ->
-                val next = command.media?.toRequest(command.positionSeconds)
-                // Connects first, so the player that opens for [next] goes on to the receiver.
-                if (cast?.cast(id, next, command.from) == CastOutcome.PlayHere) next?.let(target::play)
-            }
-
+            ConnectCommand.Action.CAST -> castFor(command, target)
             ConnectCommand.Action.PAIR -> command.receiverId?.let { cast?.pair(it, command.code) }
+            ConnectCommand.Action.VOLUME -> command.volume?.let { target.volume(it.coerceIn(0.0, 1.0)) }
         }
+    }
+
+    /** Casts to the command's receiver, and plays its media here when the receiver is reached through this player. */
+    private fun castFor(command: ConnectCommand, target: ConnectReceiver) {
+        val id = command.receiverId ?: return
+        val next = command.media?.toRequest(command.positionSeconds)
+        // Connects first, so the player that opens for [next] goes on to the receiver.
+        if (cast?.cast(id, next, command.from) == CastOutcome.PlayHere) next?.let(target::play)
     }
 
     /**
@@ -312,6 +314,45 @@ class QuayConnect(
         command(device, SendConnectCommandInputBody.Action.SEEK, position = positionSeconds.coerceAtLeast(0.0))
 
     fun stop(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.STOP)
+
+    private val volumes = MutableStateFlow<Map<String, Pair<Double, TimeMark>>>(emptyMap())
+    private val volumeSends = mutableMapOf<String, Job>()
+
+    /**
+     * Sets [device]'s volume to [level], 0 to 1. A slider calls it on every step: the level shows at once
+     * ([volumeOf]), and only the latest of a quick run of steps goes out.
+     */
+    fun setVolume(device: ConnectDevice, level: Double) {
+        val clamped = level.coerceIn(0.0, 1.0)
+        volumes.update { it + (device.id to (clamped to time.markNow())) }
+        volumeSends.remove(device.id)?.cancel()
+        volumeSends[device.id] = scope.launch {
+            delay(VOLUME_SETTLE)
+            attempt {
+                server.send(
+                    device.id,
+                    SendConnectCommandInputBody(
+                        action = SendConnectCommandInputBody.Action.VOLUME,
+                        from = identity.id,
+                        volume = clamped,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * [device]'s volume as the controls show it: what was just set here until the device had time to report it,
+     * else what it reported; null when it reports none.
+     */
+    fun volumeOf(device: ConnectDevice): Double? {
+        // None while the device reports none (a TV over AirPlay), whatever was set here a moment before.
+        val reported = device.playback?.volume ?: return null
+        return volumes.value[device.id]?.takeIf { it.second.elapsedNow() < PENDING_HOLD }?.first ?: reported
+    }
+
+    /** The volumes set here lately, for the controls to recompose when one changes. */
+    val pendingVolumes: StateFlow<Map<String, Pair<Double, TimeMark>>> get() = volumes
 
     /**
      * Picks [device] in the bar: while something plays elsewhere or here, it moves there ([activate]); otherwise
@@ -563,6 +604,9 @@ class QuayConnect(
         const val SEEK_SLACK_SECONDS = 3.0
         val PENDING_HOLD: Duration = 5.seconds
 
+        /** How long a volume slider rests before its level goes out. */
+        val VOLUME_SETTLE: Duration = 80.milliseconds
+
         /** How long a device may take to start what was handed to it before the bar lets it go. */
         val HANDOFF_HOLD: Duration = 15.seconds
         const val UNAUTHORIZED = 401
@@ -574,9 +618,9 @@ class QuayConnect(
     }
 }
 
-/** Whether [other] is a different title, video or pause state, or nothing at all. */
-private fun ConnectPlayback.differs(other: ConnectPlayback?): Boolean =
-    other == null || other.videoId != videoId || other.paused != paused || other.titleId != titleId
+/** Whether [other] is a different title, video, pause state or volume, or nothing at all. */
+private fun ConnectPlayback.differs(other: ConnectPlayback?): Boolean = other == null ||
+    other.videoId != videoId || other.paused != paused || other.titleId != titleId || other.volume != volume
 
 private fun ConnectPlayback.toMedia() = ConnectMedia(
     titleId = titleId,

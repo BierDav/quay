@@ -123,7 +123,7 @@ internal class ConnectOverlayTest : ConnectOverlayHarness() {
                 assertEquals(header.left, list.left, "the list is the same container")
                 assertTrue(list.top >= header.bottom, "the list is below the header: $header, $list")
 
-                tapCover()
+                tapHeader()
                 awaitClosed(f)
                 assertEquals(closed.top, onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot().top)
                 f.scope.cancel()
@@ -150,15 +150,17 @@ internal class ConnectOverlayTest : ConnectOverlayHarness() {
     }
 
     @Test
-    fun `the cover shows that a tap closes the bar only while it is open`() = runDesktopComposeUiTest(420, 860) {
+    fun `the open bar's cover shows that it opens the show, and opens it`() = runDesktopComposeUiTest(420, 860) {
         val f = overlay(wide = false)
         assertTrue(!exists(HINT_TAG))
-        open(f)
+        assertTrue(!exists(COVER_TAG), "closed, a tap on the cover opens the bar like the rest of it")
+        expand(f)
         val hint = onNodeWithTag(HINT_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot()
         val bar = onNodeWithTag(BAR_TAG).getUnclippedBoundsInRoot()
         assertTrue(hint.left < bar.left + 40.dp && hint.top >= bar.top, "over the cover: $hint in $bar")
-        tapCover()
+        onNodeWithTag(COVER_TAG).performClick()
         awaitClosed(f)
+        assertEquals(listOf(arrival.titleId), f.openedTitles.toList(), "the cover opened the show's page")
         assertTrue(!exists(HINT_TAG), "the hint left with the list")
         f.scope.cancel()
     }
@@ -182,7 +184,7 @@ internal class ConnectOverlayTest : ConnectOverlayHarness() {
         runDesktopComposeUiTest(420, 860) {
             val back = Back()
             val f = overlay(wide = false, back = back)
-            open(f)
+            expand(f)
             back.press()
             awaitClosed(f)
 
@@ -284,7 +286,7 @@ internal class ConnectOverlayTest : ConnectOverlayHarness() {
             release()
             assertTrue(!f.host.expanded)
 
-            open(f)
+            expand(f)
             val opened = barTop()
             hold(40f)
             escape(keys)

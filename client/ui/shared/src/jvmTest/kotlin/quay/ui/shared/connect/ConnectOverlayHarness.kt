@@ -102,6 +102,9 @@ internal open class ConnectOverlayHarness {
     protected class Fixture(val host: ConnectHost, val server: FakeConnectServer, val scope: CoroutineScope) {
         /** How often the player's Connect card ([panel]) closed after a pick. */
         val closes = AtomicInteger()
+
+        /** The titles the open bar's cover opened. */
+        val openedTitles: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
     }
 
     /**
@@ -154,10 +157,18 @@ internal open class ConnectOverlayHarness {
                         Modifier.size(width.dp, height.dp).background(MaterialTheme.colorScheme.background)
                             .connectTouchpad(host),
                     ) {
+                        val openTitle: (String) -> Unit = { fixture.openedTitles += it }
                         if (shellInsets != null) {
-                            ShellConnectOverlay(host, store = null, wide = wide, insets = shellInsets, cast = cast)
+                            ShellConnectOverlay(host, null, wide, shellInsets, cast, onOpenTitle = openTitle)
                         } else {
-                            ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cast = cast)
+                            ConnectOverlay(
+                                host,
+                                store = null,
+                                wide = wide,
+                                barBottom = 80.dp,
+                                cast = cast,
+                                onOpenTitle = openTitle,
+                            )
                         }
                         if (panel) {
                             Box(Modifier.width(PANEL_WIDTH.dp).background(PANEL_GLASS).testTag(PANEL_TAG)) {
@@ -180,17 +191,31 @@ internal open class ConnectOverlayHarness {
             action
     }
 
-    /** Taps the bar on its cover, which opens or closes it. */
-    protected fun ComposeUiTest.tapCover() = onNodeWithTag(BAR_TAG).performTouchInput { click(Offset(30f, centerY)) }
+    /** Taps the bar beside its cover and play/pause, which opens or closes it. */
+    protected fun ComposeUiTest.tapHeader() =
+        onNodeWithTag(BAR_TAG).performTouchInput { click(Offset(width * HEADER_TAP, centerY)) }
+
+    /** Opens the bar with a tap and waits until it has grown into its first page. */
+    protected fun ComposeUiTest.expand(f: Fixture) {
+        tapHeader()
+        waitUntil(timeoutMillis = 3_000) { f.host.expanded && exists(DEVICES_TAG) }
+        waitForIdle()
+    }
 
     protected fun ComposeUiTest.exists(tag: String) =
         onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    /** Opens the bar with a tap and waits until it has grown into the list. */
+    /**
+     * Opens the bar with a tap and waits until it has grown into the devices: while something plays, through the
+     * first page's row to them.
+     */
     protected fun ComposeUiTest.open(f: Fixture) {
-        tapCover()
-        waitUntil(timeoutMillis = 3_000) { f.host.expanded && exists(DEVICES_TAG) }
-        waitForIdle()
+        expand(f)
+        if (exists(DEVICES_ROW_TAG)) {
+            onNodeWithTag(DEVICES_ROW_TAG).performClick()
+            waitUntil(timeoutMillis = 3_000) { exists(PICK_LIST_TAG) && !exists(MAIN_PAGE_TAG) }
+            waitForIdle()
+        }
     }
 
     protected fun ComposeUiTest.awaitClosed(f: Fixture) {
@@ -201,12 +226,12 @@ internal open class ConnectOverlayHarness {
 
     protected fun ComposeUiTest.barTop() = onNodeWithTag(BAR_TAG).fetchSemanticsNode().boundsInRoot.top
 
-    /** How far the list grows the bar: opens it with a tap to measure, then closes it again. */
+    /** How far the first page grows the bar: opens it with a tap to measure, then closes it again. */
     protected fun ComposeUiTest.measureRange(f: Fixture): Float {
         val closed = barTop()
-        open(f)
+        expand(f)
         val range = closed - barTop()
-        tapCover()
+        tapHeader()
         awaitClosed(f)
         return range
     }
@@ -257,3 +282,6 @@ private fun WithBackInput(input: NavigationEventInput?, content: @Composable () 
     }
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, content = content)
 }
+
+/** Where across the bar [ConnectOverlayHarness.tapHeader] taps: on the title, clear of the cover and play/pause. */
+private const val HEADER_TAP = 0.45f

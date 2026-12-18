@@ -138,7 +138,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import quay.data.sync.ProfileSyncStore
+import quay.player.PlaybackPhase
+import quay.ui.shared.NextEpisodeButtons
+import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.rememberNextEpisode
+import quay.ui.shared.rememberOutroStartMs
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.LocalTvRemote
 import quay.ui.shared.tv.RemoteMediaKey
@@ -218,6 +223,10 @@ private class TrafficLightLayout(metrics: TrafficLightMetrics) {
  * [extras] runs alongside the session (to publish it to the system's Now Playing, say) and returns the
  * platform's [PlayerExtras]: its picture in picture, AirPlay and Cast buttons, and where the video plays
  * while it isn't here.
+ *
+ * In a show's credits it offers the next episode, counting down to it ([rememberNextEpisode]); [playNext] opens it,
+ * on the player this session loaded for it ahead of the credits, so it starts at once. Without [playNext] the
+ * player offers none.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -229,6 +238,7 @@ fun PlayerScreen(
     window: PlayerWindow,
     close: () -> Unit,
     modifier: Modifier = Modifier,
+    playNext: ((PlaybackRequest) -> Unit)? = null,
     extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
 ) {
     val scope = rememberCoroutineScope()
@@ -245,8 +255,7 @@ fun PlayerScreen(
         label = "hud-margin",
     )
     val preview by produceState(PlayerPreview(), playback) { value = playback.preview() }
-    val syncedIntro by playback.intro.collectAsStateWithLifecycle(null)
-    val intro = playback.shownIntro(syncedIntro)
+    val intro = playback.shownIntro(playback.intro.collectAsStateWithLifecycle(null).value)
     val overlay = remember(playback) { PlayerOverlay(playback) }
     var zoom by remember { mutableStateOf(VideoZoom.FIT) }
     var showRemaining by remember { mutableStateOf(false) }
@@ -264,6 +273,7 @@ fun PlayerScreen(
     val pointerInside = rememberPointerInside(overlay, window, fullscreen)
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hostExtras = extras(playback)
+    val next = rememberPlayerNextEpisode(playback, store, request, playNext, hostExtras)
     // Away, the session plays on with nothing of the player in the window: the app underneath has it, its back and its
     // keys, and the window its own shape again.
     if (hostExtras.away) return
@@ -322,6 +332,7 @@ fun PlayerScreen(
                 extras = hostExtras,
                 modifier = Modifier.matchParentSize(),
             )
+            PlayerNextEpisode(next, hudVisible, hudMargin, Modifier.align(Alignment.BottomEnd))
             PlayerFeedback(overlay.cue)
             PlayerOptionsDrawer(
                 panel = overlay.panel,
@@ -340,6 +351,70 @@ fun PlayerScreen(
         }
     }
 }
+
+/**
+ * The episode after [request]'s, offered in its credits ([rememberNextEpisode]) while it plays here rather than
+ * somewhere the host's [extras] took it; it starts loading ahead of them ([PlayerSession.preload]) and [playNext]
+ * opens it on the player that loaded it.
+ */
+@Composable
+private fun rememberPlayerNextEpisode(
+    playback: PlayerSession,
+    store: ProfileSyncStore,
+    request: PlaybackRequest,
+    playNext: ((PlaybackRequest) -> Unit)?,
+    extras: PlayerExtras,
+): NextEpisodeState {
+    val here = !extras.away && extras.elsewhere == null
+    val status = playback.status
+    val next = rememberNextEpisode(
+        store = store,
+        request = request,
+        outroStartMs = rememberOutroStartMs(store, request.videoId),
+        positionMs = { playback.positionMs },
+        durationMs = { playback.durationMs },
+        counting = status.playing || status.phase == PlaybackPhase.ENDED,
+        enabled = playNext != null && here,
+    ) { following ->
+        // Left from its credits, the episode counts as watched, however early they start.
+        playback.finish()
+        playback.handOver(following)
+        playNext?.invoke(following)
+    }
+    LaunchedEffect(next) { snapshotFlow { next.preload }.collect { if (it) next.next?.let(playback::preload) } }
+    return next
+}
+
+/**
+ * The next episode's buttons at the bottom end, whether the HUD shows or not: above the timeline while it does, in
+ * the HUD's margin while it doesn't.
+ */
+@Composable
+private fun PlayerNextEpisode(next: NextEpisodeState, hudVisible: Boolean, margin: Dp, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    val bottom by animateDpAsState(
+        if (hudVisible) SubtitleLift + margin else margin,
+        motion.fastSpatialSpec(),
+        label = "next-episode-lift",
+    )
+    AnimatedVisibility(
+        visible = next.visible,
+        modifier = modifier.padding(end = margin, bottom = bottom),
+        enter = fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 2 },
+        exit = fadeOut(motion.fastEffectsSpec()),
+    ) {
+        NextEpisodeButtons(
+            next,
+            container = Color.Transparent,
+            fill = playerInk.copy(alpha = NEXT_FILL_ALPHA),
+            ink = playerInk,
+            // The play button's glass, as the timeline's chips wear it.
+            glass = { playerBackdrop(CircleShape) },
+        )
+    }
+}
+
+private const val NEXT_FILL_ALPHA = 0.32f
 
 /** The intro to skip: one set here, else the synced one, unless that is a manual one this session ignores. */
 private fun PlayerSession.shownIntro(synced: IntroInterval?): IntroInterval? =
