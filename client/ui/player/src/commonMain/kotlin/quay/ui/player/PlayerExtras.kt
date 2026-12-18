@@ -2,6 +2,8 @@ package quay.ui.player
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -19,6 +21,12 @@ interface PlayerExtras {
      */
     val away: Boolean get() = false
 
+    /**
+     * Whether the window shows the video alone, with nothing of the HUD over it: Android's picture in picture, which
+     * plays on in a small window of the player's own.
+     */
+    val videoOnly: Boolean get() = false
+
     /** Whether the controls stay up for now, e.g. while one of the host's menus is open. */
     val pinsControls: Boolean get() = false
 
@@ -33,6 +41,9 @@ interface PlayerExtras {
      * to (AirPlay, Cast).
      */
     val hasConnect: Boolean get() = false
+
+    /** The Connect button's icon: a screen and a phone, or the host's while it plays elsewhere (Cast's, connected). */
+    val connectIcon: ImageVector get() = Icons.Rounded.Devices
 
     /** The Connect side card's content; [close] closes the card. */
     @Composable
