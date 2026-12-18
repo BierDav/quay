@@ -28,9 +28,22 @@ kotlin {
         jvmMain.dependencies {
             implementation(libs.nucleus.window.runtime)
         }
+        // Headless player tests: a fake Nucleus engine drives the real player screen without video or a device.
+        jvmTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.compose.ui.test)
+            implementation(libs.compose.desktop.jvm)
+            implementation(libs.powersync.core)
+        }
         wasmJsMain.dependencies {
             // Registers hls.js with the browser engine; Quay's streams are HLS.
             implementation(libs.nucleus.media.hls)
         }
     }
+}
+
+// Compose's runDesktopComposeUiTest keeps kotlinx's default one-minute runTest timeout; CPU rendering on CI is slow.
+tasks.withType<Test>().configureEach {
+    systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
 }

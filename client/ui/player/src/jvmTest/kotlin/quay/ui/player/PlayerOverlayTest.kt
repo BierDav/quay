@@ -1,0 +1,357 @@
+package quay.ui.player
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.DesktopComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import com.powersync.DatabaseDriverFactory
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import quay.data.model.ProfileId
+import quay.data.sync.ProfileSyncStore
+import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.tv.TV_SEEK_SETTLE_MS
+import quay.ui.shared.tv.TvRemote
+import quay.ui.shared.tv.TvRemoteScope
+import java.io.File
+import java.nio.file.Files
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import quay.api.generated.models.IntroInterval as IntroRequest
+
+/**
+ * The shared player screen on a [FakePlayer]: every state of its overlay (opening, playing, paused, buffering, failed,
+ * controls shown and hidden, seeking) at a phone's and a TV's size, without video, a device or an emulator. Each
+ * state is saved as a PNG under `build/screenshots/player/` (or `-Dquay.screenshotDir`) to look at.
+ */
+@OptIn(ExperimentalTestApi::class)
+class PlayerOverlayTest {
+    private lateinit var dbDir: File
+    private lateinit var scope: CoroutineScope
+    private lateinit var store: ProfileSyncStore
+    private val remote = TvRemote()
+    private val screenshots =
+        File(System.getProperty("quay.screenshotDir") ?: "build/screenshots", "player").apply { mkdirs() }
+
+    @BeforeTest
+    fun setUp() = runBlocking<Unit> {
+        dbDir = Files.createTempDirectory("quay-player-overlay").toFile()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        store = ProfileSyncStore.openLocal(
+            ProfileId("p-1"),
+            DatabaseDriverFactory(),
+            scope,
+            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
+        )
+    }
+
+    @AfterTest
+    fun tearDown() = runBlocking<Unit> {
+        store.close()
+        scope.cancel()
+        dbDir.deleteRecursively()
+    }
+
+    @Test
+    fun `on a phone the overlay goes through every playback state`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = false)
+            assertTrue(spinnerShows(), "a spinner while the stream opens")
+            capture("phone-opening")
+
+            startPlaying(fake)
+            assertEquals("Pause", playButton(), "the HUD shows a pause button while it plays")
+            assertTrue(fake.session.playing, "the engine plays")
+            capture("phone-playing")
+
+            idle(HUD_TIMEOUT_MS)
+            assertEquals(null, playButton(), "the HUD hides after a while")
+            capture("phone-controls-hidden")
+
+            onRoot().performTouchInput { click(center) }
+            waitForIdle()
+            assertEquals("Pause", playButton(), "a tap brings the HUD back")
+            capture("phone-controls-shown")
+
+            tap("Pause")
+            assertEquals("Play", playButton(), "paused, it offers play")
+            assertFalse(fake.session.playing, "the engine pauses")
+            capture("phone-paused")
+
+            tap("Play")
+            assertTrue(fake.session.playing, "the engine plays again")
+            fake.session.buffering(true)
+            idle(TICK_MS)
+            assertTrue(spinnerShows(), "a spinner while the engine buffers")
+            capture("phone-buffering")
+            fake.session.buffering(false)
+
+            scrub(from = 0.5f, to = 0.75f)
+            capture("phone-seeking")
+            release()
+            val seek = fake.session.seeks.single()
+            assertTrue(
+                seek in DURATION_MS / 2..DURATION_MS,
+                "the video follows the seeker to where it was let go: $seek",
+            )
+
+            fake.session.fail()
+            idle(TICK_MS)
+            assertTrue(texts("Playback stopped.").isNotEmpty(), "the failure shows")
+            assertTrue(texts("Retry").isNotEmpty(), "with a way to retry")
+            capture("phone-error")
+        }
+
+    @Test
+    fun `on a TV the overlay goes through every playback state`() =
+        runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = true)
+            assertTrue(spinnerShows(), "a spinner while the stream opens")
+            capture("tv-opening")
+
+            startPlaying(fake)
+            assertEquals("Pause", playButton())
+            capture("tv-playing")
+
+            idle(HUD_TIMEOUT_MS)
+            assertEquals(null, playButton(), "the HUD hides after a while")
+            capture("tv-controls-hidden")
+
+            press(Key.DirectionUp)
+            assertEquals("Pause", focusedLabel(), "Up brings the HUD with focus on its play button")
+            capture("tv-controls-shown")
+
+            press(Key.Enter)
+            assertEquals("Play", focusedLabel(), "OK pauses")
+            assertFalse(fake.session.playing)
+            capture("tv-paused")
+
+            press(Key.Enter)
+            fake.session.buffering(true)
+            idle(TICK_MS)
+            assertTrue(spinnerShows(), "a spinner while the engine buffers")
+            capture("tv-buffering")
+            fake.session.buffering(false)
+
+            back()
+            press(Key.DirectionRight)
+            assertEquals("Seek", focusedLabel(), "Right from the video focuses the seeker")
+            press(Key.DirectionRight)
+            capture("tv-seeking")
+            idle(TV_SEEK_SETTLE_MS + TICK_MS)
+            val seek = fake.session.seeks.single()
+            assertTrue(seek > START_MS, "the video follows the seeker once the remote rests, to $seek")
+
+            fake.session.fail()
+            idle(TICK_MS)
+            assertTrue(texts("Playback stopped.").isNotEmpty(), "the failure shows")
+            capture("tv-error")
+        }
+
+    @Test
+    fun `on a TV Up then Back returns focus to the video, and the HUD then hides`() =
+        runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
+            var closed = 0
+            val fake = showPlayer(tv = true, close = { closed++ })
+            startPlaying(fake)
+            idle(HUD_TIMEOUT_MS)
+            assertEquals(null, playButton())
+
+            press(Key.DirectionUp)
+            assertEquals("Pause", focusedLabel(), "Up focuses the play button")
+            idle(HUD_TIMEOUT_MS)
+            assertEquals("Pause", playButton(), "the HUD stays while a control has focus")
+
+            back()
+            assertNotEquals("Pause", focusedLabel(), "Back takes focus back to the video")
+            assertEquals(0, closed, "the first Back does not close the player")
+            idle(HUD_TIMEOUT_MS)
+            assertEquals(null, playButton(), "with the video focused again the HUD hides")
+            assertTrue(fake.session.playing, "playback went on throughout")
+
+            back()
+            assertEquals(1, closed, "Back from the video closes the player")
+        }
+
+    @Test
+    fun `the controls hide again after a seek`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = false)
+            startPlaying(fake)
+            idle(HUD_TIMEOUT_MS)
+            onRoot().performTouchInput { click(center) }
+            waitForIdle()
+            assertEquals("Pause", playButton(), "a tap shows the HUD")
+
+            scrub(from = 0.5f, to = 0.6f)
+            idle(HUD_TIMEOUT_MS)
+            assertEquals("Pause", playButton(), "the HUD stays while the seeker is held")
+            release()
+            assertEquals(1, fake.session.seeks.size, "letting go seeks")
+
+            idle(HUD_TIMEOUT_MS - 1_000)
+            assertEquals("Pause", playButton(), "the HUD's timeout starts over once the seeker is let go")
+            idle(1_500)
+            assertEquals(null, playButton(), "then the HUD hides as usual")
+            assertTrue(fake.session.playing, "playback went on throughout")
+        }
+
+    private fun DesktopComposeUiTest.showPlayer(tv: Boolean, close: () -> Unit = {}): FakePlayer {
+        val fake = FakePlayer()
+        val player = @Composable {
+            fake.dispatcher = rememberCoroutineScope().coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            PlayerScreen(
+                request = ARRIVAL,
+                store = store,
+                backend = FakeBackend,
+                hostScope = scope,
+                window = PageWindow,
+                close = close,
+                newPlayer = fake::newPlayer,
+            )
+        }
+        setContent {
+            if (tv) TvRemoteScope(remote, onExit = close) { player() } else player()
+        }
+        // The session reads the saved position off the main thread before it opens the stream.
+        waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.engine.sessions.isNotEmpty() }
+        waitForIdle()
+        return fake
+    }
+
+    /** The stream opens two hours long and plays from twelve minutes in. */
+    private fun DesktopComposeUiTest.startPlaying(fake: FakePlayer) {
+        fake.session.ready(DURATION_MS)
+        fake.session.advance(START_MS)
+        idle(TICK_MS)
+    }
+
+    private fun DesktopComposeUiTest.idle(ms: Long) {
+        mainClock.advanceTimeBy(ms)
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.back() {
+        runOnIdle { remote.back() }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.press(key: Key) {
+        onRoot().performKeyInput { pressKey(key) }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.tap(label: String) {
+        onNodeWithContentDescription(label).performClick()
+        waitForIdle()
+    }
+
+    /** Puts a finger on the seeker at [from] of its width and drags it to [to], without letting go yet. */
+    private fun ComposeUiTest.scrub(from: Float, to: Float) {
+        onNodeWithContentDescription("Seek").performTouchInput {
+            down(Offset(width * from, centerY))
+            moveTo(Offset(width * to, centerY))
+        }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.release() {
+        onNodeWithContentDescription("Seek").performTouchInput { up() }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.spinnerShows(): Boolean =
+        onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).fetchSemanticsNodes().isNotEmpty()
+
+    /** The play button's label ("Play" or "Pause"), or null while the HUD is hidden. */
+    private fun ComposeUiTest.playButton(): String? = listOf("Pause", "Play").firstOrNull {
+        onAllNodesWithContentDescription(it).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun ComposeUiTest.texts(text: String) = onAllNodesWithText(text).fetchSemanticsNodes()
+
+    private fun ComposeUiTest.focusedLabel(): String =
+        onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()?.label().orEmpty()
+
+    private fun SemanticsNode.label(): String = config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
+        ?: config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()
+
+    private fun ComposeUiTest.capture(name: String) {
+        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
+        File(screenshots, "$name.png").writeBytes(checkNotNull(png).bytes)
+    }
+
+    private object FakeBackend : PlayerBackend {
+        override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
+
+        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
+    }
+
+    /** A page that is the whole screen already, as on a phone or a TV. */
+    private object PageWindow : PlayerWindow {
+        override val isFullscreen = false
+        override val canFullscreen = false
+        override val fullscreenTransitions: Flow<FullscreenTransition> = emptyFlow()
+        override val pointer: Flow<PointerActivity> = emptyFlow()
+
+        override fun setFullscreen(fullscreen: Boolean) = Unit
+
+        override fun hideCursorUntilMouseMoves() = Unit
+    }
+
+    private companion object {
+        const val PHONE_WIDTH = 915
+        const val PHONE_HEIGHT = 412
+        const val TV_WIDTH = 960
+        const val TV_HEIGHT = 540
+        const val DURATION_MS = 2 * 60 * 60 * 1_000L
+        const val START_MS = 12 * 60 * 1_000L
+        const val HUD_TIMEOUT_MS = 3_500L
+        const val TICK_MS = 300L
+        const val OPEN_TIMEOUT_MS = 10_000L
+        val ARRIVAL = PlaybackRequest(
+            titleId = "0195a000-0000-7000-8000-000000000001",
+            videoId = "0195a000-0000-7000-8000-000000000002",
+            title = "Arrival",
+            episodeId = null,
+            subtitle = null,
+        )
+    }
+}

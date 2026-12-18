@@ -30,6 +30,8 @@ compose-rules = "0.7.0"
 spotless = "8.9.0"
 ktlint = "1.8.0"
 turbine = "1.2.1"
+# The Robolectric that media3-test-utils-robolectric (media3 above) is built and tested against.
+robolectric = "4.16"
 # Schmäh translation SDK; settings.gradle.kts downloads this release and pins its checksum.
 schmaeh = "0.1.1-nightly.20261213"
 # npm, bundled into the browser app for HLS playback outside Safari.
@@ -131,6 +133,9 @@ schmaeh-compose = { module = "io.github.bierdav.schmaeh:compose", version.ref = 
 # Lint & Testing
 compose-rules-detekt = { module = "io.nlopez.compose.rules:detekt", version.ref = "compose-rules" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-media3-test-utils = { module = "androidx.media3:media3-test-utils", version.ref = "media3" }
+androidx-media3-test-utils-robolectric = { module = "androidx.media3:media3-test-utils-robolectric", version.ref = "media3" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
