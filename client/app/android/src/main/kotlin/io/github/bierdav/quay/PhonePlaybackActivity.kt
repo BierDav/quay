@@ -66,6 +66,9 @@ class PhonePlaybackActivity : ComponentActivity() {
     }
     private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
+    /** A TV, whose remote moves through the player's controls instead of acting on the video at once. */
+    private val tv get() = (application as QuayApplication).connect.isTv
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -144,6 +147,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                     enterPip = ::enterPip,
                     onVideoView = ::setVideoView,
                     keys = playerKeys,
+                    tv = tv,
                 )
             }
         }
@@ -154,7 +158,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     // copy in androidx.core (a known false positive).
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = event.playerKey()
+        val key = event.playerKey(tv)
         if (key == null || playback == null || pip) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) playerKeys.tryEmit(key)
         return true

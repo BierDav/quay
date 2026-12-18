@@ -1,6 +1,7 @@
 package quay.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
@@ -46,6 +46,7 @@ import quay.ui.shared.screens.resolveHeroPlayback
 import quay.ui.shared.screens.resolveHeroTitleId
 import quay.ui.shared.screens.tmdbLanguageTag
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.tvSnapScroll
 
 internal const val HOME_INITIAL_FOCUS = "hero"
 
@@ -109,7 +110,7 @@ internal fun TvHomeScreen(
     )
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = TvSafeVertical),
     ) {
@@ -144,7 +145,7 @@ private fun TvHomeHeader(
                 focus = focus,
                 onPlay = callbacks.playHero,
                 onDetails = callbacks.openHero,
-                onFocus = { scope.launch { listState.animateScrollToItem(0) } },
+                onFocus = { scope.launch { listState.scrollToItem(0) } },
             )
         } else {
             Spacer(Modifier.height(if (loading) TV_HERO_HEIGHT else TvSafeVertical))
@@ -231,7 +232,7 @@ private fun LazyListScope.feedRows(feed: HomeFeedState, focus: TvFocusMemory, ca
     item(key = feedPageKey(page)) {
         if (feed.failed) {
             Box(Modifier.fillMaxWidth().padding(horizontal = TvSafeHorizontal)) {
-                Button(
+                TvButton(
                     onClick = feed.loadNextPage,
                     modifier = Modifier.restorableFocus(focus, "feed-retry"),
                 ) { Text("Retry suggestions") }
