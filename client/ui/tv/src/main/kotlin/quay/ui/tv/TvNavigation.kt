@@ -61,7 +61,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.tv.TvPlayerDock
-import quay.ui.shared.tv.TvPlayerDockHost
+import quay.ui.shared.tv.TvSidebarBackHandler
 import quay.ui.shared.tv.nowPlayingActions
 
 /** Room the collapsed sidebar takes on the left of every top-level screen. */
@@ -91,8 +91,8 @@ private val TitleStackSaver = listSaver<SnapshotStateList<TvTitleEntry>, String>
 
 /**
  * The signed-in app: a Netflix-style sidebar with Search, Home and Account, and title pages that open full screen
- * above it. Back closes a title page, then returns to Home, then opens the sidebar, and only then leaves the app (or,
- * while [dock]'s player plays docked, brings it back full screen: see [TvPlayerDockHost]).
+ * above it. Back closes a title page, then returns to Home, then opens the sidebar, and only then leaves the app;
+ * while [dock]'s player plays docked, Back at Home brings it back full screen instead ([TvSidebarBackHandler]).
  */
 @Composable
 internal fun TvSignedInApp(
@@ -119,7 +119,12 @@ internal fun TvSignedInApp(
         holder.removeState("title-${closed.id}")
         (titles.lastOrNull()?.focus ?: tabFocus.getValue(tab)).restore(fallback = null)
     }
-    BackHandler(enabled = titles.isEmpty() && (tab != TvTab.HOME || !sidebarFocused)) {
+    TvSidebarBackHandler(
+        enabled = titles.isEmpty(),
+        atHome = tab == TvTab.HOME,
+        sidebarFocused = sidebarFocused,
+        dock = dock,
+    ) {
         if (tab != TvTab.HOME) {
             tab = TvTab.HOME
             tabFocus.getValue(TvTab.HOME).restore(fallback = HOME_INITIAL_FOCUS)
