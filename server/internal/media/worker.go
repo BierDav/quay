@@ -34,14 +34,16 @@ const (
 )
 
 // RunWorker packages queued uploads and retries object cleanup until ctx ends.
+// Any number of workers can run: each packages a video of its own, and the
+// one holding the leader lock runs the archive tiers as well.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
-	if s.Archive != nil {
-		var tiers sync.WaitGroup
-		tiers.Go(func() { s.runArchive(ctx, logger) })
-		tiers.Go(func() { s.runRestore(ctx, logger) })
-		tiers.Go(func() { s.runEvict(ctx, logger) })
-		defer tiers.Wait()
-	}
+	s.runWorker(ctx, scratch, leaderRetry, logger)
+}
+
+func (s *Service) runWorker(ctx context.Context, scratch string, leaderEvery time.Duration, logger *slog.Logger) {
+	var tiers sync.WaitGroup
+	tiers.Go(func() { s.lead(ctx, leaderEvery, logger) })
+	defer tiers.Wait()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {

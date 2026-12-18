@@ -251,6 +251,15 @@ playback of an evicted package ── each file is a ranged read of the pack
   Drive.
 - **Delete:** a removed video's pack goes into `archive_cleanup`, which the
   worker deletes from Drive.
+- **One leader:** of several worker replicas, only one archives, restores
+  and evicts; two would upload a pack to Drive twice, restore a package
+  twice, or evict one the other is restoring. It is the worker holding a
+  PostgreSQL session advisory lock on a connection of its own; the others
+  try for the lock every 10 s. The lock frees with that connection, so a
+  stopped leader hands over within 10 s, and one whose node died within
+  about a minute (TCP keepalives on that session). The leader pings the
+  connection every 10 s and stops the tiers once a ping fails or hangs,
+  before PostgreSQL drops the session and another worker can lead.
 
 ## Playback
 
@@ -586,7 +595,13 @@ scale and fail over by replica count alone.
   streams catalog and progress changes directly to all connected apps;
   PostgreSQL `LISTEN`/`NOTIFY` wakes `quay worker` replicas when new upload
   jobs are queued.
+- **Workers** package one video each at a time, so replicas on several
+  nodes package several at once. The archive tiers run only in the replica
+  holding the worker leader lock ([Archive](#archive)); expiring abandoned
+  uploads (`SKIP LOCKED`) and deleting scheduled S3 objects (a second
+  delete changes nothing) run in every replica.
 - **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
+  Each job packages into a directory of its own there.
 
 ## Configuration
 
