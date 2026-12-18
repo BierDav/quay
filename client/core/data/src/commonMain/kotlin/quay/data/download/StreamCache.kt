@@ -359,7 +359,7 @@ class StreamSession internal constructor(
             after?.stopped?.join()
             ready.complete(runCatching { prepare() }.getOrElse { if (it is CancellationException) throw it else false })
         }
-        cache.launchIn(this) { prefetch() }
+        repeat(PREFETCH_WORKERS) { cache.launchIn(this) { prefetch() } }
     }
 
     /** Whether the cache can serve this video; false when its package could not be read, so play it directly. */
@@ -450,22 +450,33 @@ class StreamSession internal constructor(
         return true
     }
 
-    /** Fetches what comes next after the playhead, to the end of the video, while the cache has room. */
+    /** Makes sure two workers fetching ahead never pick the same file. */
+    private val pickLock = Mutex()
+
+    /**
+     * Fetches what comes next after the playhead, to the end of the video, while the cache has room. Several of
+     * these run at once: the server reads some segments from slow storage, a few seconds before the first byte
+     * and well under the video's bitrate, so one fetch at a time lets the player run dry behind a single one.
+     */
     @Suppress("TooGenericExceptionCaught") // A failed fetch ahead is tried again later; playback asks on its own.
     private suspend fun prefetch() {
         if (!awaitReady()) return
         while (currentScopeActive()) {
             val seen = changes.value
-            cache.trim()
-            val cached = cache.sizes(videoId)
-            val next = nextMissing(cached)
+            // Picked and marked in flight in one step, so the next worker picks the file after it.
+            val next = pickLock.withLock {
+                cache.trim()
+                // In flight before the cache: a fetch is on disk before it leaves the flight, so one of the two has it.
+                val busy = inflight.value.keys
+                nextMissing(cache.sizes(videoId), busy)?.let { startFetch(it.first) }
+            }
             if (next == null) {
                 // Also look again once what the player just read is no longer protected.
                 withTimeoutOrNull(PROTECT_MS) { changes.first { it != seen } }
                 continue
             }
             try {
-                fetch(next.first)
+                next.await()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: NoRoomException) {
@@ -479,10 +490,9 @@ class StreamSession internal constructor(
     private fun currentScopeActive() = scope.isActive
 
     /** The nearest file at or after the playhead that is not cached yet, of the renditions the player uses. */
-    private fun nextMissing(cached: Map<String, Long>): Pair<String, Double>? {
+    private fun nextMissing(cached: Map<String, Long>, busy: Set<String>): Pair<String, Double>? {
         val wanted = requested.value
         val position = playhead.value
-        val busy = inflight.value
         wanted.flatMap { inits[it].orEmpty() }.firstOrNull { it !in cached && it !in busy }?.let {
             return it to
                 INIT_START
@@ -534,7 +544,10 @@ class StreamSession internal constructor(
         return segments.filter { it.start > target && it.name !in keep }
     }
 
-    private suspend fun fetch(name: String): Path {
+    private suspend fun fetch(name: String): Path = startFetch(name).await()
+
+    /** Starts fetching [name], or joins the fetch already running for it. */
+    private fun startFetch(name: String): Deferred<Path> {
         val created = cache.asyncIn(this) { download(name) }
         var winner: Deferred<Path>? = null
         inflight.update { current ->
@@ -559,7 +572,7 @@ class StreamSession internal constructor(
             }
             created.start()
         }
-        return chosen.await()
+        return chosen
     }
 
     private suspend fun download(name: String): Path {
@@ -567,6 +580,8 @@ class StreamSession internal constructor(
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
         val start = segments.firstOrNull { it.name == name }?.start ?: INIT_START
+        // Another fetch of it may have finished since the caller last looked: fetch it only once.
+        if (cache.has(videoId, name)) return dest
 
         // Fetched ahead, it may only take room it has; what the player waits for always gets it.
         suspend fun reserve(bytes: Long) = cache.reserve(bytes, start.takeIf { name !in pinned.value })
@@ -630,6 +645,9 @@ class StreamSession internal constructor(
         const val INIT_START = -1.0
         const val PREFETCH_RETRY_MS = 5_000L
         const val PROTECT_MS = 10_000L
+
+        /** How many files are fetched ahead at once. */
+        const val PREFETCH_WORKERS = 4
         val EXPIRED = setOf(401, 403, 404, 410)
     }
 }
