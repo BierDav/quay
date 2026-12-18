@@ -285,25 +285,50 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 		if err != nil {
 			return false, err
 		}
-		// Mark the package evicted before removing its files, so playback reads
-		// it from the archive first: a file removed under a reader that still
-		// took it for S3 came back as an empty 200 response.
-		if markErr := s.DB.Queries().MarkVideoEvicted(ctx, candidate.ID); markErr != nil {
-			return false, markErr
+		evicted, evictErr := s.evict(ctx, candidate)
+		if evictErr != nil {
+			return false, evictErr
 		}
-		if candidate.S3Prefix != nil {
-			if removeErr := s.Storage.Remove(ctx, *candidate.S3Prefix, true); removeErr != nil {
-				// Count what is left in S3 again, so the next pass removes it.
-				undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				_, undoErr := s.DB.Queries().MarkVideoRestored(undoCtx, candidate.ID)
-				cancel()
-				return false, errors.Join(fmt.Errorf("evict %s: %w", candidate.ID, removeErr), undoErr)
-			}
+		if evicted {
+			logger.Info("evicted package to the archive", "video_id", candidate.ID, "bytes", candidate.PackageBytes,
+				"hot_bytes", used-candidate.PackageBytes, "limit", s.Limit)
 		}
-		logger.Info("evicted package to the archive", "video_id", candidate.ID, "bytes", candidate.PackageBytes,
-			"hot_bytes", used-candidate.PackageBytes, "limit", s.Limit)
 	}
 	return err == nil, err
+}
+
+// evict marks the candidate package evicted and, in the same transaction,
+// queues the removal of its S3 files, which runs only after the commit:
+// playback reads the package from the archive before its files go (a file
+// removed under a reader that still took it for S3 came back as an empty 200
+// response), and a crash cannot leave files that no longer count against the
+// limit. It reports false if the package was evicted or replaced since it was
+// chosen.
+func (s *Service) evict(ctx context.Context, candidate sqlcgen.FindEvictionCandidateRow) (bool, error) {
+	var evicted bool
+	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if _, err := q.LockVideo(ctx, candidate.ID); err != nil { // as a package swap does
+			if store.IsNotFound(err) {
+				return nil
+			}
+			return err
+		}
+		count, err := q.MarkVideoEvicted(ctx, sqlcgen.MarkVideoEvictedParams{
+			VideoID: candidate.ID, ArchiveFileID: candidate.ArchiveFileID, S3Prefix: candidate.S3Prefix,
+		})
+		if err != nil || count == 0 {
+			return err
+		}
+		evicted = true
+		if candidate.S3Prefix == nil {
+			return nil
+		}
+		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: *candidate.S3Prefix, Prefix: true})
+	})
+	if err != nil {
+		return false, fmt.Errorf("evict %s: %w", candidate.ID, err)
+	}
+	return evicted, nil
 }
 
 // restoreNext copies the most recently requested evicted package back to S3.
@@ -458,7 +483,7 @@ func (s *Service) markPlayed(ctx context.Context, video sqlcgen.Video) error {
 
 // openStreamFile reads one package file from S3, or from the archive while
 // the package is evicted (or was evicted after the lookup).
-func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name string, start int64) (io.ReadSeekCloser, time.Time, error) {
+func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name string, start StreamStart) (io.ReadSeekCloser, time.Time, error) {
 	key := *video.S3Prefix + "/" + name
 	var archived *sqlcgen.GetStreamArchiveRow
 	if s.Archive != nil {
@@ -497,8 +522,8 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 	file := &archiveFile{ctx: ctx, archive: s.Archive, id: archived.ArchiveFileID, base: entry.ByteOffset, size: entry.SizeBytes}
 	// Open the read where the response starts, before its headers go out, so
 	// a Drive failure is an error status rather than a truncated body.
-	if start > 0 && start < file.size {
-		file.pos = start
+	if at := start.at(file.size, archived.ArchivedAt); at > 0 && at < file.size {
+		file.pos = at
 	}
 	if err := file.open(); err != nil {
 		return nil, time.Time{}, err
@@ -506,19 +531,27 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 	return file, archived.ArchivedAt, nil
 }
 
+func (start StreamStart) at(size int64, modified time.Time) int64 {
+	if start == nil {
+		return 0
+	}
+	return start(size, modified)
+}
+
 // openedObjectBytes is how much of an S3 object openObject reads ahead.
 const openedObjectBytes = 4 << 10
 
-// openObject opens an S3 object and reads its first bytes from start, where
-// the response begins. An object removed since the lookup (an eviction) then
+// openObject opens an S3 object and reads its first bytes from where the
+// response begins. An object removed since the lookup (an eviction) then
 // fails here, before the response status goes out, rather than after a 200
 // with Content-Length set, which left the body empty and the connection
 // broken.
-func (s *Service) openObject(ctx context.Context, key string, start int64) (io.ReadSeekCloser, int64, time.Time, error) {
+func (s *Service) openObject(ctx context.Context, key string, at StreamStart) (io.ReadSeekCloser, int64, time.Time, error) {
 	object, size, modified, err := s.Storage.Get(ctx, key)
 	if err != nil {
 		return nil, 0, time.Time{}, err
 	}
+	start := at.at(size, modified)
 	if start < 0 || start >= size { // http.ServeContent answers 416, or the whole file
 		start = 0
 	}
