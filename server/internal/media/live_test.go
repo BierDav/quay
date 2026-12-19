@@ -640,11 +640,13 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
-		"master.m3u8":                "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"English\",URI=\"audio-0.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n",
-		"main.m3u8":                  "#EXTM3U\n#EXTINF:2.0,\nsegment-main-000000.m4s\n",
-		"audio-0.m3u8":               "#EXTM3U\n#EXTINF:1.0,\nsegment-audio-0-000000.m4s\n",
-		"segment-main-000000.m4s":    strings.Repeat("v", 1_000_000),
-		"segment-audio-0-000000.m4s": strings.Repeat("a", 16_000),
+		"master.m3u8":                 "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"English\",URI=\"audio-0.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n",
+		"main.m3u8":                   "#EXTM3U\n#EXTINF:2.0,\nsegment-main-000000.m4s\n",
+		"fallback.m3u8":               "#EXTM3U\n#EXTINF:2.0,\nsegment-fallback-000000.m4s\n",
+		"segment-fallback-000000.m4s": strings.Repeat("v", 518_000),
+		"audio-0.m3u8":                "#EXTM3U\n#EXTINF:1.0,\nsegment-audio-0-000000.m4s\n",
+		"segment-main-000000.m4s":     strings.Repeat("v", 1_000_000),
+		"segment-audio-0-000000.m4s":  strings.Repeat("a", 16_000),
 	}
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
