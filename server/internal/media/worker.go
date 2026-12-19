@@ -315,6 +315,12 @@ func (s *Service) cleanMedia(ctx context.Context, logger *slog.Logger) {
 		if err != nil {
 			return err
 		}
+		// Append takes the upload lock before updating the row we hold here.
+		// Skip an active transfer instead of waiting for the lock in reverse order.
+		idle, lockErr := q.TryLockUpload(ctx, video.ID)
+		if lockErr != nil || !idle {
+			return lockErr
+		}
 		if err := scheduleDelete(ctx, q, video); err != nil {
 			return err
 		}

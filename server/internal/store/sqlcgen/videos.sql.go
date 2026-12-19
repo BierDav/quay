@@ -711,6 +711,15 @@ func (q *Queries) LockMediaSlot(ctx context.Context, slotID uuid.UUID) error {
 	return err
 }
 
+const lockUpload = `-- name: LockUpload :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 66603))
+`
+
+func (q *Queries) LockUpload(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockUpload, videoID)
+	return err
+}
+
 const lockVideo = `-- name: LockVideo :one
 SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos WHERE id = $1 FOR UPDATE
 `
@@ -788,8 +797,8 @@ func (q *Queries) MarkPackagingFailure(ctx context.Context, arg MarkPackagingFai
 }
 
 const queueCompletedUpload = `-- name: QueueCompletedUpload :one
-UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > now() THEN 'packaging' ELSE 'queued' END,
-    s3_upload_id = NULL, received_bytes = size_bytes, updated_at = now()
+UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > statement_timestamp() THEN 'packaging' ELSE 'queued' END,
+    s3_upload_id = NULL, received_bytes = size_bytes, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging
 `
 
@@ -828,7 +837,7 @@ func (q *Queries) QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video
 }
 
 const raiseUploadOffset = `-- name: RaiseUploadOffset :one
-UPDATE videos SET received_bytes = $2, updated_at = now()
+UPDATE videos SET received_bytes = $2, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging
 `
 
@@ -1048,4 +1057,15 @@ type ScheduleMediaCleanupParams struct {
 func (q *Queries) ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error {
 	_, err := q.db.Exec(ctx, scheduleMediaCleanup, arg.ObjectKey, arg.UploadID, arg.Prefix)
 	return err
+}
+
+const tryLockUpload = `-- name: TryLockUpload :one
+SELECT pg_try_advisory_xact_lock(hashtextextended($1::uuid::text, 66603))
+`
+
+func (q *Queries) TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockUpload, videoID)
+	var pg_try_advisory_xact_lock bool
+	err := row.Scan(&pg_try_advisory_xact_lock)
+	return pg_try_advisory_xact_lock, err
 }

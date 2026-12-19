@@ -479,6 +479,56 @@ func TestLiveClaimHoldsAShortLease(t *testing.T) {
 	}
 }
 
+func TestLivePackagingRenewsWhileAnUploadChunkIsInFlight(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	q := f.db.Queries()
+	chunk := f.service.chunkSize()
+	data := bytes.Repeat([]byte{1}, int(2*chunk))
+	video := f.create(t, "film.mkv", data)
+	f.send(t, video, data, 0, chunk, 0)
+	attempt := uuid.New()
+	if _, err := q.ClaimLiveVideo(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+
+	body, writer := io.Pipe()
+	defer func() { _ = writer.Close() }()
+	defer func() { _ = body.Close() }()
+	appended := make(chan error, 1)
+	go func() {
+		defer func() { _ = body.Close() }()
+		_, err := f.service.Append(f.ctx, video.ID, f.profile, chunk, chunk, body)
+		appended <- err
+	}()
+	// S3 has started reading the chunk, but the client has yet to send the rest.
+	if _, err := writer.Write(data[:1]); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
+	defer cancel()
+	if count, err := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+		ID: video.ID, PackagingID: attempt, LeaseSeconds: liveLease.Seconds(),
+	}); err != nil || count != 1 {
+		t.Fatalf("renew while the upload is in flight: %d, %v", count, err)
+	}
+	if _, err := writer.Write(data[1:chunk]); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-appended; err != nil {
+		t.Fatal(err)
+	}
+	finished := f.video(t, video.ID)
+	if finished.State != model.VideoStatePackaging || finished.ReceivedBytes != 2*chunk ||
+		finished.PackagingID == nil || *finished.PackagingID != attempt {
+		t.Fatalf("the completed upload lost its claim: state %s, offset %d, attempt %v",
+			finished.State, finished.ReceivedBytes, finished.PackagingID)
+	}
+}
+
 // A job ends once another worker took its claim over, or once its lease ran
 // out before a renewal went through, so it no longer publishes under a prefix
 // that is being cleaned up.
