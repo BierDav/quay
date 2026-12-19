@@ -325,6 +325,9 @@ waitForReady:
 	if segment.Body.Len() != 16 || !strings.HasPrefix(segment.Header().Get("Content-Range"), "bytes 0-15/") {
 		t.Fatal("incorrect range response")
 	}
+	if !strings.HasPrefix(segment.Header().Get("Server-Timing"), "quay-open;dur=") {
+		t.Fatal("the segment response did not report time spent opening storage")
+	}
 	introPath := "/v1/videos/" + video.ID.String() + "/intro"
 	introHeaders := map[string]string{"Content-Type": "application/json"}
 	introBody := "{\"startSeconds\":0.2,\"endSeconds\":1.2}"
