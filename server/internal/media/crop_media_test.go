@@ -108,10 +108,12 @@ func probeFile(t *testing.T, path string) videoProbe {
 func firstRowLuma(t *testing.T, playlist string, width int) int {
 	t.Helper()
 	//nolint:gosec // Test-owned path.
-	pix, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-ss", "5", "-i", playlist,
+	// Decode forward to the sample. FFmpeg 5 can return no frames when
+	// seeking the fMP4 media playlist before decoding starts.
+	pix, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", playlist, "-ss", "5",
 		"-frames:v", "1", "-vf", "format=gray", "-f", "rawvideo", "pipe:1").Output()
 	if err != nil || len(pix) < width {
-		t.Fatalf("decode %s: %v", playlist, err)
+		t.Fatalf("decode %s: got %d bytes, need at least %d: %v", playlist, len(pix), width, err)
 	}
 	sum := 0
 	for _, v := range pix[:width] {
@@ -159,6 +161,9 @@ func TestCutBarsEncodesThePictureAlone(t *testing.T) {
 	}
 	if luma := firstRowLuma(t, filepath.Join(dir, "main.m3u8"), 640); luma < 40 {
 		t.Fatalf("the top row is still dark (%d): the bar was not cut", luma)
+	}
+	if luma := firstRowLuma(t, filepath.Join(dir, "fallback.m3u8"), 640); luma < 40 {
+		t.Fatalf("the fallback's top row is still dark (%d)", luma)
 	}
 	master, err := os.ReadFile(filepath.Join(dir, "master.m3u8")) //nolint:gosec // Test-owned path.
 	if err != nil || !strings.Contains(string(master), "RESOLUTION=640x272") {
