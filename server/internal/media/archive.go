@@ -523,9 +523,9 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if archived.EvictedAt != nil {
-		// A restore copies files back one at a time, long before it ends; a
-		// file it has copied plays from S3, not from Drive (0.5-2 s per read).
+	if archived.EvictedAt != nil && archived.RestoreStartedAt != nil {
+		// A restore copies files back one at a time. Serve completed copies
+		// from S3 while the rest of the package still plays from Drive.
 		object, size, modified, getErr := s.openObject(ctx, key, start)
 		if getErr == nil && size == entry.SizeBytes {
 			return object, modified, nil

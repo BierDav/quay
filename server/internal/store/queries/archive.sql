@@ -96,7 +96,7 @@ SET last_played_at = now(), restore_requested_at = now() - interval '1 second'
 WHERE video_id = $1 AND evicted_at IS NOT NULL AND restore_requested_at IS NULL;
 
 -- name: GetStreamArchive :one
-SELECT archive_file_id, evicted_at, archived_at FROM video_archives WHERE video_id = $1;
+SELECT archive_file_id, evicted_at, archived_at, restore_started_at FROM video_archives WHERE video_id = $1;
 
 -- name: GetArchiveEntry :one
 SELECT byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 AND name = $2;
