@@ -352,6 +352,7 @@ class StreamCacheTest {
             StreamUrl(fresh, "package")
         }
         assertEquals(fresh, adaptive.directUrl())
+        assertEquals(600_000L, adaptive.directFallbackBandwidth)
         assertEquals(previousPlaylistReads, server.requestsOf("main.m3u8"))
         assertEquals(0, server.requestsOf("fallback.m3u8"))
         adaptive.close()

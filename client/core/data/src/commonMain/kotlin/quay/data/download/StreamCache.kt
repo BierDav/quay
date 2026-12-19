@@ -385,6 +385,10 @@ class StreamSession internal constructor(
 
     @Volatile private var baseUrl = masterUrl
 
+    /** Peak bandwidth of Quay’s smaller variant when this session hands playback directly to the player. */
+    @Volatile var directFallbackBandwidth: Long? = null
+        private set
+
     /** Set once the server plays another package of the video: no URL of this session's package is left. */
     @Volatile private var packageChanged = false
     private val ready = CompletableDeferred<Boolean>()
@@ -533,7 +537,11 @@ class StreamSession internal constructor(
         val playlists = mutableMapOf(entryName to masterText)
         if (Hls.isMaster(masterText)) {
             val master = Hls.parseMaster(masterText)
-            if (!cacheAdaptiveStreams && master.variants.size > 1) return false
+            if (!cacheAdaptiveStreams && master.variants.size > 1) {
+                directFallbackBandwidth = master.variants.singleOrNull { it.uri == "fallback.m3u8" }
+                    ?.bandwidth?.takeIf { it > 0 }
+                return false
+            }
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
             if (!refs.all(::isSafeFileName)) return false
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }

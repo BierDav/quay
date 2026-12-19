@@ -64,6 +64,8 @@ class PlayerStream(
      * playlists grow until they end, and only what they list plays.
      */
     val liveDurationSeconds: Double? = null,
+    /** Lets the backend prepare the current player immediately before a seek. */
+    val beforeSeek: (VideoPlayerState, Long) -> Unit = { _, _ -> },
 )
 
 /** Where the shared player gets its streams and saves intro markers; each app has its own. */
@@ -255,10 +257,17 @@ class PlayerSession(
      * Seeks to [startMs] once the player knows where it can seek, within what exists of a growing package; a
      * growing package would otherwise open at its end, as live streams do.
      */
-    private suspend fun VideoPlayerState.seekWhenReady(startMs: Long) {
+    private suspend fun VideoPlayerState.seekWhenReady(startMs: Long, opened: PlayerStream) {
         snapshotFlow { canSeek() }.first { it }
         val end = playback.seekableEndMs.takeIf { playback.isLive }
-        playback.seekToMillis(end?.let { startMs.coerceAtMost((it - LIVE_EDGE_MS).coerceAtLeast(0)) } ?: startMs)
+        val target = end?.let { startMs.coerceAtMost((it - LIVE_EDGE_MS).coerceAtLeast(0)) } ?: startMs
+        opened.beforeSeek(this, target)
+        playback.seekToMillis(target)
+    }
+
+    private fun seekPlayer(positionMs: Long) {
+        stream?.beforeSeek?.invoke(player, positionMs)
+        player.playback.seekToMillis(positionMs)
     }
 
     /** [positionMs] within what exists of a video still being made, a little before its end. */
@@ -396,7 +405,7 @@ class PlayerSession(
                     recovery.recovered(startingPosition) { target ->
                         val within = withinAvailable(target)
                         // Where the try already stands, when a seek since went past what exists of the video.
-                        if (within != startingPosition) player.playback.seekToMillis(within)
+                        if (within != startingPosition) seekPlayer(within)
                         lastPositionMs = within
                     }
                 }
@@ -518,7 +527,7 @@ class PlayerSession(
                 val start = if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
                 nextPlayer = newPlayer().apply { volume = player.volume }
                 nextPlayer.openUri(opened.url, InitialPlayerState.PAUSE)
-                if (start > 0 || opened.liveDurationSeconds != null) nextPlayer.seekWhenReady(start)
+                if (start > 0 || opened.liveDurationSeconds != null) nextPlayer.seekWhenReady(start, opened)
                 preloaded = PreloadedPlayer(next.videoId, nextPlayer, opened, start, saved?.watched == true)
             } catch (cancelled: CancellationException) {
                 nextPlayer?.dispose()
@@ -571,13 +580,13 @@ class PlayerSession(
         startingPosition = withinAvailable(recovery.resumeMs ?: startingPosition)
         val landed = if (startingPosition == 0L) {
             // A growing stream opens at its live edge even when it should start at zero.
-            player.playback.seekToMillis(0L)
+            seekPlayer(0L)
             true
         } else {
             seekUntilLanded(
                 start = startingPosition,
                 waitMs = if (wantsPlay) RESUME_PLAY_WAIT_MS else RESUME_WAIT_MS,
-                seek = { player.playback.seekToMillis(it) },
+                seek = ::seekPlayer,
                 position = { player.playback.positionMs },
             )
         }
@@ -675,7 +684,7 @@ class PlayerSession(
             recovery.seekTo(target)
         } else {
             resumeMissed = false
-            player.playback.seekToMillis(withinAvailable(target))
+            seekPlayer(withinAvailable(target))
         }
     }
 
