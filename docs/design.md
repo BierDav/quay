@@ -161,7 +161,7 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   promptly after one dies, serves
   the chunks to ffmpeg on the loopback interface as one file whose reads
   wait for the next chunk, and has ffmpeg read it front to back
-  (`-seekable 0`) into EVENT playlists. Every 2 s it stores each segment
+  (`-seekable 0`) into EVENT playlists. Every 500 ms it checks for and stores each segment
   that a playlist lists (ffmpeg lists one once it is complete), then the
   playlists (without `#EXT-X-ENDLIST`, which only finishing adds, once
   the worker checked that it read the whole upload), then the master
@@ -324,7 +324,7 @@ S3 is never reachable from outside, so Quay serves the files itself.
    as long as the worker waits on the upload) before it counts as stuck,
    where Media3 would give up after 3.5.
    Media3 and AVPlayer reload the playlists themselves; the stream cache
-   reads them again whenever the player asks and every 6 s, and fetches
+   reads them again whenever the player asks and every second, and fetches
    ahead only the segments they list. Such a video is neither downloaded
    nor cast until it is ready. Its subtitles join once it is ready.
 
