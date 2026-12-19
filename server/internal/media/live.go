@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
@@ -46,6 +47,9 @@ const (
 	// the next segment just after the publisher checks. Leave time for both
 	// waits, storage and playlist reload within the playback latency budget.
 	livePoll = 500 * time.Millisecond
+	// Log when publishing a changed playlist consumes a substantial part of
+	// the three-second budget, leaving less time for encoding and playback.
+	slowLivePublication = time.Second
 	// Idle workers check for uploads whose first chunk has arrived.
 	liveClaimPoll = time.Second
 )
@@ -377,6 +381,7 @@ type livePublisher struct {
 
 	// stored holds the size of every file stored, by name, and the text of
 	// every playlist as stored.
+	storedMu  sync.Mutex
 	stored    map[string]int64
 	playlists map[string]string
 	playable  float64
@@ -445,6 +450,7 @@ func (p *livePublisher) run(ctx context.Context) {
 
 // publish stores what is new since the last call.
 func (p *livePublisher) publish(ctx context.Context) error {
+	started := time.Now()
 	root, err := os.OpenRoot(p.dir)
 	if err != nil {
 		return err
@@ -454,6 +460,14 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	type mediaPlaylist struct {
+		name   string
+		text   []byte
+		files  []string
+		length float64
+		err    error
+	}
+	var changed []*mediaPlaylist
 	seconds := map[string]float64{}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -465,23 +479,58 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		if readErr != nil {
 			continue
 		}
-		// ffmpeg may take a source read that failed or stalled for its end; the
-		// playlists end only once the worker checked the read and finished.
+		// Only end the playlists after the worker verifies the source read.
 		text = withoutEndList(text)
 		files, length := playlistFiles(string(text))
 		if len(files) == 0 {
 			continue
 		}
-		if putErr := p.publishPlaylistFiles(ctx, root, name, files); putErr != nil {
-			return putErr
-		}
-		if p.playlists[name] != string(text) {
-			if putErr := p.service.Storage.Put(ctx, p.prefix+"/"+name, bytes.NewReader(text), int64(len(text)), packageContentType(name)); putErr != nil {
-				return errors.New("could not store the HLS package")
-			}
-			p.playlists[name] = string(text)
-		}
 		seconds[name] = length
+		if p.playlists[name] != string(text) {
+			changed = append(changed, &mediaPlaylist{name: name, text: text, files: files, length: length})
+		}
+	}
+
+	// A slow rendition must not hold up an already playable rendition. Each
+	// playlist waits for its own media, sharing the package's write limit.
+	var workers sync.WaitGroup
+	writes := semaphore.NewWeighted(packageWriteConcurrency)
+	for _, playlist := range changed {
+		workers.Go(func() {
+			filesStarted := time.Now()
+			playlist.err = p.publishPlaylistFiles(ctx, root, playlist.name, playlist.files, writes)
+			if playlist.err != nil {
+				return
+			}
+			playlistStarted := time.Now()
+			if acquireErr := writes.Acquire(ctx, 1); acquireErr != nil {
+				playlist.err = acquireErr
+				return
+			}
+			putErr := p.service.Storage.Put(ctx, p.prefix+"/"+playlist.name, bytes.NewReader(playlist.text), int64(len(playlist.text)), packageContentType(playlist.name))
+			writes.Release(1)
+			if putErr != nil {
+				playlist.err = errors.New("could not store the HLS package")
+				return
+			}
+			if elapsed := time.Since(started); elapsed >= slowLivePublication {
+				p.logger.Warn("slow live playlist publication", "video_id", p.id, "playlist", playlist.name,
+					"elapsed_ms", elapsed.Milliseconds(), "slice_store_ms", playlistStarted.Sub(filesStarted).Milliseconds(),
+					"playlist_store_ms", time.Since(playlistStarted).Milliseconds(), "playable_seconds", playlist.length)
+			}
+		})
+	}
+	workers.Wait()
+	var publicationErr error
+	for _, playlist := range changed {
+		if playlist.err != nil {
+			publicationErr = errors.Join(publicationErr, playlist.err)
+			continue
+		}
+		p.playlists[playlist.name] = string(playlist.text)
+	}
+	if publicationErr != nil {
+		return publicationErr
 	}
 	// ffmpeg writes its master playlist once it knows each variant's
 	// bandwidth, which for a copied stream is at the end; until then players
@@ -528,11 +577,14 @@ func (p *livePublisher) publish(ctx context.Context) error {
 
 // publishPlaylistFiles stores the new files referenced by one playlist. A
 // partial batch records its successful writes for the next publication pass.
-func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string) error {
+func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string, permits *semaphore.Weighted) error {
 	var pending []os.FileInfo
 	seen := make(map[string]bool)
 	for _, name := range names {
-		if _, done := p.stored[name]; done || seen[name] {
+		p.storedMu.Lock()
+		_, done := p.stored[name]
+		p.storedMu.Unlock()
+		if done || seen[name] {
 			continue
 		}
 		info, err := root.Stat(name)
@@ -550,9 +602,10 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 			break
 		}
 		writes.Go(func() error {
-			if err := writeCtx.Err(); err != nil {
+			if err := permits.Acquire(writeCtx, 1); err != nil {
 				return err
 			}
+			defer permits.Release(1)
 			if err := p.service.publishFile(writeCtx, root, p.prefix, info, packageContentType(info.Name())); err != nil {
 				return err
 			}
@@ -561,11 +614,13 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 		})
 	}
 	err := writes.Wait()
+	p.storedMu.Lock()
 	for index, info := range pending {
 		if stored[index] {
 			p.stored[info.Name()] = info.Size()
 		}
 	}
+	p.storedMu.Unlock()
 	if err != nil {
 		return err
 	}
