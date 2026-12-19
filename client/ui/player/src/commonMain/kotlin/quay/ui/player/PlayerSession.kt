@@ -1,6 +1,7 @@
 package quay.ui.player
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -10,6 +11,7 @@ import app.cash.sqldelight.coroutines.mapToOneOrNull
 import dev.nucleusframework.mediaplayer.InitialPlayerState
 import dev.nucleusframework.mediaplayer.MediaTrack
 import dev.nucleusframework.mediaplayer.TrackType
+import dev.nucleusframework.mediaplayer.VideoPlayerError
 import dev.nucleusframework.mediaplayer.VideoPlayerState
 import dev.nucleusframework.mediaplayer.createVideoPlayerState
 import kotlinx.coroutines.CancellationException
@@ -31,7 +33,10 @@ import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlayAction
+import quay.player.PlaybackFailure
+import quay.player.PlaybackRecovery
 import quay.player.PlaybackStatus
+import quay.player.playbackFailureOf
 import quay.player.playbackStatus
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
@@ -119,7 +124,8 @@ internal object PlayerHandoff {
 /**
  * One playback session: owns the Nucleus player (AVFoundation on macOS, the page's `<video>` in the
  * browser), resumes from the saved position, writes progress back to the local database, and edits
- * the intro marker.
+ * the intro marker. When the stream fails it never gives up: it holds where it stood and opens the stream again,
+ * with a fresh link, until it plays ([PlaybackRecovery]); only the user closes the player.
  */
 class PlayerSession(
     private val request: PlaybackRequest,
@@ -157,8 +163,11 @@ class PlayerSession(
             }
         }
 
-    override var error by mutableStateOf<String?>(null)
-        private set
+    /** Tries the stream again after it failed, from where it stood, for as long as the session is open. */
+    private val recovery = PlaybackRecovery(scope) { resume -> open(resume) }
+
+    override val error: String? get() = recovery.failure?.message
+    override val retryAtMs: Long? get() = recovery.nextRetryAtMs
     private var preparing by mutableStateOf(true)
 
     /** Whether playback stands where it resumes: the resume seek landed, gave up, or wasn't needed. */
@@ -184,12 +193,13 @@ class PlayerSession(
     override val status: PlaybackStatus
         get() {
             val opening = preparing || !player.hasMedia
+            val failing = recovery.failing
             return playbackStatus(
                 opening = opening,
-                failed = error != null,
+                failed = failing,
                 ended = ended,
                 buffering = player.isLoading,
-                playWhenReady = if (opening) wantsPlay else player.isPlaying,
+                playWhenReady = if (opening || failing) wantsPlay else player.isPlaying,
                 positionMs = positionMs,
                 durationMs = durationMs,
             )
@@ -206,7 +216,9 @@ class PlayerSession(
     override var ignoreSyncedManualIntro by mutableStateOf(false)
         private set
 
-    override val positionMs: Long get() = player.playback.positionMs.coerceAtLeast(0)
+    /** While the stream fails, where it stopped (or was seeked to since): the player itself may stand anywhere. */
+    override val positionMs: Long
+        get() = recovery.resumeMs?.takeIf { recovery.failing } ?: player.playback.positionMs.coerceAtLeast(0)
 
     /** The whole video's duration while its package is still being made ([PlayerStream.liveDurationSeconds]). */
     private var liveDurationMs by mutableStateOf<Long?>(null)
@@ -221,8 +233,15 @@ class PlayerSession(
             return player.playback.seekableEndMs.coerceAtLeast(0)
         }
 
-    /** The video's duration; while its package is still being made, the whole video's, beyond what exists. */
-    override val durationMs: Long
+    /**
+     * The video's duration; while its package is still being made, the whole video's, beyond what exists. Still
+     * known while the stream fails and opens again.
+     */
+    override val durationMs: Long get() = playerDurationMs.takeIf { it > 0 } ?: knownDurationMs
+    private var knownDurationMs by mutableLongStateOf(0L)
+
+    /** The duration the player says now, the whole video's while its package is still being made. */
+    private val playerDurationMs: Long
         get() {
             val available = availableMs ?: return player.playback.durationMs.coerceAtLeast(0)
             return maxOf(liveDurationMs ?: 0L, available, player.playback.durationMs)
@@ -248,6 +267,13 @@ class PlayerSession(
         return positionMs.coerceAtMost((available - LIVE_EDGE_MS).coerceAtLeast(0))
     }
 
+    /** Where the video last played, for where to resume when it fails. */
+    private var lastPositionMs = 0L
+
+    /** The audio and subtitle tracks the user picked, by kind, to pick again in a stream opened anew; null is off. */
+    private val chosenTracks = mutableMapOf<TrackType, TrackChoice?>()
+    private var reapplyTracks = false
+
     override val tracks: List<PlayerTrack>
         get() = player.tracks.mapNotNull { track ->
             val kind = when (track.type) {
@@ -259,10 +285,30 @@ class PlayerSession(
         }
 
     override fun selectTrack(track: PlayerTrack) {
-        (track.key as? MediaTrack)?.let(player::selectTrack)
+        val chosen = track.key as? MediaTrack ?: return
+        chosenTracks[chosen.type] = TrackChoice(chosen.language, chosen.label)
+        player.selectTrack(chosen)
     }
 
-    override fun turnOffSubtitles() = player.clearTrackSelection(TrackType.TEXT)
+    override fun turnOffSubtitles() {
+        chosenTracks[TrackType.TEXT] = null
+        player.clearTrackSelection(TrackType.TEXT)
+    }
+
+    /** Picks again the tracks the user chose before the stream opened anew, which starts on its own defaults. */
+    private fun reapplyChosenTracks(available: List<MediaTrack>) {
+        for ((type, choice) in chosenTracks) {
+            if (choice == null) {
+                player.clearTrackSelection(type)
+                continue
+            }
+            val match = available.firstOrNull {
+                it.type == type && it.language == choice.language &&
+                    it.label == choice.label
+            }
+            if (match != null && !match.selected) player.selectTrack(match)
+        }
+    }
 
     override var speed: Float
         get() = player.playbackSpeed
@@ -323,8 +369,45 @@ class PlayerSession(
             snapshotFlow { status.playing }.drop(1).collect { playing -> if (!playing) savePosition() }
         }
         scope.launch {
+            snapshotFlow { playerDurationMs }.collect { if (it > 0) knownDurationMs = it }
+        }
+        scope.launch {
+            snapshotFlow { player.playback.positionMs }.collect { position ->
+                if (resumed && !recovery.failing && player.error == null) lastPositionMs = position.coerceAtLeast(0)
+            }
+        }
+        // The player stopped on an error: it holds where it stood and tries again, never closing.
+        scope.launch {
             snapshotFlow { player.error }.collect { failure ->
-                if (failure != null && loaded) error = "Playback stopped."
+                if (failure != null && loaded) {
+                    val resume = if (settled && !resumeMissed) lastPositionMs else startingPosition
+                    recovery.fail(failure.kind(), resume)
+                }
+            }
+        }
+        // Back: the stream opened again, stands where it resumes and has media to play. A package still being made
+        // has no duration, only what exists of it so far.
+        scope.launch {
+            snapshotFlow {
+                recovery.failing && resumed && player.hasMedia && !player.isLoading &&
+                    player.error == null && player.canSeek()
+            }.collect { back ->
+                if (back) {
+                    recovery.recovered(startingPosition) { target ->
+                        val within = withinAvailable(target)
+                        // Where the try already stands, when a seek since went past what exists of the video.
+                        if (within != startingPosition) player.playback.seekToMillis(within)
+                        lastPositionMs = within
+                    }
+                }
+            }
+        }
+        scope.launch {
+            snapshotFlow { player.tracks }.collect { available ->
+                if (reapplyTracks && available.isNotEmpty()) {
+                    reapplyTracks = false
+                    reapplyChosenTracks(available)
+                }
             }
         }
         player.onPlaybackEnded = {
@@ -334,16 +417,29 @@ class PlayerSession(
     }
 
     override fun load() {
+        if (recovery.failing) {
+            recovery.retryNow()
+        } else {
+            open(retryStart(loaded, resumeMissed, startingPosition, positionMs))
+        }
+    }
+
+    /**
+     * Opens the stream, afresh with a new link from the backend: where it resumes ([startPosition]), or at
+     * [retryPosition] when it tries again after a failure.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever stopped it opening, it tries again.
+    private fun open(retryPosition: Long?) {
         loadJob?.cancel()
-        val retryPosition = retryStart(loaded, resumeMissed, startingPosition, positionMs)
+        val retrying = recovery.failing
         loaded = false
         settled = false
         resumeMissed = false
         preparing = true
         ended = false
-        error = null
+        reapplyTracks = retrying && chosenTracks.isNotEmpty()
         val ready = handedOver.also { handedOver = null }
-        if (ready != null && retryPosition == null && player.error == null) {
+        if (ready != null && !retrying && player.error == null) {
             takeOver(ready)
             return
         }
@@ -368,18 +464,19 @@ class PlayerSession(
                 }
                 watched = watched || saved?.watched == true
                 startingPosition = startPosition(
-                    retryPosition,
+                    recovery.resumeMs ?: retryPosition,
                     saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis(),
                     saved?.duration_seconds?.millis(),
                 )
-                openAt(opened.url, startingPosition)
+                openAt(opened.url)
+                lastPositionMs = startingPosition
                 settled = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                error = "Could not start playback."
+            } catch (failure: Exception) {
+                recovery.fail(playbackFailureOf(failure), startingPosition.takeIf { loaded })
             } finally {
-                preparing = false
+                if (isActive) preparing = false
             }
         }
     }
@@ -390,6 +487,7 @@ class PlayerSession(
         liveDurationMs = ready.stream.liveDurationSeconds?.millis()
         watched = ready.watched
         startingPosition = ready.startMs
+        lastPositionMs = ready.startMs
         loaded = true
         settled = true
         preparing = false
@@ -459,17 +557,18 @@ class PlayerSession(
     }
 
     /**
-     * Opens [url] at [start]. AVPlayer drops a seek issued while it starts playing, so one that resumes opens paused,
-     * seeks, then plays, as a preloaded next episode does. A seek that never lands leaves it paused ([resumeMissed]).
+     * Opens [url] at [startingPosition]. AVPlayer drops a seek issued while it starts playing, so one that resumes
+     * opens paused, seeks, then plays. A missed seek leaves it paused on first open, or schedules another retry.
      */
-    private suspend fun openAt(url: String, start: Long) {
-        val resumes = start > 0 || liveDurationMs != null
+    private suspend fun openAt(url: String) {
+        val resumes = startingPosition > 0 || recovery.resumeMs != null || liveDurationMs != null
         player.openUri(url, if (wantsPlay && !resumes) InitialPlayerState.PLAY else InitialPlayerState.PAUSE)
         loaded = true
         if (!resumes) return
         // AVPlayer drops seeks issued before the item knows its duration.
         snapshotFlow { player.canSeek() }.first { it }
-        startingPosition = withinAvailable(start)
+        // A seek while this try opened moved where it resumes.
+        startingPosition = withinAvailable(recovery.resumeMs ?: startingPosition)
         val landed = if (startingPosition == 0L) {
             // A growing stream opens at its live edge even when it should start at zero.
             player.playback.seekToMillis(0L)
@@ -479,12 +578,13 @@ class PlayerSession(
                 start = startingPosition,
                 waitMs = if (wantsPlay) RESUME_PLAY_WAIT_MS else RESUME_WAIT_MS,
                 seek = { player.playback.seekToMillis(it) },
-                position = { positionMs },
+                position = { player.playback.positionMs },
             )
         }
+        if (player.error != null) return
         if (!landed) {
             resumeMissed = true
-            wantsPlay = false
+            if (recovery.failing) recovery.fail(PlaybackFailure.STREAM) else wantsPlay = false
         } else if (wantsPlay) {
             player.play()
         }
@@ -504,10 +604,16 @@ class PlayerSession(
      * Whether playback stands where it resumed, so [positionMs] is where it is rather than where it opened: not
      * after a resume seek that never landed, until the user plays or seeks.
      */
-    val resumed: Boolean get() = settled && !preparing && !resumeMissed
+    private val resumed: Boolean get() = settled && !preparing && !resumeMissed
 
-    /** Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. */
-    override val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && settled
+    /** Where a restart can resume, including the held playhead while a replacement stream opens. */
+    internal val checkpointPositionMs: Long? get() = recovery.resumeMs ?: positionMs.takeIf { resumed }
+
+    /**
+     * Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. While the stream
+     * fails and opens again, what it last showed stays rather than the cover.
+     */
+    override val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && (settled || recovery.failing)
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
     override suspend fun preview(): PlayerPreview = withContext(IoDispatcher) {
@@ -533,8 +639,17 @@ class PlayerSession(
         if (status.showsPause) pause() else play()
     }
 
-    /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
+    /**
+     * Plays, from the start when it played to the end; does nothing while play is already wanted. After an error it
+     * tries the stream again at once, and plays once it is back.
+     */
     override fun play() {
+        if (recovery.failing) {
+            wantsPlay = true
+            ended = false
+            recovery.retryNow()
+            return
+        }
         val action = status.onPlay
         if (action == PlayAction.NONE) return
         // Played from where it stands, that is where the user is now.
@@ -554,8 +669,14 @@ class PlayerSession(
         val duration = durationMs
         if (duration <= 0) return
         ended = false
-        resumeMissed = false
-        player.playback.seekToMillis(withinAvailable(positionMs.coerceIn(0, duration)))
+        val target = positionMs.coerceIn(0, duration)
+        // While the stream fails, the next try resumes there.
+        if (recovery.failing) {
+            recovery.seekTo(target)
+        } else {
+            resumeMissed = false
+            player.playback.seekToMillis(withinAvailable(target))
+        }
     }
 
     override fun markIntroStart() {
@@ -647,8 +768,16 @@ class PlayerSession(
 
     private data class Position(val seconds: Double, val duration: Double, val watched: Boolean, val at: Instant)
 
+    /** A track the user picked, as the stream names it, to find again in a stream opened anew. */
+    private data class TrackChoice(val language: String?, val label: String?)
+
     private companion object {
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
+
+        fun VideoPlayerError.kind(): PlaybackFailure = when (this) {
+            is VideoPlayerError.NetworkError -> PlaybackFailure.OFFLINE
+            else -> PlaybackFailure.STREAM
+        }
     }
 }
 

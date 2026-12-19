@@ -275,6 +275,63 @@ class StreamCacheTest {
     }
 
     @Test
+    fun anotherPackageWhileItOpensIsAFailureToTryAgainNotTheOldUrlToPlayDirectly() = runBlocking<Unit> {
+        val growing = FakeHlsServer(segments = 40, segmentBytes = 1_000, published = 4)
+        val cache = StreamCache(
+            root,
+            scope,
+            Dispatchers.IO,
+            maxBytes,
+            HlsHttp(growing.client),
+            retryDelaysMs = emptyList(),
+            liveReloadMs = 60_000,
+        )
+        // The URL the player got expired before the cache read the package, and the server plays another one now.
+        val stale = growing.masterUrl()
+        growing.token = "token-2"
+        val session = cache.open("v1", stale, packageId = "a1") { StreamUrl(growing.masterUrl(), "a2") }
+        assertFailsWith<StreamPackageChangedException>("the player learns to ask for the new package") {
+            session.awaitReady()
+        }
+        assertEquals(0, growing.requestsOf(growing.segmentName("main", 0)), "the old package was fetched ahead")
+        session.close()
+    }
+
+    @Test
+    fun aServerThatIsDownWhileItOpensIsAFailureToTryAgainNotAPackageToPlayDirectly() = runBlocking<Unit> {
+        val cache = cache()
+        server.failing["master.m3u8"] = 503
+        val down = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+        val failure = runCatching { down.awaitReady() }.exceptionOrNull()
+        assertEquals(503, (failure as? DownloadHttpException)?.status, "the player learns it may pass")
+        down.close()
+
+        // Back up: the player's next try opens a new session, which caches as usual.
+        server.failing.remove("master.m3u8")
+        val session = play(cache, "v1")
+        session.position(0.0)
+        eventually("the video is cached once the server is back") { cached("v1", "main").size == 40 }
+
+        // A package the cache cannot read still plays directly.
+        server.failing["master.m3u8"] = 404
+        assertFalse(cache.open("v2", server.masterUrl()) { StreamUrl(server.masterUrl()) }.awaitReady())
+    }
+
+    @Test
+    fun fetchingAheadNeverGivesUpOnASegmentThatFails() = runBlocking<Unit> {
+        val cache = cache()
+        val broken = server.segmentName("main", 2)
+        // Reading the playlists starts prefetching, so the first request must already fail.
+        server.failing[broken] = 503
+        play(cache, "v1")
+        eventually("it fetched past the failing segment") { cached("v1", "main").size == 39 }
+        assertTrue(server.requestsOf(broken) >= 1)
+        assertFalse(Path(root, "v1", broken).exists())
+        server.failing.remove(broken)
+        eventually("it fetched the segment once the server served it again") { cached("v1", "main").size == 40 }
+    }
+
+    @Test
     fun matchesOnlyTheStreamItWasOpenedFor() {
         val cache = cache()
         val session = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
