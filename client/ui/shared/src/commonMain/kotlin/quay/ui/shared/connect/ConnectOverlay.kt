@@ -292,19 +292,22 @@ private fun ConnectLayers(
  * How much of a page's bottom the Connect bar covers, the bar's margins
  * included: pages add it to their bottom padding so their last row scrolls clear of it.
  */
-fun connectBarClearance(host: ConnectHost?, wide: Boolean): Dp {
-    return when {
-        host == null -> 0.dp
-        wide -> BarSizes.Wide.height + WIDE_MARGIN * 2
-        else -> BarSizes.Phone.height + PHONE_MARGIN * 2
-    }
+fun connectBarClearance(host: ConnectHost?, wide: Boolean): Dp = when {
+    host == null -> 0.dp
+    wide -> BarSizes.Wide.height + WIDE_MARGIN * 2
+    else -> BarSizes.Phone.height + PHONE_MARGIN * 2
 }
 
 private fun quay.api.connect.ConnectIdentity.asLocalDevice(): ConnectDevice {
     val epoch = Instant.fromEpochSeconds(0)
     return ConnectDevice(
-        id = id, name = name, kind = kind, canPlay = canPlay, active = false,
-        connectedAt = epoch, updatedAt = epoch,
+        id = id,
+        name = name,
+        kind = kind,
+        canPlay = canPlay,
+        active = false,
+        connectedAt = epoch,
+        updatedAt = epoch,
     )
 }
 
@@ -382,8 +385,14 @@ private fun ConnectPanel(
                         indication = ripple(color = Color.Black),
                         onClickLabel = label,
                     ) { if (host.expanded) host.collapse() else host.expand() }
-                    .then(if (bar.online) Modifier.barGestures { gestures.value }
-                        .barScrolls(bar.touchpad) { gestures.value } else Modifier)
+                    .then(
+                        if (bar.online) {
+                            Modifier.barGestures { gestures.value }
+                                .barScrolls(bar.touchpad) { gestures.value }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .testTag(BAR_TAG),
             ) {
                 val openTitle = bar.openTitle

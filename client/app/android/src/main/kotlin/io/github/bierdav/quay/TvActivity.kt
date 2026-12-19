@@ -37,8 +37,8 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.restore.restorePlayback
-import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.LocalLibraryConnect
+import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.tv.TvPlayerDockHost
 import quay.ui.theme.QuayTheme
 import quay.ui.tv.QuayTvApp

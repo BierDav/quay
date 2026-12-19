@@ -13,8 +13,8 @@ import quay.api.QuayApiClient
 import quay.api.generated.models.ConnectCommand
 import quay.api.generated.models.ConnectDevice
 import kotlin.time.Duration
-import kotlin.time.Instant
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** How an app introduces itself to Quay Connect: a stable [id], a [name] people recognise, and its [kind]. */
 data class ConnectIdentity(
@@ -83,11 +83,12 @@ internal suspend fun readConnectEvents(frames: ReceiveChannel<Frame>, onEvent: s
             ?: throw ConnectStreamStalledException()
         received.exceptionOrNull()?.let { throw it }
         val frame = received.getOrNull() ?: return
-        if (frame !is Frame.Text) continue
-        val event = runCatching {
-            QuayApiClient.QuayJson.decodeFromString(SocketEvent.serializer(), frame.readText())
-        }.getOrNull() ?: continue
-        parse(event.event, event.data?.toString().orEmpty())?.let { onEvent(it) }
+        if (frame is Frame.Text) {
+            val event = runCatching {
+                QuayApiClient.QuayJson.decodeFromString(SocketEvent.serializer(), frame.readText())
+            }.getOrNull()
+            event?.let { parse(it.event, it.data?.toString().orEmpty()) }?.let { onEvent(it) }
+        }
     }
 }
 

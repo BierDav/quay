@@ -97,7 +97,12 @@ class TitleProcessingRenderTest {
     private fun onItsWay(videoId: String, titleId: String, episodeId: String?, state: String, progress: Double?) {
         sql("DELETE FROM videos WHERE id = '$videoId'")
         processing[videoId] = ConnectVideoProcessing(
-            videoId, titleId, episodeId, state, progress = progress, createdAt = Instant.parse("2026-12-13T04:00:00Z"),
+            videoId,
+            titleId,
+            episodeId,
+            state,
+            progress = progress,
+            createdAt = Instant.parse("2026-12-13T04:00:00Z"),
         )
         publishProcessing()
     }

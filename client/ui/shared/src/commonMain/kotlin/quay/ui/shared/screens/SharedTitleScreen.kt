@@ -62,10 +62,10 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,9 +114,8 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.VideoProcessing
 import quay.data.model.latestBySlot
-import quay.data.model.toVideoProcessing
-import quay.ui.shared.connect.QuayConnect
 import quay.data.model.resolvePlayablePivot
+import quay.data.model.toVideoProcessing
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
@@ -166,6 +165,7 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.ReportTitleSeed
 import quay.ui.shared.TitleArtwork
+import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.gutters
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
@@ -233,11 +233,20 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
     }
     val videos = remember(readyVideos, episodes, slots, processing) {
         readyVideos?.let { ready ->
-            val film = slots[null]?.takeIf { processing[null]?.playable == true && ready.none { it.episode_id == null } }
+            val film = slots[null]?.takeIf {
+                processing[null]?.playable == true && ready.none { it.episode_id == null }
+            }
             ready + listOfNotNull(film?.let { SelectPlayableVideos(it.id, null, null, null, null, 1) }) +
                 episodes.filter { it.live }.mapNotNull { episode ->
                     episode.video_id?.let { id ->
-                        SelectPlayableVideos(id, episode.id, episode.season_number, episode.episode_number, episode.name, 1)
+                        SelectPlayableVideos(
+                            id,
+                            episode.id,
+                            episode.season_number,
+                            episode.episode_number,
+                            episode.name,
+                            1,
+                        )
                     }
                 }
         }
