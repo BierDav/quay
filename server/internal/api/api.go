@@ -81,7 +81,8 @@ type Dependencies struct {
 	Episodes  *catalog.Episodes
 	Home      *home.Service
 	// Connect relays Quay Connect between a profile's devices; nil answers its routes with 503.
-	Connect *connect.Hub
+	Connect    *connect.Hub
+	Processing *media.ProcessingFeed
 	// ConnectRecheck is how often an open Connect event stream checks its token again, ending the stream once
 	// the token is revoked or expired; 0 means 5 minutes.
 	ConnectRecheck time.Duration
@@ -135,6 +136,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerSyncRoutes(api, deps)
 	registerConnectRoutes(api, deps.Connect)
 	mux.Handle("GET "+connectEventsPath, connectEventsHandler(deps.Auth, deps.Connect, deps.ConnectRecheck))
+	mux.Handle("GET "+connectSocketPath, connectSocketHandler(deps.Auth, deps.Connect, deps.Processing, deps.ConnectRecheck))
 	if deps.Web != nil {
 		// A method-less "/" is less specific than every API pattern, so it never conflicts with them.
 		mux.Handle("/", deps.Web)

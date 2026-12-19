@@ -54,7 +54,7 @@ class ProfileSyncStoreTransactionsTest {
                         )
                     } else {
                         database.titlesQueries.selectPlayableVideos(titleId.value).awaitAsList()
-                        database.processingQueries.selectProcessingForTitle(titleId.value).awaitAsList()
+                        database.titlesQueries.selectShowEpisodes(titleId.value).awaitAsList()
                     }
                 }
             }

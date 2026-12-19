@@ -1,6 +1,7 @@
 package quay.ui.shared
 
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -22,10 +23,17 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import quay.api.connect.ConnectEvent
+import quay.api.connect.ConnectIdentity
+import quay.api.connect.ConnectVideoProcessing
+import quay.api.generated.models.ConnectDevice
 import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.shared.connect.FakeConnectServer
+import quay.ui.shared.connect.QuayConnect
+import quay.ui.shared.screens.LocalLibraryConnect
 import quay.ui.shared.screens.PROCESSING_TAG
 import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.theme.QuayTheme
@@ -37,6 +45,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /** Videos on their way to Quay, live on a show's episodes and a film's page until they play. */
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
@@ -44,6 +53,9 @@ class TitleProcessingRenderTest {
     private lateinit var dbDir: File
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
+    private lateinit var server: FakeConnectServer
+    private lateinit var connect: QuayConnect
+    private val processing = mutableMapOf<String, ConnectVideoProcessing>()
     private val platform = FakePlatform(mockApi())
     private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
@@ -58,6 +70,10 @@ class TitleProcessingRenderTest {
             scope,
             ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
         )
+        server = FakeConnectServer()
+        connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, scope)
+        connect.start()
+        server.events.trySend(ConnectEvent.Online)
         seed(store)
         useFakeArtwork()
         sql("UPDATE titles SET backdrop = '/backdrop.jpg'")
@@ -66,6 +82,7 @@ class TitleProcessingRenderTest {
     @AfterTest
     fun tearDown() = runBlocking {
         SingletonImageLoader.reset()
+        connect.stop()
         store.close()
         scope.cancel()
         dbDir.deleteRecursively()
@@ -79,13 +96,19 @@ class TitleProcessingRenderTest {
     /** Takes [videoId] of [episodeId] (null: the film) off the playable videos and puts it on its way, as [state]. */
     private fun onItsWay(videoId: String, titleId: String, episodeId: String?, state: String, progress: Double?) {
         sql("DELETE FROM videos WHERE id = '$videoId'")
-        val episode = episodeId?.let { "'$it'" } ?: "NULL"
-        sql(
-            """
-            INSERT INTO video_processing (id, title_id, episode_id, state, stage, progress, created_at, updated_at)
-            VALUES ('$videoId', '$titleId', $episode, '$state', NULL, ${progress ?: "NULL"}, '$TS', '$TS')
-            """.trimIndent(),
+        processing[videoId] = ConnectVideoProcessing(
+            videoId, titleId, episodeId, state, progress = progress, createdAt = Instant.parse("2026-12-13T04:00:00Z"),
         )
+        publishProcessing()
+    }
+
+    private fun updateProcessing(id: String, state: String, stage: String? = null, progress: Double? = null) {
+        processing[id] = processing.getValue(id).copy(state = state, stage = stage, progress = progress)
+        publishProcessing()
+    }
+
+    private fun publishProcessing() {
+        check(server.events.trySend(ConnectEvent.Processing(processing.values.toList())).isSuccess)
     }
 
     @Test
@@ -97,18 +120,15 @@ class TitleProcessingRenderTest {
             expect("Processing failed")
             capture("processing-episodes-uploading")
 
-            sql("UPDATE video_processing SET state = 'queued', progress = NULL WHERE id = '${episodeVideo(7)}'")
+            updateProcessing(episodeVideo(7), "queued")
             waitForText("Waiting to process")
 
-            sql(
-                "UPDATE video_processing SET state = 'packaging', stage = 'encoding', progress = 0.61 " +
-                    "WHERE id = '${episodeVideo(7)}'",
-            )
+            updateProcessing(episodeVideo(7), "packaging", "encoding", 0.61)
             waitForText("Processing · Encoding 61%")
             capture("processing-episodes-encoding")
 
-            // Ready: the row goes and the playable video arrives, as PowerSync replicates both.
-            sql("DELETE FROM video_processing WHERE id = '${episodeVideo(7)}'")
+            processing.remove(episodeVideo(7))
+            publishProcessing()
             sql(
                 """
                 INSERT INTO videos (id, title_id, episode_id, state, size_bytes, duration_seconds, video, audio,
@@ -128,7 +148,7 @@ class TitleProcessingRenderTest {
     @Test
     fun `a film's page shows its processing in place of Watch now, and a failure`() {
         onItsWay(MOVIE_VIDEO, MOVIE, null, "packaging", null)
-        sql("UPDATE video_processing SET stage = 'publishing', progress = 0.25")
+        updateProcessing(MOVIE_VIDEO, "packaging", "publishing", 0.25)
         render(412, 1000, titleId = MOVIE) {
             waitForText("Storing 25%")
             expect("Processing")
@@ -137,11 +157,11 @@ class TitleProcessingRenderTest {
             assertEquals(1, onAllNodesWithTag(PROCESSING_TAG).fetchSemanticsNodes().size)
             capture("processing-movie-storing")
 
-            sql("UPDATE video_processing SET state = 'uploading', stage = NULL, progress = 0.9")
+            updateProcessing(MOVIE_VIDEO, "uploading", progress = 0.9)
             waitForText("90%")
             expect("Uploading")
 
-            sql("UPDATE video_processing SET state = 'failed', progress = NULL")
+            updateProcessing(MOVIE_VIDEO, "failed")
             waitForText("Processing failed")
             expect("Send the file to Quay again to try once more.")
             capture("processing-movie-failed")
@@ -150,7 +170,8 @@ class TitleProcessingRenderTest {
             waitForText("Processing failed")
             capture("processing-movie-failed-desktop")
 
-            sql("DELETE FROM video_processing")
+            processing.clear()
+            publishProcessing()
             sql(
                 """
                 INSERT INTO videos (id, title_id, episode_id, state, size_bytes, duration_seconds, video, audio,
@@ -169,7 +190,9 @@ class TitleProcessingRenderTest {
             setContent {
                 QuayTheme {
                     Surface {
-                        SharedTitleScreen(titleId, null, store, library, platform, onOpenTitle = {}, onBack = {})
+                        CompositionLocalProvider(LocalLibraryConnect provides connect) {
+                            SharedTitleScreen(titleId, null, store, library, platform, onOpenTitle = {}, onBack = {})
+                        }
                     }
                 }
             }

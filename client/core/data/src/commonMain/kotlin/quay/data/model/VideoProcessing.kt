@@ -1,6 +1,6 @@
 package quay.data.model
 
-import quay.data.db.SelectProcessingForTitle
+import quay.api.connect.ConnectVideoProcessing
 
 /** The step a packaging job is in, as the server names it (`video_processing.stage`). */
 enum class ProcessingStage(val wireValue: String) {
@@ -38,18 +38,14 @@ data class VideoProcessing(
         get() = (state == VideoState.UPLOADING || state == VideoState.PACKAGING) && (playableSeconds ?: 0.0) > 0.0
 }
 
-/**
- * The newest video on its way per slot, keyed by episode id (null for a film), so a new upload of an episode takes
- * the place of an earlier one that failed.
- */
-fun List<SelectProcessingForTitle>.latestBySlot(): Map<String?, VideoProcessing> = groupBy { it.episode_id }
-    .mapValues { (_, rows) ->
-        val row = rows.maxWith(compareBy({ it.created_at }, { it.id }))
-        VideoProcessing(
-            state = row.state,
-            stage = ProcessingStage.fromWire(row.stage),
-            progress = row.progress?.toFloat()?.coerceIn(0f, 1f),
-            playableSeconds = row.playable_seconds,
-            durationSeconds = row.duration_seconds,
-        )
-    }
+/** The newest upload in each slot, including failed uploads that have yet to be replaced. */
+fun List<ConnectVideoProcessing>.latestBySlot(): Map<String?, ConnectVideoProcessing> = groupBy { it.episodeId }
+    .mapValues { (_, rows) -> rows.maxWith(compareBy({ it.createdAt }, { it.id })) }
+
+fun ConnectVideoProcessing.toVideoProcessing(): VideoProcessing = VideoProcessing(
+    state = VideoState.entries.firstOrNull { it.wireValue == state } ?: VideoState.UNKNOWN,
+    stage = ProcessingStage.fromWire(stage),
+    progress = progress?.toFloat()?.coerceIn(0f, 1f),
+    playableSeconds = playableSeconds,
+    durationSeconds = durationSeconds,
+)

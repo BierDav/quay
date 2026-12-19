@@ -161,6 +161,9 @@ var (
 	ErrClosed        = errors.New("connect is shutting down")
 )
 
+// ErrPlaybackOwned means another device already has playback loaded.
+var ErrPlaybackOwned = errors.New("another device already has playback loaded")
+
 // commandBuffer is how many commands may wait for a device's stream before the hub refuses more.
 const commandBuffer = 16
 
@@ -216,6 +219,9 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 
 // DeviceID is the device's identifier.
 func (s *Session) DeviceID() string { return s.device.ID }
+
+// ProfileID is the profile that owns the connection.
+func (s *Session) ProfileID() uuid.UUID { return s.profile }
 
 // Close takes the device offline.
 func (s *Session) Close() {
@@ -314,6 +320,15 @@ func (h *Hub) Devices(profile uuid.UUID) []Device {
 // active one, and every other device that still has something loaded is told to stop, so only one plays at
 // a time. The active device that stops playing is active no more.
 func (h *Hub) Report(profile uuid.UUID, deviceID string, playback *Playback) error {
+	return h.report(profile, deviceID, playback, false)
+}
+
+// Claim advertises local playback only when no other device has playback loaded.
+func (h *Hub) Claim(profile uuid.UUID, deviceID string, playback *Playback) error {
+	return h.report(profile, deviceID, playback, true)
+}
+
+func (h *Hub) report(profile uuid.UUID, deviceID string, playback *Playback, onlyIfIdle bool) error {
 	if playback != nil {
 		if err := validatePlayback(playback); err != nil {
 			return err
@@ -326,6 +341,13 @@ func (h *Hub) Report(profile uuid.UUID, deviceID string, playback *Playback) err
 		return ErrUnknownDevice
 	}
 	state := h.profiles[profile]
+	if onlyIfIdle && playback != nil {
+		for id, other := range state.devices {
+			if id != deviceID && other.device.Playback != nil {
+				return ErrPlaybackOwned
+			}
+		}
+	}
 	if s.stopping {
 		if playback != nil {
 			// Sent before the device took its stop: playback has moved on without it.

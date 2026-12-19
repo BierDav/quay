@@ -98,6 +98,7 @@ import quay.ui.resources.connect_open
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlin.time.Instant
 import kotlin.time.TimeSource
 
 /** The open bar's pages: what plays, with its volume and where it plays, and the devices to pick from. */
@@ -168,6 +169,8 @@ fun ConnectOverlay(
     val connect = host.connect
     val devices by connect.devices.collectAsStateWithLifecycle()
     val online by connect.online.collectAsStateWithLifecycle()
+    val waitingForPlayback by connect.waitingForPlayback.collectAsStateWithLifecycle()
+    val available = online && !waitingForPlayback
     val optimistic by connect.optimistic.collectAsStateWithLifecycle()
     val remembered by connect.remembered.collectAsStateWithLifecycle()
     var tick by remember { mutableLongStateOf(0L) }
@@ -178,26 +181,22 @@ fun ConnectOverlay(
         }
     }
     // Read so positions advance and optimistic commands show.
-    val nowPlaying = remember(devices, optimistic, tick) { connect.nowPlaying() }
+    val nowPlaying = remember(devices, optimistic, tick, available) { connect.nowPlaying() }
     val castingHere by connect.castingHere.collectAsStateWithLifecycle()
-    val selected = remember(devices, optimistic, tick, remembered, castingHere) { connect.selected() }
-    // The device it last showed keeps showing while the bar slides away.
-    val last = remember { mutableStateOf<ConnectDevice?>(null) }
-    SideEffect { if (selected != null) last.value = selected }
-    val visible = online && selected != null
-    // The bar takes the open list with it when it leaves.
-    LaunchedEffect(visible) { if (!visible) host.collapse() }
+    val selected = remember(devices, optimistic, tick, remembered, castingHere, available) { connect.selected() }
+    val local = remember(connect.identity) { connect.identity.asLocalDevice() }
+    LaunchedEffect(available) { if (!available) host.collapse() }
     val seek = remember { SeekDrag() }
     val touchpad = host.touchpad
     AttachTouchpad(touchpad)
     ConnectBack(host, seek, paged = nowPlaying != null)
 
-    val state = OverlayState(nowPlaying, selected ?: last.value, visible)
+    val state = OverlayState(nowPlaying, selected ?: local, true)
     val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
     val fillState = rememberBarFill(nowPlaying, seek)
     // Read so a volume set here shows at once.
     connect.pendingVolumes.collectAsStateWithLifecycle().value
-    val bar = BarState(devices, online, seek, selected?.id, touchpad, cast, onOpenTitle)
+    val bar = BarState(devices, available, seek, selected?.id, touchpad, cast, onOpenTitle)
     cast?.let { CastWatch(connect, it) }
     ConnectPairingPrompt(connect, devices)
 
@@ -290,21 +289,23 @@ private fun ConnectLayers(
 }
 
 /**
- * How much of a page's bottom the Connect bar covers while it shows (this device online), the bar's margins
+ * How much of a page's bottom the Connect bar covers, the bar's margins
  * included: pages add it to their bottom padding so their last row scrolls clear of it.
  */
-@Composable
 fun connectBarClearance(host: ConnectHost?, wide: Boolean): Dp {
-    if (host == null) return 0.dp
-    val online by host.connect.online.collectAsStateWithLifecycle()
-    val devices by host.connect.devices.collectAsStateWithLifecycle()
-    val remembered by host.connect.remembered.collectAsStateWithLifecycle()
-    val shown = online && remember(devices, remembered) { host.connect.selected() } != null
     return when {
-        !shown -> 0.dp
+        host == null -> 0.dp
         wide -> BarSizes.Wide.height + WIDE_MARGIN * 2
         else -> BarSizes.Phone.height + PHONE_MARGIN * 2
     }
+}
+
+private fun quay.api.connect.ConnectIdentity.asLocalDevice(): ConnectDevice {
+    val epoch = Instant.fromEpochSeconds(0)
+    return ConnectDevice(
+        id = id, name = name, kind = kind, canPlay = canPlay, active = false,
+        connectedAt = epoch, updatedAt = epoch,
+    )
 }
 
 /** While the bar is open: catches a tap beside it, which folds it. It draws nothing; this is no full-screen mode. */
@@ -376,12 +377,13 @@ private fun ConnectPanel(
                     // A dark state layer: it deepens the fill rather than lightening it, so the light text and the
                     // accent device line keep their contrast while hovered or pressed.
                     .clickable(
+                        enabled = bar.online,
                         interactionSource = null,
                         indication = ripple(color = Color.Black),
                         onClickLabel = label,
                     ) { if (host.expanded) host.collapse() else host.expand() }
-                    .barGestures { gestures.value }
-                    .barScrolls(bar.touchpad) { gestures.value }
+                    .then(if (bar.online) Modifier.barGestures { gestures.value }
+                        .barScrolls(bar.touchpad) { gestures.value } else Modifier)
                     .testTag(BAR_TAG),
             ) {
                 val openTitle = bar.openTitle

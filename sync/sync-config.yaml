@@ -7,7 +7,7 @@
 # Deployment prerequisite: PostgreSQL logical replication (`wal_level=logical`) with
 # a publication covering these synced tables (e.g.
 #   CREATE PUBLICATION powersync FOR TABLE
-#     titles, seasons, episodes, videos, video_processing, markers, people,
+#     titles, seasons, episodes, videos, markers, people,
 #     credits, profiles, progress, title_preferences, tokens;
 # ).
 
@@ -35,13 +35,6 @@ streams:
           video, audio, subtitles, created_at, updated_at
         FROM videos
         WHERE state = 'ready'
-      # Videos on their way (uploading, waiting, packaging or failed), for the
-      # processing indicator, and to play the start of one whose package is
-      # published as it is made (playable_seconds > 0) before it is ready.
-      - SELECT
-          id, title_id, episode_id, state, stage, progress, duration_seconds,
-          playable_seconds, created_at, updated_at
-        FROM video_processing
       - SELECT
           id, video_id, kind, start_seconds, end_seconds, source, created_at, updated_at
         FROM markers

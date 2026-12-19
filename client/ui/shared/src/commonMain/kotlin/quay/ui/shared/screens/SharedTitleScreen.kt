@@ -62,6 +62,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -96,7 +97,6 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.TitleRatingsOutputBody
@@ -114,6 +114,8 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.VideoProcessing
 import quay.data.model.latestBySlot
+import quay.data.model.toVideoProcessing
+import quay.ui.shared.connect.QuayConnect
 import quay.data.model.resolvePlayablePivot
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
@@ -191,15 +193,18 @@ data class TitleScreenData(
     val processing: Map<String?, VideoProcessing> = emptyMap(),
 )
 
+/** The current profile's connection for online-only library updates. */
+val LocalLibraryConnect = staticCompositionLocalOf<QuayConnect?> { null }
+
 /** Observes [TitleScreenData] for [titleId]. */
 @Composable
 fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: LibraryRepository): TitleScreenData {
     val title by remember(library, titleId) { library.watchTitle(TitleId(titleId)) }
         .collectAsStateWithLifecycle(initialValue = null)
-    val videos by remember(store, titleId) {
+    val readyVideos by remember(store, titleId) {
         store.session.database.titlesQueries.selectPlayableVideos(titleId).asFlow().mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
-    val episodes by remember(store, titleId) {
+    val readyEpisodes by remember(store, titleId) {
         store.session.database.titlesQueries.selectShowEpisodes(titleId).asFlow().mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val progress by remember(store, titleId) {
@@ -212,12 +217,31 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
             .asFlow()
             .mapToOneOrNull(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
-    val processing by remember(store, titleId) {
-        store.session.database.processingQueries.selectProcessingForTitle(titleId)
-            .asFlow()
-            .mapToList(IoDispatcher)
-            .map { it.latestBySlot() }
-    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val connect = LocalLibraryConnect.current
+    val liveState = connect?.processing?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val slots = remember(liveState, titleId) { liveState.filter { it.titleId == titleId }.latestBySlot() }
+    val processing = remember(slots) { slots.mapValues { (_, row) -> row.toVideoProcessing() } }
+    val episodes = remember(readyEpisodes, slots, processing) {
+        readyEpisodes.map { episode ->
+            val live = slots[episode.id]
+            if (episode.video_id == null && live != null && processing[episode.id]?.playable == true) {
+                episode.copy(video_id = live.id, live = true)
+            } else {
+                episode
+            }
+        }
+    }
+    val videos = remember(readyVideos, episodes, slots, processing) {
+        readyVideos?.let { ready ->
+            val film = slots[null]?.takeIf { processing[null]?.playable == true && ready.none { it.episode_id == null } }
+            ready + listOfNotNull(film?.let { SelectPlayableVideos(it.id, null, null, null, null, 1) }) +
+                episodes.filter { it.live }.mapNotNull { episode ->
+                    episode.video_id?.let { id ->
+                        SelectPlayableVideos(id, episode.id, episode.season_number, episode.episode_number, episode.name, 1)
+                    }
+                }
+        }
+    }
     return TitleScreenData(title, videos, episodes, progress, syncedPref, processing)
 }
 

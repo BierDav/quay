@@ -382,7 +382,7 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 
 	// The chunks go once the package is done.
 	f.service.cleanMedia(f.ctx, f.logger)
-	if f.storage.has(chunkKey(video.ID, 0)) {
+	if f.storage.has(offsetChunkKey(video.ID, 0)) {
 		t.Fatal("the upload's chunks are still stored")
 	}
 }
@@ -763,9 +763,16 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	prefix, attempt, duration := "videos/live/attempt", uuid.New(), 40.0
+	data := make([]byte, 2*f.service.chunkSize())
+	video := f.create(t, "film.mkv", data)
+	f.send(t, video, data, 0, f.service.chunkSize(), 0)
+	attempt, duration := uuid.New(), 40.0
+	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	prefix := videoPrefix(video.ID) + "/" + attempt.String()
 	out := &sqlcgen.FinishPackagedVideoParams{
-		ID: uuid.New(), PackagingID: &attempt, S3Prefix: &prefix, DurationSeconds: &duration,
+		ID: video.ID, PackagingID: &attempt, S3Prefix: &prefix, DurationSeconds: &duration,
 		Video: &model.VideoInfo{Width: 320, Height: 180},
 	}
 	publisher := f.service.newLivePublisher(dir, out, 1<<20, f.logger)

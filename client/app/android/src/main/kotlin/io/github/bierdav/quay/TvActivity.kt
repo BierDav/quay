@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,6 +38,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.screens.LocalLibraryConnect
 import quay.ui.shared.tv.TvPlayerDockHost
 import quay.ui.theme.QuayTheme
 import quay.ui.tv.QuayTvApp
@@ -137,32 +139,35 @@ class TvActivity : ComponentActivity() {
                 }
             }
             TvPlayerDockHost(player.dock, player = { TvPlayerScreen() }, pip = pip) {
-                QuayTvApp(
-                    auth = auth,
-                    homeViewModel = homeViewModel,
-                    signIn = signIn,
-                    onSignOut = { scope.launch { app.phoneAuth.signOut() } },
-                    dock = player.dock,
-                    profiles = remember(scope) {
-                        object : TvProfiles {
-                            override fun pick(profile: ProfileChoice) {
-                                scope.launch { app.phoneAuth.choose(profile) }
-                            }
+                val connectHost by app.connect.host.collectAsStateWithLifecycle()
+                CompositionLocalProvider(LocalLibraryConnect provides connectHost?.connect) {
+                    QuayTvApp(
+                        auth = auth,
+                        homeViewModel = homeViewModel,
+                        signIn = signIn,
+                        onSignOut = { scope.launch { app.phoneAuth.signOut() } },
+                        dock = player.dock,
+                        profiles = remember(scope) {
+                            object : TvProfiles {
+                                override fun pick(profile: ProfileChoice) {
+                                    scope.launch { app.phoneAuth.choose(profile) }
+                                }
 
-                            override fun add() {
-                                scope.launch { app.phoneAuth.addProfile() }
-                            }
+                                override fun add() {
+                                    scope.launch { app.phoneAuth.addProfile() }
+                                }
 
-                            override fun back() {
-                                scope.launch { app.phoneAuth.back() }
-                            }
+                                override fun back() {
+                                    scope.launch { app.phoneAuth.back() }
+                                }
 
-                            override fun switch() {
-                                scope.launch { app.phoneAuth.switchProfile() }
+                                override fun switch() {
+                                    scope.launch { app.phoneAuth.switchProfile() }
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }

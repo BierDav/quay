@@ -1,6 +1,6 @@
 package quay.data.model
 
-import quay.data.db.SelectProcessingForTitle
+import quay.api.connect.ConnectVideoProcessing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -14,17 +14,16 @@ class VideoProcessingTest {
         progress: Double?,
         at: String,
         playable: Double? = null,
-    ) = SelectProcessingForTitle(
-        id,
-        episodeId,
-        state,
-        stage,
-        progress,
-        playable?.let {
-            2_640.0
-        },
-        playable,
-        Instant.parse(at),
+    ) = ConnectVideoProcessing(
+        id = id,
+        titleId = "title",
+        episodeId = episodeId,
+        state = state.wireValue,
+        stage = stage,
+        progress = progress,
+        durationSeconds = playable?.let { 2_640.0 },
+        playableSeconds = playable,
+        createdAt = Instant.parse(at),
     )
 
     @Test
@@ -42,7 +41,7 @@ class VideoProcessingTest {
                     VideoProcessing(VideoState.UPLOADING, null, 1f, playableSeconds = 120.0, durationSeconds = 2_640.0),
                 null to VideoProcessing(VideoState.PACKAGING, ProcessingStage.UNKNOWN, null),
             ),
-            rows.latestBySlot(),
+            rows.latestBySlot().mapValues { (_, row) -> row.toVideoProcessing() },
         )
     }
 

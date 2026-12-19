@@ -140,6 +140,7 @@
     <string name="connect_idle">Ready to play</string>
     <string name="connect_paused">Paused</string>
     <string name="connect_offline">Connecting to Quay…</string>
+    <string name="connect_device_offline">%1$s · Offline</string>
     <string name="connect_no_devices">Open Quay on your TV, phone, Mac or in a browser to play there.</string>
     <string name="connect_play">Play</string>
     <string name="connect_pause">Pause</string>

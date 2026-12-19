@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -138,14 +137,10 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 		return s, scanErr == nil
 	}
 
-	payload := fmt.Sprintf("{\"titleId\":%q,\"fileName\":\"source.mp4\",\"size\":%d}", movie.ID.String(), len(data))
-	created := request(http.MethodPost, "/v1/uploads", strings.NewReader(payload), map[string]string{"Content-Type": "application/json"}, http.StatusCreated)
-	var video struct{ ID uuid.UUID }
-	if decodeErr := json.Unmarshal(created.Body.Bytes(), &video); decodeErr != nil {
-		t.Fatal(decodeErr)
-	}
-	request(http.MethodPatch, "/v1/uploads/"+video.ID.String(), bytes.NewReader(data),
-		map[string]string{"Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}, http.StatusNoContent)
+	created := request(http.MethodPost, "/v1/uploads", nil, tusCreationHeaders(movie.ID, len(data), "archive-fixture"), http.StatusCreated)
+	video := tusUploadVideo(t, created)
+	request(http.MethodPatch, created.Header().Get("Location"), bytes.NewReader(data),
+		map[string]string{"Tus-Resumable": "1.0.0", "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}, http.StatusNoContent)
 
 	// Packaging, then archiving: the package stays in S3 but no longer
 	// counts against the limit for new uploads.

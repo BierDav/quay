@@ -332,3 +332,14 @@ type VideoProcessing struct {
 	DurationSeconds *float64
 	PlayableSeconds *float64
 }
+
+type VideoUploadChunk struct {
+	VideoID     uuid.UUID
+	StartBytes  int64
+	LengthBytes int64
+}
+
+type VideoUploadMetadatum struct {
+	VideoID  uuid.UUID
+	Metadata string
+}
