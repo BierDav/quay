@@ -4,8 +4,20 @@ package quay.data.download
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HlsTest {
+    @Test
+    fun keepsCachedMediaWhenTheMasterGainsAVariant() {
+        val original = FakeHlsServer.MASTER
+        val backfilled = original + "#EXT-X-STREAM-INF:BANDWIDTH=600000\nfallback.m3u8\n"
+
+        assertTrue(Hls.continues(original, backfilled))
+        assertFalse(Hls.continues(backfilled, original))
+        assertFalse(Hls.continues(original, backfilled.replace("main.m3u8", "other.m3u8")))
+    }
+
     @Test
     fun parsesTheMasterPlaylistsRenditions() {
         val master = Hls.parseMaster(FakeHlsServer.MASTER)

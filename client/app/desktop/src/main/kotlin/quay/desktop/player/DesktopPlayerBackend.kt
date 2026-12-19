@@ -24,9 +24,9 @@ import quay.youtube.YouTubeStreamResolver
 import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
- * Streams for the macOS player: a finished download through the local HLS server, otherwise the
- * server's stream through the stream cache, with downloads paused while it plays. Trailers stream straight from
- * YouTube.
+ * Streams for the macOS player. Finished downloads and single-variant streams use the local HLS server.
+ * Adaptive streams go directly to AVPlayer so it can observe network throughput. Downloads pause while streaming.
+ * Trailers stream straight from YouTube.
  */
 internal class DesktopPlayerBackend(
     private val auth: DesktopAuth,
@@ -39,25 +39,24 @@ internal class DesktopPlayerBackend(
         if (local != null) return PlayerStream(local)
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId, profile) }.onFailure { hold.release() }.getOrThrow()
-        val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl, remote.packageId) {
+        val session = DesktopDownloads.streamCache.open(
+            videoId,
+            remote.streamUrl,
+            remote.packageId,
+            cacheAdaptiveStreams = false,
+        ) {
             auth.startPlayback(videoId, profile).let { StreamUrl(it.streamUrl, it.packageId) }
         }
         // Cancelled, or offline while reading the package: the player tries again with a new session.
-        var ready: Boolean? = null
-        try {
-            ready = session.awaitReady()
-        } finally {
-            if (ready == null) {
-                session.close()
-                hold.release()
-            }
-        }
-        val cached = ready == true
+        val directUrl = runCatching { session.directUrl() }.onFailure {
+            session.close()
+            hold.release()
+        }.getOrThrow()
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (remote.live == true) remote.durationSeconds ?: 0.0 else null
-        if (!cached) {
+        if (directUrl != null) {
             session.close()
-            return PlayerStream(remote.streamUrl, remote.positionSeconds, hold::release, liveDurationSeconds = live)
+            return PlayerStream(directUrl, remote.positionSeconds, hold::release, liveDurationSeconds = live)
         }
         return PlayerStream(
             url = LocalHlsServer.streamUrl(session),

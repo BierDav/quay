@@ -372,6 +372,7 @@ type livePublisher struct {
 	out         *sqlcgen.FinishPackagedVideoParams
 	sourceBytes int64
 	logger      *slog.Logger
+	fallback    *model.VideoInfo
 
 	// stored holds the size of every file stored, by name, and the text of
 	// every playlist as stored.
@@ -390,7 +391,7 @@ func (s *Service) newLivePublisher(dir string, out *sqlcgen.FinishPackagedVideoP
 // provisionalMaster is the master playlist ffmpeg writes for the package of
 // out (see appendPlaylists), with a bandwidth estimated from the size and
 // duration of its source.
-func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64) []byte {
+func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo) []byte {
 	bandwidth := int64(8_000_000)
 	if out.DurationSeconds != nil && *out.DurationSeconds > 0 {
 		bandwidth = int64(float64(sourceBytes) * 8 / *out.DurationSeconds * 1.1)
@@ -398,7 +399,7 @@ func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
 	group := ""
-	if len(out.Audio) >= 2 {
+	if len(out.Audio) >= 2 || (fallback != nil && len(out.Audio) > 0) {
 		group = `,AUDIO="group_audio"`
 		for i, track := range out.Audio {
 			defaultFlag := "NO"
@@ -416,6 +417,10 @@ func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64
 	resolution := ""
 	if out.Video != nil {
 		resolution = fmt.Sprintf(",RESOLUTION=%dx%d", out.Video.Width, out.Video.Height)
+	}
+	if fallback != nil {
+		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8\n",
+			fallbackBitrate+400_000, fallback.Width, fallback.Height, group)
 	}
 	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d%s%s\nmain.m3u8\n", bandwidth, resolution, group)
 	return []byte(b.String())
@@ -494,8 +499,11 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) {
-		master = provisionalMaster(p.out, p.sourceBytes)
+	if !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) ||
+		(p.fallback != nil && !hasBothVideoPlaylists(master)) {
+		master = provisionalMaster(p.out, p.sourceBytes, p.fallback)
+	} else if p.fallback != nil {
+		master = preferFallbackVariant(master)
 	}
 	playable, ok := 0.0, false
 	for _, name := range masterPlaylists(string(master)) {

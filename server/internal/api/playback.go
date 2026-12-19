@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/textproto"
 	"path"
@@ -35,6 +36,8 @@ type streamInput struct {
 }
 
 var streamFilePattern = regexp.MustCompile("^[a-zA-Z0-9_-]+[.](m3u8|mp4|m4s|vtt)$")
+
+const slowSliceThreshold = 3 * time.Second
 
 func registerPlaybackRoutes(api huma.API, service *media.Service) {
 	huma.Register(api, huma.Operation{
@@ -133,7 +136,9 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
 			return
 		}
+		started := time.Now()
 		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file, streamStart(r))
+		opened := time.Since(started)
 		if err != nil {
 			switch {
 			case errors.Is(err, media.ErrStreamUnauthorized):
@@ -153,6 +158,46 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 		}[path.Ext(file)]
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeContent(w, r, file, modified, object)
+		w.Header().Set("Server-Timing", "quay-open;dur="+strconv.FormatInt(opened.Milliseconds(), 10))
+		if path.Ext(file) != ".m4s" {
+			http.ServeContent(w, r, file, modified, object)
+			return
+		}
+		response := &sliceResponse{ResponseWriter: w}
+		http.ServeContent(response, r, file, modified, object)
+		elapsed := time.Since(started)
+		expected, _ := strconv.ParseInt(response.Header().Get("Content-Length"), 10, 64)
+		// ServeContent does not return errors from reading the object. A
+		// short body can therefore be the only indication of an upstream failure.
+		short := r.Method != http.MethodHead && (response.status == http.StatusOK || response.status == http.StatusPartialContent) && response.bytes < expected
+		if elapsed >= slowSliceThreshold || response.writeFailed || short {
+			// Stream URLs contain private credentials. Record timings and byte
+			// counts without the URL, file name, or underlying error text.
+			slog.Warn("slow or interrupted HLS slice", "open_ms", opened.Milliseconds(), "total_ms", elapsed.Milliseconds(),
+				"status", response.status, "bytes", response.bytes, "expected_bytes", expected, "write_failed", response.writeFailed,
+				"request_canceled", r.Context().Err() != nil)
+		}
 	}
+}
+
+type sliceResponse struct {
+	http.ResponseWriter
+	status      int
+	bytes       int64
+	writeFailed bool
+}
+
+func (w *sliceResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *sliceResponse) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(body)
+	w.bytes += int64(n)
+	w.writeFailed = w.writeFailed || err != nil
+	return n, err
 }

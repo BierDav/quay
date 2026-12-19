@@ -13,6 +13,10 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +28,7 @@ import quay.data.download.DownloadState
 import quay.data.download.DownloadStatus
 import quay.data.download.HlsDownloads
 import quay.data.download.StreamCache
+import quay.data.download.StreamTransfer
 import java.io.File
 
 private const val DOWNLOAD_CHANNEL_ID = "quay_downloads"
@@ -59,6 +64,7 @@ internal object PhoneDownloads {
     val running get() = engine.running
 
     /** Sets up downloads and the stream cache; call once from [QuayApplication.onCreate]. */
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun init(app: QuayApplication) {
         prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _pauseOnMetered.value = prefs.getBoolean(KEY_PAUSE_METERED, true)
@@ -71,11 +77,22 @@ internal object PhoneDownloads {
             pauseOnMetered = pauseOnMetered,
             isMetered = { isNetworkMetered(app) },
         )
+        val meter = DefaultBandwidthMeter.getSingletonInstance(app)
+        // Ktor handles the transfers. Media3 uses this source only as their event sender.
+        val transferSource = DefaultDataSource.Factory(app).createDataSource()
         streamCache = StreamCache(
             root = Path(File(app.cacheDir, "stream").apply { mkdirs() }.path),
             scope = app.appScope,
             io = Dispatchers.IO,
             maxBytes = streamCacheBytes,
+            onMediaTransfer = { url ->
+                val request = DataSpec(Uri.parse(url))
+                meter.onTransferStart(transferSource, request, true)
+                object : StreamTransfer {
+                    override fun onBytes(bytes: Int) = meter.onBytesTransferred(transferSource, request, true, bytes)
+                    override fun onEnd() = meter.onTransferEnd(transferSource, request, true)
+                }
+            },
         )
         app.appScope.launch { engine.refresh() }
         app.appScope.launch { engine.running.collect { if (it) DownloadService.start(app) } }

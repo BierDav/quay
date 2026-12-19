@@ -44,6 +44,12 @@ data class StreamUrl(val url: String, val packageId: String? = null)
  */
 class StreamPackageChangedException : IllegalStateException("The server replaced the package this stream plays")
 
+/** Observes one network request for a media segment, including prefetches. */
+interface StreamTransfer {
+    fun onBytes(bytes: Int)
+    fun onEnd()
+}
+
 /**
  * Keeps what the player streams on disk, up to [maxBytes]: every file a player asks for goes through it, and while
  * a video plays it fetches ahead of the playhead to the end of the video, as far as the size allows. It makes room
@@ -63,6 +69,7 @@ class StreamCache(
     private val retryDelaysMs: List<Long> = STREAM_RETRY_DELAYS_MS,
     /** How often the playlists of a package still being made are read again for the segments added since. */
     internal val liveReloadMs: Long = LIVE_RELOAD_MS,
+    private val onMediaTransfer: ((String) -> StreamTransfer)? = null,
 ) {
     private val lock = Mutex()
     private var index: MutableMap<String, MutableMap<String, Long>>? = null
@@ -95,16 +102,27 @@ class StreamCache(
      * Starts caching [videoId], whose master playlist is at [masterUrl]; [refreshUrl] hands out a new one when the
      * old one expired. [packageId] names the package the server plays (null when it does not say): what is cached
      * of another package of the video is dropped, and the session fails once a new URL is of another package.
+     * Set [cacheAdaptiveStreams] to false when the player needs to observe network throughput directly to select
+     * between variants.
      * Closes any earlier session of the same video.
      */
     fun open(
         videoId: String,
         masterUrl: String,
         packageId: String? = null,
+        cacheAdaptiveStreams: Boolean = true,
         refreshUrl: suspend () -> StreamUrl,
     ): StreamSession {
         require(isSafeFileName(videoId)) { "Unexpected video ID" }
-        val session = StreamSession(this, videoId, masterUrl, packageId, refreshUrl, opened.updateAndGet { it + 1 })
+        val session = StreamSession(
+            this,
+            videoId,
+            masterUrl,
+            packageId,
+            cacheAdaptiveStreams,
+            refreshUrl,
+            opened.updateAndGet { it + 1 },
+        )
         var previous: StreamSession? = null
         sessions.update { current ->
             previous = current[videoId]
@@ -317,6 +335,8 @@ class StreamCache(
 
     internal suspend fun fetchText(url: String) = http.text(url)
 
+    internal fun beginMediaTransfer(url: String): StreamTransfer? = onMediaTransfer?.invoke(url)
+
     internal val retries get() = retryDelaysMs
 
     private companion object {
@@ -350,6 +370,7 @@ class StreamSession internal constructor(
     val videoId: String,
     private val masterUrl: String,
     private val packageId: String?,
+    private val cacheAdaptiveStreams: Boolean,
     private val refreshUrl: suspend () -> StreamUrl,
     /** The order sessions were opened in. */
     internal val number: Long,
@@ -436,6 +457,9 @@ class StreamSession internal constructor(
      */
     suspend fun awaitReady(): Boolean = ready.await()
 
+    /** The current playback URL if this session serves media directly, including any refresh during preparation. */
+    suspend fun directUrl(): String? = if (awaitReady()) null else baseUrl
+
     /** [awaitReady], but false rather than a failure: whether there is anything to fetch ahead. */
     private suspend fun readyToFetch(): Boolean = try {
         awaitReady()
@@ -509,6 +533,7 @@ class StreamSession internal constructor(
         val playlists = mutableMapOf(entryName to masterText)
         if (Hls.isMaster(masterText)) {
             val master = Hls.parseMaster(masterText)
+            if (!cacheAdaptiveStreams && master.variants.size > 1) return false
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
             if (!refs.all(::isSafeFileName)) return false
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
@@ -743,7 +768,8 @@ class StreamSession internal constructor(
         val dir = cache.dir(videoId)
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
-        val start = segments.firstOrNull { it.name == name }?.start ?: INIT_START
+        val segment = segments.firstOrNull { it.name == name }
+        val start = segment?.start ?: INIT_START
         // Another fetch of it may have finished since the caller last looked: fetch it only once.
         if (cache.has(videoId, name)) return dest
 
@@ -759,15 +785,22 @@ class StreamSession internal constructor(
                 var written = 0L
                 withFreshUrl { url ->
                     written = 0L
-                    cache.fetchFile(resolveUrl(url, name), part) { bytes ->
-                        written += bytes
-                        if (written > held) {
-                            if (!reserve(written - held)) {
-                                if (written > largestSegment) largestSegment = written
-                                throw NoRoomException()
+                    val fileUrl = resolveUrl(url, name)
+                    val transfer = segment?.let { cache.beginMediaTransfer(fileUrl) }
+                    try {
+                        cache.fetchFile(fileUrl, part) { bytes ->
+                            transfer?.onBytes(bytes)
+                            written += bytes
+                            if (written > held) {
+                                if (!reserve(written - held)) {
+                                    if (written > largestSegment) largestSegment = written
+                                    throw NoRoomException()
+                                }
+                                held = written
                             }
-                            held = written
                         }
+                    } finally {
+                        transfer?.onEnd()
                     }
                 }
             }

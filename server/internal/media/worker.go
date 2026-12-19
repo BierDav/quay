@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,7 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 		tiers.Go(func() { s.runArchive(ctx, logger) })
 		tiers.Go(func() { s.runRestore(ctx, logger) })
 		tiers.Go(func() { s.runEvict(ctx, logger) })
+		tiers.Go(func() { s.runFallbackWarm(ctx, logger) })
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -352,18 +354,20 @@ func (s *Service) cleanObject(ctx context.Context, row sqlcgen.MediaCleanup) err
 type probeResult struct {
 	Format struct {
 		Duration string
+		BitRate  string `json:"bit_rate"`
 	}
 	Streams []probeStream
 }
 
 type probeStream struct {
-	Index    int
-	Codec    string "json:\"codec_name\""
-	Type     string "json:\"codec_type\""
-	Width    int
-	Height   int
-	PixFmt   string "json:\"pix_fmt\""
-	SideData []struct {
+	Index         int
+	Codec         string "json:\"codec_name\""
+	Type          string "json:\"codec_type\""
+	Width         int
+	Height        int
+	PixFmt        string "json:\"pix_fmt\""
+	ColorTransfer string `json:"color_transfer"`
+	SideData      []struct {
 		Type string "json:\"side_data_type\""
 	} "json:\"side_data_list\""
 	Channels    int
@@ -390,7 +394,7 @@ func sourceInput(source string, local bool) []string {
 }
 
 func probeSource(ctx context.Context, input []string) (probeResult, error) {
-	args := append([]string{"-v", "error", "-show_entries", "format=duration:stream=index,codec_name,codec_type,width,height,pix_fmt,channels:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
+	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,channels:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
 	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	data, err := exec.CommandContext(ctx, "ffprobe", args...).Output()
@@ -569,10 +573,27 @@ func remux(
 	args = append(args, input...)
 	args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
 	args, encoded := appendVideoCodec(args, out.Video, sourcePixFmt(probe), crop)
+	fallback := fallbackVideo(probe, out.Video)
+	if fallback != nil {
+		// FFmpeg 5 omits a copied stream whose bitrate is unknown from a
+		// multi-variant master. This option supplies metadata for the copy.
+		if !encoded {
+			bitrate, _ := strconv.ParseInt(probe.Format.BitRate, 10, 64)
+			if bitrate <= 0 {
+				bitrate = 8_000_000
+			}
+			args = append(args, "-b:v:0", strconv.FormatInt(bitrate, 10))
+		}
+		args = append(args, "-map", "0:V:0")
+		args = appendFallbackCodec(args, 1, fallback, crop)
+		if live != nil {
+			live.fallback = fallback
+		}
+	}
 	args = appendAudioCodecs(args, out.Audio)
-	args = appendPlaylists(args, out.Audio, subtitles, live != nil)
+	args = appendPlaylists(args, out.Audio, subtitles, live != nil, fallback != nil)
 	stage := stagePackaging
-	if encoded {
+	if encoded || fallback != nil {
 		stage = stageEncoding
 	} else if live == nil {
 		// A live package takes as long as its upload; a stalled upload ends it.
@@ -600,6 +621,11 @@ func remux(
 	stopLive()
 	if packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
+	}
+	if fallback != nil {
+		if err := completeAdaptiveMaster(dir, out); err != nil {
+			return err
+		}
 	}
 	if live != nil {
 		if err := finishPlaylists(dir); err != nil {
