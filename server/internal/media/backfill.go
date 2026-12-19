@@ -279,7 +279,7 @@ func (s *Service) openFallbackFile(ctx context.Context, video sqlcgen.Video, nam
 // stream and its audio and subtitle declarations.
 func archivedFallbackMaster(master []byte, fallback model.VideoInfo, bandwidth int64) ([]byte, error) {
 	if hasBothVideoPlaylists(master) {
-		return master, nil
+		return preferFallbackVariant(master), nil
 	}
 	lines := strings.Split(string(master), "\n")
 	for i := 1; i < len(lines); i++ {
@@ -287,9 +287,8 @@ func archivedFallbackMaster(master []byte, fallback model.VideoInfo, bandwidth i
 			continue
 		}
 		groups := strings.Join(sharedRenditionAttributes.FindAllString(lines[i-1], -1), "")
-		original := strings.TrimSuffix(lines[i], "\r")
-		lines[i] = fmt.Sprintf("%s\n#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8",
-			original, bandwidth, fallback.Width, fallback.Height, groups)
+		lines[i-1] = fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8\n%s",
+			bandwidth, fallback.Width, fallback.Height, groups, lines[i-1])
 		return []byte(strings.Join(lines, "\n")), nil
 	}
 	return nil, errors.New("archived master playlist has no original video variant")

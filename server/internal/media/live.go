@@ -418,11 +418,11 @@ func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64
 	if out.Video != nil {
 		resolution = fmt.Sprintf(",RESOLUTION=%dx%d", out.Video.Width, out.Video.Height)
 	}
-	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d%s%s\nmain.m3u8\n", bandwidth, resolution, group)
 	if fallback != nil {
 		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8\n",
 			fallbackBitrate+400_000, fallback.Width, fallback.Height, group)
 	}
+	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d%s%s\nmain.m3u8\n", bandwidth, resolution, group)
 	return []byte(b.String())
 }
 
@@ -502,6 +502,8 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	if !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) ||
 		(p.fallback != nil && !hasBothVideoPlaylists(master)) {
 		master = provisionalMaster(p.out, p.sourceBytes, p.fallback)
+	} else if p.fallback != nil {
+		master = preferFallbackVariant(master)
 	}
 	playable, ok := 0.0, false
 	for _, name := range masterPlaylists(string(master)) {
