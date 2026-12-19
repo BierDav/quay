@@ -294,6 +294,11 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if !playback.Live || playback.DurationSeconds == nil || *playback.DurationSeconds < 39 || playback.PackageID != early.PackagingID.String() {
 		t.Fatalf("playback of the live package: live %v, duration %v, package %q", playback.Live, playback.DurationSeconds, playback.PackageID)
 	}
+	// This test checks both renditions. The smaller one may start first.
+	prefix := videoPrefix(video.ID) + "/" + playback.PackageID
+	f.waitFor(t, "both renditions are advertised", func() bool {
+		return hasBothVideoPlaylists([]byte(f.storage.text(prefix + "/master.m3u8")))
+	})
 	master := f.streamText(t, playback, "master.m3u8")
 	main := f.streamText(t, playback, "main.m3u8")
 	if !strings.Contains(main, "#EXT-X-PLAYLIST-TYPE:EVENT") || strings.Contains(main, "#EXT-X-ENDLIST") {
@@ -802,6 +807,70 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 	}
 	if !f.storage.has(prefix+"/main0.m4s") || !f.storage.has(prefix+"/main1.m4s") || !f.storage.has(prefix+"/master.m3u8") {
 		t.Fatal("the segment and master playlist were not published")
+	}
+}
+
+func TestLivePlaybackStartsBeforeMainPlaylist(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	chunk := f.service.chunkSize()
+	data := make([]byte, 2*chunk)
+	video := f.create(t, "film.mkv", data)
+	f.send(t, video, data, 0, chunk, 0)
+
+	attempt := uuid.New()
+	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	prefix, duration := videoPrefix(video.ID)+"/"+attempt.String(), 40.0
+	out := &sqlcgen.FinishPackagedVideoParams{
+		ID: video.ID, PackagingID: &attempt, S3Prefix: &prefix, DurationSeconds: &duration,
+		Video: &model.VideoInfo{Width: 1920, Height: 1080},
+		Audio: model.TrackList{{Language: "eng", Default: true}},
+	}
+	dir := t.TempDir()
+	publisher := f.service.newLivePublisher(dir, out, int64(len(data)), f.logger)
+	publisher.fallback = &model.VideoInfo{Width: 1280, Height: 720}
+	writePlaylist := func(name string) {
+		t.Helper()
+		segment := "segment-" + name + "-000000.m4s"
+		init := "init-" + name + ".mp4"
+		playlist := "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+			"#EXT-X-MAP:URI=\"" + init + "\"\n#EXTINF:2.000000,\n" + segment + "\n"
+		for filename, body := range map[string]string{init: "init", segment: "slice", name + ".m3u8": playlist} {
+			if err := os.WriteFile(filepath.Join(dir, filename), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := publisher.publish(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writePlaylist("fallback")
+	if f.storage.has(prefix + "/master.m3u8") {
+		t.Fatal("the master advertised audio before its playlist was stored")
+	}
+	writePlaylist("audio-0")
+	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil || !playback.Live || playback.PackageID != attempt.String() {
+		t.Fatalf("playback before main is ready: live %v, package %q, error %v", playback.Live, playback.PackageID, err)
+	}
+	master := f.streamText(t, playback, "master.m3u8")
+	if names := masterPlaylists(master); len(names) != 2 || !strings.Contains(master, "\nfallback.m3u8\n") || strings.Contains(master, "\nmain.m3u8\n") {
+		t.Fatalf("the initial master must advertise the smaller video and audio:\n%s", master)
+	}
+	for _, name := range masterPlaylists(master) {
+		files, _ := playlistFiles(f.streamText(t, playback, name))
+		for _, file := range files {
+			f.streamText(t, playback, file)
+		}
+	}
+
+	writePlaylist("main")
+	master = f.streamText(t, playback, "master.m3u8")
+	if !hasBothVideoPlaylists([]byte(master)) {
+		t.Fatalf("the same playback URL did not advertise both ready renditions:\n%s", master)
 	}
 }
 
