@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.Player
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.aspect
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.playbackSlot
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.startPositionSeconds
@@ -179,7 +178,8 @@ class TvActivity : ComponentActivity() {
                     playback = playback,
                     pip = pip || !player.dock.full,
                     canUsePip = false,
-                    close = player.dock::dock,
+                    close = player::close,
+                    onBack = { if (playback.canEnterPip) player.dock.dock() else player.close() },
                     enterPip = {},
                     onVideoView = {},
                     keys = player.keys,
@@ -260,12 +260,7 @@ class TvActivity : ComponentActivity() {
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val playback = player.playback?.takeUnless { it.isCasting } ?: return
-        val playing = playback.player.run {
-            // Ready but held by a transient audio focus loss, it isn't playing.
-            isPlaying || (playWhenReady && playbackState == Player.STATE_BUFFERING)
-        }
-        if (!playing) return
+        val playback = player.playback?.takeIf { it.canEnterPip } ?: return
         if (!supportsPip || isFinishing || isInPictureInPictureMode) return
         runCatching { enterPictureInPictureMode(pipParams(playback.player.videoSize.aspect())) }
     }

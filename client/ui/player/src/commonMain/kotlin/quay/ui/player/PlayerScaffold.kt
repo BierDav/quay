@@ -250,6 +250,7 @@ fun PlayerScaffold(
     extras: PlayerExtras = PlayerExtras.None,
     insets: WindowInsets = WindowInsets(0),
     overlay: @Composable BoxScope.() -> Unit = {},
+    onBack: () -> Unit = close,
     video: @Composable (PlayerVideoFrame, Modifier) -> Unit,
 ) {
     val fullscreen = rememberFullscreen(window)
@@ -280,7 +281,7 @@ fun PlayerScaffold(
     PlayerHudEffects(hud, videoOnly)
     val pointerInside = rememberPointerInside(hud, window, fullscreen)
     // Each time the player shows, so its keys work at once again after it was away.
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(videoOnly) { if (!videoOnly) focus.requestFocus() }
     // Pinned while the video plays somewhere else or while the host asks, e.g. with its AirPlay menu open.
     val hostPins = extras.elsewhere != null || extras.pinsControls
     val hudPinned = hostPins || hud.pinnedBy(onControls)
@@ -295,10 +296,11 @@ fun PlayerScaffold(
     val loading = rememberSteadyLoading(playback.loading)
     val back = playerBackHandler(
         hud,
+        enabled = !videoOnly,
         onControls = { onControls },
         hudUp = { tv && !hostPins && hud.controls && !hud.titleOnly },
         toVideo = { runCatching { focus.requestFocus() } },
-        close = close,
+        close = onBack,
     )
     val backProgress = (back.transitionState as? NavigationEventTransitionState.InProgress)?.latestEvent?.progress ?: 0f
     val lights = remember(window) {
@@ -324,7 +326,7 @@ fun PlayerScaffold(
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
-                !videoOnly && handlePlayerKey(event, tv, hud, onControls, enterControls, fullscreen, close)
+                !videoOnly && handlePlayerKey(event, tv, hud, onControls, enterControls, fullscreen, onBack)
             }
             .pointerHoverIcon(PointerIcon.Default),
     ) {
@@ -343,7 +345,7 @@ fun PlayerScaffold(
                 window = window,
                 lights = lights,
                 fullscreen = fullscreen,
-                close = close,
+                close = onBack,
                 showRemaining = showRemaining,
                 toggleTime = { showRemaining = !showRemaining },
                 intro = intro,
@@ -570,6 +572,7 @@ private fun PlayerTapLayer(
 @Composable
 private fun playerBackHandler(
     hud: PlayerHud,
+    enabled: Boolean,
     onControls: () -> Boolean,
     hudUp: () -> Boolean,
     toVideo: () -> Unit,
@@ -577,7 +580,7 @@ private fun playerBackHandler(
 ) = rememberNavigationEventState(NavigationEventInfo.None).also { back ->
     NavigationBackHandler(
         back,
-        isBackEnabled = true,
+        isBackEnabled = enabled,
         onBackCompleted = {
             when {
                 hud.panel != null -> hud.closePanel()

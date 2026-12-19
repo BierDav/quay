@@ -1,6 +1,6 @@
 -- name: ListIntroSlots :many
 SELECT v.id, t.imdb_id, coalesce(s.number, 0)::integer AS season, coalesce(e.number, 0)::integer AS episode,
-       v.duration_seconds, EXISTS (
+       v.duration_seconds, (v.episode_id IS NOT NULL)::boolean AS is_episode, EXISTS (
            SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'intro' AND m.source = 'skipdb'
        ) AS has_community_intro, EXISTS (
            SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'outro' AND m.source = 'skipdb'
@@ -9,7 +9,8 @@ FROM videos v
 JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
-WHERE v.state = 'ready' AND v.duration_seconds > 0 AND t.imdb_id IS NOT NULL;
+WHERE v.state = 'ready' AND v.duration_seconds > 0 AND t.imdb_id IS NOT NULL
+ORDER BY v.id;
 
 -- name: UpsertCommunityIntro :exec
 INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
