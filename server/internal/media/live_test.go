@@ -287,7 +287,7 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if !strings.Contains(main, "#EXT-X-PLAYLIST-TYPE:EVENT") || strings.Contains(main, "#EXT-X-ENDLIST") {
 		t.Fatalf("the live playlist is not a growing EVENT playlist:\n%s", main)
 	}
-	if names := masterPlaylists(master); len(names) != 3 || !strings.Contains(master, `AUDIO="group_audio"`) {
+	if names := masterPlaylists(master); len(names) != 4 || !hasBothVideoPlaylists([]byte(master)) || !strings.Contains(master, `AUDIO="group_audio"`) {
 		t.Fatalf("the live master playlist does not name the video and both audio tracks:\n%s", master)
 	}
 	// Every file a published playlist names is there to read.
@@ -571,6 +571,42 @@ func TestPlaybackURLIsBoundToItsPackage(t *testing.T) {
 
 // ffmpeg may take a failed or stalled read for the end of its source, so the
 // playlists published while it runs never end: only finishing does that.
+func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"master.m3u8":                "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",NAME=\"English\",URI=\"audio-0.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n",
+		"main.m3u8":                  "#EXTM3U\n#EXTINF:2.0,\nsegment-main-000000.m4s\n",
+		"audio-0.m3u8":               "#EXTM3U\n#EXTINF:1.0,\nsegment-audio-0-000000.m4s\n",
+		"segment-main-000000.m4s":    strings.Repeat("v", 1_000_000),
+		"segment-audio-0-000000.m4s": strings.Repeat("a", 16_000),
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := &sqlcgen.FinishPackagedVideoParams{
+		Video: &model.VideoInfo{Width: 1920, Height: 1080},
+		Audio: model.TrackList{{Language: "eng"}},
+	}
+	for range 2 {
+		if err := completeAdaptiveMaster(dir, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	master, err := os.ReadFile(filepath.Join(dir, "master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(master)
+	if strings.Count(text, "\nmain.m3u8\n") != 1 ||
+		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=4128000,RESOLUTION=1920x1080,AUDIO=\"group_audio\"\nmain.m3u8\n") ||
+		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n") {
+		t.Fatalf("unexpected repaired master playlist:\n%s", text)
+	}
+}
+
 func TestLivePublisherLeavesThePlaylistOpen(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t)

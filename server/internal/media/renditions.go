@@ -55,6 +55,126 @@ func setPackageMetadata(out *sqlcgen.FinishPackagedVideoParams, probe probeResul
 // into segments of the playlists' target duration.
 const forcedKeyframes = "expr:gte(t,n_forced*6)"
 
+const fallbackBitrate = 2_200_000
+
+// fallbackVideo describes the small SDR rendition. HDR sources keep their
+// original playback path until a tone-mapped rendition is available.
+func fallbackVideo(probe probeResult, video *model.VideoInfo) *model.VideoInfo {
+	for _, stream := range probe.Streams {
+		if stream.Type != "video" || stream.Disposition.AttachedPic != 0 {
+			continue
+		}
+		if stream.ColorTransfer == "smpte2084" || stream.ColorTransfer == "arib-std-b67" || dolbyVision(probe) {
+			return nil
+		}
+		if video.Width < 2 || video.Height < 2 {
+			return nil
+		}
+		scale := min(1.0, 1280/float64(video.Width), 720/float64(video.Height))
+		return &model.VideoInfo{
+			Codec: "h264", Width: max(2, int(float64(video.Width)*scale)&^1),
+			Height: max(2, int(float64(video.Height)*scale)&^1),
+		}
+	}
+	return nil
+}
+
+func appendFallbackCodec(args []string, video *model.VideoInfo, crop *model.VideoCrop) []string {
+	filter := fmt.Sprintf("scale=%d:%d", video.Width, video.Height)
+	if crop != nil {
+		filter = fmt.Sprintf("crop=%d:%d:%d:%d,%s", crop.Width, crop.Height, crop.X, crop.Y, filter)
+	}
+	return append(args, "-map", "0:V:0", "-c:v:1", "libx264", "-preset:v:1", "veryfast", "-tune:v:1", "zerolatency",
+		"-threads:v:1", "2", "-crf:v:1", "21", "-maxrate:v:1", strconv.Itoa(fallbackBitrate), "-bufsize:v:1", "1100k",
+		"-pix_fmt:v:1", "yuv420p", "-force_key_frames:v:1", "expr:gte(t,n_forced*2)",
+		"-filter:v:1", filter)
+}
+
+func hasBothVideoPlaylists(master []byte) bool {
+	var main, fallback bool
+	for line := range strings.SplitSeq(string(master), "\n") {
+		switch strings.TrimSpace(line) {
+		case "main.m3u8":
+			main = true
+		case "fallback.m3u8":
+			fallback = true
+		}
+	}
+	return main && fallback
+}
+
+// completeAdaptiveMaster restores the original variant when FFmpeg 5 did
+// not report its bitrate. Keep FFmpeg's fallback and audio declarations.
+func completeAdaptiveMaster(dir string, out *sqlcgen.FinishPackagedVideoParams) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	master, err := root.ReadFile("master.m3u8")
+	if err != nil {
+		return fmt.Errorf("read HLS master playlist: %w", err)
+	}
+	if hasBothVideoPlaylists(master) {
+		return nil
+	}
+	lines := strings.Split(string(master), "\n")
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "fallback.m3u8" || !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
+			continue
+		}
+		bandwidth, err := peakSegmentBitrate(root, "main.m3u8")
+		if err != nil {
+			return err
+		}
+		var audioPeak int64
+		for track := range out.Audio {
+			peak, err := peakSegmentBitrate(root, fmt.Sprintf("audio-%d.m3u8", track))
+			if err != nil {
+				return err
+			}
+			audioPeak = max(audioPeak, peak)
+		}
+		group := ""
+		if len(out.Audio) > 0 {
+			group = ",AUDIO=\"group_audio\""
+		}
+		lines[i-1] = fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nmain.m3u8\n%s",
+			bandwidth+audioPeak, out.Video.Width, out.Video.Height, group, lines[i-1])
+		return root.WriteFile("master.m3u8", []byte(strings.Join(lines, "\n")), 0o600)
+	}
+	return fmt.Errorf("HLS master playlist is missing the fallback rendition")
+}
+
+func peakSegmentBitrate(root *os.Root, name string) (int64, error) {
+	playlist, err := root.ReadFile(name)
+	if err != nil {
+		return 0, err
+	}
+	var duration, peak float64
+	for line := range strings.SplitSeq(string(playlist), "\n") {
+		line = strings.TrimSpace(line)
+		if value, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
+			value, _, _ = strings.Cut(value, ",")
+			duration, err = strconv.ParseFloat(value, 64)
+			if err != nil || duration < 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
+				return 0, fmt.Errorf("invalid segment duration in %s", name)
+			}
+		} else if line != "" && !strings.HasPrefix(line, "#") && duration > 0 {
+			info, err := root.Stat(line)
+			if err != nil {
+				return 0, err
+			}
+			peak = max(peak, float64(info.Size())*8/duration)
+			duration = 0
+		}
+	}
+	if peak == 0 {
+		return 0, fmt.Errorf("no media segments in %s", name)
+	}
+	return int64(math.Ceil(peak)), nil
+}
+
 // sourcePixFmt returns the pixel format of the video stream the package takes.
 func sourcePixFmt(probe probeResult) string {
 	for _, stream := range probe.Streams {
@@ -149,18 +269,29 @@ func appendAudioCodecs(args []string, audio model.TrackList) []string {
 // appendPlaylists writes HLS playlists: EVENT playlists, rewritten after each
 // segment, for a package published as it is made (event), else VOD playlists
 // written at the end.
-func appendPlaylists(args []string, audio model.TrackList, subtitles []int, event bool) []string {
+func appendPlaylists(args []string, audio model.TrackList, subtitles []int, event, fallback bool) []string {
 	playlistType := "vod"
 	if event {
 		playlistType = "event"
 	}
-	args = append(args, "-f", "hls", "-hls_playlist_type", playlistType, "-hls_time", "6",
+	segmentTime := "6"
+	if fallback {
+		segmentTime = "2"
+	}
+	args = append(args, "-f", "hls", "-hls_playlist_type", playlistType, "-hls_time", segmentTime,
 		"-hls_segment_type", "fmp4", "-master_pl_name", "master.m3u8")
-	if len(audio) < 2 {
+	if len(audio) < 2 && !fallback {
 		args = append(args, "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", "segment-%06d.m4s", "main.m3u8")
 	} else {
 		var variants strings.Builder
-		variants.WriteString("v:0,agroup:audio,name:main")
+		group := ""
+		if len(audio) > 0 {
+			group = ",agroup:audio"
+		}
+		fmt.Fprintf(&variants, "v:0%s,name:main", group)
+		if fallback {
+			fmt.Fprintf(&variants, " v:1%s,name:fallback", group)
+		}
 		for i, track := range audio {
 			defaultFlag := "no"
 			if track.Default {
