@@ -210,6 +210,8 @@ class StreamCacheTest {
         val session = play(cache, "v1")
         session.file(server.segmentName("main", 3))
         session.close()
+        // The second cache has its own lock, so wait until the first session has stopped writing.
+        withTimeout(10_000) { session.stopped.join() }
         Path(root, "v1", "main.m3u8").writeText("#EXTM3U\n# an older package\n")
 
         val again = cache().open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
