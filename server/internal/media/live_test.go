@@ -595,7 +595,7 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	master, err := os.ReadFile(filepath.Join(dir, "master.m3u8"))
+	master, err := os.ReadFile(filepath.Join(dir, "master.m3u8")) //nolint:gosec // Fixed file name in the test-owned temporary directory.
 	if err != nil {
 		t.Fatal(err)
 	}
