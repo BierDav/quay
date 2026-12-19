@@ -103,8 +103,33 @@ func hasBothVideoPlaylists(master []byte) bool {
 	return main && fallback
 }
 
+// preferFallbackVariant puts the smaller rendition first so players that
+// start with the first listed variant can begin on a cold connection.
+// Keep each variant's attributes attached to its URI.
+func preferFallbackVariant(master []byte) []byte {
+	lines := strings.Split(string(master), "\n")
+	main, fallback := -1, -1
+	for i := 1; i < len(lines); i++ {
+		if !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
+			continue
+		}
+		switch strings.TrimSpace(lines[i]) {
+		case "main.m3u8":
+			main = i
+		case "fallback.m3u8":
+			fallback = i
+		}
+	}
+	if main == -1 || fallback == -1 || fallback < main {
+		return master
+	}
+	lines[main-1], lines[fallback-1] = lines[fallback-1], lines[main-1]
+	lines[main], lines[fallback] = lines[fallback], lines[main]
+	return []byte(strings.Join(lines, "\n"))
+}
+
 // completeAdaptiveMaster restores the original variant when FFmpeg 5 did
-// not report its bitrate. Keep FFmpeg's fallback and audio declarations.
+// not report its bitrate, and lists the smaller rendition first.
 func completeAdaptiveMaster(dir string, out *sqlcgen.FinishPackagedVideoParams) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -116,7 +141,7 @@ func completeAdaptiveMaster(dir string, out *sqlcgen.FinishPackagedVideoParams) 
 		return fmt.Errorf("read HLS master playlist: %w", err)
 	}
 	if hasBothVideoPlaylists(master) {
-		return nil
+		return root.WriteFile("master.m3u8", preferFallbackVariant(master), 0o600)
 	}
 	lines := strings.Split(string(master), "\n")
 	for i := 1; i < len(lines); i++ {
@@ -139,8 +164,8 @@ func completeAdaptiveMaster(dir string, out *sqlcgen.FinishPackagedVideoParams) 
 		if len(out.Audio) > 0 {
 			group = ",AUDIO=\"group_audio\""
 		}
-		lines[i-1] = fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nmain.m3u8\n%s",
-			bandwidth+audioPeak, out.Video.Width, out.Video.Height, group, lines[i-1])
+		lines[i] = fmt.Sprintf("%s\n#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nmain.m3u8",
+			lines[i], bandwidth+audioPeak, out.Video.Width, out.Video.Height, group)
 		return root.WriteFile("master.m3u8", []byte(strings.Join(lines, "\n")), 0o600)
 	}
 	return fmt.Errorf("HLS master playlist is missing the fallback rendition")

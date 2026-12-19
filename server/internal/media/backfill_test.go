@@ -146,6 +146,9 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 	if !hasBothVideoPlaylists([]byte(master)) {
 		t.Fatal("the issued playback URL did not advertise both renditions")
 	}
+	if strings.Index(master, "\nfallback.m3u8\n") > strings.Index(master, "\nmain.m3u8\n") {
+		t.Fatal("the backfilled master should list the smaller variant first")
+	}
 	for _, line := range strings.Split(legacyMaster, "\n") {
 		if (strings.HasPrefix(line, "#EXT-X-MEDIA:") || strings.HasPrefix(line, "#EXT-X-STREAM-INF:")) &&
 			!strings.Contains(master, line+"\n") {

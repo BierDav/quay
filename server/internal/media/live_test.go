@@ -302,6 +302,9 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if names := masterPlaylists(master); len(names) != 4 || !hasBothVideoPlaylists([]byte(master)) || !strings.Contains(master, `AUDIO="group_audio"`) {
 		t.Fatalf("the live master playlist does not name the video and both audio tracks:\n%s", master)
 	}
+	if strings.Index(master, "\nfallback.m3u8\n") > strings.Index(master, "\nmain.m3u8\n") {
+		t.Fatalf("the smaller variant should be listed first in the live master:\n%s", master)
+	}
 	// Every file a published playlist names is there to read.
 	liveFiles, _ := playlistFiles(main)
 	for _, playlist := range masterPlaylists(master) {
@@ -613,6 +616,7 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 	}
 	text := string(master)
 	if strings.Count(text, "\nmain.m3u8\n") != 1 ||
+		strings.Index(text, "\nfallback.m3u8\n") > strings.Index(text, "\nmain.m3u8\n") ||
 		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=4128000,RESOLUTION=1920x1080,AUDIO=\"group_audio\"\nmain.m3u8\n") ||
 		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n") {
 		t.Fatalf("unexpected repaired master playlist:\n%s", text)
