@@ -479,6 +479,56 @@ func TestLiveClaimHoldsAShortLease(t *testing.T) {
 	}
 }
 
+func TestLivePackagingRenewsWhileAnUploadChunkIsInFlight(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	q := f.db.Queries()
+	chunk := f.service.chunkSize()
+	data := bytes.Repeat([]byte{1}, int(2*chunk))
+	video := f.create(t, "film.mkv", data)
+	f.send(t, video, data, 0, chunk, 0)
+	attempt := uuid.New()
+	if _, err := q.ClaimLiveVideo(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+
+	body, writer := io.Pipe()
+	defer func() { _ = writer.Close() }()
+	defer func() { _ = body.Close() }()
+	appended := make(chan error, 1)
+	go func() {
+		defer func() { _ = body.Close() }()
+		_, err := f.service.Append(f.ctx, video.ID, f.profile, chunk, chunk, body)
+		appended <- err
+	}()
+	// S3 has started reading the chunk, but the client has yet to send the rest.
+	if _, err := writer.Write(data[:1]); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
+	defer cancel()
+	if count, err := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+		ID: video.ID, PackagingID: attempt, LeaseSeconds: liveLease.Seconds(),
+	}); err != nil || count != 1 {
+		t.Fatalf("renew while the upload is in flight: %d, %v", count, err)
+	}
+	if _, err := writer.Write(data[1:chunk]); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-appended; err != nil {
+		t.Fatal(err)
+	}
+	finished := f.video(t, video.ID)
+	if finished.State != model.VideoStatePackaging || finished.ReceivedBytes != 2*chunk ||
+		finished.PackagingID == nil || *finished.PackagingID != attempt {
+		t.Fatalf("the completed upload lost its claim: state %s, offset %d, attempt %v",
+			finished.State, finished.ReceivedBytes, finished.PackagingID)
+	}
+}
+
 // A job ends once another worker took its claim over, or once its lease ran
 // out before a renewal went through, so it no longer publishes under a prefix
 // that is being cleaned up.
@@ -623,15 +673,38 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 	}
 }
 
-func TestLivePublisherLeavesThePlaylistOpen(t *testing.T) {
+type gatedLiveStorage struct {
+	*memoryStorage
+	started chan string
+	proceed chan struct{}
+}
+
+func (s gatedLiveStorage) Put(ctx context.Context, key string, source io.Reader, size int64, contentType string) error {
+	if strings.HasSuffix(key, ".m4s") {
+		select {
+		case s.started <- filepath.Base(key):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case <-s.proceed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.memoryStorage.Put(ctx, key, source, size, contentType)
+}
+
+func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t)
 	dir := t.TempDir()
 	files := map[string]string{
 		"main.m3u8": "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n" +
-			"#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.000000,\nmain0.m4s\n#EXT-X-ENDLIST\n",
+			"#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.000000,\nmain0.m4s\n#EXTINF:4.000000,\nmain1.m4s\n#EXT-X-ENDLIST\n",
 		"init.mp4":  "init",
 		"main0.m4s": "segment",
+		"main1.m4s": "segment",
 	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
@@ -644,14 +717,42 @@ func TestLivePublisherLeavesThePlaylistOpen(t *testing.T) {
 		Video: &model.VideoInfo{Width: 320, Height: 180},
 	}
 	publisher := f.service.newLivePublisher(dir, out, 1<<20, f.logger)
-	if err := publisher.publish(f.ctx); err != nil {
+	storage := gatedLiveStorage{memoryStorage: f.storage, started: make(chan string, 2), proceed: make(chan struct{})}
+	f.service.Storage = storage
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	var publishErr error
+	go func() {
+		defer close(done)
+		publishErr = publisher.publish(ctx)
+	}()
+	defer func() { cancel(); <-done }()
+	started := make(map[string]bool)
+	for range 2 {
+		select {
+		case name := <-storage.started:
+			started[name] = true
+		case <-done:
+			t.Fatalf("publication ended before both writes started: %v", publishErr)
+		case <-ctx.Done():
+			t.Fatalf("slice writes did not overlap: %v", started)
+		}
+	}
+	if !started["main0.m4s"] || !started["main1.m4s"] ||
+		f.storage.has(prefix+"/main.m3u8") || f.storage.has(prefix+"/master.m3u8") {
+		t.Fatalf("unexpected publication before the slices completed: %v", started)
+	}
+	close(storage.proceed)
+	<-done
+	if err := publishErr; err != nil {
 		t.Fatal(err)
 	}
 	main := f.storage.text(prefix + "/main.m3u8")
-	if strings.Contains(main, "#EXT-X-ENDLIST") || !strings.Contains(main, "main0.m4s") {
+	if strings.Contains(main, "#EXT-X-ENDLIST") || !strings.Contains(main, "main0.m4s") || !strings.Contains(main, "main1.m4s") {
 		t.Fatalf("the published playlist ends while ffmpeg runs:\n%s", main)
 	}
-	if !f.storage.has(prefix+"/main0.m4s") || !f.storage.has(prefix+"/master.m3u8") {
+	if !f.storage.has(prefix+"/main0.m4s") || !f.storage.has(prefix+"/main1.m4s") || !f.storage.has(prefix+"/master.m3u8") {
 		t.Fatal("the segment and master playlist were not published")
 	}
 }

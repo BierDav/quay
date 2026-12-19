@@ -122,6 +122,7 @@ type Querier interface {
 	LockPairingKey(ctx context.Context, lockKey string) error
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
+	LockUpload(ctx context.Context, videoID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	// Records a package without bars, unless it was replaced in the meantime.
 	MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams) (int64, error)
@@ -175,6 +176,7 @@ type Querier interface {
 	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
+	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
 	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error

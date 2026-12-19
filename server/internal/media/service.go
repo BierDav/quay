@@ -202,7 +202,12 @@ func (s *Service) Append(
 	var video sqlcgen.Video
 	chunk := s.chunkSize()
 	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
-		current, err := q.LockVideo(ctx, id)
+		// Serialize writes to the same chunk key without blocking the packager
+		// from renewing its lease while the request body streams to S3.
+		if lockErr := q.LockUpload(ctx, id); lockErr != nil {
+			return lockErr
+		}
+		current, err := q.GetVideo(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -275,6 +280,9 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 			return err
 		}
 		if lockErr := q.LockMediaSlot(ctx, slotID(video.TitleID, video.EpisodeID)); lockErr != nil {
+			return lockErr
+		}
+		if lockErr := q.LockUpload(ctx, id); lockErr != nil {
 			return lockErr
 		}
 		video, err = q.LockVideo(ctx, id)
