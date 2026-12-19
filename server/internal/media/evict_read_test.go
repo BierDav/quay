@@ -270,6 +270,31 @@ func TestEvictionNeverServesAnEmptySegment(t *testing.T) {
 	}
 }
 
+func TestEvictedSegmentChecksS3OnlyDuringRestore(t *testing.T) {
+	t.Parallel()
+	f := newEvictFixture(t)
+	ctx := t.Context()
+	if _, err := f.db.Pool().Exec(ctx, "UPDATE video_archives SET evicted_at = now() WHERE video_id = $1", f.video.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Eviction marks the package before asynchronous cleanup removes its files.
+	var checkedS3 bool
+	f.storage.afterGet = func(string) { checkedS3 = true }
+	response := f.serve(t, nil, nil, nil)
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), f.segment) || checkedS3 {
+		t.Fatalf("evicted segment: status %d, body bytes %d, checked S3 %t", response.Code, response.Body.Len(), checkedS3)
+	}
+
+	if err := f.db.Queries().MarkRestoreStarted(ctx, f.video.ID); err != nil {
+		t.Fatal(err)
+	}
+	response = f.serve(t, nil, nil, nil)
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), f.segment) || !checkedS3 {
+		t.Fatalf("restoring segment: status %d, body bytes %d, checked S3 %t", response.Code, response.Body.Len(), checkedS3)
+	}
+}
+
 // TestEvictionQueuesRemovalWithTheMark covers an eviction interrupted after
 // its mark: the removal is queued in the same transaction, so the files go
 // even then, and the package is not restored into its prefix before.

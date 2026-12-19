@@ -193,19 +193,25 @@ func (q *Queries) GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams
 }
 
 const getStreamArchive = `-- name: GetStreamArchive :one
-SELECT archive_file_id, evicted_at, archived_at FROM video_archives WHERE video_id = $1
+SELECT archive_file_id, evicted_at, archived_at, restore_started_at FROM video_archives WHERE video_id = $1
 `
 
 type GetStreamArchiveRow struct {
-	ArchiveFileID string
-	EvictedAt     *time.Time
-	ArchivedAt    time.Time
+	ArchiveFileID    string
+	EvictedAt        *time.Time
+	ArchivedAt       time.Time
+	RestoreStartedAt *time.Time
 }
 
 func (q *Queries) GetStreamArchive(ctx context.Context, videoID uuid.UUID) (GetStreamArchiveRow, error) {
 	row := q.db.QueryRow(ctx, getStreamArchive, videoID)
 	var i GetStreamArchiveRow
-	err := row.Scan(&i.ArchiveFileID, &i.EvictedAt, &i.ArchivedAt)
+	err := row.Scan(
+		&i.ArchiveFileID,
+		&i.EvictedAt,
+		&i.ArchivedAt,
+		&i.RestoreStartedAt,
+	)
 	return i, err
 }
 
