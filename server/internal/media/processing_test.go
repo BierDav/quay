@@ -2,14 +2,15 @@ package media
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
-	"log/slog"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
@@ -103,7 +104,6 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 	db := storetest.OpenTestStore(t)
 	q := db.Queries()
 	service := &Service{DB: db, Storage: uploadStorage{}}
-	logger := slog.New(slog.DiscardHandler)
 
 	profile, err := q.UpsertProfile(ctx, sqlcgen.UpsertProfileParams{OidcSubject: "ferry", Username: "ferry"})
 	if err != nil {
@@ -151,27 +151,6 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 	first := upload("first.mkv")
 	for attempt := 1; attempt <= 3; attempt++ {
 		packaging := claim(first.ID)
-		progress := newPackagingProgress(service.recordPackaging(first.ID, packaging), logger)
-		clock := &fakeClock{now: time.Now()}
-		progress.now = clock.Now
-		progress.Stage(ctx, stageProbing, false)
-		wantProcessing(ctx, t, db, first.ID, model.VideoStatePackaging, stageProbing, -1)
-		progress.Stage(ctx, stageEncoding, true)
-		clock.Advance(progressInterval)
-		progress.Update(ctx, 0.61)
-		wantProcessing(ctx, t, db, first.ID, model.VideoStatePackaging, stageEncoding, 0.61)
-
-		// Renewing the lease keeps the progress; an attempt that lost the video stores nothing.
-		if _, leaseErr := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
-			LeaseSeconds: packageLease.Seconds(), ID: first.ID, PackagingID: packaging,
-		}); leaseErr != nil {
-			t.Fatal(leaseErr)
-		}
-		stale := service.recordPackaging(first.ID, uuid.New())
-		if staleErr := stale(ctx, stagePublishing, new(float64)); staleErr != nil {
-			t.Fatal(staleErr)
-		}
-		wantProcessing(ctx, t, db, first.ID, model.VideoStatePackaging, stageEncoding, 0.61)
 
 		if _, failErr := q.MarkPackagingFailure(ctx, sqlcgen.MarkPackagingFailureParams{
 			ID: first.ID, PackagingID: &packaging, Reason: "Video packaging failed",
@@ -221,4 +200,52 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 	if processingOf(ctx, t, db, film.ID) != nil {
 		t.Fatal("a deleted upload still shows processing")
 	}
+}
+
+func TestPackagingProgressIsDeliveredWithoutUpdatingTheRow(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	video := f.create(t, "test.mkv", []byte{1})
+	f.send(t, video, []byte{1}, 0, 1, 0)
+	attempt := uuid.New()
+	if _, err := f.db.Queries().ClaimVideo(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, f.db.Pool().Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if _, err := conn.Exec(ctx, "LISTEN quay_packaging_progress"); err != nil {
+		t.Fatal(err)
+	}
+	fraction := 0.61
+	if err := f.service.recordPackaging(video.ID, attempt)(ctx, stageEncoding, &fraction); err != nil {
+		t.Fatal(err)
+	}
+	notification, err := conn.WaitForNotification(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var update packagingUpdate
+	if err := json.Unmarshal([]byte(notification.Payload), &update); err != nil {
+		t.Fatal(err)
+	}
+	feed := NewProcessingFeed()
+	feed.updates[attempt] = update
+	if err := feed.refresh(ctx, f.db); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := feed.Current()
+	var rows []processingStatus
+	if err := json.Unmarshal(snapshot, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != video.ID || rows[0].Stage == nil || *rows[0].Stage != stageEncoding ||
+		rows[0].Progress == nil || *rows[0].Progress != fraction {
+		t.Fatalf("processing snapshot = %s", snapshot)
+	}
+	wantProcessing(ctx, t, f.db, video.ID, model.VideoStatePackaging, "", -1)
 }

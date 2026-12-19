@@ -290,6 +290,29 @@ func (q *Queries) FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoF
 	return i, err
 }
 
+const findUploadChunk = `-- name: FindUploadChunk :one
+SELECT start_bytes, length_bytes FROM video_upload_chunks
+WHERE video_id = $1 AND start_bytes <= $2::bigint
+ORDER BY start_bytes DESC LIMIT 1
+`
+
+type FindUploadChunkParams struct {
+	VideoID  uuid.UUID
+	Position int64
+}
+
+type FindUploadChunkRow struct {
+	StartBytes  int64
+	LengthBytes int64
+}
+
+func (q *Queries) FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error) {
+	row := q.db.QueryRow(ctx, findUploadChunk, arg.VideoID, arg.Position)
+	var i FindUploadChunkRow
+	err := row.Scan(&i.StartBytes, &i.LengthBytes)
+	return i, err
+}
+
 const finishPackagedVideo = `-- name: FinishPackagedVideo :execrows
 UPDATE videos SET state = 'ready', s3_prefix = $3, package_bytes = $4, duration_seconds = $5,
     video = $6, audio = $7, subtitles = $8, crop = $9, crop_checked_at = $10,
@@ -418,6 +441,17 @@ func (q *Queries) GetUploadByClientKey(ctx context.Context, arg GetUploadByClien
 		&i.LivePackaging,
 	)
 	return i, err
+}
+
+const getUploadMetadata = `-- name: GetUploadMetadata :one
+SELECT metadata FROM video_upload_metadata WHERE video_id = $1
+`
+
+func (q *Queries) GetUploadMetadata(ctx context.Context, videoID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getUploadMetadata, videoID)
+	var metadata string
+	err := row.Scan(&metadata)
+	return metadata, err
 }
 
 const getVideo = `-- name: GetVideo :one
@@ -693,6 +727,55 @@ func (q *Queries) ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) (
 	return items, nil
 }
 
+const listVideoProcessing = `-- name: ListVideoProcessing :many
+SELECT p.id, p.title_id, p.episode_id, p.state, p.progress, p.duration_seconds, p.playable_seconds,
+    p.created_at, v.packaging_id
+FROM video_processing p JOIN videos v ON v.id = p.id
+ORDER BY p.id
+`
+
+type ListVideoProcessingRow struct {
+	ID              uuid.UUID
+	TitleID         uuid.UUID
+	EpisodeID       *uuid.UUID
+	State           model.VideoState
+	Progress        *float64
+	DurationSeconds *float64
+	PlayableSeconds *float64
+	CreatedAt       time.Time
+	PackagingID     *uuid.UUID
+}
+
+func (q *Queries) ListVideoProcessing(ctx context.Context) ([]ListVideoProcessingRow, error) {
+	rows, err := q.db.Query(ctx, listVideoProcessing)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVideoProcessingRow{}
+	for rows.Next() {
+		var i ListVideoProcessingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.EpisodeID,
+			&i.State,
+			&i.Progress,
+			&i.DurationSeconds,
+			&i.PlayableSeconds,
+			&i.CreatedAt,
+			&i.PackagingID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMediaBudget = `-- name: LockMediaBudget :exec
 SELECT pg_advisory_xact_lock(66602)
 `
@@ -796,6 +879,15 @@ func (q *Queries) MarkPackagingFailure(ctx context.Context, arg MarkPackagingFai
 	return result.RowsAffected(), nil
 }
 
+const notifyPackagingProgress = `-- name: NotifyPackagingProgress :exec
+SELECT pg_notify('quay_packaging_progress', $1::text)
+`
+
+func (q *Queries) NotifyPackagingProgress(ctx context.Context, payload string) error {
+	_, err := q.db.Exec(ctx, notifyPackagingProgress, payload)
+	return err
+}
+
 const queueCompletedUpload = `-- name: QueueCompletedUpload :one
 UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > statement_timestamp() THEN 'packaging' ELSE 'queued' END,
     s3_upload_id = NULL, received_bytes = size_bytes, updated_at = statement_timestamp()
@@ -895,46 +987,12 @@ type RecordLivePackageParams struct {
 	PackagingID     uuid.UUID
 }
 
-// Stores how much of a package published as it is made can play, while its attempt holds the video. It takes no
-// lock on the video, which an upload holds while it stores a chunk; the trigger clears both for a new attempt.
+// Records the first playable publication. Later extent changes travel as notifications.
+// The trigger clears readiness when a new attempt takes over.
 func (q *Queries) RecordLivePackage(ctx context.Context, arg RecordLivePackageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordLivePackage,
 		arg.DurationSeconds,
 		arg.PlayableSeconds,
-		arg.ID,
-		arg.PackagingID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const recordPackagingProgress = `-- name: RecordPackagingProgress :execrows
-WITH held AS (
-    SELECT v.id AS video_id FROM videos v
-    WHERE v.id = $3 AND v.packaging_id = $4::uuid AND v.state = 'packaging'
-    FOR NO KEY UPDATE
-)
-UPDATE video_processing p
-SET stage = $1::text, progress = $2::double precision, updated_at = now()
-FROM held
-WHERE p.id = held.video_id
-`
-
-type RecordPackagingProgressParams struct {
-	Stage       string
-	Progress    *float64
-	ID          uuid.UUID
-	PackagingID uuid.UUID
-}
-
-// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
-// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
-func (q *Queries) RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordPackagingProgress,
-		arg.Stage,
-		arg.Progress,
 		arg.ID,
 		arg.PackagingID,
 	)
@@ -1041,6 +1099,36 @@ func (q *Queries) ReservedMediaBytes(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const saveUploadChunk = `-- name: SaveUploadChunk :exec
+INSERT INTO video_upload_chunks (video_id, start_bytes, length_bytes) VALUES ($1, $2, $3)
+`
+
+type SaveUploadChunkParams struct {
+	VideoID     uuid.UUID
+	StartBytes  int64
+	LengthBytes int64
+}
+
+func (q *Queries) SaveUploadChunk(ctx context.Context, arg SaveUploadChunkParams) error {
+	_, err := q.db.Exec(ctx, saveUploadChunk, arg.VideoID, arg.StartBytes, arg.LengthBytes)
+	return err
+}
+
+const saveUploadMetadata = `-- name: SaveUploadMetadata :exec
+INSERT INTO video_upload_metadata (video_id, metadata) VALUES ($1, $2)
+ON CONFLICT (video_id) DO NOTHING
+`
+
+type SaveUploadMetadataParams struct {
+	VideoID  uuid.UUID
+	Metadata string
+}
+
+func (q *Queries) SaveUploadMetadata(ctx context.Context, arg SaveUploadMetadataParams) error {
+	_, err := q.db.Exec(ctx, saveUploadMetadata, arg.VideoID, arg.Metadata)
+	return err
 }
 
 const scheduleMediaCleanup = `-- name: ScheduleMediaCleanup :exec

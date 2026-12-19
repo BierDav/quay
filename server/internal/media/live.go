@@ -176,10 +176,9 @@ func (w *uploadWatch) err() error {
 // one file over HTTP on the loopback interface, with byte ranges. A read past
 // what is stored waits for the chunk to arrive.
 type chunkSource struct {
-	storage Storage
+	service *Service
 	id      uuid.UUID
 	size    int64
-	chunk   int64
 	watch   *uploadWatch
 
 	url      string
@@ -199,7 +198,7 @@ func (s *Service) openChunkSource(ctx context.Context, video sqlcgen.ClaimVideoR
 	_, _ = rand.Read(secret)
 	path := "/" + hex.EncodeToString(secret) + "/source"
 	source := &chunkSource{
-		storage: s.Storage, id: video.ID, size: video.SizeBytes, chunk: s.chunkSize(), watch: watch,
+		service: s, id: video.ID, size: video.SizeBytes, watch: watch,
 		url: "http://" + listener.Addr().String() + path, listener: listener,
 	}
 	mux := http.NewServeMux()
@@ -227,7 +226,7 @@ type chunkReader struct {
 	ctx    context.Context //nolint:containedctx // One HTTP request's reader, which http.ServeContent drives.
 	source *chunkSource
 	pos    int64
-	index  int64
+	end    int64
 	object io.ReadSeekCloser
 }
 
@@ -255,29 +254,29 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 	if r.pos >= r.source.size {
 		return 0, io.EOF
 	}
-	chunk := r.source.chunk
-	index := r.pos / chunk
-	end := min((index+1)*chunk, r.source.size)
-	if r.object == nil || r.index != index {
-		r.closeObject()
-		if err := r.source.watch.wait(r.ctx, end); err != nil {
+	if r.object == nil {
+		if err := r.source.watch.wait(r.ctx, r.pos+1); err != nil {
 			return 0, err
 		}
-		object, size, _, err := r.source.storage.Get(r.ctx, chunkKey(r.source.id, index))
+		key, start, end, err := r.source.service.uploadChunk(r.ctx, r.source.id, r.source.size, r.pos)
 		if err != nil {
 			return 0, err
 		}
-		if size != end-index*chunk {
-			_ = object.Close()
-			return 0, fmt.Errorf("upload chunk %d has %d bytes", index, size)
+		object, size, _, err := r.source.service.Storage.Get(r.ctx, key)
+		if err != nil {
+			return 0, err
 		}
-		if _, err := object.Seek(r.pos-index*chunk, io.SeekStart); err != nil {
+		if size != end-start {
+			_ = object.Close()
+			return 0, fmt.Errorf("upload chunk at %d has %d bytes", start, size)
+		}
+		if _, err := object.Seek(r.pos-start, io.SeekStart); err != nil {
 			_ = object.Close()
 			return 0, err
 		}
-		r.object, r.index = object, index
+		r.object, r.end = object, end
 	}
-	n, err := r.object.Read(p[:min(int64(len(p)), end-r.pos)])
+	n, err := r.object.Read(p[:min(int64(len(p)), r.end-r.pos)])
 	r.pos += int64(n)
 	for {
 		read := r.source.read.Load()
@@ -285,7 +284,7 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 			break
 		}
 	}
-	if r.pos == end {
+	if r.pos == r.end {
 		r.closeObject()
 		return n, nil
 	}
@@ -293,6 +292,20 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 		return n, io.ErrUnexpectedEOF
 	}
 	return n, err
+}
+
+// uploadChunk finds a committed tus range, or the aligned range of an upload begun before tus.
+func (s *Service) uploadChunk(ctx context.Context, id uuid.UUID, size, position int64) (key string, start, end int64, err error) {
+	row, err := s.DB.Queries().FindUploadChunk(ctx, sqlcgen.FindUploadChunkParams{VideoID: id, Position: position})
+	if err == nil && position < row.StartBytes+row.LengthBytes {
+		return offsetChunkKey(id, row.StartBytes), row.StartBytes, row.StartBytes + row.LengthBytes, nil
+	}
+	if err != nil && !store.IsNotFound(err) {
+		return "", 0, 0, err
+	}
+	chunk := s.chunkSize()
+	start = position / chunk * chunk
+	return chunkKey(id, start/chunk), start, min(start+chunk, size), nil
 }
 
 func (r *chunkReader) closeObject() {
@@ -590,9 +603,19 @@ func (p *livePublisher) publishMaster(ctx context.Context, root *os.Root) error 
 		p.playlists["master.m3u8"] = string(master)
 	}
 	if playable > p.playable {
-		if _, err := p.service.DB.Queries().RecordLivePackage(ctx, sqlcgen.RecordLivePackageParams{
-			ID: p.id, PackagingID: p.attempt, DurationSeconds: p.out.DurationSeconds, PlayableSeconds: playable,
-		}); err != nil {
+		// Persist the first playable publication so any API replica can start playback.
+		if p.playable == 0 {
+			count, err := p.service.DB.Queries().RecordLivePackage(ctx, sqlcgen.RecordLivePackageParams{
+				ID: p.id, PackagingID: p.attempt, DurationSeconds: p.out.DurationSeconds, PlayableSeconds: playable,
+			})
+			if err != nil {
+				return err
+			}
+			if count == 0 {
+				return errLeaseLost
+			}
+		}
+		if err := p.service.notifyPackaging(ctx, packagingUpdate{ID: p.id, Attempt: p.attempt, PlayableSeconds: &playable}); err != nil {
 			return err
 		}
 		p.playable = playable

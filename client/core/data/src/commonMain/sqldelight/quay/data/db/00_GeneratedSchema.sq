@@ -128,19 +128,6 @@ CREATE TABLE tokens (
     expires_at TEXT AS kotlin.time.Instant
 );
 
-CREATE TABLE video_processing (
-    id TEXT NOT NULL PRIMARY KEY,
-    title_id TEXT NOT NULL,
-    episode_id TEXT,
-    state TEXT AS quay.data.model.VideoState NOT NULL,
-    stage TEXT,
-    progress REAL,
-    duration_seconds REAL,
-    playable_seconds REAL,
-    created_at TEXT AS kotlin.time.Instant NOT NULL,
-    updated_at TEXT AS kotlin.time.Instant NOT NULL
-);
-
 CREATE TABLE videos (
     id TEXT NOT NULL PRIMARY KEY,
     title_id TEXT NOT NULL,

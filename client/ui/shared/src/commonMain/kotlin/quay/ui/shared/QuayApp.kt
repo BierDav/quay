@@ -97,6 +97,7 @@ import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
+import quay.ui.shared.screens.LocalLibraryConnect
 import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
@@ -273,7 +274,10 @@ private fun QuayAppContent(
             uiState = uiState,
         )
     }
-    CompositionLocalProvider(LocalTitleThemes provides titleThemes) {
+    CompositionLocalProvider(
+        LocalTitleThemes provides titleThemes,
+        LocalLibraryConnect provides connect.host?.connect,
+    ) {
         // A TV is always where its own remote plays: it has no Connect bar to pick another screen with.
         val bar = connect.host.takeUnless { LocalTvMode.current }
         BoxWithConstraints(modifier.fillMaxSize().connectTouchpad(bar)) {

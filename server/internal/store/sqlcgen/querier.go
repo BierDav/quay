@@ -55,6 +55,7 @@ type Querier interface {
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
 	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
+	FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error)
 	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
 	GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams) (GetArchiveEntryRow, error)
@@ -76,6 +77,7 @@ type Querier interface {
 	GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKind, error)
 	GetTitlePreference(ctx context.Context, arg GetTitlePreferenceParams) (TitlePreference, error)
 	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
+	GetUploadMetadata(ctx context.Context, videoID uuid.UUID) (string, error)
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
@@ -112,6 +114,7 @@ type Querier interface {
 	ListTitlePreferencesByProfile(ctx context.Context, profileID uuid.UUID) ([]TitlePreference, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error)
+	ListVideoProcessing(ctx context.Context) ([]ListVideoProcessingRow, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
@@ -135,18 +138,16 @@ type Querier interface {
 	// Playing keeps a cached package; an evicted one is restored.
 	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error)
+	NotifyPackagingProgress(ctx context.Context, payload string) error
 	PairingMisses(ctx context.Context, profileID uuid.UUID) (int32, error)
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
-	// Stores how much of a package published as it is made can play, while its attempt holds the video. It takes no
-	// lock on the video, which an upload holds while it stores a chunk; the trigger clears both for a new attempt.
+	// Records the first playable publication. Later extent changes travel as notifications.
+	// The trigger clears readiness when a new attempt takes over.
 	RecordLivePackage(ctx context.Context, arg RecordLivePackageParams) (int64, error)
-	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
-	// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
-	RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error)
 	RecordPairingMiss(ctx context.Context, profileID uuid.UUID) error
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
@@ -170,6 +171,8 @@ type Querier interface {
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
+	SaveUploadChunk(ctx context.Context, arg SaveUploadChunkParams) error
+	SaveUploadMetadata(ctx context.Context, arg SaveUploadMetadataParams) error
 	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
 	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error

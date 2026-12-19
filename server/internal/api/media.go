@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -20,14 +23,17 @@ import (
 
 const uploadContentType = "application/offset+octet-stream"
 
+const tusVersion = "1.0.0"
+
 type createUploadInput struct {
-	Body struct {
-		TitleID   uuid.UUID  `json:"titleId" format:"uuid"`
-		EpisodeID *uuid.UUID `json:"episodeId,omitempty" format:"uuid"`
-		FileName  string     `json:"fileName" minLength:"1" maxLength:"512"`
-		Size      int64      `json:"size" minimum:"1"`
-		ClientKey *string    `json:"clientKey,omitempty" minLength:"1" maxLength:"128" doc:"Reuse on retries to recover the existing upload."`
-	}
+	Length   int64  `header:"Upload-Length" required:"true" minimum:"1"`
+	Metadata string `header:"Upload-Metadata" required:"true" maxLength:"4096" doc:"Base64-encoded titleId and filename, with optional episodeId and clientKey."`
+}
+
+type tusOptionsOutput struct {
+	Version    string `header:"Tus-Version"`
+	Extensions string `header:"Tus-Extension"`
+	MaxSize    int64  `header:"Tus-Max-Size"`
 }
 
 type videoIDInput struct {
@@ -37,14 +43,16 @@ type videoIDInput struct {
 type appendUploadInput struct {
 	ID     uuid.UUID `path:"id" format:"uuid"`
 	Offset int64     `header:"Upload-Offset" required:"true" minimum:"0"`
-	Length int64     `header:"Content-Length" required:"true" minimum:"1"`
+	Length int64     `header:"Content-Length" required:"true" minimum:"0"`
 }
 
 // UploadHeaders describes the durable state of a resumable upload.
 type UploadHeaders struct {
-	Offset int64  `header:"Upload-Offset" doc:"Number of bytes durably stored."`
-	Length int64  `header:"Upload-Length" doc:"Total size of the source file in bytes."`
-	State  string `header:"Upload-State" doc:"Current video state."`
+	Metadata     string `header:"Upload-Metadata"`
+	CacheControl string `header:"Cache-Control"`
+	Offset       int64  `header:"Upload-Offset" doc:"Number of bytes durably stored."`
+	Length       int64  `header:"Upload-Length" doc:"Total size of the source file in bytes."`
+	State        string `header:"Upload-State" doc:"Current video state."`
 }
 
 type videoDTO struct {
@@ -68,8 +76,7 @@ type introInput struct {
 }
 
 type createUploadOutput struct {
-	UploadHeaders
-	Body videoDTO
+	Location string `header:"Location"`
 }
 
 func videoResponse(v sqlcgen.Video) videoDTO {
@@ -80,7 +87,7 @@ func videoResponse(v sqlcgen.Video) videoDTO {
 }
 
 func videoUploadHeaders(v sqlcgen.Video) UploadHeaders {
-	return UploadHeaders{Offset: v.ReceivedBytes, Length: v.SizeBytes, State: string(v.State)}
+	return UploadHeaders{CacheControl: "no-store", Offset: v.ReceivedBytes, Length: v.SizeBytes, State: string(v.State)}
 }
 
 func requireMedia(ctx context.Context, service *media.Service) (Principal, error) {
@@ -114,31 +121,98 @@ func mediaError(err error) huma.StatusError {
 	}
 }
 
+// tusUpload checks the protocol version before a request can modify an upload.
+func tusUpload(api huma.API) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		ctx.SetHeader("Tus-Resumable", tusVersion)
+		if ctx.Header("Tus-Resumable") != tusVersion {
+			ctx.SetHeader("Tus-Version", tusVersion)
+			_ = huma.WriteErr(api, ctx, http.StatusPreconditionFailed, "Tus-Resumable must be 1.0.0")
+			return
+		}
+		next(ctx)
+	}
+}
+
+func parseUploadMetadata(raw string) (map[string]string, error) {
+	if len(raw) > 4096 {
+		return nil, media.ErrUploadInput
+	}
+	fields := make(map[string]string)
+	for _, item := range strings.Split(raw, ",") {
+		key, encoded, _ := strings.Cut(item, " ")
+		_, duplicate := fields[key]
+		if key == "" || duplicate || strings.ContainsAny(key, "\t\r\n") {
+			return nil, media.ErrUploadInput
+		}
+		value, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		if err != nil {
+			return nil, media.ErrUploadInput
+		}
+		fields[key] = string(value)
+	}
+	return fields, nil
+}
+
 func registerMediaRoutes(api huma.API, service *media.Service) {
+	protocol := tusUpload(api)
+	huma.Register(api, huma.Operation{
+		OperationID: "uploadOptions", Method: http.MethodOptions, Path: "/v1/uploads",
+		Summary: "Discover supported tus upload capabilities", Tags: []string{"videos"},
+		DefaultStatus: http.StatusNoContent,
+	}, func(context.Context, *struct{}) (*tusOptionsOutput, error) {
+		return &tusOptionsOutput{Version: tusVersion, Extensions: "creation", MaxSize: media.MaxUploadSize}, nil
+	})
+
 	huma.Register(api, huma.Operation{
 		OperationID: "createUpload", Method: http.MethodPost, Path: "/v1/uploads",
 		Summary: "Create or resume a video upload", Tags: []string{"videos"}, Security: bearerSecurity,
 		DefaultStatus: http.StatusCreated,
-		Errors:        []int{400, 401, 404, 409, 503, 507},
+		Errors:        []int{400, 401, 404, 409, 412, 413, 503, 507},
+		Middlewares:   huma.Middlewares{protocol},
 	}, func(ctx context.Context, input *createUploadInput) (*createUploadOutput, error) {
 		p, err := requireMedia(ctx, service)
 		if err != nil {
 			return nil, err
 		}
+		if input.Length > media.MaxUploadSize {
+			return nil, huma.Error413RequestEntityTooLarge("upload exceeds Tus-Max-Size")
+		}
+		metadata, err := parseUploadMetadata(input.Metadata)
+		if err != nil {
+			return nil, mediaError(err)
+		}
+		title, err := uuid.Parse(metadata["titleId"])
+		if err != nil || !utf8.ValidString(metadata["filename"]) {
+			return nil, mediaError(media.ErrUploadInput)
+		}
+		var episode *uuid.UUID
+		if raw := metadata["episodeId"]; raw != "" {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return nil, mediaError(media.ErrUploadInput)
+			}
+			episode = &id
+		}
+		var key *string
+		if raw := metadata["clientKey"]; raw != "" {
+			key = &raw
+		}
 		v, err := service.Create(ctx, media.UploadRequest{
-			TitleID: input.Body.TitleID, EpisodeID: input.Body.EpisodeID, ProfileID: p.ProfileID,
-			FileName: input.Body.FileName, Size: input.Body.Size, Key: input.Body.ClientKey,
+			TitleID: title, EpisodeID: episode, ProfileID: p.ProfileID,
+			FileName: metadata["filename"], Size: input.Length, Key: key, Metadata: input.Metadata,
 		})
 		if err != nil {
 			return nil, mediaError(err)
 		}
-		return &createUploadOutput{UploadHeaders: videoUploadHeaders(v), Body: videoResponse(v)}, nil
+		return &createUploadOutput{Location: "/v1/uploads/" + v.ID.String()}, nil
 	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "getUploadOffset", Method: http.MethodHead, Path: "/v1/uploads/{id}",
 		Summary: "Read the durable upload offset", Tags: []string{"videos"}, Security: bearerSecurity,
-		DefaultStatus: http.StatusNoContent, Errors: []int{401, 404, 503},
+		DefaultStatus: http.StatusNoContent, Errors: []int{401, 404, 412, 503},
+		Middlewares: huma.Middlewares{protocol},
 	}, func(ctx context.Context, input *videoIDInput) (*UploadHeaders, error) {
 		p, err := requireMedia(ctx, service)
 		if err != nil {
@@ -149,17 +223,21 @@ func registerMediaRoutes(api huma.API, service *media.Service) {
 			return nil, mediaError(err)
 		}
 		headers := videoUploadHeaders(v)
+		headers.Metadata, err = service.DB.Queries().GetUploadMetadata(ctx, v.ID)
+		if err != nil && !store.IsNotFound(err) {
+			return nil, mediaError(err)
+		}
 		return &headers, nil
 	})
 
 	huma.Register(api, huma.Operation{
 		OperationID: "appendUpload", Method: http.MethodPatch, Path: "/v1/uploads/{id}",
-		Summary: "Append a 64 MiB upload chunk or the remaining bytes", Tags: []string{"videos"}, Security: bearerSecurity,
-		DefaultStatus: http.StatusNoContent, Errors: []int{400, 401, 404, 409, 415, 503},
+		Summary: "Append bytes at the current tus upload offset", Tags: []string{"videos"}, Security: bearerSecurity,
+		DefaultStatus: http.StatusNoContent, Errors: []int{400, 401, 404, 409, 412, 413, 415, 503},
 		RequestBody: &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
 			uploadContentType: {Schema: &huma.Schema{Type: "string", Format: "binary"}},
 		}},
-		Middlewares: huma.Middlewares{appendUploadStream(api, service)},
+		Middlewares: huma.Middlewares{protocol, appendUploadStream(api, service)},
 	}, func(context.Context, *appendUploadInput) (*UploadHeaders, error) {
 		return nil, huma.Error500InternalServerError("upload stream handler unavailable")
 	})
@@ -241,8 +319,12 @@ func appendUploadStream(api huma.API, service *media.Service) func(huma.Context,
 		}
 		id, idErr := uuid.Parse(ctx.Param("id"))
 		offset, offsetErr := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
-		if idErr != nil || offsetErr != nil || offset < 0 || r.ContentLength <= 0 || r.ContentLength > media.ChunkSize {
+		if idErr != nil || offsetErr != nil || offset < 0 || r.ContentLength < 0 {
 			_ = huma.WriteErr(api, ctx, http.StatusBadRequest, "invalid upload ID, offset or chunk length")
+			return
+		}
+		if r.ContentLength > media.ChunkSize {
+			_ = huma.WriteErr(api, ctx, http.StatusRequestEntityTooLarge, "tus PATCH exceeds 64 MiB")
 			return
 		}
 		body := http.MaxBytesReader(w, r.Body, r.ContentLength)

@@ -480,7 +480,11 @@ type packageSource struct {
 // they arrive, or the object of an upload made before chunks. Live, it reads
 // front to back, and fails with errNotStreamable for a source that cannot.
 func (s *Service) openSource(ctx context.Context, job sqlcgen.ClaimVideoRow, live bool) (*packageSource, error) {
-	first, size, _, err := s.Storage.Get(ctx, chunkKey(job.ID, 0))
+	key, _, _, err := s.uploadChunk(ctx, job.ID, job.SizeBytes, 0)
+	if err != nil {
+		return nil, err
+	}
+	first, _, _, err := s.Storage.Get(ctx, key)
 	if errors.Is(err, fs.ErrNotExist) && !live {
 		url, urlErr := s.Storage.OpenSource(ctx, sourceKey(job.ID))
 		if urlErr != nil {
@@ -491,12 +495,20 @@ func (s *Service) openSource(ctx context.Context, job sqlcgen.ClaimVideoRow, liv
 	if err != nil {
 		return nil, errors.New("could not open staged source")
 	}
-	sniffed := streamable(readerAt{first}, size)
 	_ = first.Close()
-	if live && !sniffed {
-		return nil, errNotStreamable
-	}
 	watch := newUploadWatch(s.DB, job)
+	if live {
+		// A tus request may end in the middle of a container header. Read only
+		// the bytes needed for detection, across committed chunk boundaries.
+		head := &chunkReader{ctx: ctx, source: &chunkSource{
+			service: s, id: job.ID, size: job.SizeBytes, watch: watch,
+		}}
+		sniffed := streamable(readerAt{head}, min(job.SizeBytes, s.chunkSize()))
+		head.Close()
+		if !sniffed {
+			return nil, errors.Join(errNotStreamable, watch.err())
+		}
+	}
 	chunks, err := s.openChunkSource(ctx, job, watch)
 	if err != nil {
 		return nil, err

@@ -269,28 +269,6 @@ public val QuayPowerSyncSchema: Schema = Schema(
         ),
     ),
     Table(
-        name = "video_processing",
-        columns = listOf(
-            Column.text("title_id"),
-            Column.text("episode_id"),
-            Column.text("state"),
-            Column.text("stage"),
-            Column.real("progress"),
-            Column.real("duration_seconds"),
-            Column.real("playable_seconds"),
-            Column.text("created_at"),
-            Column.text("updated_at"),
-        ),
-        indexes = listOf(
-            Index(
-                name = "video_processing_title_id_idx",
-                columns = listOf(
-                    IndexedColumn.ascending("title_id"),
-                ),
-            ),
-        ),
-    ),
-    Table(
         name = "videos",
         columns = listOf(
             Column.text("title_id"),
