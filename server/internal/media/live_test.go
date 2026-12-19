@@ -307,6 +307,7 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	}
 	// Every file a published playlist names is there to read.
 	liveFiles, _ := playlistFiles(main)
+	fallbackFiles, _ := playlistFiles(f.streamText(t, playback, "fallback.m3u8"))
 	for _, playlist := range masterPlaylists(master) {
 		files, _ := playlistFiles(f.streamText(t, playback, playlist))
 		for _, name := range files {
@@ -314,19 +315,36 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 		}
 	}
 
-	// Commit more input while the upload is still open. The next segment
-	// must appear in the same playlist within the playback latency budget.
+	// Commit more input while the upload is still open. Both renditions
+	// must serve their next slice through the existing playback URL.
 	f.send(t, video, data, 2*chunk, 5*chunk, 0)
 	deadline := time.Now().Add(3 * time.Second)
-	for {
-		files, _ := playlistFiles(f.streamText(t, playback, "main.m3u8"))
-		if time.Now().After(deadline) {
-			t.Fatal("the next live segment was not published within three seconds of committing its input")
+	for _, rendition := range []struct {
+		name  string
+		files []string
+	}{
+		{name: "fallback.m3u8", files: fallbackFiles},
+		{name: "main.m3u8", files: liveFiles},
+	} {
+		for {
+			files, _ := playlistFiles(f.streamText(t, playback, rendition.name))
+			if !slicesHavePrefix(files, rendition.files) {
+				t.Fatalf("%s changed its published files", rendition.name)
+			}
+			if len(files) > len(rendition.files) {
+				if f.streamText(t, playback, files[len(rendition.files)]) == "" {
+					t.Fatalf("%s published an empty slice", rendition.name)
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the next slice in %s finished after the three-second deadline", rendition.name)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the next slice in %s was not published within three seconds", rendition.name)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		if len(files) > len(liveFiles) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 
 	// Finish the upload, a chunk at a time.
@@ -677,24 +695,35 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 
 type gatedLiveStorage struct {
 	*memoryStorage
-	started chan string
-	proceed chan struct{}
+	started          chan string
+	proceed          chan struct{}
+	fallbackProceed  chan struct{}
+	fallbackUploaded chan struct{}
 }
 
 func (s gatedLiveStorage) Put(ctx context.Context, key string, source io.Reader, size int64, contentType string) error {
-	if strings.HasSuffix(key, ".m4s") {
+	name := filepath.Base(key)
+	if strings.HasSuffix(name, ".m4s") {
+		proceed := s.proceed
+		if name == "fallback0.m4s" {
+			proceed = s.fallbackProceed
+		}
 		select {
-		case s.started <- filepath.Base(key):
+		case s.started <- name:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 		select {
-		case <-s.proceed:
+		case <-proceed:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	return s.memoryStorage.Put(ctx, key, source, size, contentType)
+	err := s.memoryStorage.Put(ctx, key, source, size, contentType)
+	if err == nil && name == "fallback.m3u8" {
+		close(s.fallbackUploaded)
+	}
+	return err
 }
 
 func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) {
@@ -707,6 +736,10 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 		"init.mp4":  "init",
 		"main0.m4s": "segment",
 		"main1.m4s": "segment",
+		"fallback.m3u8": "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+			"#EXT-X-MAP:URI=\"init-fallback.mp4\"\n#EXTINF:2.000000,\nfallback0.m4s\n",
+		"init-fallback.mp4": "fallback init",
+		"fallback0.m4s":     "fallback segment",
 	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
@@ -719,7 +752,11 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 		Video: &model.VideoInfo{Width: 320, Height: 180},
 	}
 	publisher := f.service.newLivePublisher(dir, out, 1<<20, f.logger)
-	storage := gatedLiveStorage{memoryStorage: f.storage, started: make(chan string, 2), proceed: make(chan struct{})}
+	publisher.fallback = out.Video
+	storage := gatedLiveStorage{
+		memoryStorage: f.storage, started: make(chan string, 3), proceed: make(chan struct{}),
+		fallbackProceed: make(chan struct{}), fallbackUploaded: make(chan struct{}),
+	}
 	f.service.Storage = storage
 	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
 	defer cancel()
@@ -731,19 +768,28 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 	}()
 	defer func() { cancel(); <-done }()
 	started := make(map[string]bool)
-	for range 2 {
+	for range 3 {
 		select {
 		case name := <-storage.started:
 			started[name] = true
 		case <-done:
-			t.Fatalf("publication ended before both writes started: %v", publishErr)
+			t.Fatalf("publication ended before all slice writes started: %v", publishErr)
 		case <-ctx.Done():
 			t.Fatalf("slice writes did not overlap: %v", started)
 		}
 	}
-	if !started["main0.m4s"] || !started["main1.m4s"] ||
-		f.storage.has(prefix+"/main.m3u8") || f.storage.has(prefix+"/master.m3u8") {
+	if !started["main0.m4s"] || !started["main1.m4s"] || !started["fallback0.m4s"] ||
+		f.storage.has(prefix+"/fallback.m3u8") || f.storage.has(prefix+"/main.m3u8") || f.storage.has(prefix+"/master.m3u8") {
 		t.Fatalf("unexpected publication before the slices completed: %v", started)
+	}
+	close(storage.fallbackProceed)
+	select {
+	case <-storage.fallbackUploaded:
+	case <-ctx.Done():
+		t.Fatal("the smaller playlist waited for the blocked main slices")
+	}
+	if !f.storage.has(prefix+"/fallback0.m4s") || f.storage.has(prefix+"/main.m3u8") || f.storage.has(prefix+"/master.m3u8") {
+		t.Fatal("the smaller playlist must publish independently once its slices are stored")
 	}
 	close(storage.proceed)
 	<-done
