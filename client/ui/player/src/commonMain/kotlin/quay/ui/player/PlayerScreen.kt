@@ -67,7 +67,16 @@ fun PlayerScreen(
     // Away, the session plays on with nothing of the player in the window: the app underneath has it, its back and its
     // keys, and the window its own shape again.
     if (hostExtras.away) return
-    PlayerScaffold(playback, hud, window, close, modifier, next = next, extras = hostExtras) { frame, videoModifier ->
+    PlayerScaffold(
+        playback,
+        hud,
+        window,
+        close,
+        modifier,
+        next = next,
+        extras = hostExtras,
+        onBack = { if (!hostExtras.enterPictureInPicture()) close() },
+    ) { frame, videoModifier ->
         Box(videoModifier) {
             PlayerVideoSurface(playback.player, frame.zoom.contentScale, Modifier.fillMaxSize())
             PlayerSubtitles(playback, frame.subtitleBottom, Modifier.matchParentSize())

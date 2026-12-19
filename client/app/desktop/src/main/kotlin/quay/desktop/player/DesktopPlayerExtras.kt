@@ -26,6 +26,7 @@ import quay.ui.player.PlayerSession
 
 /** The macOS player's picture in picture, and Quay Connect with AirPlay among its receivers. */
 private class DesktopPlayerExtras(
+    private val session: PlayerSession,
     private val pip: MacPictureInPicture,
     private val airPlay: MacAirPlay,
     private val connect: DesktopConnect,
@@ -41,6 +42,11 @@ private class DesktopPlayerExtras(
     // way back from the panel it is the player's again.
     override val away: Boolean get() = pip.phase == PipPhase.ACTIVE || airPlay.isActive
 
+    private val canEnterPip: Boolean
+        get() = session.status.let { it.playing || (it.loading && it.playWhenReady) }
+
+    override fun enterPictureInPicture(): Boolean = !airPlay.isActive && canEnterPip && pip.enter(pip.videoRect)
+
     override val pinsControls: Boolean get() = airPlay.pickerOpen
 
     override val hasConnect: Boolean get() = true
@@ -53,7 +59,7 @@ private class DesktopPlayerExtras(
 
     @Composable
     override fun RowScope.Actions() {
-        PictureInPictureButton(pip)
+        if (pip.isActive || canEnterPip) PictureInPictureButton(pip)
     }
 }
 
@@ -82,7 +88,7 @@ internal fun rememberDesktopPlayerExtras(
     )
     val airPlay = rememberMacAirPlay(player, window::nsWindow)
     AirPlayWhenReady(connect.cast, airPlay)
-    return remember(pip, airPlay, connect) { DesktopPlayerExtras(pip, airPlay, connect) }
+    return remember(session, pip, airPlay, connect) { DesktopPlayerExtras(session, pip, airPlay, connect) }
 }
 
 /**

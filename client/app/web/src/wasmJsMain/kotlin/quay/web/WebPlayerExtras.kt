@@ -15,6 +15,7 @@ import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
+import quay.ui.shared.tv.TvPlayerDock
 import quay.web.cast.BrowserCast
 import quay.web.cast.BrowserPictureInPicture
 import quay.web.cast.CastMedia
@@ -25,10 +26,23 @@ import kotlin.js.ExperimentalWasmJsInterop
 
 /** The browser player's picture in picture, and Quay Connect with Cast among its receivers. */
 internal class WebPlayerExtras(
+    private val session: PlayerSession,
+    private val dock: TvPlayerDock,
     private val pip: BrowserPictureInPicture,
     private val cast: BrowserCast,
     private val connect: WebConnect,
 ) : PlayerExtras {
+    override val videoOnly: Boolean get() = dock.docked
+
+    private val canFloat: Boolean
+        get() = !casting && session.status.let { it.playing || (it.loading && it.playWhenReady) }
+
+    override fun enterPictureInPicture(): Boolean {
+        if (!canFloat) return false
+        dock.dock()
+        return true
+    }
+
     override val elsewhere: PlayerElsewhere?
         get() = when {
             casting -> PlayerElsewhere(
@@ -59,7 +73,7 @@ internal class WebPlayerExtras(
 
     @Composable
     override fun RowScope.Actions() {
-        if (!casting) PictureInPictureButton(pip)
+        if (!casting && (canFloat || pip.isActive)) PictureInPictureButton(pip)
     }
 }
 
@@ -69,7 +83,7 @@ internal class WebPlayerExtras(
  */
 @OptIn(ExperimentalWasmJsInterop::class)
 @Composable
-internal fun rememberWebPlayerExtras(session: PlayerSession, connect: WebConnect): WebPlayerExtras {
+internal fun rememberWebPlayerExtras(session: PlayerSession, connect: WebConnect, dock: TvPlayerDock): WebPlayerExtras {
     // The <video> exists once the stream has opened; look again when it shows frames.
     val video = remember(session, session.showsVideo) { session.videoElement() }
     val pip = rememberBrowserPictureInPicture(video)
@@ -90,7 +104,7 @@ internal fun rememberWebPlayerExtras(session: PlayerSession, connect: WebConnect
         snapshotFlow { cast.isConnected && cast.pickedHere && session.showsVideo }.first { it }
         cast.join()
     }
-    return remember(pip, cast, connect) { WebPlayerExtras(pip, cast, connect) }
+    return remember(session, dock, pip, cast, connect) { WebPlayerExtras(session, dock, pip, cast, connect) }
 }
 
 private const val MILLIS_PER_SECOND = 1_000.0

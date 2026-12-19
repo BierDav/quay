@@ -2,11 +2,20 @@
 
 package quay.web
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.awaitClose
@@ -19,6 +28,7 @@ import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
+import quay.ui.player.PlayerIconButton
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
@@ -27,6 +37,7 @@ import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.tv.LocalTvMode
 import quay.web.cast.WebCastTargets
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
@@ -103,6 +114,11 @@ internal fun NowPlaying(
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(auth, platform.profile) { WebPlayerBackend(auth, platform.profile) }
+    val browserBack = remember(platform) { BrowserPlayerBack() }
+    // Keep the history entry when a different title takes over the full-window player.
+    if (request != null && !LocalTvMode.current && platform.playerDock.full) {
+        PlayerBrowserBack { browserBack.leave() }
+    }
     request?.let { current ->
         // One player per show: the next episode takes over the window as it stands (full screen, say), while
         // the player itself starts a new session for it.
@@ -117,7 +133,12 @@ internal fun NowPlaying(
                 playNext = platform::play,
                 extras = { session ->
                     KeepPlayerState(uiState, current, session)
-                    val extras = rememberWebPlayerExtras(session, connect)
+                    val extras = rememberWebPlayerExtras(session, connect, platform.playerDock)
+                    SideEffect {
+                        browserBack.leave = {
+                            if (!extras.enterPictureInPicture()) platform.closePlayer()
+                        }
+                    }
                     // While casting, the paused page player is not what plays: Connect leaves it alone.
                     ConnectPlayerEffect(
                         connect.connect,
@@ -130,9 +151,87 @@ internal fun NowPlaying(
                     extras
                 },
             )
+            if (platform.playerDock.docked) {
+                Box(
+                    Modifier.fillMaxSize().clickable(
+                        onClickLabel = "Return to player",
+                        onClick = platform.playerDock::expand,
+                    ),
+                ) {
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        PlayerIconButton(Icons.Rounded.Close, "Close player", platform::closePlayer)
+                    }
+                }
+            }
         }
     }
 }
+
+private class BrowserPlayerBack {
+    var leave: () -> Unit = {}
+}
+
+/** Makes browser Back leave the full-window player before it leaves the app. */
+@Composable
+private fun PlayerBrowserBack(onBack: () -> Unit) {
+    val back by rememberUpdatedState(onBack)
+    DisposableEffect(Unit) {
+        val listener = installPlayerHistory(active = true) { back() }
+        onDispose { removePlayerHistory(listener) }
+    }
+}
+
+/** Watches for player entries that survive a reload while the app is browsing. */
+internal fun initializePlayerHistory() {
+    installPlayerHistory(active = false) {}
+}
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun installPlayerHistory(active: Boolean, onBack: () -> Unit): JsAny = js(
+    """(() => {
+        const key = 'quayFullWindowPlayer';
+        // History cannot delete an entry. Keep handling it while the app browses
+        // so Forward cannot leave a closed player's entry selected.
+        const history = window.quayPlayerHistory ??= (() => {
+            let leave = null;
+            let returning = false;
+            const atPlayer = () => window.history.state?.[key] === true;
+            const push = () => window.history.pushState({ ...window.history.state, [key]: true }, '');
+            const returnToBrowse = () => {
+                if (!atPlayer() || returning) return;
+                returning = true;
+                window.history.back();
+            };
+            window.addEventListener('popstate', () => {
+                if (returning) {
+                    returning = false;
+                    if (leave && !atPlayer()) push();
+                } else if (atPlayer()) {
+                    if (!leave) returnToBrowse();
+                } else {
+                    leave?.();
+                }
+            });
+            return (onLeave) => {
+                if (!onLeave) {
+                    if (!leave) returnToBrowse();
+                    return () => {};
+                }
+                leave = onLeave;
+                if (!atPlayer() && !returning) push();
+                return () => {
+                    if (leave !== onLeave) return;
+                    leave = null;
+                    returnToBrowse();
+                };
+            };
+        })();
+        return history(active ? onBack : null);
+    })()""",
+)
+
+@Suppress("UnusedParameter") // read by the JavaScript body
+private fun removePlayerHistory(dispose: JsAny): Unit = js("dispose()")
 
 /** The tab's Quay Connect: online while signed in, its commands carried out by the shared player. */
 internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver) {

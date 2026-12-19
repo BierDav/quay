@@ -36,7 +36,6 @@ and fall back to the other, then to the original title.
 | `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
 | `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, the worker the stage and its progress (at most every 2 s, per 1 %) and, while it publishes a package as it makes it, how much of the video plays ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
-| `skip_segments` | `id` plus SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
@@ -387,20 +386,15 @@ English-language shows, and 60 % of them record the duration of the video
 they were timed on. Android shows **Skip intro** when playback reaches a
 matched or manually marked intro.
 
-- **Sync:** once a day the server downloads the dump
-  (`releases/download/data-latest/skipdb-dump.json`, a few MB). The worker
-  caches it in memory and matches approved intro timings to ready videos
-  in the background without sending viewing activity to SkipDB.
-- **Matching:** timings depend on the release (a German broadcast, a
-  streaming copy and a Blu-ray of the same episode differ by seconds), so for
-  each type the segment whose recorded duration is closest to the video's is
-  taken:
-  - within 2 s: as it is;
-  - longer or shorter by up to 30 s: shifted by the difference, assuming an
-    extra or missing logo at the start (SkipDB's own rule);
-  - about 4.1 % shorter: a PAL release (25 instead of 23.976 frames per
-    second), so the times are scaled;
-  - otherwise, or without a recorded duration: not used.
+- **Sync:** the worker queries the live SkipDB API in the background using the
+  IMDb ID, episode numbers and runtime of ready videos. It caches the result
+  for 30 minutes per lookup and saves matched markers in PostgreSQL.
+  Playback history and user information stay in Quay.
+- **Matching:** SkipDB picks the intro and outro for the requested runtime and
+  adjusts them for short differences between cuts. For a result SkipDB returns
+  as out of range, Quay still checks for a PAL speedup or a runtime difference
+  of up to 30 seconds. A match needs a comparable source runtime and timestamps
+  within the video.
 
   The IMDb ID comes from TMDB; seasons and episodes are matched by number,
   which fits all but shows that TMDB and IMDb number differently.
@@ -598,7 +592,7 @@ server/                 Go module, one binary `quay` (server | worker | migrate 
     media/              worker: ffprobe, packaging plan, ffmpeg, OCR, HLS output
     model/              shared domain value types (sqlc + Huma)
     s3/                 multipart uploads, internal range reads, stream proxy
-    skipdb/             dump sync and marker matching
+    skipdb/             live marker sync and matching
     store/              pgx pool, sqlc queries, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
       migrations/       SQL, embedded, applied with goose under an advisory lock (linted with squawk)
       sqlcgen/          generated type-safe query code from sqlc
