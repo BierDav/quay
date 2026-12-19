@@ -333,6 +333,31 @@ class StreamCacheTest {
     }
 
     @Test
+    fun adaptiveStreamsCanUseTheRefreshedUrlDirectly() = runBlocking<Unit> {
+        val cache = cache()
+        val single = cache.open("single", server.masterUrl(), cacheAdaptiveStreams = false) {
+            StreamUrl(server.masterUrl())
+        }
+        assertTrue(single.awaitReady())
+        single.close()
+        val previousPlaylistReads = server.requestsOf("main.m3u8")
+
+        server.files["master.m3u8"] = (
+            FakeHlsServer.MASTER + "#EXT-X-STREAM-INF:BANDWIDTH=600000\nfallback.m3u8\n"
+            ).encodeToByteArray()
+        val stale = server.masterUrl()
+        server.token = "token-2"
+        val fresh = server.masterUrl()
+        val adaptive = cache.open("adaptive", stale, "package", cacheAdaptiveStreams = false) {
+            StreamUrl(fresh, "package")
+        }
+        assertEquals(fresh, adaptive.directUrl())
+        assertEquals(previousPlaylistReads, server.requestsOf("main.m3u8"))
+        assertEquals(0, server.requestsOf("fallback.m3u8"))
+        adaptive.close()
+    }
+
+    @Test
     fun aServerThatIsDownWhileItOpensIsAFailureToTryAgainNotAPackageToPlayDirectly() = runBlocking<Unit> {
         val cache = cache()
         server.failing["master.m3u8"] = 503
