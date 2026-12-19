@@ -397,7 +397,7 @@ func (s *Service) newLivePublisher(dir string, out *sqlcgen.FinishPackagedVideoP
 // provisionalMaster is the master playlist ffmpeg writes for the package of
 // out (see appendPlaylists), with a bandwidth estimated from the size and
 // duration of its source.
-func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo) []byte {
+func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo, mainReady bool) []byte {
 	bandwidth := int64(8_000_000)
 	if out.DurationSeconds != nil && *out.DurationSeconds > 0 {
 		bandwidth = int64(float64(sourceBytes) * 8 / *out.DurationSeconds * 1.1)
@@ -428,7 +428,9 @@ func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64
 		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8\n",
 			fallbackBitrate+400_000, fallback.Width, fallback.Height, group)
 	}
-	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d%s%s\nmain.m3u8\n", bandwidth, resolution, group)
+	if mainReady {
+		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d%s%s\nmain.m3u8\n", bandwidth, resolution, group)
+	}
 	return []byte(b.String())
 }
 
@@ -539,10 +541,19 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) ||
-		(p.fallback != nil && !hasBothVideoPlaylists(master)) {
-		master = provisionalMaster(p.out, p.sourceBytes, p.fallback)
-	} else if p.fallback != nil {
+	_, mainReady := seconds["main.m3u8"]
+	switch {
+	case p.fallback != nil && !mainReady:
+		// The smaller rendition can start while FFmpeg is still closing
+		// the first main slice. Keep advertising the main once published.
+		if hasBothVideoPlaylists([]byte(p.playlists["master.m3u8"])) {
+			return nil
+		}
+		master = provisionalMaster(p.out, p.sourceBytes, p.fallback, false)
+	case !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) ||
+		(p.fallback != nil && !hasBothVideoPlaylists(master)):
+		master = provisionalMaster(p.out, p.sourceBytes, p.fallback, true)
+	case p.fallback != nil:
 		master = preferFallbackVariant(master)
 	}
 	playable, ok := 0.0, false
