@@ -378,7 +378,11 @@ class PlayerOverlayTest {
             val fake = showPlayer(
                 tv = true,
                 request = PlaybackRequest(
-                    "show", "first", "first-video", "Show", subtitle = null,
+                    "show",
+                    "first",
+                    "first-video",
+                    "Show",
+                    subtitle = null,
                     startPositionSeconds = (DURATION_MS - 10_000) / 1_000.0,
                     startPaused = true,
                 ),
