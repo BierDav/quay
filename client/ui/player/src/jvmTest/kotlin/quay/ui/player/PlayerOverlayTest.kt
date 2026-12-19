@@ -12,13 +12,16 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -42,6 +45,7 @@ import org.jetbrains.skia.Image
 import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.shared.NEXT_EPISODE_TAG
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.UiStateStorage
@@ -355,11 +359,55 @@ class PlayerOverlayTest {
             assertTrue(fake.session.playing, "playback went on throughout")
         }
 
+    @Test
+    fun `Down and OK advance to the next episode on TV without an outro marker`() =
+        runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
+            runBlocking {
+                val db = store.powerSync
+                db.execute("INSERT INTO seasons (id, title_id, number) VALUES ('season', 'show', 1)")
+                db.execute(
+                    "INSERT INTO episodes (id, season_id, title_id, number, name) VALUES " +
+                        "('first', 'season', 'show', 1, '{}'), ('second', 'season', 'show', 2, '{}')",
+                )
+                db.execute(
+                    "INSERT INTO videos (id, title_id, episode_id, state) VALUES " +
+                        "('first-video', 'show', 'first', 'ready'), ('second-video', 'show', 'second', 'ready')",
+                )
+            }
+            var advanced: PlaybackRequest? = null
+            val fake = showPlayer(
+                tv = true,
+                request = PlaybackRequest(
+                    "show",
+                    "first",
+                    "first-video",
+                    "Show",
+                    subtitle = null,
+                    startPositionSeconds = (DURATION_MS - 10_000) / 1_000.0,
+                    startPaused = true,
+                ),
+                playNext = { advanced = it },
+            )
+            val current = fake.session
+            current.ready(DURATION_MS)
+            idle(TICK_MS)
+            assertTrue(current.seeks.contains(DURATION_MS - 10_000), "playback sought into the credits")
+            val next = onNodeWithTag(NEXT_EPISODE_TAG)
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) {
+                onAllNodesWithTag(NEXT_EPISODE_TAG).fetchSemanticsNodes().isNotEmpty()
+            }
+            press(Key.DirectionDown)
+            next.assertIsFocused()
+            press(Key.Enter)
+            assertEquals("second-video", advanced?.videoId)
+        }
+
     private fun DesktopComposeUiTest.showPlayer(
         tv: Boolean,
         close: () -> Unit = {},
         request: PlaybackRequest = ARRIVAL,
         backend: PlayerBackend = FakeBackend,
+        playNext: ((PlaybackRequest) -> Unit)? = null,
         extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
     ): FakePlayer {
         val fake = FakePlayer()
@@ -374,6 +422,7 @@ class PlayerOverlayTest {
                 close = close,
                 newPlayer = fake::newPlayer,
                 extras = extras,
+                playNext = playNext,
             )
         }
         setContent {

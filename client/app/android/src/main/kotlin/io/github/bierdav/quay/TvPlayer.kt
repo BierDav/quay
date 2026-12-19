@@ -73,7 +73,19 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
     }
 
     /** Plays [request] full screen in place of whatever played. */
-    fun play(active: PhoneAuthState.SignedIn, request: PlaybackRequest) {
+    fun play(active: PhoneAuthState.SignedIn, request: PlaybackRequest) = play(active, request, handedOver = null)
+
+    /** Advances the current profile's player, handing over the next episode's preloaded stream if available. */
+    fun playNext(current: PhonePlayback, request: PlaybackRequest): Boolean {
+        val active = app.phoneAuth.state.value as? PhoneAuthState.SignedIn ?: return false
+        if (playback !== current || current.store !== active.store) return false
+        if (!dock.full || activity.isInPictureInPictureMode || current.isCasting) return false
+        current.finish()
+        play(active, request, current.takePreload(request.videoId))
+        return true
+    }
+
+    private fun play(active: PhoneAuthState.SignedIn, request: PlaybackRequest, handedOver: PhonePreload?) {
         close()
         val profileId = active.store.profileId.value
         uiState = app.uiState(active.server, profileId).also { it.takeRestoredPlayback() }
@@ -86,6 +98,7 @@ internal class TvPlayer(private val activity: ComponentActivity, private val app
             request.subtitle,
             activity.lifecycleScope,
             request.startPositionSeconds,
+            handedOver = handedOver,
             startPaused = request.startPaused,
         )
         playback = session

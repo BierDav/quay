@@ -422,7 +422,7 @@ VALUES (
     $12, $13, $14, $15, now()
 )
 ON CONFLICT (kind, tmdb_id) DO UPDATE
-SET imdb_id = EXCLUDED.imdb_id,
+SET imdb_id = coalesce(EXCLUDED.imdb_id, titles.imdb_id),
     original_title = EXCLUDED.original_title,
     original_language = EXCLUDED.original_language,
     name = EXCLUDED.name,

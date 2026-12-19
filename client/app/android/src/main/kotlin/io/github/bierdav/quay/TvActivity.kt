@@ -184,6 +184,7 @@ class TvActivity : ComponentActivity() {
                     onVideoView = {},
                     keys = player.keys,
                     tv = true,
+                    playNext = { next -> player.playNext(playback, next) },
                 )
             }
         }
