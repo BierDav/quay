@@ -186,7 +186,11 @@ func TestEncodeArchivedFallbackKeepsOriginalMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	fallback, err := encodeArchivedFallback(ctx, dir, dirOpener(packageDir), true)
+	source := filepath.Join(dir, "original.mp4")
+	if err = joinPlaylist(ctx, dirOpener(packageDir), "main.m3u8", source); err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := encodeArchivedFallback(ctx, dir, source, true)
 	if err != nil || fallback == nil {
 		t.Fatalf("encode fallback: %v, %v", fallback, err)
 	}

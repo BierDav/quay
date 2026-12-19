@@ -155,7 +155,11 @@ func (s *Service) BackfillFallback(ctx context.Context, scratch string, id uuid.
 		return false, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	fallback, err := encodeArchivedFallback(ctx, dir, open, len(audio) > 0)
+	source := filepath.Join(dir, "original.mp4")
+	if err = s.stageFallbackSource(ctx, video, open, source); err != nil {
+		return false, err
+	}
+	fallback, err := encodeArchivedFallback(ctx, dir, source, len(audio) > 0)
 	if err != nil || fallback == nil {
 		return false, err
 	}
@@ -294,14 +298,65 @@ func archivedFallbackMaster(master []byte, fallback model.VideoInfo, bandwidth i
 	return nil, errors.New("archived master playlist has no original video variant")
 }
 
-// encodeArchivedFallback reads the original video playlist as one input.
-// Separate audio stays in its existing rendition. Audio muxed into the
-// original video stays muxed into the fallback as well.
-func encodeArchivedFallback(ctx context.Context, dir string, open packageOpener, sharedAudio bool) (*model.VideoInfo, error) {
-	source := filepath.Join(dir, "original.mp4")
-	if err := joinPlaylist(ctx, open, "main.m3u8", source); err != nil {
-		return nil, err
+// stageFallbackSource uses the archive index to read adjacent media slices in
+// one request when the original package is evicted. Older package layouts
+// that do not store the slices contiguously use the per-file reader.
+func (s *Service) stageFallbackSource(ctx context.Context, video sqlcgen.Video, open packageOpener, target string) error {
+	const playlist = "main.m3u8"
+	q := s.DB.Queries()
+	archive, err := q.GetStreamArchive(ctx, video.ID)
+	if store.IsNotFound(err) || (err == nil && archive.EvictedAt == nil) {
+		return joinPlaylist(ctx, open, playlist, target)
 	}
+	if err != nil {
+		return err
+	}
+	file, err := open(ctx, playlist)
+	if err != nil {
+		return err
+	}
+	initName, segments, err := parseVideoPlaylist(file)
+	_ = file.Close()
+	if err != nil {
+		return fmt.Errorf("%s: %w", playlist, err)
+	}
+	rows, err := q.ListArchiveEntries(ctx, sqlcgen.ListArchiveEntriesParams{
+		VideoID: video.ID, ArchiveFileID: archive.ArchiveFileID, PackagePrefix: *video.S3Prefix,
+	})
+	if err != nil {
+		return err
+	}
+	entries := make(map[string]sqlcgen.ListArchiveEntriesRow, len(rows))
+	for _, row := range rows {
+		if row.ArchiveFileID == archive.ArchiveFileID {
+			entries[row.Name] = row
+		}
+	}
+	offset := entries[segments[0]].ByteOffset
+	end := offset
+	for _, name := range segments {
+		entry := entries[name]
+		if entry.SizeBytes <= 0 || entry.ByteOffset != end {
+			return joinPlaylist(ctx, open, playlist, target)
+		}
+		end += entry.SizeBytes
+	}
+	init, err := open(ctx, initName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = init.Close() }()
+	media, _, err := s.openArchivedFile(ctx, archive.ArchiveFileID, offset, end-offset, archive.ArchivedAt, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = media.Close() }()
+	return writeFile(target, io.MultiReader(init, media))
+}
+
+// encodeArchivedFallback encodes the staged original video. Separate audio
+// stays in its existing rendition. Muxed audio stays with the video.
+func encodeArchivedFallback(ctx context.Context, dir, source string, sharedAudio bool) (*model.VideoInfo, error) {
 	input := sourceInput(source, true)
 	probe, err := probeSource(ctx, input)
 	if err != nil {
