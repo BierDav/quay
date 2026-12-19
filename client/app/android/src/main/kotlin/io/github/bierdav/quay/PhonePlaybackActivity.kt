@@ -245,7 +245,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) &&
                     (windowStarted || isInPictureInPictureMode)
                 ) {
-                    session.savedPlayer()?.copy(playing = player.playWhenReady)?.let { uiState?.updatePlayer(it) }
+                    session.savedPlayer()?.let { uiState?.updatePlayer(it) }
                 }
             }
         })
@@ -453,7 +453,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
 /** What a restart reopens: this video, where it stands, whether it plays; null for a trailer or before it opens. */
 internal fun PhonePlayback.savedPlayer(): SavedPlayer? {
-    if (trailer || !ready) return null
+    if (trailer || !canSavePlayer) return null
     return SavedPlayer(
         titleId = slot.titleId,
         episodeId = slot.episodeId,

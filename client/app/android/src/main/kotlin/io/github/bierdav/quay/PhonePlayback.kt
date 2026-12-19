@@ -152,7 +152,7 @@ internal class PhonePlayback(
                 // Idle after the stream opened means the item is not prepared yet: still loading.
                 buffering = flags.state == Player.STATE_BUFFERING || flags.state == Player.STATE_IDLE,
                 playWhenReady = if (opening || failing) wantsPlay else flags.playWhenReady,
-                positionMs = player.currentPosition,
+                positionMs = recovery.resumeMs ?: player.currentPosition,
                 durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
                 suppressed = flags.state == Player.STATE_READY && !flags.isPlaying,
             )
@@ -248,8 +248,8 @@ internal class PhonePlayback(
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     override val trailer: Boolean get() = slot.trailer
 
-    /** Whether the video is in the player, so its position is where it plays rather than 0 before it opened. */
-    val ready: Boolean get() = loaded
+    /** Whether the current position is known, including where playback stood before a retry opened. */
+    val canSavePlayer: Boolean get() = loaded || recovery.resumeMs != null
 
     init {
         app.appScope.launch {
@@ -570,7 +570,9 @@ internal class PhonePlayback(
         if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) wantsPlay = player.playWhenReady
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             startWithinAvailable()
-            if (loaded && player.playbackState == Player.STATE_READY && restoreMs == null) {
+            val state = player.playbackState
+            val opened = player.playerError == null && (state == Player.STATE_READY || state == Player.STATE_ENDED)
+            if (loaded && restoreMs == null && opened) {
                 recovery.recovered(requestedStartMs) { target -> pendingSeekMs = target }
             }
             applyPendingSeek()

@@ -199,6 +199,10 @@ class PhoneExoPlayerTest {
         assertNull(live.availableMs)
         assertEquals(FIXTURE_MS, live.restorePositionMs(RESTORED_MS))
         assertEquals(1_000L, live.restorePositionMs(1_000L))
+
+        live.seekTo(checkNotNull(live.restorePositionMs(RESTORED_MS)))
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertNull(exo.playerError)
     }
 
     /** No waits between the cache's retries, so a 404 fails at once. */

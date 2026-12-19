@@ -389,7 +389,7 @@ class PlayerSession(
         // has no duration, only what exists of it so far.
         scope.launch {
             snapshotFlow {
-                recovery.failing && settled && !preparing && player.hasMedia && !player.isLoading &&
+                recovery.failing && resumed && player.hasMedia && !player.isLoading &&
                     player.error == null && player.canSeek()
             }.collect { back ->
                 if (back) {
@@ -558,7 +558,7 @@ class PlayerSession(
 
     /**
      * Opens [url] at [startingPosition]. AVPlayer drops a seek issued while it starts playing, so one that resumes
-     * opens paused, seeks, then plays. A seek that never lands leaves it paused ([resumeMissed]).
+     * opens paused, seeks, then plays. A missed seek leaves it paused on first open, or schedules another retry.
      */
     private suspend fun openAt(url: String) {
         val resumes = startingPosition > 0 || recovery.resumeMs != null || liveDurationMs != null
@@ -584,7 +584,7 @@ class PlayerSession(
         if (player.error != null) return
         if (!landed) {
             resumeMissed = true
-            wantsPlay = false
+            if (recovery.failing) recovery.fail(PlaybackFailure.STREAM) else wantsPlay = false
         } else if (wantsPlay) {
             player.play()
         }
@@ -604,7 +604,10 @@ class PlayerSession(
      * Whether playback stands where it resumed, so [positionMs] is where it is rather than where it opened: not
      * after a resume seek that never landed, until the user plays or seeks.
      */
-    val resumed: Boolean get() = settled && !preparing && !resumeMissed
+    private val resumed: Boolean get() = settled && !preparing && !resumeMissed
+
+    /** Where a restart can resume, including the held playhead while a replacement stream opens. */
+    internal val checkpointPositionMs: Long? get() = recovery.resumeMs ?: positionMs.takeIf { resumed }
 
     /**
      * Whether the video shows frames of its own yet: sized, loaded and standing where it resumes. While the stream
@@ -666,10 +669,14 @@ class PlayerSession(
         val duration = durationMs
         if (duration <= 0) return
         ended = false
-        resumeMissed = false
         val target = positionMs.coerceIn(0, duration)
         // While the stream fails, the next try resumes there.
-        if (recovery.failing) recovery.seekTo(target) else player.playback.seekToMillis(withinAvailable(target))
+        if (recovery.failing) {
+            recovery.seekTo(target)
+        } else {
+            resumeMissed = false
+            player.playback.seekToMillis(withinAvailable(target))
+        }
     }
 
     override fun markIntroStart() {
