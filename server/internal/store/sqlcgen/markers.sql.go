@@ -14,7 +14,7 @@ import (
 
 const listIntroSlots = `-- name: ListIntroSlots :many
 SELECT v.id, t.imdb_id, coalesce(s.number, 0)::integer AS season, coalesce(e.number, 0)::integer AS episode,
-       v.duration_seconds, EXISTS (
+       v.duration_seconds, (v.episode_id IS NOT NULL)::boolean AS is_episode, EXISTS (
            SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'intro' AND m.source = 'skipdb'
        ) AS has_community_intro, EXISTS (
            SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'outro' AND m.source = 'skipdb'
@@ -24,6 +24,7 @@ JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.state = 'ready' AND v.duration_seconds > 0 AND t.imdb_id IS NOT NULL
+ORDER BY v.id
 `
 
 type ListIntroSlotsRow struct {
@@ -32,6 +33,7 @@ type ListIntroSlotsRow struct {
 	Season            int32
 	Episode           int32
 	DurationSeconds   *float64
+	IsEpisode         bool
 	HasCommunityIntro bool
 	HasCommunityOutro bool
 }
@@ -51,6 +53,7 @@ func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, erro
 			&i.Season,
 			&i.Episode,
 			&i.DurationSeconds,
+			&i.IsEpisode,
 			&i.HasCommunityIntro,
 			&i.HasCommunityOutro,
 		); err != nil {

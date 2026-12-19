@@ -44,6 +44,7 @@ import quay.ui.shared.restore.uiStateKey
 import quay.ui.shared.screens.SharedLoadingScreen
 import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
+import quay.ui.shared.tv.TvPlayerDockHost
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
@@ -90,6 +91,7 @@ private fun WebApp(
     val scope = rememberCoroutineScope()
     val playerWindow = remember { WebPlayerWindow() }
     val uiStateStorage = remember { LocalStorageUiStateStorage() }
+    LaunchedEffect(tv) { if (!tv) initializePlayerHistory() }
     Box(
         modifier = Modifier.fillMaxSize()
             // The player follows the mouse anywhere on the page; touches reveal it by tapping.
@@ -138,31 +140,33 @@ private fun WebApp(
                 // The player open when the page went away opens again, playing only after a quick reload.
                 LaunchedEffect(uiState) { uiState.restorePlayback(state.store, platform)?.request?.let(platform::play) }
                 val connect = rememberWebConnect(platform, hostScope, tv)
-                val playing by platform.nowPlaying.collectAsStateWithLifecycle()
                 val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)
-                QuayApp(
-                    homeViewModel = viewModel,
-                    session = QuaySession(
-                        name = state.name,
-                        server = auth.server,
-                        store = state.store,
-                        library = profileHost.libraryRepository,
-                        error = state.error,
-                        onSwitchProfile = { scope.launch { auth.switchProfile() } },
-                    ),
-                    platform = platform,
-                    onSignOut = { scope.launch { auth.signOut() } },
-                    modifier = Modifier.hiddenUnderPlayer(tv && playing != null),
-                    applyTheme = false,
-                    // No traffic lights to clear: the same gap above the first item as below the last,
-                    // as the desktop rail has in fullscreen.
-                    railTopPadding = 19.5.dp,
-                    windowInsets = insets,
-                    connect = connect.host,
-                    cast = connect.cast,
-                    uiState = uiState,
-                )
-                NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect, uiState)
+                TvPlayerDockHost(
+                    dock = platform.playerDock,
+                    player = { NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect, uiState) },
+                ) {
+                    QuayApp(
+                        homeViewModel = viewModel,
+                        session = QuaySession(
+                            name = state.name,
+                            server = auth.server,
+                            store = state.store,
+                            library = profileHost.libraryRepository,
+                            error = state.error,
+                            onSwitchProfile = { scope.launch { auth.switchProfile() } },
+                        ),
+                        platform = platform,
+                        onSignOut = { scope.launch { auth.signOut() } },
+                        applyTheme = false,
+                        // No traffic lights to clear: the same gap above the first item as below the last,
+                        // as the desktop rail has in fullscreen.
+                        railTopPadding = 19.5.dp,
+                        windowInsets = insets,
+                        connect = connect.host,
+                        cast = connect.cast,
+                        uiState = uiState,
+                    )
+                }
                 val pairCode by auth.pairCode.collectAsStateWithLifecycle()
                 pairCode?.let { code ->
                     PairingApprovalDialog(platform, state.name, code, onDismiss = auth::dismissPairing)
