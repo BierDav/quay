@@ -19,9 +19,8 @@ fun KeepPlayerState(keeper: UiStateKeeper?, request: PlaybackRequest, playback: 
     if (keeper == null || request.trailer) return
     LaunchedEffect(keeper, playback) {
         snapshotFlow {
-            // Until it stands where it resumes, its position is where it opened, not where the user left it.
-            if (!playback.resumed) return@snapshotFlow null
-            request.savedPlayer(positionMs = playback.positionMs / 1_000 * 1_000, playing = playback.status.showsPause)
+            val position = playback.checkpointPositionMs ?: return@snapshotFlow null
+            request.savedPlayer(positionMs = position / 1_000 * 1_000, playing = playback.status.showsPause)
         }
             .filterNotNull()
             .distinctUntilChanged()

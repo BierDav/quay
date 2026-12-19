@@ -27,10 +27,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.powersync.DatabaseDriverFactory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -41,6 +43,8 @@ import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.UiStateStorage
 import quay.ui.shared.tv.TV_SEEK_SETTLE_MS
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
@@ -152,24 +156,89 @@ class PlayerOverlayTest {
         }
 
     @Test
-    fun `retry seeks to the restored position before playing`() =
+    fun `retry keeps the failure position and play intent when a replacement is too short`() =
         runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
-            val fake = showPlayer(tv = false, request = ARRIVAL.copy(startPositionSeconds = START_MS / 1_000.0))
+            lateinit var session: PlayerSession
+            val fake = showPlayer(tv = false, request = ARRIVAL.copy(startPositionSeconds = START_MS / 1_000.0)) {
+                session = it
+                PlayerExtras.None
+            }
             fake.session.ready(DURATION_MS)
             idle(TICK_MS)
             assertEquals(START_MS, fake.session.startedAtMs)
 
             val failed = fake.session
+            val failurePosition = START_MS + 30_000L
+            failed.advance(failurePosition - START_MS)
+            idle(TICK_MS)
             failed.fail()
             idle(TICK_MS)
             onNodeWithText("Try now").performClick()
             waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== failed }
+            val short = fake.session
+            short.ready(START_MS / 2)
+            waitUntil("the missed seek schedules another retry", timeoutMillis = 30_000) { session.retryAtMs != null }
+            assertFalse(short.playing)
+            onNodeWithText("Playback stopped").assertExists()
+
+            onNodeWithText("Try now").performClick()
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== short }
             fake.session.ready(DURATION_MS)
             idle(TICK_MS)
 
-            assertEquals(listOf(START_MS), fake.session.seeks)
-            assertEquals(START_MS, fake.session.startedAtMs)
-            assertTrue(texts("Can't reach the server").isEmpty(), "the error clears once the retry lands")
+            assertEquals(listOf(failurePosition), fake.session.seeks)
+            assertEquals(failurePosition, fake.session.startedAtMs)
+            assertTrue(texts("Playback stopped").isEmpty(), "the error clears once the retry lands")
+        }
+
+    @Test
+    fun `a restart during an open retry remembers the latest seek and pause`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val storage = object : UiStateStorage {
+                private var saved: String? = null
+
+                override fun read(key: String) = saved
+
+                override fun write(key: String, value: String, sequence: Long) {
+                    saved = value
+                }
+            }
+            val key = "test-profile"
+            val keeper = UiStateKeeper(storage, key)
+            val retryStarted = CompletableDeferred<Unit>()
+            val backend = object : PlayerBackend by FakeBackend {
+                private var opens = 0
+
+                override suspend fun open(videoId: String): PlayerStream {
+                    if (opens++ == 0) return FakeBackend.open(videoId)
+                    retryStarted.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+            lateinit var session: PlayerSession
+            val fake = showPlayer(tv = false, backend = backend) {
+                session = it
+                KeepPlayerState(keeper, ARRIVAL, it)
+                PlayerExtras.None
+            }
+            startPlaying(fake)
+            assertEquals(true, UiStateKeeper(storage, key).restored?.player?.playing)
+            fake.session.fail()
+            idle(TICK_MS)
+            onNodeWithText("Try now").performClick()
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { retryStarted.isCompleted }
+
+            val target = START_MS + 45_000L
+            runOnIdle {
+                session.seekTo(target)
+                session.pause()
+            }
+            waitForIdle()
+            runOnIdle { keeper.saveAndFreeze() }
+
+            val restored = checkNotNull(UiStateKeeper(storage, key).takeRestoredPlayback())
+            assertEquals(target / 1_000.0, restored.request.startPositionSeconds)
+            assertTrue(restored.request.startPaused)
         }
 
     @Test
@@ -290,6 +359,8 @@ class PlayerOverlayTest {
         tv: Boolean,
         close: () -> Unit = {},
         request: PlaybackRequest = ARRIVAL,
+        backend: PlayerBackend = FakeBackend,
+        extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
     ): FakePlayer {
         val fake = FakePlayer()
         val player = @Composable {
@@ -297,11 +368,12 @@ class PlayerOverlayTest {
             PlayerScreen(
                 request = request,
                 store = store,
-                backend = FakeBackend,
+                backend = backend,
                 hostScope = scope,
                 window = PageWindow,
                 close = close,
                 newPlayer = fake::newPlayer,
+                extras = extras,
             )
         }
         setContent {
