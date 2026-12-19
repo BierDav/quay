@@ -54,3 +54,8 @@ JOIN video_archives a USING (video_id)
 WHERE f.video_id = $1 AND f.archive_file_id = $2
   AND f.warmed_at IS NULL AND a.evicted_at IS NULL
 ORDER BY e.name;
+
+-- name: UpdateFallbackMaster :execrows
+UPDATE video_fallbacks SET master_playlist = sqlc.arg(updated_master)
+WHERE video_id = sqlc.arg(video_id) AND package_prefix = sqlc.arg(package_prefix)
+  AND master_playlist = sqlc.arg(previous_master);
