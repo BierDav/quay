@@ -266,6 +266,7 @@ fun PlayerScaffold(
     var showRemaining by remember { mutableStateOf(false) }
     val haze = rememberHazeState()
     val focus = remember { FocusRequester() }
+    val nextEpisodeFocus = remember { FocusRequester() }
     val tv = LocalTvMode.current
     val videoOnly = extras.videoOnly
     // On a TV, whether the remote has moved focus from the video onto one of the HUD's controls.
@@ -273,10 +274,16 @@ fun PlayerScaffold(
     TvPanelFocus(hud)
     val enterControls = rememberEnterControls(hud)
     TvRemoteMediaKeys(hud, enterControls, close)
-    // Up and Down from the video go to the play button, whatever else the HUD shows; from a control they move focus.
+    // Down from the video goes straight to Next episode during the credits. Up still opens the playback controls.
     TvVerticalKeys { event ->
-        !onControls && !videoOnly &&
+        if (onControls || videoOnly) {
+            false
+        } else if (event.key == Key.DirectionDown && next?.visible == true) {
+            enterControls(nextEpisodeFocus)
+            true
+        } else {
             handleTvKey(event.key, hud, onControls = false, enterControls)
+        }
     }
     PlayerHudEffects(hud, videoOnly)
     val pointerInside = rememberPointerInside(hud, window, fullscreen)
@@ -359,7 +366,14 @@ fun PlayerScaffold(
                 modifier = Modifier.matchParentSize(),
             )
             if (next != null) {
-                PlayerNextEpisode(next, hudVisible && !titleOnly, hudMargin, safe, Modifier.align(Alignment.BottomEnd))
+                PlayerNextEpisode(
+                    next,
+                    hudVisible && !titleOnly,
+                    hudMargin,
+                    safe,
+                    Modifier.align(Alignment.BottomEnd),
+                    playModifier = if (tv) Modifier.focusRequester(nextEpisodeFocus) else Modifier,
+                )
             }
             PlayerFeedback(hud.cue, Modifier.padding(safe.padding))
             overlay()
@@ -430,6 +444,7 @@ private fun PlayerNextEpisode(
     margin: Dp,
     safe: PlayerInsets,
     modifier: Modifier = Modifier,
+    playModifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
     val bottom by animateDpAsState(
@@ -448,6 +463,7 @@ private fun PlayerNextEpisode(
             container = Color.Transparent,
             fill = playerInk.copy(alpha = NEXT_FILL_ALPHA),
             ink = playerInk,
+            playModifier = playModifier,
             // The play button's glass, as the timeline's chips wear it.
             glass = { playerBackdrop(CircleShape) },
         )

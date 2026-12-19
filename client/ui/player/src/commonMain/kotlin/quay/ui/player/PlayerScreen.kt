@@ -108,10 +108,12 @@ private fun rememberPlayerNextEpisode(
         counting = status.playing || status.phase == PlaybackPhase.ENDED,
         enabled = playNext != null && here,
     ) { following ->
+        if (playNext == null) return@rememberNextEpisode false
         // Left from its credits, the episode counts as watched, however early they start.
         playback.finish()
         playback.handOver(following)
-        playNext?.invoke(following)
+        playNext(following)
+        true
     }
     LaunchedEffect(next) { snapshotFlow { next.preload }.collect { if (it) next.next?.let(playback::preload) } }
     return next
