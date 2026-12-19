@@ -188,8 +188,8 @@ func registerMediaRoutes(api huma.API, service *media.Service) {
 		}
 		var episode *uuid.UUID
 		if raw := metadata["episodeId"]; raw != "" {
-			id, err := uuid.Parse(raw)
-			if err != nil {
+			id, parseErr := uuid.Parse(raw)
+			if parseErr != nil {
 				return nil, mediaError(media.ErrUploadInput)
 			}
 			episode = &id
@@ -198,9 +198,14 @@ func registerMediaRoutes(api huma.API, service *media.Service) {
 		if raw := metadata["clientKey"]; raw != "" {
 			key = &raw
 		}
+		format := metadata["quayFormat"]
+		if format != "" && format != media.FragmentUploadFormat {
+			return nil, mediaError(media.ErrUploadInput)
+		}
 		v, err := service.Create(ctx, media.UploadRequest{
 			TitleID: title, EpisodeID: episode, ProfileID: p.ProfileID,
 			FileName: metadata["filename"], Size: input.Length, Key: key, Metadata: input.Metadata,
+			Fragmented: format == media.FragmentUploadFormat,
 		})
 		if err != nil {
 			return nil, mediaError(err)

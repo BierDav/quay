@@ -1,14 +1,17 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"strings"
 	"time"
@@ -98,6 +101,13 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	if v.State == model.VideoStateUploading && *v.S3Prefix == fragmentPrefix(v.ID) && strings.HasSuffix(name, ".m3u8") {
+		object, err := s.openFragmentPlaylist(ctx, v.ID, name)
+		// Finalization writes the VOD playlists before removing the checkpoint.
+		if !store.IsNotFound(err) {
+			return object, time.Time{}, err
+		}
+	}
 	if s.Archive != nil && v.State == model.VideoStateReady {
 		object, modified, fallbackErr := s.openFallbackFile(ctx, v, name, start)
 		if fallbackErr != nil || object != nil {
@@ -158,6 +168,11 @@ func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Vide
 	if v.State == model.VideoStateReady && v.S3Prefix != nil && *v.S3Prefix != "" {
 		return v, false, nil
 	}
+	if row.Fragmented && v.State == model.VideoStateUploading && row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
+		prefix := fragmentPrefix(id)
+		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds
+		return v, true, nil
+	}
 	if (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) &&
 		v.PackagingID != nil && v.LivePackaging != nil && *v.LivePackaging &&
 		row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
@@ -172,4 +187,29 @@ func (s *Service) streamMAC(claims []byte) []byte {
 	mac := hmac.New(sha256.New, s.StreamKey)
 	_, _ = mac.Write(claims)
 	return mac.Sum(nil)
+}
+
+// fragmentPlaylistReader serves the committed checkpoint through the same range handler as stored playlists.
+type fragmentPlaylistReader struct{ *bytes.Reader }
+
+func (fragmentPlaylistReader) Close() error { return nil }
+
+func (s *Service) openFragmentPlaylist(ctx context.Context, id uuid.UUID, name string) (io.ReadSeekCloser, error) {
+	upload, err := s.DB.Queries().GetFragmentUpload(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var checkpoint fragmentCheckpoint
+	if err := json.Unmarshal(upload.Checkpoint, &checkpoint); err != nil {
+		return nil, err
+	}
+	text := checkpoint.Master
+	if name != "master.m3u8" {
+		playlist, ok := checkpoint.Media[name]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		text = playlist.render(false)
+	}
+	return fragmentPlaylistReader{bytes.NewReader([]byte(text))}, nil
 }

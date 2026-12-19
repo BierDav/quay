@@ -17,6 +17,7 @@ const claimLiveVideo = `-- name: ClaimLiveVideo :one
 WITH job AS (
     SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
     WHERE q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL AND q.live_packaging IS NOT FALSE
+      AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id)
       AND (q.packaging_id IS NULL OR q.lease_until <= now())
     ORDER BY q.created_at
     LIMIT 1 FOR UPDATE OF q SKIP LOCKED
@@ -179,6 +180,24 @@ func (q *Queries) ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimV
 	return i, err
 }
 
+const createFragmentUpload = `-- name: CreateFragmentUpload :exec
+INSERT INTO video_fragment_uploads (video_id) VALUES ($1)
+`
+
+func (q *Queries) CreateFragmentUpload(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, createFragmentUpload, videoID)
+	return err
+}
+
+const deleteFragmentUpload = `-- name: DeleteFragmentUpload :exec
+DELETE FROM video_fragment_uploads WHERE video_id = $1
+`
+
+func (q *Queries) DeleteFragmentUpload(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteFragmentUpload, videoID)
+	return err
+}
+
 const deleteVideo = `-- name: DeleteVideo :exec
 DELETE FROM videos WHERE id = $1
 `
@@ -313,6 +332,40 @@ func (q *Queries) FindUploadChunk(ctx context.Context, arg FindUploadChunkParams
 	return i, err
 }
 
+const finishFragmentUpload = `-- name: FinishFragmentUpload :execrows
+UPDATE videos
+SET state = 'ready', received_bytes = size_bytes, s3_prefix = $1,
+    package_bytes = $2, duration_seconds = $3,
+    video = $4, audio = $5, subtitles = $6, updated_at = now()
+WHERE id = $7 AND state = 'uploading'
+`
+
+type FinishFragmentUploadParams struct {
+	Prefix          *string
+	PackageBytes    int64
+	DurationSeconds *float64
+	Video           *model.VideoInfo
+	Audio           model.TrackList
+	Subtitles       model.TrackList
+	ID              uuid.UUID
+}
+
+func (q *Queries) FinishFragmentUpload(ctx context.Context, arg FinishFragmentUploadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishFragmentUpload,
+		arg.Prefix,
+		arg.PackageBytes,
+		arg.DurationSeconds,
+		arg.Video,
+		arg.Audio,
+		arg.Subtitles,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishPackagedVideo = `-- name: FinishPackagedVideo :execrows
 UPDATE videos SET state = 'ready', s3_prefix = $3, package_bytes = $4, duration_seconds = $5,
     video = $6, audio = $7, subtitles = $8, crop = $9, crop_checked_at = $10,
@@ -352,9 +405,22 @@ func (q *Queries) FinishPackagedVideo(ctx context.Context, arg FinishPackagedVid
 	return result.RowsAffected(), nil
 }
 
+const getFragmentUpload = `-- name: GetFragmentUpload :one
+SELECT video_id, initialization, checkpoint FROM video_fragment_uploads WHERE video_id = $1
+`
+
+func (q *Queries) GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error) {
+	row := q.db.QueryRow(ctx, getFragmentUpload, videoID)
+	var i VideoFragmentUpload
+	err := row.Scan(&i.VideoID, &i.Initialization, &i.Checkpoint)
+	return i, err
+}
+
 const getPlayableVideo = `-- name: GetPlayableVideo :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, p.duration_seconds AS live_duration_seconds, p.playable_seconds
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, p.duration_seconds AS live_duration_seconds, p.playable_seconds,
+    (f.video_id IS NOT NULL)::boolean AS fragmented
 FROM videos v LEFT JOIN video_processing p ON p.id = v.id
+LEFT JOIN video_fragment_uploads f ON f.video_id = v.id
 WHERE v.id = $1
 `
 
@@ -362,6 +428,7 @@ type GetPlayableVideoRow struct {
 	Video               Video
 	LiveDurationSeconds *float64
 	PlayableSeconds     *float64
+	Fragmented          bool
 }
 
 // A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
@@ -397,6 +464,7 @@ func (q *Queries) GetPlayableVideo(ctx context.Context, id uuid.UUID) (GetPlayab
 		&i.Video.LivePackaging,
 		&i.LiveDurationSeconds,
 		&i.PlayableSeconds,
+		&i.Fragmented,
 	)
 	return i, err
 }
@@ -971,6 +1039,23 @@ func (q *Queries) RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetPa
 	return i, err
 }
 
+const recordFragmentReadiness = `-- name: RecordFragmentReadiness :exec
+UPDATE video_processing
+SET playable_seconds = $2, duration_seconds = $3, updated_at = now()
+WHERE id = $1
+`
+
+type RecordFragmentReadinessParams struct {
+	ID              uuid.UUID
+	PlayableSeconds *float64
+	DurationSeconds *float64
+}
+
+func (q *Queries) RecordFragmentReadiness(ctx context.Context, arg RecordFragmentReadinessParams) error {
+	_, err := q.db.Exec(ctx, recordFragmentReadiness, arg.ID, arg.PlayableSeconds, arg.DurationSeconds)
+	return err
+}
+
 const recordLivePackage = `-- name: RecordLivePackage :execrows
 UPDATE video_processing p
 SET duration_seconds = $1::double precision,
@@ -1099,6 +1184,34 @@ func (q *Queries) ReservedMediaBytes(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const saveFragmentCheckpoint = `-- name: SaveFragmentCheckpoint :exec
+UPDATE video_fragment_uploads SET checkpoint = $2 WHERE video_id = $1
+`
+
+type SaveFragmentCheckpointParams struct {
+	VideoID    uuid.UUID
+	Checkpoint []byte
+}
+
+func (q *Queries) SaveFragmentCheckpoint(ctx context.Context, arg SaveFragmentCheckpointParams) error {
+	_, err := q.db.Exec(ctx, saveFragmentCheckpoint, arg.VideoID, arg.Checkpoint)
+	return err
+}
+
+const saveFragmentInitialization = `-- name: SaveFragmentInitialization :exec
+UPDATE video_fragment_uploads SET initialization = $2 WHERE video_id = $1
+`
+
+type SaveFragmentInitializationParams struct {
+	VideoID        uuid.UUID
+	Initialization []byte
+}
+
+func (q *Queries) SaveFragmentInitialization(ctx context.Context, arg SaveFragmentInitializationParams) error {
+	_, err := q.db.Exec(ctx, saveFragmentInitialization, arg.VideoID, arg.Initialization)
+	return err
 }
 
 const saveUploadChunk = `-- name: SaveUploadChunk :exec

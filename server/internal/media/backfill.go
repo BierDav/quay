@@ -406,11 +406,15 @@ func (s *Service) stageFallbackSource(ctx context.Context, video sqlcgen.Video, 
 	if err != nil {
 		return err
 	}
-	initName, segments, err := parseVideoPlaylist(file)
+	sections, err := parseVideoPlaylistSections(file)
 	_ = file.Close()
 	if err != nil {
 		return fmt.Errorf("%s: %w", playlist, err)
 	}
+	if len(sections) > 1 {
+		return joinPlaylist(ctx, open, playlist, target)
+	}
+	initName, segments := sections[0].init, sections[0].segments
 	rows, err := q.ListArchiveEntries(ctx, sqlcgen.ListArchiveEntriesParams{
 		VideoID: video.ID, ArchiveFileID: archive.ArchiveFileID, PackagePrefix: *video.S3Prefix,
 	})

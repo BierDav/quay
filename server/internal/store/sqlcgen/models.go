@@ -319,6 +319,12 @@ type VideoFallbackEntry struct {
 	SizeBytes  int64
 }
 
+type VideoFragmentUpload struct {
+	VideoID        uuid.UUID
+	Initialization []byte
+	Checkpoint     []byte
+}
+
 type VideoProcessing struct {
 	ID        uuid.UUID
 	TitleID   uuid.UUID

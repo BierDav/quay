@@ -35,6 +35,7 @@ type processingStatus struct {
 	CreatedAt       time.Time        `json:"createdAt"`
 }
 
+// NewProcessingFeed creates the in-memory feed for packaging updates.
 func NewProcessingFeed() *ProcessingFeed {
 	return &ProcessingFeed{snapshot: json.RawMessage("[]"), changed: make(chan struct{}), updates: make(map[uuid.UUID]packagingUpdate)}
 }

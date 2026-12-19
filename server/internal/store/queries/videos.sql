@@ -48,6 +48,7 @@ WHERE id = $1 AND state = 'uploading' RETURNING *;
 WITH job AS (
     SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
     WHERE q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL AND q.live_packaging IS NOT FALSE
+      AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id)
       AND (q.packaging_id IS NULL OR q.lease_until <= now())
     ORDER BY q.created_at
     LIMIT 1 FOR UPDATE OF q SKIP LOCKED
@@ -179,8 +180,10 @@ SELECT pg_notify('quay_packaging_progress', sqlc.arg(payload)::text);
 -- name: GetPlayableVideo :one
 -- A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 -- and deletes the progress in one transaction, so reading them apart could see neither.
-SELECT sqlc.embed(v), p.duration_seconds AS live_duration_seconds, p.playable_seconds
+SELECT sqlc.embed(v), p.duration_seconds AS live_duration_seconds, p.playable_seconds,
+    (f.video_id IS NOT NULL)::boolean AS fragmented
 FROM videos v LEFT JOIN video_processing p ON p.id = v.id
+LEFT JOIN video_fragment_uploads f ON f.video_id = v.id
 WHERE v.id = $1;
 
 -- name: GetVideoProcessing :one
@@ -206,3 +209,30 @@ INSERT INTO video_upload_chunks (video_id, start_bytes, length_bytes) VALUES ($1
 SELECT start_bytes, length_bytes FROM video_upload_chunks
 WHERE video_id = $1 AND start_bytes <= sqlc.arg(position)::bigint
 ORDER BY start_bytes DESC LIMIT 1;
+
+-- name: CreateFragmentUpload :exec
+INSERT INTO video_fragment_uploads (video_id) VALUES ($1);
+
+-- name: GetFragmentUpload :one
+SELECT * FROM video_fragment_uploads WHERE video_id = $1;
+
+-- name: SaveFragmentInitialization :exec
+UPDATE video_fragment_uploads SET initialization = $2 WHERE video_id = $1;
+
+-- name: SaveFragmentCheckpoint :exec
+UPDATE video_fragment_uploads SET checkpoint = $2 WHERE video_id = $1;
+
+-- name: DeleteFragmentUpload :exec
+DELETE FROM video_fragment_uploads WHERE video_id = $1;
+
+-- name: RecordFragmentReadiness :exec
+UPDATE video_processing
+SET playable_seconds = $2, duration_seconds = $3, updated_at = now()
+WHERE id = $1;
+
+-- name: FinishFragmentUpload :execrows
+UPDATE videos
+SET state = 'ready', received_bytes = size_bytes, s3_prefix = sqlc.arg(prefix),
+    package_bytes = sqlc.arg(package_bytes), duration_seconds = sqlc.arg(duration_seconds),
+    video = sqlc.arg(video), audio = sqlc.arg(audio), subtitles = sqlc.arg(subtitles), updated_at = now()
+WHERE id = sqlc.arg(id) AND state = 'uploading';

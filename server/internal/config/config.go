@@ -30,6 +30,7 @@ type Server struct {
 	S3AccessKey      string
 	S3SecretKey      string
 	StorageLimit     int64
+	FragmentScratch  string
 	StreamKey        string
 	JWTKey           string
 	SyncEndpoint     string
@@ -170,6 +171,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		S3AccessKey:      getString(lookup, "QUAY_S3_ACCESS_KEY", ""),
 		S3SecretKey:      getString(lookup, "QUAY_S3_SECRET_KEY", ""),
 		StorageLimit:     limit,
+		FragmentScratch:  getString(lookup, "QUAY_FRAGMENT_SCRATCH_DIR", os.TempDir()),
 		StreamKey:        getString(lookup, "QUAY_STREAM_KEY", ""),
 		JWTKey:           getString(lookup, "QUAY_JWT_KEY", ""),
 		SyncEndpoint:     getString(lookup, "QUAY_SYNC_ENDPOINT", ""),
