@@ -320,12 +320,13 @@ class StreamCacheTest {
     @Test
     fun fetchingAheadNeverGivesUpOnASegmentThatFails() = runBlocking<Unit> {
         val cache = cache()
-        val session = play(cache, "v1")
         val broken = server.segmentName("main", 2)
+        // Reading the playlists starts prefetching, so the first request must already fail.
         server.failing[broken] = 503
-        session.position(0.0)
+        play(cache, "v1")
         eventually("it fetched past the failing segment") { cached("v1", "main").size == 39 }
         assertTrue(server.requestsOf(broken) >= 1)
+        assertFalse(Path(root, "v1", broken).exists())
         server.failing.remove(broken)
         eventually("it fetched the segment once the server served it again") { cached("v1", "main").size == 40 }
     }
