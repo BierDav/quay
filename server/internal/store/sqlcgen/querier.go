@@ -31,6 +31,7 @@ type Querier interface {
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
+	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteExpiredPairings(ctx context.Context) error
 	DeletePairing(ctx context.Context, id uuid.UUID) error
@@ -47,6 +48,9 @@ type Querier interface {
 	// The archived package played longest ago, other than the one being restored
 	// and those played (or archived) since played_before.
 	FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error)
+	// The original must already be archived. Otherwise its archive worker could
+	// include the separately archived rendition in the original pack as well.
+	FindFallbackWarmRequest(ctx context.Context) (FindFallbackWarmRequestRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
@@ -56,6 +60,8 @@ type Querier interface {
 	GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams) (GetArchiveEntryRow, error)
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	GetFallbackEntry(ctx context.Context, arg GetFallbackEntryParams) (GetFallbackEntryRow, error)
+	GetFallbackMaster(ctx context.Context, arg GetFallbackMasterParams) (GetFallbackMasterRow, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 	// and deletes the progress in one transaction, so reading them apart could see neither.
@@ -77,13 +83,16 @@ type Querier interface {
 	// package room for every unfinished upload.
 	HotMediaBytes(ctx context.Context) (int64, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
+	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
+	InsertFallbackEntries(ctx context.Context, arg InsertFallbackEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	InsertVideoArchive(ctx context.Context, arg InsertVideoArchiveParams) (int64, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
 	ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, error)
-	ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]ListArchiveEntriesRow, error)
+	ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error)
 	// Ready packages to look for burned-in bars in: those never checked, or all with recheck.
 	ListCropCandidates(ctx context.Context, arg ListCropCandidatesParams) ([]Video, error)
+	ListFallbackWarmEntries(ctx context.Context, arg ListFallbackWarmEntriesParams) ([]ListFallbackWarmEntriesRow, error)
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.
 	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
@@ -116,6 +125,7 @@ type Querier interface {
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	// Records a package without bars, unless it was replaced in the meantime.
 	MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams) (int64, error)
+	MarkFallbackWarmed(ctx context.Context, arg MarkFallbackWarmedParams) (int64, error)
 	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
 	MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) error
 	// Evicts the package FindEvictionCandidate chose, unless it was evicted or
@@ -147,6 +157,7 @@ type Querier interface {
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
 	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error
+	RemoveFallback(ctx context.Context, videoID uuid.UUID) error
 	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	// Swaps in a package made again from the current one (with its bars cut out).
@@ -154,6 +165,7 @@ type Querier interface {
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	// Archived packages do not count: the worker evicts them from S3 for room.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
+	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error

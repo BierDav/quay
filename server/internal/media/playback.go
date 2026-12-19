@@ -98,6 +98,12 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	if s.Archive != nil && v.State == model.VideoStateReady {
+		object, modified, fallbackErr := s.openFallbackFile(ctx, v, name, start)
+		if fallbackErr != nil || object != nil {
+			return object, modified, fallbackErr
+		}
+	}
 	return s.openStreamFile(ctx, v, name, start)
 }
 

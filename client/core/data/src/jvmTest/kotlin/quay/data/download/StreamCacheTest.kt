@@ -71,6 +71,41 @@ class StreamCacheTest {
     }
 
     @Test
+    fun reportsNetworkBytesOnceWhenAPlayerReadsTheSameSliceTwice() = runBlocking<Unit> {
+        val name = server.segmentName("main", 0)
+        val samples = mutableListOf<Pair<String, Int>>()
+        val cache = StreamCache(
+            root = root,
+            scope = scope,
+            io = Dispatchers.IO,
+            maxBytes = maxBytes,
+            http = HlsHttp(server.client),
+            onMediaTransfer = { url ->
+                object : StreamTransfer {
+                    private var received = 0
+
+                    override fun onBytes(bytes: Int) {
+                        received += bytes
+                    }
+
+                    override fun onEnd() {
+                        samples.add(url.substringAfterLast('/') to received)
+                    }
+                }
+            },
+        )
+        val url = server.masterUrl()
+        val session = cache.open("v1", url) { StreamUrl(url) }
+        assertTrue(session.awaitReady())
+        session.file("init-main.mp4")
+        session.file(name)
+        session.file(name)
+
+        assertEquals(listOf(name to 1_000), samples)
+        assertEquals(1, server.requestsOf(name))
+    }
+
+    @Test
     fun aSlowSegmentDoesNotHoldBackTheOnesAfterIt() = runBlocking<Unit> {
         val slow = server.segmentName("main", 1)
         val gate = CompletableDeferred<Unit>()
@@ -295,6 +330,31 @@ class StreamCacheTest {
         }
         assertEquals(0, growing.requestsOf(growing.segmentName("main", 0)), "the old package was fetched ahead")
         session.close()
+    }
+
+    @Test
+    fun adaptiveStreamsCanUseTheRefreshedUrlDirectly() = runBlocking<Unit> {
+        val cache = cache()
+        val single = cache.open("single", server.masterUrl(), cacheAdaptiveStreams = false) {
+            StreamUrl(server.masterUrl())
+        }
+        assertTrue(single.awaitReady())
+        single.close()
+        val previousPlaylistReads = server.requestsOf("main.m3u8")
+
+        server.files["master.m3u8"] = (
+            FakeHlsServer.MASTER + "#EXT-X-STREAM-INF:BANDWIDTH=600000\nfallback.m3u8\n"
+            ).encodeToByteArray()
+        val stale = server.masterUrl()
+        server.token = "token-2"
+        val fresh = server.masterUrl()
+        val adaptive = cache.open("adaptive", stale, "package", cacheAdaptiveStreams = false) {
+            StreamUrl(fresh, "package")
+        }
+        assertEquals(fresh, adaptive.directUrl())
+        assertEquals(previousPlaylistReads, server.requestsOf("main.m3u8"))
+        assertEquals(0, server.requestsOf("fallback.m3u8"))
+        adaptive.close()
     }
 
     @Test

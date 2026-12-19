@@ -289,6 +289,9 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 func scheduleDelete(ctx context.Context, q *sqlcgen.Queries, video sqlcgen.Video) error {
+	if err := q.RemoveFallback(ctx, video.ID); err != nil {
+		return fmt.Errorf("schedule fallback cleanup: %w", err)
+	}
 	if err := q.ScheduleArchiveCleanup(ctx, video.ID); err != nil {
 		return fmt.Errorf("schedule archive cleanup: %w", err)
 	}

@@ -2,10 +2,11 @@
 -- Bytes in S3 now: packages not evicted or being restored, plus source and
 -- package room for every unfinished upload.
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
-                         THEN v.package_bytes
+                         THEN v.package_bytes + COALESCE(f.size_bytes, 0)
                          WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
                          ELSE 0 END), 0)::bigint
-FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id;
+FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix;
 
 -- name: FindUnarchivedVideo :one
 SELECT v.* FROM videos v
@@ -28,8 +29,9 @@ SELECT sqlc.arg(video_id)::uuid, unnest(sqlc.arg(names)::text[]),
 -- name: FindEvictionCandidate :one
 -- The archived package played longest ago, other than the one being restored
 -- and those played (or archived) since played_before.
-SELECT v.id, v.s3_prefix, v.package_bytes, a.archive_file_id FROM video_archives a
+SELECT v.id, v.s3_prefix, (v.package_bytes + COALESCE(f.size_bytes, 0))::bigint AS package_bytes, a.archive_file_id FROM video_archives a
 JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < sqlc.arg(played_before)::timestamptz
 ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
@@ -43,9 +45,14 @@ WHERE a.video_id = sqlc.arg(video_id) AND a.archive_file_id = sqlc.arg(archive_f
   AND EXISTS (SELECT 1 FROM videos v WHERE v.id = a.video_id AND v.state = 'ready'
                 AND v.s3_prefix IS NOT DISTINCT FROM sqlc.narg(s3_prefix)::text);
 
+-- name: ResetFallbackWarm :exec
+UPDATE video_fallbacks SET warmed_at = NULL, warm_retry_at = NULL WHERE video_id = $1;
+
 -- name: FindRestoreRequest :one
-SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
+SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix,
+       (v.package_bytes + COALESCE(f.size_bytes, 0))::bigint AS package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
   -- Restore into a prefix only once its eviction's cleanup has removed it.
   AND NOT EXISTS (SELECT 1 FROM media_cleanup c WHERE c.object_key = v.s3_prefix)
@@ -53,7 +60,16 @@ ORDER BY a.restore_requested_at DESC
 LIMIT 1;
 
 -- name: ListArchiveEntries :many
-SELECT name, byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 ORDER BY name;
+SELECT e.name, e.byte_offset, e.size_bytes, a.archive_file_id
+FROM video_archive_entries e JOIN video_archives a USING (video_id)
+WHERE e.video_id = sqlc.arg(video_id) AND a.archive_file_id = sqlc.arg(archive_file_id)
+UNION ALL
+SELECT e.name, e.byte_offset, e.size_bytes, f.archive_file_id
+FROM video_fallback_entries e JOIN video_fallbacks f USING (video_id)
+JOIN video_archives a USING (video_id)
+WHERE e.video_id = sqlc.arg(video_id) AND a.archive_file_id = sqlc.arg(archive_file_id)
+  AND f.package_prefix = sqlc.arg(package_prefix)
+ORDER BY name;
 
 -- name: MarkRestoreStarted :exec
 UPDATE video_archives SET restore_started_at = now() WHERE video_id = $1;
@@ -106,7 +122,8 @@ DELETE FROM archive_cleanup WHERE archive_file_id = $1;
 
 -- name: EvictableMediaBytes :one
 -- What FindEvictionCandidate could free with the same arguments.
-SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
+SELECT COALESCE(sum(v.package_bytes + COALESCE(f.size_bytes, 0)), 0)::bigint FROM video_archives a
 JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> sqlc.arg(keep)::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < sqlc.arg(played_before)::timestamptz;

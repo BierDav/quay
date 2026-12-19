@@ -302,12 +302,20 @@ waitForReady:
 		t.Fatal("invalid playback URL")
 	}
 	master := request(http.MethodGet, stream.Path, "", nil, nil, http.StatusOK)
-	for _, rendition := range []string{"main.m3u8", "audio-0.m3u8", "audio-1.m3u8", "subtitles-0.m3u8"} {
+	for _, rendition := range []string{"main.m3u8", "fallback.m3u8", "audio-0.m3u8", "audio-1.m3u8", "subtitles-0.m3u8"} {
 		if !strings.Contains(master.Body.String(), rendition) {
 			t.Fatalf("master does not reference %s", rendition)
 		}
 	}
 	base := strings.TrimSuffix(stream.Path, "master.m3u8")
+	fallback := request(http.MethodGet, base+"fallback.m3u8", "", nil, nil, http.StatusOK)
+	if !strings.Contains(fallback.Body.String(), "segment-fallback-000000.m4s") {
+		t.Fatal("fallback playlist is missing its first slice")
+	}
+	fallbackSlice := request(http.MethodGet, base+"segment-fallback-000000.m4s", "", nil, nil, http.StatusOK)
+	if fallbackSlice.Body.Len() == 0 || fallbackSlice.Body.Len() > 700_000 {
+		t.Fatalf("unexpected fallback slice size: %d bytes", fallbackSlice.Body.Len())
+	}
 	subtitle := request(http.MethodGet, base+"subtitles-0.vtt", "", nil, nil, http.StatusOK)
 	if !strings.Contains(subtitle.Body.String(), "Synthetic caption") {
 		t.Fatal("packaged subtitle is missing its caption")
@@ -316,6 +324,9 @@ waitForReady:
 	segment := request(http.MethodGet, segmentPath, "", nil, map[string]string{"Range": "bytes=0-15"}, http.StatusPartialContent)
 	if segment.Body.Len() != 16 || !strings.HasPrefix(segment.Header().Get("Content-Range"), "bytes 0-15/") {
 		t.Fatal("incorrect range response")
+	}
+	if !strings.HasPrefix(segment.Header().Get("Server-Timing"), "quay-open;dur=") {
+		t.Fatal("the segment response did not report time spent opening storage")
 	}
 	introPath := "/v1/videos/" + video.ID.String() + "/intro"
 	introHeaders := map[string]string{"Content-Type": "application/json"}

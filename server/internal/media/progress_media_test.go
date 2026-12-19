@@ -25,7 +25,7 @@ func TestRemuxReportsFFmpegProgress(t *testing.T) {
 		crop  *model.VideoCrop
 		stage string
 	}{
-		{nil, stagePackaging},
+		{nil, stageEncoding}, // The original is copied, but the fallback is encoded.
 		{&model.VideoCrop{Width: 640, Height: 272, Y: 44}, stageEncoding},
 	} {
 		var recorder progressRecorder

@@ -320,6 +320,9 @@ func (s *Service) evict(ctx context.Context, candidate sqlcgen.FindEvictionCandi
 			return err
 		}
 		evicted = true
+		if err := q.ResetFallbackWarm(ctx, candidate.ID); err != nil {
+			return err
+		}
 		if candidate.S3Prefix == nil {
 			return nil
 		}
@@ -381,24 +384,14 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 		return true, startErr
 	}
 	started := time.Now()
-	entries, err := q.ListArchiveEntries(ctx, request.VideoID)
+	entries, err := q.ListArchiveEntries(ctx, sqlcgen.ListArchiveEntriesParams{
+		VideoID: request.VideoID, ArchiveFileID: request.ArchiveFileID, PackagePrefix: prefix,
+	})
 	if err != nil {
 		return true, err
 	}
 	sortForPlayback(entries)
-	copies, copyCtx := errgroup.WithContext(ctx)
-	copies.SetLimit(restoreConcurrency)
-	for _, entry := range entries {
-		copies.Go(func() error {
-			body, readErr := s.Archive.Range(copyCtx, request.ArchiveFileID, entry.ByteOffset, entry.SizeBytes)
-			if readErr != nil {
-				return fmt.Errorf("read %s: %w", entry.Name, readErr)
-			}
-			defer func() { _ = body.Close() }()
-			return s.Storage.Put(copyCtx, prefix+"/"+entry.Name, body, entry.SizeBytes, packageContentType(entry.Name))
-		})
-	}
-	if copyErr := copies.Wait(); copyErr != nil {
+	if copyErr := s.copyArchiveEntries(ctx, prefix, entries); copyErr != nil {
 		return true, errors.Join(fmt.Errorf("restore %s: %w", request.VideoID, copyErr), abandon())
 	}
 	count, err := q.MarkVideoRestored(ctx, request.VideoID)
@@ -411,6 +404,28 @@ func (s *Service) restoreNext(ctx context.Context, logger *slog.Logger) (bool, e
 	logger.Info("restored package from the archive", "video_id", request.VideoID, "files", len(entries),
 		"bytes", request.PackageBytes, "restore_ms", time.Since(started).Milliseconds())
 	return true, nil
+}
+
+func (s *Service) copyArchiveEntries(ctx context.Context, prefix string, entries []sqlcgen.ListArchiveEntriesRow) error {
+	copies, copyCtx := errgroup.WithContext(ctx)
+	copies.SetLimit(restoreConcurrency)
+	for _, entry := range entries {
+		if copyCtx.Err() != nil {
+			break
+		}
+		copies.Go(func() error {
+			body, readErr := s.Archive.Range(copyCtx, entry.ArchiveFileID, entry.ByteOffset, entry.SizeBytes)
+			if readErr != nil {
+				return fmt.Errorf("read %s: %w", entry.Name, readErr)
+			}
+			defer func() { _ = body.Close() }()
+			return s.Storage.Put(copyCtx, prefix+"/"+entry.Name, body, entry.SizeBytes, packageContentType(entry.Name))
+		})
+	}
+	if err := copies.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // sortForPlayback orders a package's files the way a player reads them:
@@ -519,16 +534,20 @@ func (s *Service) openStreamFile(ctx context.Context, video sqlcgen.Video, name 
 			_ = object.Close()
 		}
 	}
-	file := &archiveFile{ctx: ctx, archive: s.Archive, id: archived.ArchiveFileID, base: entry.ByteOffset, size: entry.SizeBytes}
+	return s.openArchivedFile(ctx, archived.ArchiveFileID, entry.ByteOffset, entry.SizeBytes, archived.ArchivedAt, start)
+}
+
+func (s *Service) openArchivedFile(ctx context.Context, id string, offset, size int64, modified time.Time, start StreamStart) (io.ReadSeekCloser, time.Time, error) {
+	file := &archiveFile{ctx: ctx, archive: s.Archive, id: id, base: offset, size: size}
 	// Open the read where the response starts, before its headers go out, so
 	// a Drive failure is an error status rather than a truncated body.
-	if at := start.at(file.size, archived.ArchivedAt); at > 0 && at < file.size {
+	if at := start.at(file.size, modified); at > 0 && at < file.size {
 		file.pos = at
 	}
 	if err := file.open(); err != nil {
 		return nil, time.Time{}, err
 	}
-	return file, archived.ArchivedAt, nil
+	return file, modified, nil
 }
 
 func (start StreamStart) at(size int64, modified time.Time) int64 {
