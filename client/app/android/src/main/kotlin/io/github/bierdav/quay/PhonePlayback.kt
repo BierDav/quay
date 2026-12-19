@@ -25,6 +25,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToOneOrNull
@@ -863,6 +864,7 @@ internal class PhonePreload(
 /** The phone's own ExoPlayer: streams from the server go through the stream cache while one of its sessions is open. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder(app)
+    .setBandwidthMeter(DefaultBandwidthMeter.getSingletonInstance(app))
     .setMediaSourceFactory(LivePackageMediaSourceFactory(StreamCacheDataSource.Factory(DefaultDataSource.Factory(app))))
     .setLoadControl(phoneLoadControl(Runtime.getRuntime().maxMemory()))
     .setSeekBackIncrementMs(10_000)

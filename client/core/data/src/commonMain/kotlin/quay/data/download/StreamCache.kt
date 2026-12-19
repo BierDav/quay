@@ -44,6 +44,12 @@ data class StreamUrl(val url: String, val packageId: String? = null)
  */
 class StreamPackageChangedException : IllegalStateException("The server replaced the package this stream plays")
 
+/** Observes one network request for a media segment, including prefetches. */
+interface StreamTransfer {
+    fun onBytes(bytes: Int)
+    fun onEnd()
+}
+
 /**
  * Keeps what the player streams on disk, up to [maxBytes]: every file a player asks for goes through it, and while
  * a video plays it fetches ahead of the playhead to the end of the video, as far as the size allows. It makes room
@@ -63,6 +69,7 @@ class StreamCache(
     private val retryDelaysMs: List<Long> = STREAM_RETRY_DELAYS_MS,
     /** How often the playlists of a package still being made are read again for the segments added since. */
     internal val liveReloadMs: Long = LIVE_RELOAD_MS,
+    private val onMediaTransfer: ((String) -> StreamTransfer)? = null,
 ) {
     private val lock = Mutex()
     private var index: MutableMap<String, MutableMap<String, Long>>? = null
@@ -316,6 +323,8 @@ class StreamCache(
         http.file(url, dest, onBytes)
 
     internal suspend fun fetchText(url: String) = http.text(url)
+
+    internal fun beginMediaTransfer(url: String): StreamTransfer? = onMediaTransfer?.invoke(url)
 
     internal val retries get() = retryDelaysMs
 
@@ -743,7 +752,8 @@ class StreamSession internal constructor(
         val dir = cache.dir(videoId)
         val part = Path(dir, "$name.part")
         val dest = Path(dir, name)
-        val start = segments.firstOrNull { it.name == name }?.start ?: INIT_START
+        val segment = segments.firstOrNull { it.name == name }
+        val start = segment?.start ?: INIT_START
         // Another fetch of it may have finished since the caller last looked: fetch it only once.
         if (cache.has(videoId, name)) return dest
 
@@ -759,15 +769,22 @@ class StreamSession internal constructor(
                 var written = 0L
                 withFreshUrl { url ->
                     written = 0L
-                    cache.fetchFile(resolveUrl(url, name), part) { bytes ->
-                        written += bytes
-                        if (written > held) {
-                            if (!reserve(written - held)) {
-                                if (written > largestSegment) largestSegment = written
-                                throw NoRoomException()
+                    val fileUrl = resolveUrl(url, name)
+                    val transfer = segment?.let { cache.beginMediaTransfer(fileUrl) }
+                    try {
+                        cache.fetchFile(fileUrl, part) { bytes ->
+                            transfer?.onBytes(bytes)
+                            written += bytes
+                            if (written > held) {
+                                if (!reserve(written - held)) {
+                                    if (written > largestSegment) largestSegment = written
+                                    throw NoRoomException()
+                                }
+                                held = written
                             }
-                            held = written
                         }
+                    } finally {
+                        transfer?.onEnd()
                     }
                 }
             }
