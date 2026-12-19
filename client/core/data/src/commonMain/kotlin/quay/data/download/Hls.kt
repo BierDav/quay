@@ -92,8 +92,8 @@ internal object Hls {
 
     /**
      * Whether [new] is [old] as it is now: the same text, a growing playlist that lists more segments after the same
-     * ones (and may have ended since), or a master playlist with the same variants and at least the same renditions
-     * (a package published as it is made gains its subtitles at the end).
+     * ones (and may have ended since), or a master playlist that retains the existing variant and rendition URIs.
+     * A package can gain subtitles when it finishes or a smaller video variant after backfill.
      */
     fun continues(old: String, new: String): Boolean {
         if (old == new) return true
@@ -101,7 +101,7 @@ internal object Hls {
             if (!isMaster(old) || !isMaster(new)) return false
             val before = parseMaster(old)
             val after = parseMaster(new)
-            return before.variants.map { it.uri } == after.variants.map { it.uri } &&
+            return after.variants.map { it.uri }.containsAll(before.variants.map { it.uri }) &&
                 after.renditions.map { it.uri }.containsAll(before.renditions.map { it.uri })
         }
         val before = parseMedia(old)
