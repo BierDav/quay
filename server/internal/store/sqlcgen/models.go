@@ -301,6 +301,24 @@ type VideoArchiveEntry struct {
 	SizeBytes  int64
 }
 
+type VideoFallback struct {
+	VideoID        uuid.UUID
+	PackagePrefix  string
+	ArchiveFileID  string
+	SizeBytes      int64
+	MasterPlaylist []byte
+	PublishedAt    time.Time
+	WarmedAt       *time.Time
+	WarmRetryAt    *time.Time
+}
+
+type VideoFallbackEntry struct {
+	VideoID    uuid.UUID
+	Name       string
+	ByteOffset int64
+	SizeBytes  int64
+}
+
 type VideoProcessing struct {
 	ID        uuid.UUID
 	TitleID   uuid.UUID

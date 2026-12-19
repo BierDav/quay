@@ -171,6 +171,37 @@ func TestCutBarsEncodesThePictureAlone(t *testing.T) {
 	}
 }
 
+func TestEncodeArchivedFallbackKeepsOriginalMedia(t *testing.T) {
+	t.Parallel()
+	needTools(t)
+	ctx := t.Context()
+	packageDir, _, _, _ := packageLocal(ctx, t, synthesize(ctx, t, t.TempDir(), false))
+	original, err := os.OpenRoot(packageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = original.Close() }()
+	before, err := original.ReadFile("main.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fallback, err := encodeArchivedFallback(ctx, dir, dirOpener(packageDir), true)
+	if err != nil || fallback == nil {
+		t.Fatalf("encode fallback: %v, %v", fallback, err)
+	}
+	playlist := filepath.Join(dir, "fallback.m3u8")
+	streams := probeFile(t, playlist).Streams
+	if len(streams) != 1 || streams[0].Type != "video" || streams[0].Codec != "h264" {
+		t.Fatalf("fallback should use the existing separate audio tracks: %+v", streams)
+	}
+	firstRowLuma(t, playlist, fallback.Width)
+	after, err := original.ReadFile("main.m3u8")
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("original playlist changed: %v", err)
+	}
+}
+
 // dirStorage serves package files from a local directory per prefix.
 type dirStorage struct {
 	Storage

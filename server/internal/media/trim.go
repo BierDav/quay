@@ -197,6 +197,9 @@ func (s *Service) swapPackage(ctx context.Context, video sqlcgen.Video, prefix s
 		if count != 1 {
 			return ErrPackageChanged
 		}
+		if err := q.RemoveFallback(ctx, video.ID); err != nil {
+			return err
+		}
 		if err := q.ScheduleArchiveCleanup(ctx, video.ID); err != nil {
 			return err
 		}

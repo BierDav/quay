@@ -38,8 +38,9 @@ func (q *Queries) DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) err
 }
 
 const evictableMediaBytes = `-- name: EvictableMediaBytes :one
-SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
+SELECT COALESCE(sum(v.package_bytes + COALESCE(f.size_bytes, 0)), 0)::bigint FROM video_archives a
 JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
 `
@@ -58,8 +59,9 @@ func (q *Queries) EvictableMediaBytes(ctx context.Context, arg EvictableMediaByt
 }
 
 const findEvictionCandidate = `-- name: FindEvictionCandidate :one
-SELECT v.id, v.s3_prefix, v.package_bytes, a.archive_file_id FROM video_archives a
+SELECT v.id, v.s3_prefix, (v.package_bytes + COALESCE(f.size_bytes, 0))::bigint AS package_bytes, a.archive_file_id FROM video_archives a
 JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
 ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
@@ -93,8 +95,10 @@ func (q *Queries) FindEvictionCandidate(ctx context.Context, arg FindEvictionCan
 }
 
 const findRestoreRequest = `-- name: FindRestoreRequest :one
-SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
+SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix,
+       (v.package_bytes + COALESCE(f.size_bytes, 0))::bigint AS package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
   -- Restore into a prefix only once its eviction's cleanup has removed it.
   AND NOT EXISTS (SELECT 1 FROM media_cleanup c WHERE c.object_key = v.s3_prefix)
@@ -207,10 +211,11 @@ func (q *Queries) GetStreamArchive(ctx context.Context, videoID uuid.UUID) (GetS
 
 const hotMediaBytes = `-- name: HotMediaBytes :one
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
-                         THEN v.package_bytes
+                         THEN v.package_bytes + COALESCE(f.size_bytes, 0)
                          WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 `
 
 // Bytes in S3 now: packages not evicted or being restored, plus source and
@@ -290,17 +295,33 @@ func (q *Queries) ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, err
 }
 
 const listArchiveEntries = `-- name: ListArchiveEntries :many
-SELECT name, byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 ORDER BY name
+SELECT e.name, e.byte_offset, e.size_bytes, a.archive_file_id
+FROM video_archive_entries e JOIN video_archives a USING (video_id)
+WHERE e.video_id = $1 AND a.archive_file_id = $2
+UNION ALL
+SELECT e.name, e.byte_offset, e.size_bytes, f.archive_file_id
+FROM video_fallback_entries e JOIN video_fallbacks f USING (video_id)
+JOIN video_archives a USING (video_id)
+WHERE e.video_id = $1 AND a.archive_file_id = $2
+  AND f.package_prefix = $3
+ORDER BY name
 `
 
-type ListArchiveEntriesRow struct {
-	Name       string
-	ByteOffset int64
-	SizeBytes  int64
+type ListArchiveEntriesParams struct {
+	VideoID       uuid.UUID
+	ArchiveFileID string
+	PackagePrefix string
 }
 
-func (q *Queries) ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]ListArchiveEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listArchiveEntries, videoID)
+type ListArchiveEntriesRow struct {
+	Name          string
+	ByteOffset    int64
+	SizeBytes     int64
+	ArchiveFileID string
+}
+
+func (q *Queries) ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listArchiveEntries, arg.VideoID, arg.ArchiveFileID, arg.PackagePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +329,12 @@ func (q *Queries) ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]
 	items := []ListArchiveEntriesRow{}
 	for rows.Next() {
 		var i ListArchiveEntriesRow
-		if err := rows.Scan(&i.Name, &i.ByteOffset, &i.SizeBytes); err != nil {
+		if err := rows.Scan(
+			&i.Name,
+			&i.ByteOffset,
+			&i.SizeBytes,
+			&i.ArchiveFileID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -395,6 +421,15 @@ DELETE FROM archive_cleanup WHERE archive_file_id = $1
 
 func (q *Queries) RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error {
 	_, err := q.db.Exec(ctx, removeArchiveCleanup, archiveFileID)
+	return err
+}
+
+const resetFallbackWarm = `-- name: ResetFallbackWarm :exec
+UPDATE video_fallbacks SET warmed_at = NULL, warm_retry_at = NULL WHERE video_id = $1
+`
+
+func (q *Queries) ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, resetFallbackWarm, videoID)
 	return err
 }
 

@@ -79,15 +79,15 @@ func fallbackVideo(probe probeResult, video *model.VideoInfo) *model.VideoInfo {
 	return nil
 }
 
-func appendFallbackCodec(args []string, video *model.VideoInfo, crop *model.VideoCrop) []string {
+func appendFallbackCodec(args []string, stream int, video *model.VideoInfo, crop *model.VideoCrop) []string {
+	spec := ":v:" + strconv.Itoa(stream)
 	filter := fmt.Sprintf("scale=%d:%d", video.Width, video.Height)
 	if crop != nil {
 		filter = fmt.Sprintf("crop=%d:%d:%d:%d,%s", crop.Width, crop.Height, crop.X, crop.Y, filter)
 	}
-	return append(args, "-map", "0:V:0", "-c:v:1", "libx264", "-preset:v:1", "veryfast", "-tune:v:1", "zerolatency",
-		"-threads:v:1", "2", "-crf:v:1", "21", "-maxrate:v:1", strconv.Itoa(fallbackBitrate), "-bufsize:v:1", "1100k",
-		"-pix_fmt:v:1", "yuv420p", "-force_key_frames:v:1", "expr:gte(t,n_forced*2)",
-		"-filter:v:1", filter)
+	return append(args, "-c"+spec, "libx264", "-preset"+spec, "veryfast", "-tune"+spec, "zerolatency",
+		"-threads"+spec, "2", "-crf"+spec, "21", "-maxrate"+spec, strconv.Itoa(fallbackBitrate), "-bufsize"+spec, "1100k",
+		"-pix_fmt"+spec, "yuv420p", "-force_key_frames"+spec, "expr:gte(t,n_forced*2)", "-filter"+spec, filter)
 }
 
 func hasBothVideoPlaylists(master []byte) bool {

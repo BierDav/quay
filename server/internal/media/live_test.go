@@ -73,6 +73,18 @@ func (m *memoryStorage) Remove(_ context.Context, key string, prefix bool) error
 	return nil
 }
 
+func (m *memoryStorage) List(_ context.Context, prefix string) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	objects := make(map[string]int64)
+	for key, data := range m.objects {
+		if strings.HasPrefix(key, prefix+"/") {
+			objects[key] = int64(len(data))
+		}
+	}
+	return objects, nil
+}
+
 func (*memoryStorage) Abort(context.Context, string, string) error { return nil }
 
 func (m *memoryStorage) text(key string) string {

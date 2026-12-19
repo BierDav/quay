@@ -60,6 +60,7 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 		tiers.Go(func() { s.runArchive(ctx, logger) })
 		tiers.Go(func() { s.runRestore(ctx, logger) })
 		tiers.Go(func() { s.runEvict(ctx, logger) })
+		tiers.Go(func() { s.runFallbackWarm(ctx, logger) })
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -583,7 +584,8 @@ func remux(
 			}
 			args = append(args, "-b:v:0", strconv.FormatInt(bitrate, 10))
 		}
-		args = appendFallbackCodec(args, fallback, crop)
+		args = append(args, "-map", "0:V:0")
+		args = appendFallbackCodec(args, 1, fallback, crop)
 		if live != nil {
 			live.fallback = fallback
 		}

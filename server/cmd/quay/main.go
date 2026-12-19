@@ -4,6 +4,7 @@
 //   - migrate: apply embedded PostgreSQL migrations under an advisory lock
 //   - watch-sync: synchronize watched episodes with an opted-in SerienStream account
 //   - trim-bars: cut black bars burned into already packaged videos out of them
+//   - backfill-fallback: add a low-bandwidth rendition to an existing package
 //   - openapi: emit the deterministic OpenAPI 3.1 contract from registered handlers
 package main
 
@@ -53,7 +54,7 @@ func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|openapi> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|backfill-fallback|openapi> [flags]")
 		return 2
 	}
 
@@ -72,10 +73,12 @@ func run() int {
 		err = runWatchSync(ctx, logger, os.Args[2:])
 	case "trim-bars":
 		err = runTrimBars(ctx, logger, os.Args[2:])
+	case "backfill-fallback":
+		err = runBackfillFallback(ctx, logger, os.Args[2:])
 	case "openapi":
 		err = runOpenAPI(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, or openapi)", os.Args[1])
+		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, backfill-fallback, or openapi)", os.Args[1])
 	}
 
 	if err != nil {
@@ -274,26 +277,57 @@ func runTrimBars(ctx context.Context, logger *slog.Logger, args []string) error 
 		}
 		opts.VideoID = &id
 	}
+	videos, scratch, err := openMediaMaintenance(ctx)
+	if err != nil {
+		return err
+	}
+	defer videos.DB.Close()
+	report, err := videos.TrimBars(ctx, scratch, opts, logger)
+	logger.Info("trim-bars finished", "checked", report.Checked, "trimmed", report.Trimmed, "failed", report.Failed, "dry_run", *dryRun)
+	return err
+}
+
+func runBackfillFallback(ctx context.Context, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("backfill-fallback", flag.ContinueOnError)
+	videoID := fs.String("video", "", "ID of the ready video to upgrade")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*videoID)
+	if err != nil || id == uuid.Nil || fs.NArg() != 0 {
+		return errors.New("usage: quay backfill-fallback -video <video-id>")
+	}
+	videos, scratch, err := openMediaMaintenance(ctx)
+	if err != nil {
+		return err
+	}
+	defer videos.DB.Close()
+	published, err := videos.BackfillFallback(ctx, scratch, id)
+	if err != nil {
+		return err
+	}
+	logger.Info("fallback backfill finished", "video_id", id, "published", published)
+	return nil
+}
+
+func openMediaMaintenance(ctx context.Context) (*media.Service, string, error) {
 	cfg, err := config.LoadWorker(nil)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	s, err := store.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
 	bucket, err := s3.Open(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, "", err
+	}
+	videos := &media.Service{DB: db, Storage: bucket, Limit: cfg.StorageLimit}
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
-	report, err := videos.TrimBars(ctx, cfg.ScratchDir, opts, logger)
-	logger.Info("trim-bars finished", "checked", report.Checked, "trimmed", report.Trimmed, "failed", report.Failed, "dry_run", *dryRun)
-	return err
+	return videos, cfg.ScratchDir, nil
 }
 
 func runWatchSync(ctx context.Context, logger *slog.Logger, args []string) error {
