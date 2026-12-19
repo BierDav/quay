@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,6 +116,58 @@ func storeLegacyPackage(t *testing.T, f *liveFixture) (uuid.UUID, string) {
 		t.Fatal(err)
 	}
 	return video.ID, legacyMaster
+}
+
+func TestStageFallbackSourceFromEvictedArchive(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	archive := &backfillArchive{files: make(map[string][]byte)}
+	f.service.Archive = archive
+	id, _ := storeLegacyPackage(t, f)
+	if archivedID, worked, err := f.service.archiveNext(f.ctx, nil, f.logger); err != nil || !worked || archivedID != id {
+		t.Fatalf("archive legacy package: %v, %t, %v", archivedID, worked, err)
+	}
+	q := f.db.Queries()
+	video, err := q.GetVideo(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := f.service.packageOpener(video)
+	dir := t.TempDir()
+	if err = joinPlaylist(f.ctx, open, "main.m3u8", filepath.Join(dir, "reference.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := q.FindEvictionCandidate(f.ctx, sqlcgen.FindEvictionCandidateParams{PlayedBefore: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evicted, evictErr := f.service.evict(f.ctx, candidate); evictErr != nil || !evicted {
+		t.Fatalf("evict package: %t, %v", evicted, evictErr)
+	}
+	f.service.cleanMedia(f.ctx, f.logger)
+	before := archive.reads.Load()
+	if err = f.service.stageFallbackSource(f.ctx, video, open, filepath.Join(dir, "staged.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if reads := archive.reads.Load() - before; reads != 3 {
+		t.Fatalf("staging used %d archive reads, want one each for the playlist, init, and media", reads)
+	}
+	files, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = files.Close() }()
+	want, err := files.ReadFile("reference.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := files.ReadFile("staged.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("the staged source differs from the original joined playlist")
+	}
 }
 
 func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
