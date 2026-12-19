@@ -13,8 +13,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
-import quay.api.connect.ConnectVideoProcessing
 import quay.api.connect.ConnectStreamException
+import quay.api.connect.ConnectVideoProcessing
 import quay.api.generated.models.ConnectCommand
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectMedia
@@ -311,13 +311,8 @@ class QuayConnect(
 
     private suspend fun sendReports() {
         for (playback in reports) {
-            val previous = lastSent
             val current = stream
-            val due = previous == null || previous.stream != current ||
-                previous.playback?.differs(playback) != false ||
-                playback == null || previous.at.elapsedNow() >= REPORT_INTERVAL ||
-                kotlin.math.abs(previous.expected() - playback.positionSeconds) > SEEK_SLACK_SECONDS
-            if (!due || !onlineState.value) continue
+            if (!onlineState.value || !reportIsDue(playback)) continue
             var claimed = true
             val sent = attempt(quiet = true) {
                 if (waitingForPlaybackState.value && playback != null) {
@@ -331,6 +326,13 @@ class QuayConnect(
                 lastSent = Sent(playback, time.markNow(), current)
             }
         }
+    }
+
+    private fun reportIsDue(playback: ConnectPlayback?): Boolean {
+        val previous = lastSent ?: return true
+        return previous.stream != stream || playback == null || previous.playback?.differs(playback) != false ||
+            previous.at.elapsedNow() >= REPORT_INTERVAL ||
+            kotlin.math.abs(previous.expected() - playback.positionSeconds) > SEEK_SLACK_SECONDS
     }
 
     fun pause(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.PAUSE, paused = true)

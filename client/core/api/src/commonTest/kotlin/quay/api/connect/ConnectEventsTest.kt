@@ -57,7 +57,41 @@ class ConnectEventsTest {
     private companion object {
         val STREAM = listOf(
             """{"event":"hello","data":{"deviceId":"mac-1"}}""",
-            """{"event":"devices","data":{"devices":[{"id":"tv","name":"Living room","kind":"tv","canPlay":true,"active":true,"connectedAt":"2026-12-15T20:00:00Z","updatedAt":"2026-12-15T20:00:05Z","playback":{"titleId":"0195a000-0000-7000-8000-000000000001","videoId":"0195a000-0000-7000-8000-000000000002","title":"Arrival","positionSeconds":600,"durationSeconds":6960,"paused":false}},{"id":"mac-1","name":"Quay on Mac","kind":"desktop","canPlay":true,"active":false,"connectedAt":"2026-12-15T20:00:00Z","updatedAt":"2026-12-15T20:00:00Z"}]}}""",
+            """
+            {
+              "event": "devices",
+              "data": {
+                "devices": [
+                  {
+                    "id": "tv",
+                    "name": "Living room",
+                    "kind": "tv",
+                    "canPlay": true,
+                    "active": true,
+                    "connectedAt": "2026-12-15T20:00:00Z",
+                    "updatedAt": "2026-12-15T20:00:05Z",
+                    "playback": {
+                      "titleId": "0195a000-0000-7000-8000-000000000001",
+                      "videoId": "0195a000-0000-7000-8000-000000000002",
+                      "title": "Arrival",
+                      "positionSeconds": 600,
+                      "durationSeconds": 6960,
+                      "paused": false
+                    }
+                  },
+                  {
+                    "id": "mac-1",
+                    "name": "Quay on Mac",
+                    "kind": "desktop",
+                    "canPlay": true,
+                    "active": false,
+                    "connectedAt": "2026-12-15T20:00:00Z",
+                    "updatedAt": "2026-12-15T20:00:00Z"
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
             """{"event":"future","data":{"something":"new"}}""",
             """not json""",
             """{"event":"command","data":{"id":"c1","from":"phone","action":"seek","positionSeconds":1200}}""",

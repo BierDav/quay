@@ -80,11 +80,11 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.ConnectDevice
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.connect_device_offline
 import quay.ui.resources.connect_open_title
 import quay.ui.resources.connect_pause
 import quay.ui.resources.connect_play
 import quay.ui.resources.connect_this_device
-import quay.ui.resources.connect_device_offline
 import quay.ui.resources.connect_through_hide
 import quay.ui.resources.connect_through_show
 import quay.ui.resources.connect_watch_on
@@ -139,7 +139,11 @@ internal fun ConnectBar(
             SeekOrDevice(playing, device, state, look, isThis = device.id == connect.identity.id)
         }
         Box(Modifier.size(PLAY_SIZE).staggered(stagger[2]), contentAlignment = Alignment.Center) {
-            if (playing != null) PlayPauseToggle(connect, playing, look) else if (state.online) OpenCaret(expanded)
+            if (playing != null) {
+                PlayPauseToggle(connect, playing, look)
+            } else if (state.online) {
+                OpenCaret(expanded)
+            }
         }
     }
 }
