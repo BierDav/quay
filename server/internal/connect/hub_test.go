@@ -64,6 +64,44 @@ func activeID(devices []Device) string {
 	return ""
 }
 
+func TestOfflinePlaybackClaimsAfterActivePlayerCloses(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	tv := mustConnect(t, h, profile, "tv", KindTV)
+	phone := mustConnect(t, h, profile, "phone", KindPhone)
+	laptop := mustConnect(t, h, profile, "laptop", KindDesktop)
+	if err := h.Claim(profile, tv.DeviceID(), &Playback{Media: media(), Paused: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Claim(profile, phone.DeviceID(), &Playback{Media: media()}); !errors.Is(err, ErrPlaybackOwned) {
+		t.Fatalf("claim while paused = %v, want ErrPlaybackOwned", err)
+	}
+	noCommand(t, tv)
+	if err := h.Report(profile, tv.DeviceID(), nil); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, device := range []*Session{phone, laptop} {
+		go func() {
+			<-start
+			results <- h.Claim(profile, device.DeviceID(), &Playback{Media: media()})
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if (first != nil || !errors.Is(second, ErrPlaybackOwned)) &&
+		(second != nil || !errors.Is(first, ErrPlaybackOwned)) {
+		t.Fatalf("claims = %v and %v, want one success and one conflict", first, second)
+	}
+	if active := activeID(h.Devices(profile)); active != phone.DeviceID() && active != laptop.DeviceID() {
+		t.Fatalf("active = %q, want phone or laptop", active)
+	}
+	noCommand(t, phone)
+	noCommand(t, laptop)
+}
+
 func TestDevicesAreScopedToTheirProfile(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHub()

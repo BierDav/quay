@@ -106,9 +106,9 @@ internal object Hls {
         }
         val before = parseMedia(old)
         val after = parseMedia(new)
-        return !before.ended && before.segments.isNotEmpty() && before.initUris == after.initUris &&
-            after.segments.size >= before.segments.size &&
-            after.segments.subList(0, before.segments.size).map { it.uri } == before.segments.map { it.uri }
+        return !before.ended && before.segments.isNotEmpty() &&
+            after.initUris.take(before.initUris.size) == before.initUris &&
+            after.segments.take(before.segments.size) == before.segments
     }
 
     /** The value of attribute [name] in a tag line such as `#EXT-X-MEDIA:TYPE=AUDIO,URI="a.m3u8"`. */

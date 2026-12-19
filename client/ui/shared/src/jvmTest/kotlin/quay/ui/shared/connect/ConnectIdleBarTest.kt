@@ -147,11 +147,12 @@ internal class ConnectIdleBarTest : ConnectOverlayHarness() {
         }
 
     @Test
-    fun `the bar hides while this device is offline`() = runDesktopComposeUiTest(420, 860) {
+    fun `the bar shows the local device while offline`() = runDesktopComposeUiTest(420, 860) {
         val f = overlay(wide = false, playback = null)
         onNodeWithTag(BAR_TAG).assertExists()
         f.host.connect.stop()
-        waitUntil(timeoutMillis = 3_000) { !exists(BAR_TAG) }
+        waitForIdle()
+        onNodeWithTag(DEVICE_LINE_TAG, useUnmergedTree = true).assert(hasText("Pixel · Offline"))
         f.scope.cancel()
     }
 

@@ -65,7 +65,10 @@ data class ProcessingText(val headline: String, val detail: String?) {
 fun processingText(processing: VideoProcessing): ProcessingText {
     val percent = processing.progress?.let { "${(it * 100).toInt()}%" }
     return when (processing.state) {
-        VideoState.UPLOADING -> ProcessingText(quayString(Res.string.processing_uploading), percent)
+        VideoState.UPLOADING -> ProcessingText(
+            quayString(Res.string.processing_uploading),
+            listOfNotNull(percent, processing.stage?.let { stageName(it) }).joinToString(" · ").ifEmpty { null },
+        )
 
         VideoState.QUEUED -> ProcessingText(quayString(Res.string.processing_queued), null)
 
@@ -95,7 +98,7 @@ private fun VideoProcessing.icon(): ImageVector = when (state) {
     else -> Icons.Rounded.Movie
 }
 
-/** [VideoProcessing.progress], easing from one synced value to the next instead of jumping. */
+/** [VideoProcessing.progress], easing from one live update to the next instead of jumping. */
 @Composable
 private fun animatedProgress(processing: VideoProcessing): Float? {
     val target = processing.progress ?: return null

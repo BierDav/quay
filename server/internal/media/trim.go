@@ -297,14 +297,56 @@ func joinPlaylist(ctx context.Context, open packageOpener, playlist, target stri
 	if err != nil {
 		return fmt.Errorf("open %s: %w", playlist, err)
 	}
-	initName, segments, err := parseVideoPlaylist(file)
+	text, err := io.ReadAll(io.LimitReader(file, (4<<20)+1))
 	_ = file.Close()
+	if err != nil {
+		return err
+	}
+	if len(text) > 4<<20 {
+		return errors.New("video playlist exceeds the supported size")
+	}
+	sections, err := parseVideoPlaylistSections(strings.NewReader(string(text)))
 	if err != nil {
 		return fmt.Errorf("%s: %w", playlist, err)
 	}
-	stream := &chainReader{ctx: ctx, open: open, names: append([]string{initName}, segments...)}
+	if len(sections) > 1 {
+		return joinPlaylistSections(ctx, open, sections, text, target)
+	}
+	stream := &chainReader{ctx: ctx, open: open, names: append([]string{sections[0].init}, sections[0].segments...)}
 	defer func() { _ = stream.Close() }()
 	return writeFile(target, stream)
+}
+
+func joinPlaylistSections(ctx context.Context, open packageOpener, sections []videoPlaylistSection, text []byte, target string) error {
+	dir, err := os.MkdirTemp(filepath.Dir(target), "quay-hls-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	copied := make(map[string]bool)
+	for _, section := range sections {
+		for _, name := range append([]string{section.init}, section.segments...) {
+			if copied[name] {
+				continue
+			}
+			if err := copyPackageFile(ctx, open, name, filepath.Join(dir, name)); err != nil {
+				return err
+			}
+			copied[name] = true
+		}
+	}
+	manifest := filepath.Join(dir, "playlist.m3u8")
+	if err := writeFile(manifest, strings.NewReader(string(text))); err != nil {
+		return err
+	}
+	//nolint:gosec // Fixed executable and flags, with scratch files only.
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
+		"-protocol_whitelist", "file", "-i", manifest, "-map", "0", "-c", "copy",
+		"-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-f", "mp4", target)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("ffmpeg could not join the playlist: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func copyPackageFile(ctx context.Context, open packageOpener, name, target string) error {

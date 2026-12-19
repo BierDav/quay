@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import quay.api.connect.ConnectEvent
 import quay.api.connect.ConnectIdentity
 import quay.api.connect.ConnectStreamException
+import quay.api.connect.ConnectVideoProcessing
 import quay.api.generated.models.ConnectCommand
 import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectMedia
@@ -86,7 +87,12 @@ class QuayConnect(
     private val store: ConnectDeviceStore = InMemoryConnectDeviceStore(),
 ) {
     private val devicesState = MutableStateFlow<List<ConnectDevice>>(emptyList())
+    private val processingState = MutableStateFlow<List<ConnectVideoProcessing>>(emptyList())
+
+    /** Online-only processing and availability for unfinished videos. */
+    val processing: StateFlow<List<ConnectVideoProcessing>> = processingState.asStateFlow()
     private val onlineState = MutableStateFlow(false)
+    private val waitingForPlaybackState = MutableStateFlow(false)
     private val errorState = MutableStateFlow<String?>(null)
 
     /** The profile's online devices, this one included, the active one first. */
@@ -94,6 +100,9 @@ class QuayConnect(
 
     /** Whether this device's stream is open. */
     val online: StateFlow<Boolean> = onlineState.asStateFlow()
+
+    /** Local playback is continuing privately while another device owns the active session. */
+    val waitingForPlayback: StateFlow<Boolean> = waitingForPlaybackState.asStateFlow()
 
     /** The last command that failed, for a moment's notice; [clearError] dismisses it. */
     val error: StateFlow<String?> = errorState.asStateFlow()
@@ -162,6 +171,8 @@ class QuayConnect(
                     // Offline or the server restarted: reconnect below.
                 }
                 onlineState.value = false
+                devicesState.value = emptyList()
+                processingState.value = emptyList()
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
             }
@@ -187,20 +198,22 @@ class QuayConnect(
         job = null
         onlineState.value = false
         devicesState.value = emptyList()
+        processingState.value = emptyList()
     }
 
     private suspend fun handle(event: ConnectEvent) {
         when (event) {
             ConnectEvent.Online -> {
-                onlineState.value = true
-                // The server forgets a device's playback with its stream; tell it again, whatever was sent
-                // before (even a report that is still on its way over the old one).
                 stream++
+                waitingForPlaybackState.value = latestLocal != null
+                onlineState.value = true
                 latestLocal?.let { reports.send(it) }
                 sharedReceivers?.let { receiverReports.send(it) }
             }
 
             is ConnectEvent.Devices -> updateDevices(event.devices)
+
+            is ConnectEvent.Processing -> processingState.value = event.videos
 
             is ConnectEvent.Command -> apply(event.command)
         }
@@ -217,6 +230,9 @@ class QuayConnect(
         // A command shows until the device's state reflects it: a report sent before the command arrived there
         // (or while it seeks) would otherwise flick the controls back for a moment.
         devicesState.value = devices
+        if (waitingForPlaybackState.value && devices.none { it.id != identity.id && it.playback != null }) {
+            latestLocal?.let { reports.trySend(it) }
+        }
         prunePending()
         // The device reported what it plays now, or left: its own state speaks for it from here.
         handoff?.let { moved -> if (devices.none { it.id == moved.to && it.playback == null }) handoff = null }
@@ -251,6 +267,7 @@ class QuayConnect(
      * in the list (offline).
      */
     fun selected(): ConnectDevice? {
+        if (!onlineState.value || waitingForPlaybackState.value) return null
         val devices = devicesState.value
         return nowPlaying()?.device?.takeIf { it.canPlay }
             ?: devices.firstOrNull { it.id == identity.id }?.takeIf { castingHereState.value }
@@ -288,22 +305,34 @@ class QuayConnect(
     /** Reports what plays here now; null when nothing does. Cheap to call on every change. */
     fun report(playback: ConnectPlayback?) {
         latestLocal = playback
+        if (playback == null) waitingForPlaybackState.value = false
         reports.trySend(playback)
     }
 
     private suspend fun sendReports() {
         for (playback in reports) {
-            val previous = lastSent
             val current = stream
-            val due = previous == null || previous.stream != current ||
-                previous.playback?.differs(playback) != false ||
-                playback == null || previous.at.elapsedNow() >= REPORT_INTERVAL ||
-                kotlin.math.abs(previous.expected() - playback.positionSeconds) > SEEK_SLACK_SECONDS
-            if (!due || !onlineState.value) continue
-            if (attempt(quiet = true) { server.report(identity.id, playback) }) {
+            if (!onlineState.value || !reportIsDue(playback)) continue
+            var claimed = true
+            val sent = attempt(quiet = true) {
+                if (waitingForPlaybackState.value && playback != null) {
+                    claimed = server.claim(identity.id, playback)
+                } else {
+                    server.report(identity.id, playback)
+                }
+            }
+            if (sent && claimed && current == stream) {
+                if (playback != null) waitingForPlaybackState.value = false
                 lastSent = Sent(playback, time.markNow(), current)
             }
         }
+    }
+
+    private fun reportIsDue(playback: ConnectPlayback?): Boolean {
+        val previous = lastSent ?: return true
+        return previous.stream != stream || playback == null || previous.playback?.differs(playback) != false ||
+            previous.at.elapsedNow() >= REPORT_INTERVAL ||
+            kotlin.math.abs(previous.expected() - playback.positionSeconds) > SEEK_SLACK_SECONDS
     }
 
     fun pause(device: ConnectDevice) = command(device, SendConnectCommandInputBody.Action.PAUSE, paused = true)
@@ -538,6 +567,7 @@ class QuayConnect(
 
     /** The playback the mini player controls: the active device's, when that is another device that plays. */
     fun nowPlaying(): RemotePlayback? = devicesState.value
+        .takeIf { onlineState.value && !waitingForPlaybackState.value }.orEmpty()
         .firstOrNull { it.active && it.id != identity.id }
         ?.let(::remoteOf)
 

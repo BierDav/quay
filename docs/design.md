@@ -34,7 +34,7 @@ and fall back to the other, then to the original title.
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
 | `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
-| `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, the worker the stage and its progress (at most every 2 s, per 1 %) and, while it publishes a package as it makes it, how much of the video plays ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
+| `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
@@ -70,7 +70,7 @@ codegen, and testing architecture.
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
 | Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
 | Streaming | `GET /stream/{token}/{file}` |
-| Connect | `GET /v1/connect/events` (Server-Sent Events), `GET /v1/connect/devices`, `PUT /v1/connect/devices/{id}/playback`, `POST /v1/connect/devices/{id}/commands`, `PUT /v1/connect/active`, `POST /v1/connect/transfer` |
+| Connect | `GET /v1/connect/socket` (WebSocket), `GET /v1/connect/events` (Server-Sent Events), `GET /v1/connect/devices`, `PUT /v1/connect/devices/{id}/playback`, `POST /v1/connect/devices/{id}/commands`, `PUT /v1/connect/active`, `POST /v1/connect/transfer` |
 
 Every endpoint needs a bearer token except `/livez`, `/readyz`,
 `/.well-known/jwks.json`, the browser sign-in/pairing pages,
@@ -128,8 +128,8 @@ kind of token, and signing out a device is deleting a row.
 ## Upload and packaging
 
 ```
-uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
-         ── PATCH /v1/uploads/{id} (Upload-Offset, chunks of 64 MiB; HEAD to resume)
+uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
+         ── PATCH /v1/uploads/{id} (Upload-Offset, up to 64 MiB per request; HEAD to resume)
                     │ server: each chunk is an object of its own
                     ▼
             S3 uploads/<video id>.chunks/000000, 000001, …
@@ -142,7 +142,13 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
                                       playlists VOD, older video of the slot deleted, markers set
 ```
 
-- **Upload:** resumable, in the style of tus. The server writes nothing to
+- **Upload:** tus 1.0 with the creation extension. Use OPTIONS on
+  /v1/uploads for discovery. Send Tus-Resumable: 1.0.0 on POST, HEAD and
+  PATCH. Creation takes Upload-Length and base64-encoded Upload-Metadata
+  entries named titleId, filename, optional episodeId and optional clientKey.
+  A repeated clientKey returns the same Location for a matching upload.
+  PATCH takes application/offset+octet-stream at the offset returned by
+  HEAD. The server writes no source bytes to
   local disk: every chunk goes straight into S3 as an object of its own
   under `uploads/<id>.chunks/`, and a client that lost the connection asks
   with `HEAD` and carries on from the last complete chunk (a chunk sent
@@ -315,7 +321,7 @@ S3 is never reachable from outside, so Quay serves the files itself.
    (`PUT /v1/progress`). Past 90 %, or once in the outro, a slot counts as
    watched.
 5. A live package has EVENT playlists that grow until they end. The apps
-   offer Play as soon as `video_processing.playable_seconds` is above 0
+   offer Play as soon as the live connection reports a playable segment
    (with the upload's progress beside it), start from the saved position or
    the start rather than the end, show the whole video's duration on the
    seek bar, and keep seeks a few seconds short of the end of what exists.
@@ -338,16 +344,12 @@ Quay Connect works like Spotify Connect: every signed-in app is a device
 that the profile's other apps see and control, wherever they are, since
 the server relays everything (no LAN discovery).
 
-- **Presence:** an app is online while its event stream is open
-  (`GET /v1/connect/events?id=&name=&kind=`, Server-Sent Events, a comment
-  every 15 s). The stream sends `devices`, every online device of the
-  profile with what it plays, whenever that changes, and `command` for each
-  command sent to it. Devices are kept in memory per profile and never
-  written to PostgreSQL; one profile never sees another's. The server
-  checks the stream's token again every 5 minutes and ends the stream once
-  it is revoked or expired, and drops a client that takes more than 10 s to
-  take an event. The apps reconnect when a stream ends or stays silent for
-  45 s.
+- **Presence:** an app opens a WebSocket at /v1/connect/socket and sends
+  its session token in the first frame. The socket relays device presence,
+  playback commands and the library's live processing state. The server
+  rechecks the token every five minutes and sends a heartbeat every 15 s.
+  The client reconnects after a disconnect or 45 s of silence. The Connect
+  bar shows the local device name with “Offline” while disconnected.
 - **State:** a device reports what it plays (`PUT …/playback`: title,
   episode, video, position, duration, paused, volume) on every change and
   every 5 s while playing. Others advance the position themselves from the
@@ -362,6 +364,10 @@ the server relays everything (no LAN discovery).
   source stops). Until a device told to stop reports that nothing plays,
   the server ignores its reports of playback, so one already on its way
   cannot take playback back.
+  A device reconnecting during local playback only claims the active
+  session when it is vacant. A paused player holds its claim until it
+  closes. When it closes, one waiting device can claim the session and
+  share the playback it already has open.
 - **Commands:** play (title, episode, video, position), pause, resume, seek
   and stop. The target applies each to its own player and reports its new
   state.

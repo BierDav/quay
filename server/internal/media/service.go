@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	// ChunkSize is the resumable upload part size. Only the last part can be shorter.
+	// ChunkSize is the maximum size of a tus PATCH and the part size of legacy uploads.
 	ChunkSize = 64 * 1024 * 1024
-	maxUpload = 256 << 30
+	// MaxUploadSize is the largest supported source in bytes.
+	MaxUploadSize = 256 << 30
 )
 
 var (
@@ -60,6 +61,8 @@ type Service struct {
 	// would upload a pack twice, restore a package twice, evict one the other
 	// is restoring, or delete files a restore just wrote back.
 	PackageOnly bool
+	// FragmentScratch holds only the HLS output of the current fragment batch.
+	FragmentScratch string
 
 	// chunkBytes replaces ChunkSize in tests, so a live package can be made
 	// from a small video sent in several chunks.
@@ -75,12 +78,14 @@ func (s *Service) chunkSize() int64 {
 
 // UploadRequest identifies one video file and its catalogue slot.
 type UploadRequest struct {
-	TitleID   uuid.UUID
-	EpisodeID *uuid.UUID
-	ProfileID uuid.UUID
-	FileName  string
-	Size      int64
-	Key       *string
+	TitleID    uuid.UUID
+	EpisodeID  *uuid.UUID
+	ProfileID  uuid.UUID
+	FileName   string
+	Size       int64
+	Key        *string
+	Metadata   string
+	Fragmented bool
 }
 
 // sourceKey is where an upload made of one S3 multipart upload (before
@@ -100,6 +105,11 @@ func chunkKey(id uuid.UUID, index int64) string {
 	return fmt.Sprintf("%s/%06d", chunkPrefix(id), index)
 }
 
+// offsetChunkKey keeps tus byte offsets distinct from the original aligned part indices.
+func offsetChunkKey(id uuid.UUID, offset int64) string {
+	return fmt.Sprintf("%s/offset-%012d", chunkPrefix(id), offset)
+}
+
 func videoPrefix(id uuid.UUID) string {
 	return "videos/" + id.String()
 }
@@ -115,7 +125,7 @@ func slotID(titleID uuid.UUID, episodeID *uuid.UUID) uuid.UUID {
 func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, error) {
 	fileName := strings.TrimSpace(in.FileName)
 	if fileName == "" || len(fileName) > 512 || strings.ContainsAny(fileName, "/\\\x00\r\n") ||
-		in.Size < 1 || in.Size > maxUpload || (in.Key != nil && (len(*in.Key) < 1 || len(*in.Key) > 128)) {
+		in.Size < 1 || in.Size > MaxUploadSize || (in.Key != nil && (len(*in.Key) < 1 || len(*in.Key) > 128)) {
 		return sqlcgen.Video{}, ErrUploadInput
 	}
 
@@ -136,8 +146,17 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 					existing.SizeBytes != in.Size || existing.FileName != fileName {
 					return ErrUploadConflict
 				}
+				if existing.State == model.VideoStateUploading {
+					_, modeErr := q.GetFragmentUpload(ctx, existing.ID)
+					if modeErr != nil && !store.IsNotFound(modeErr) {
+						return modeErr
+					}
+					if (modeErr == nil) != in.Fragmented {
+						return ErrUploadConflict
+					}
+				}
 				video = existing
-				return nil
+				return saveUploadMetadata(ctx, q, video.ID, in.Metadata)
 			case !store.IsNotFound(err):
 				return err
 			}
@@ -179,9 +198,24 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 			ID: id, TitleID: in.TitleID, EpisodeID: in.EpisodeID,
 			FileName: fileName, SizeBytes: in.Size, UploadedBy: &in.ProfileID, ClientKey: in.Key,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if in.Fragmented {
+			if err := q.CreateFragmentUpload(ctx, video.ID); err != nil {
+				return err
+			}
+		}
+		return saveUploadMetadata(ctx, q, video.ID, in.Metadata)
 	})
 	return video, err
+}
+
+func saveUploadMetadata(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, metadata string) error {
+	if metadata == "" {
+		return nil
+	}
+	return q.SaveUploadMetadata(ctx, sqlcgen.SaveUploadMetadataParams{VideoID: id, Metadata: metadata})
 }
 
 // UploadStatus returns the durable upload offset to its uploader.
@@ -199,6 +233,17 @@ func (s *Service) UploadStatus(ctx context.Context, id, profileID uuid.UUID) (sq
 func (s *Service) Append(
 	ctx context.Context, id, profileID uuid.UUID, offset, length int64, body io.Reader,
 ) (sqlcgen.Video, error) {
+	upload, statusErr := s.UploadStatus(ctx, id, profileID)
+	if statusErr != nil {
+		return sqlcgen.Video{}, statusErr
+	}
+	_, modeErr := s.DB.Queries().GetFragmentUpload(ctx, id)
+	if modeErr == nil {
+		return s.appendFragments(ctx, upload, offset, length, body)
+	}
+	if !store.IsNotFound(modeErr) {
+		return sqlcgen.Video{}, modeErr
+	}
 	var video sqlcgen.Video
 	chunk := s.chunkSize()
 	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
@@ -218,17 +263,26 @@ func (s *Service) Append(
 		if current.State != model.VideoStateUploading || current.ReceivedBytes != offset {
 			return ErrUploadConflict
 		}
-		want := min(chunk, current.SizeBytes-offset)
-		if offset < 0 || offset%chunk != 0 || want <= 0 || length != want {
+		remaining := current.SizeBytes - offset
+		if offset < 0 || length < 0 || length > min(chunk, remaining) {
 			return ErrUploadInput
 		}
+		if length == 0 {
+			return nil
+		}
 		if current.S3UploadID != nil {
+			if offset%ChunkSize != 0 || length != min(ChunkSize, remaining) {
+				return ErrUploadInput
+			}
 			video, err = s.appendPart(ctx, q, current, offset, length, body)
 			return err
 		}
-		// A retry of a chunk overwrites what an earlier attempt stored.
-		if putErr := s.Storage.Put(ctx, chunkKey(id, offset/chunk), body, length, "application/octet-stream"); putErr != nil {
+		// The range and offset commit together. Retrying an uncommitted write replaces the same object.
+		if putErr := s.Storage.Put(ctx, offsetChunkKey(id, offset), body, length, "application/octet-stream"); putErr != nil {
 			return putErr
+		}
+		if saveErr := q.SaveUploadChunk(ctx, sqlcgen.SaveUploadChunkParams{VideoID: id, StartBytes: offset, LengthBytes: length}); saveErr != nil {
+			return saveErr
 		}
 		if offset+length == current.SizeBytes {
 			video, err = q.QueueCompletedUpload(ctx, id)

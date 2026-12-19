@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.ConnectDevice
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.connect_device_offline
 import quay.ui.resources.connect_open_title
 import quay.ui.resources.connect_pause
 import quay.ui.resources.connect_play
@@ -138,7 +139,11 @@ internal fun ConnectBar(
             SeekOrDevice(playing, device, state, look, isThis = device.id == connect.identity.id)
         }
         Box(Modifier.size(PLAY_SIZE).staggered(stagger[2]), contentAlignment = Alignment.Center) {
-            if (playing != null) PlayPauseToggle(connect, playing, look) else OpenCaret(expanded)
+            if (playing != null) {
+                PlayPauseToggle(connect, playing, look)
+            } else if (state.online) {
+                OpenCaret(expanded)
+            }
         }
     }
 }
@@ -237,7 +242,7 @@ private fun SeekOrDevice(
                 maxLines = 1,
             )
         } else {
-            DeviceLine(device, isThis, look.tint.accent)
+            DeviceLine(device, isThis, state.online, look.tint.accent)
         }
     }
 }
@@ -247,7 +252,7 @@ private fun SeekOrDevice(
  * playback moves. This device goes by "This device".
  */
 @Composable
-private fun DeviceLine(device: ConnectDevice, isThis: Boolean, accent: Color) {
+private fun DeviceLine(device: ConnectDevice, isThis: Boolean, online: Boolean, accent: Color) {
     val here = quayString(Res.string.connect_this_device)
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
@@ -257,7 +262,11 @@ private fun DeviceLine(device: ConnectDevice, isThis: Boolean, accent: Color) {
         label = "device",
     ) {
         Text(
-            if (it.id == device.id && isThis) here else it.name,
+            when {
+                !online -> quayString(Res.string.connect_device_offline, it.name)
+                it.id == device.id && isThis -> here
+                else -> it.name
+            },
             style = MaterialTheme.typography.bodySmall,
             color = accent,
             maxLines = 1,

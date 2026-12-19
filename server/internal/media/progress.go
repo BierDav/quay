@@ -3,6 +3,7 @@ package media
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"math"
@@ -12,8 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
 
 // The stages of a packaging job, as clients name them (video_processing.stage).
@@ -58,15 +57,27 @@ func newPackagingProgress(save progressSink, logger *slog.Logger) *packagingProg
 	return &packagingProgress{save: save, logger: logger, now: time.Now}
 }
 
-// recordPackaging stores progress for the packaging attempt of video id, while
-// that attempt still holds the video.
+type packagingUpdate struct {
+	ID              uuid.UUID
+	Attempt         uuid.UUID
+	Stage           string
+	Progress        *float64
+	PlayableSeconds *float64
+}
+
+// recordPackaging publishes progress to API processes without updating a row.
 func (s *Service) recordPackaging(id, attempt uuid.UUID) progressSink {
 	return func(ctx context.Context, stage string, fraction *float64) error {
-		_, err := s.DB.Queries().RecordPackagingProgress(ctx, sqlcgen.RecordPackagingProgressParams{
-			ID: id, PackagingID: attempt, Stage: stage, Progress: fraction,
-		})
+		return s.notifyPackaging(ctx, packagingUpdate{ID: id, Attempt: attempt, Stage: stage, Progress: fraction})
+	}
+}
+
+func (s *Service) notifyPackaging(ctx context.Context, update packagingUpdate) error {
+	payload, err := json.Marshal(update)
+	if err != nil {
 		return err
 	}
+	return s.DB.Queries().NotifyPackagingProgress(ctx, string(payload))
 }
 
 // Stage starts a stage, right away: at 0 when it reports progress, or with

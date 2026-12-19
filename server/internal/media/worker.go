@@ -229,21 +229,8 @@ func (s *Service) finishPackage(ctx context.Context, job sqlcgen.ClaimVideoRow, 
 		if current.PackagingID == nil || *current.PackagingID != *out.PackagingID {
 			return errors.New("packaging lease changed")
 		}
-		previous, err := q.FindReadyVideoForSlot(ctx, sqlcgen.FindReadyVideoForSlotParams{TitleID: job.TitleID, EpisodeID: job.EpisodeID})
-		switch {
-		case err == nil:
-			// Wait for an archive of the previous video to commit, so its pack is cleaned up too.
-			if _, lockErr := q.LockVideo(ctx, previous.ID); lockErr != nil {
-				return lockErr
-			}
-			if cleanupErr := scheduleDelete(ctx, q, previous); cleanupErr != nil {
-				return cleanupErr
-			}
-			if deleteErr := q.DeleteVideo(ctx, previous.ID); deleteErr != nil {
-				return deleteErr
-			}
-		case !store.IsNotFound(err):
-			return err
+		if retireErr := retirePreviousPackage(ctx, q, job.TitleID, job.EpisodeID); retireErr != nil {
+			return retireErr
 		}
 		count, err := q.FinishPackagedVideo(ctx, out)
 		if err != nil {
@@ -400,10 +387,16 @@ func sourceInput(source string, local bool) []string {
 }
 
 func probeSource(ctx context.Context, input []string) (probeResult, error) {
+	return probeMedia(ctx, input, nil)
+}
+
+func probeMedia(ctx context.Context, input []string, source io.Reader) (probeResult, error) {
 	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,channels:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
 	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
-	data, err := exec.CommandContext(ctx, "ffprobe", args...).Output()
+	command := exec.CommandContext(ctx, "ffprobe", args...)
+	command.Stdin = source
+	data, err := command.Output()
 	if err != nil {
 		return probeResult{}, errors.New("ffprobe could not inspect the source video")
 	}
@@ -480,7 +473,11 @@ type packageSource struct {
 // they arrive, or the object of an upload made before chunks. Live, it reads
 // front to back, and fails with errNotStreamable for a source that cannot.
 func (s *Service) openSource(ctx context.Context, job sqlcgen.ClaimVideoRow, live bool) (*packageSource, error) {
-	first, size, _, err := s.Storage.Get(ctx, chunkKey(job.ID, 0))
+	key, _, _, err := s.uploadChunk(ctx, job.ID, job.SizeBytes, 0)
+	if err != nil {
+		return nil, err
+	}
+	first, _, _, err := s.Storage.Get(ctx, key)
 	if errors.Is(err, fs.ErrNotExist) && !live {
 		url, urlErr := s.Storage.OpenSource(ctx, sourceKey(job.ID))
 		if urlErr != nil {
@@ -491,12 +488,20 @@ func (s *Service) openSource(ctx context.Context, job sqlcgen.ClaimVideoRow, liv
 	if err != nil {
 		return nil, errors.New("could not open staged source")
 	}
-	sniffed := streamable(readerAt{first}, size)
 	_ = first.Close()
-	if live && !sniffed {
-		return nil, errNotStreamable
-	}
 	watch := newUploadWatch(s.DB, job)
+	if live {
+		// A tus request may end in the middle of a container header. Read only
+		// the bytes needed for detection, across committed chunk boundaries.
+		head := &chunkReader{ctx: ctx, source: &chunkSource{
+			service: s, id: job.ID, size: job.SizeBytes, watch: watch,
+		}}
+		sniffed := streamable(readerAt{head}, min(job.SizeBytes, s.chunkSize()))
+		head.Close()
+		if !sniffed {
+			return nil, errors.Join(errNotStreamable, watch.err())
+		}
+	}
 	chunks, err := s.openChunkSource(ctx, job, watch)
 	if err != nil {
 		return nil, err
@@ -566,12 +571,24 @@ func remux(
 	ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams,
 	crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
 ) error {
+	return remuxSource(ctx, dir, input, nil, probe, out, crop, progress, live)
+}
+
+// remuxSource also accepts a non-seekable fragmented MP4 on stdin. Each
+// independently packaged batch starts a new HLS discontinuity sequence.
+func remuxSource(
+	ctx context.Context, dir string, input []string, source io.Reader, probe probeResult,
+	out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
+) error {
 	out.Video = nil
 	subtitles := setPackageMetadata(out, probe)
 	if out.Video == nil {
 		return errors.New("source has no video stream")
 	}
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
+	if source != nil {
+		args = append(args, "-xerror")
+	}
 	measured := progress != nil && out.DurationSeconds != nil
 	if measured {
 		args = append(args, "-progress", "pipe:1", "-nostats")
@@ -611,6 +628,7 @@ func remux(
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	command := exec.CommandContext(ctx, "ffmpeg", args...)
 	command.Dir = dir
+	command.Stdin = source
 	var report func(float64)
 	if measured {
 		duration := *out.DurationSeconds

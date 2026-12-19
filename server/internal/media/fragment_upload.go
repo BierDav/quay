@@ -1,0 +1,267 @@
+package media
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store"
+	"github.com/BierDav/quay/server/internal/store/sqlcgen"
+)
+
+// FragmentUploadFormat identifies tus uploads whose PATCH bodies end at MP4 box boundaries.
+const FragmentUploadFormat = "fmp4-fragments-v1"
+
+const fragmentBatchTimeout = 2 * time.Minute
+
+var fragmentedInput = []string{"-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0"}
+
+type fragmentCheckpoint struct {
+	Master string
+	Media  map[string]fragmentPlaylist
+	Bytes  int64
+}
+
+func fragmentPrefix(id uuid.UUID) string { return videoPrefix(id) + "/fragments" }
+
+// appendFragments commits the tus offset and visible playlists together after
+// storing all referenced HLS objects. A failed FFmpeg run leaves both unchanged.
+func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offset, length int64, source io.Reader) (sqlcgen.Video, error) {
+	ctx, cancel := context.WithTimeout(ctx, fragmentBatchTimeout)
+	defer cancel()
+	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		if err := q.LockMediaSlot(ctx, slotID(video.TitleID, video.EpisodeID)); err != nil {
+			return err
+		}
+		if err := q.LockUpload(ctx, video.ID); err != nil {
+			return err
+		}
+		current, err := q.GetVideo(ctx, video.ID)
+		if err != nil {
+			return err
+		}
+		if current.State != model.VideoStateUploading || current.ReceivedBytes != offset {
+			return ErrUploadConflict
+		}
+		if length < 0 || length > min(ChunkSize, current.SizeBytes-offset) {
+			return ErrUploadInput
+		}
+		video = current
+		if length == 0 {
+			return nil
+		}
+		batch, err := io.ReadAll(io.LimitReader(source, length))
+		if err != nil || int64(len(batch)) != length {
+			return errors.Join(ErrUploadInput, err)
+		}
+		if _, splitErr := splitFragmentInput(batch, offset == 0); splitErr != nil {
+			return errors.Join(ErrUploadInput, splitErr)
+		}
+		if offset == 0 {
+			if length == current.SizeBytes {
+				return ErrUploadInput
+			}
+			err = q.SaveFragmentInitialization(ctx, sqlcgen.SaveFragmentInitializationParams{VideoID: video.ID, Initialization: batch})
+			if err == nil {
+				video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: video.ID, ReceivedBytes: length})
+			}
+			return err
+		}
+		upload, err := q.GetFragmentUpload(ctx, video.ID)
+		if err != nil {
+			return err
+		}
+		var checkpoint fragmentCheckpoint
+		if len(upload.Checkpoint) != 0 {
+			if decodeErr := json.Unmarshal(upload.Checkpoint, &checkpoint); decodeErr != nil {
+				return decodeErr
+			}
+		}
+		out, err := s.packageFragments(ctx, video.ID, offset, upload.Initialization, batch, &checkpoint)
+		if err != nil {
+			return err
+		}
+		end := offset + length
+		if end == video.SizeBytes {
+			if finishErr := s.finishFragmentPackage(ctx, q, video, out, checkpoint); finishErr != nil {
+				return finishErr
+			}
+			video, err = q.GetVideo(ctx, video.ID)
+			return err
+		}
+		payload, err := json.Marshal(checkpoint)
+		if err != nil {
+			return err
+		}
+		if saveErr := q.SaveFragmentCheckpoint(ctx, sqlcgen.SaveFragmentCheckpointParams{VideoID: video.ID, Checkpoint: payload}); saveErr != nil {
+			return saveErr
+		}
+		video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: video.ID, ReceivedBytes: end})
+		if err != nil {
+			return err
+		}
+		playable := checkpoint.Media["main.m3u8"].Seconds
+		return q.RecordFragmentReadiness(ctx, sqlcgen.RecordFragmentReadinessParams{ID: video.ID, PlayableSeconds: &playable})
+	})
+	return video, err
+}
+
+func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int64, init, batch []byte, checkpoint *fragmentCheckpoint) (sqlcgen.FinishPackagedVideoParams, error) {
+	var out sqlcgen.FinishPackagedVideoParams
+	source := func() io.Reader { return io.MultiReader(bytes.NewReader(init), bytes.NewReader(batch)) }
+	probe, err := probeMedia(ctx, fragmentedInput, source())
+	if err != nil {
+		return out, err
+	}
+	for _, stream := range probe.Streams {
+		if stream.Type == "subtitle" {
+			return out, errors.Join(ErrUploadInput, errors.New("fragmented uploads do not support subtitle tracks"))
+		}
+	}
+	dir, err := os.MkdirTemp(s.FragmentScratch, "quay-fragments-")
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	// A partial probe reports the end timestamp of this batch, not the
+	// duration of the entire upload. The final package uses its playlist.
+	probe.Format.Duration = ""
+	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, nil, nil, nil); remuxErr != nil {
+		return out, remuxErr
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = root.Close() }()
+	master, err := root.ReadFile("master.m3u8")
+	if err != nil {
+		return out, err
+	}
+	if checkpoint.Media == nil {
+		checkpoint.Master = string(master)
+		checkpoint.Media = make(map[string]fragmentPlaylist)
+	}
+	prefix := fragmentPrefix(id)
+	names := make(map[string]string)
+	for _, playlist := range masterPlaylists(checkpoint.Master) {
+		text, err := root.ReadFile(playlist)
+		if err != nil {
+			return out, err
+		}
+		files, _ := playlistFiles(string(text))
+		previous := checkpoint.Media[playlist]
+		tracks, err := fragmentTrackRanges(ctx, root, files)
+		if err != nil {
+			return out, fmt.Errorf("%s: %w", playlist, err)
+		}
+		shifts := make(map[uint32]int64, len(tracks))
+		ends := make(map[uint32]int64, len(tracks))
+		for id, track := range tracks {
+			var shift int64
+			if previous.DecodeEnds != nil {
+				end, ok := previous.DecodeEnds[id]
+				if !ok {
+					return out, errFragmentTimeline
+				}
+				shift = end - track.First
+			}
+			shifts[id] = shift
+			ends[id] = track.End + shift
+		}
+		for _, name := range files {
+			if names[name] != "" {
+				continue
+			}
+			kind := packageContentType(name)
+			if strings.ContainsAny(name, "/\\") || (kind != "video/mp4" && kind != "video/iso.segment") {
+				return out, errors.New("unexpected fragmented upload output")
+			}
+			stored := fmt.Sprintf("part-%d-%s", offset, name)
+			content, readErr := root.ReadFile(name)
+			if readErr != nil {
+				return out, readErr
+			}
+			if kind == "video/iso.segment" {
+				if shiftErr := shiftSegmentTimeline(content, shifts); shiftErr != nil {
+					return out, fmt.Errorf("%s: %w", name, shiftErr)
+				}
+			}
+			size := int64(len(content))
+			if putErr := s.Storage.Put(ctx, prefix+"/"+stored, bytes.NewReader(content), size, kind); putErr != nil {
+				return out, putErr
+			}
+			names[name] = stored
+			checkpoint.Bytes += size
+		}
+		next, err := previous.appendBatch(string(text), names)
+		if err != nil {
+			return out, err
+		}
+		next.DecodeEnds = ends
+		checkpoint.Media[playlist] = next
+	}
+	if checkpoint.Media["main.m3u8"].Seconds <= 0 {
+		return out, errors.New("fragment batch produced no playable video")
+	}
+	return out, nil
+}
+
+func (s *Service) finishFragmentPackage(ctx context.Context, q *sqlcgen.Queries, video sqlcgen.Video, out sqlcgen.FinishPackagedVideoParams, checkpoint fragmentCheckpoint) error {
+	prefix := fragmentPrefix(video.ID)
+	total := checkpoint.Bytes
+	put := func(name, text string) error {
+		total += int64(len(text))
+		return s.Storage.Put(ctx, prefix+"/"+name, strings.NewReader(text), int64(len(text)), packageContentType(name))
+	}
+	for name, playlist := range checkpoint.Media {
+		if err := put(name, playlist.render(true)); err != nil {
+			return err
+		}
+	}
+	if err := put("master.m3u8", checkpoint.Master); err != nil {
+		return err
+	}
+	if err := retirePreviousPackage(ctx, q, video.TitleID, video.EpisodeID); err != nil {
+		return err
+	}
+	duration := checkpoint.Media["main.m3u8"].Seconds
+	count, err := q.FinishFragmentUpload(ctx, sqlcgen.FinishFragmentUploadParams{
+		ID: video.ID, Prefix: &prefix, PackageBytes: total, DurationSeconds: &duration,
+		Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles,
+	})
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return pgx.ErrNoRows
+	}
+	return q.DeleteFragmentUpload(ctx, video.ID)
+}
+
+func retirePreviousPackage(ctx context.Context, q *sqlcgen.Queries, titleID uuid.UUID, episodeID *uuid.UUID) error {
+	previous, err := q.FindReadyVideoForSlot(ctx, sqlcgen.FindReadyVideoForSlotParams{TitleID: titleID, EpisodeID: episodeID})
+	if store.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := q.LockVideo(ctx, previous.ID); err != nil {
+		return err
+	}
+	if err := scheduleDelete(ctx, q, previous); err != nil {
+		return err
+	}
+	return q.DeleteVideo(ctx, previous.ID)
+}

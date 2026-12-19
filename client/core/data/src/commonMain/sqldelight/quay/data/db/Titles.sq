@@ -41,8 +41,7 @@ SELECT
 FROM titles t
 WHERE t.id = ?;
 
--- Ready videos, and videos whose package is still being made but can play its start (live = 1) in slots
--- without a ready one: they play, but are not downloaded until they are ready.
+-- Live playback availability is merged with these rows in memory.
 selectPlayableVideos:
 SELECT v.id AS id, v.episode_id, s.number AS season_number, e.number AS episode_number, e.name AS episode_name,
     0 AS live
@@ -50,27 +49,14 @@ FROM videos v
 LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.title_id = :titleId AND v.state = 'ready'
-UNION ALL
-SELECT p.id AS id, p.episode_id, s.number AS season_number, e.number AS episode_number, e.name AS episode_name,
-    1 AS live
-FROM video_processing p
-LEFT JOIN episodes e ON e.id = p.episode_id
-LEFT JOIN seasons s ON s.id = e.season_id
-WHERE p.title_id = :titleId AND p.state IN ('uploading', 'packaging') AND p.playable_seconds > 0
-  AND NOT EXISTS (
-    SELECT 1 FROM videos r WHERE r.title_id = p.title_id AND r.episode_id IS p.episode_id AND r.state = 'ready'
-  )
 ORDER BY season_number, episode_number, id;
 
 selectShowEpisodes:
 SELECT e.id, s.number AS season_number, e.number AS episode_number, e.name,
-    e.still, e.air_date, e.runtime_minutes, coalesce(v.id, p.id) AS video_id,
-    (v.id IS NULL AND p.id IS NOT NULL) AS live
+    e.still, e.air_date, e.runtime_minutes, v.id AS video_id, (v.id IS NULL AND v.id IS NOT NULL) AS live
 FROM episodes e
 JOIN seasons s ON s.id = e.season_id
 LEFT JOIN videos v ON v.episode_id = e.id AND v.title_id = e.title_id AND v.state = 'ready'
-LEFT JOIN video_processing p ON p.episode_id = e.id AND p.title_id = e.title_id
-    AND p.state IN ('uploading', 'packaging') AND p.playable_seconds > 0
 WHERE e.title_id = ?
 ORDER BY s.number, e.number, e.id;
 

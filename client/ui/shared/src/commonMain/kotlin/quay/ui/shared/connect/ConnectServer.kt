@@ -22,6 +22,12 @@ interface ConnectServer {
 
     suspend fun report(deviceId: String, playback: ConnectPlayback?)
 
+    /** Advertises a local session only if playback on the profile is vacant. */
+    suspend fun claim(deviceId: String, playback: ConnectPlayback): Boolean {
+        report(deviceId, playback)
+        return true
+    }
+
     suspend fun send(target: String, command: SendConnectCommandInputBody)
 
     suspend fun activate(deviceId: String)
@@ -41,6 +47,21 @@ class ApiConnectServer(private val withApi: suspend (suspend (QuayApiClient) -> 
 
     override suspend fun report(deviceId: String, playback: ConnectPlayback?) = withApi { client ->
         check(client.connect.reportConnectPlayback(deviceId, ReportPlaybackInputBody(playback = playback)).success)
+    }
+
+    override suspend fun claim(deviceId: String, playback: ConnectPlayback): Boolean {
+        var claimed = false
+        withApi { client ->
+            val response = client.connect.reportConnectPlayback(
+                deviceId,
+                ReportPlaybackInputBody(playback = playback, onlyIfIdle = true),
+            )
+            if (response.status != 409) {
+                check(response.success)
+                claimed = true
+            }
+        }
+        return claimed
     }
 
     override suspend fun send(target: String, command: SendConnectCommandInputBody) = withApi { client ->
