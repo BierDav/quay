@@ -56,6 +56,8 @@ internal class FakePlaybackSession(val uri: String, private val listener: Sessio
     /** Whether Nucleus last told the engine to play. */
     var playing = false
         private set
+    var startedAtMs: Long? = null
+        private set
     val seeks = mutableListOf<Long>()
     var released = false
         private set
@@ -85,6 +87,7 @@ internal class FakePlaybackSession(val uri: String, private val listener: Sessio
 
     override fun play() {
         playing = true
+        startedAtMs = positionMs
     }
 
     override fun pause() {

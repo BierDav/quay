@@ -22,6 +22,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
@@ -48,7 +49,11 @@ import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlayAction
+import quay.player.PlaybackFailure
+import quay.player.PlaybackRecovery
 import quay.player.PlaybackStatus
+import quay.player.playbackFailureOf
+import quay.player.playbackFailureOfStatus
 import quay.player.playbackStatus
 import quay.ui.player.IntroInterval
 import quay.ui.player.PlayerPlayback
@@ -111,8 +116,14 @@ internal class PhonePlayback(
             }
         }
 
-    override var error by mutableStateOf<String?>(null)
-        private set
+    /**
+     * Tries the stream again after it failed, from where it stood and with a new link, for as long as the player is
+     * open: an error never closes it.
+     */
+    private val recovery = PlaybackRecovery(scope) { resume -> open(resume) }
+
+    override val error: String? get() = recovery.failure?.message
+    override val retryAtMs: Long? get() = recovery.nextRetryAtMs
 
     /** Fetching the stream, before the player has it; from then on the player's own state says. */
     private var opening by mutableStateOf(true)
@@ -133,14 +144,15 @@ internal class PhonePlayback(
     override val status: PlaybackStatus
         get() {
             val flags = flags
+            val failing = recovery.failing
             return playbackStatus(
                 opening = opening,
-                failed = error != null,
+                failed = failing,
                 ended = flags.state == Player.STATE_ENDED,
                 // Idle after the stream opened means the item is not prepared yet: still loading.
                 buffering = flags.state == Player.STATE_BUFFERING || flags.state == Player.STATE_IDLE,
-                playWhenReady = if (opening) wantsPlay else flags.playWhenReady,
-                positionMs = player.currentPosition,
+                playWhenReady = if (opening || failing) wantsPlay else flags.playWhenReady,
+                positionMs = recovery.resumeMs ?: player.currentPosition,
                 durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
                 suppressed = flags.state == Player.STATE_READY && !flags.isPlaying,
             )
@@ -163,6 +175,12 @@ internal class PhonePlayback(
     /** Where a seek asked for before the video could seek goes, once it can. */
     private var pendingSeekMs: Long? = null
 
+    /**
+     * Where a growing package was opened to start, until the player knows what exists of it: ExoPlayer starts
+     * wherever asked, even past what exists, and would wait there until the package grows that far.
+     */
+    private var restoreMs: Long? = null
+
     // The player's position is no state Compose can watch; [sample] copies it a few times a second.
     override var positionMs by mutableLongStateOf(0L)
         private set
@@ -175,10 +193,10 @@ internal class PhonePlayback(
     var videoSize by mutableStateOf(player.videoSize)
         private set
 
-    /** Whether a frame of this video has shown since it opened. */
+    /** Whether a frame of this video has shown since it opened; a try after an error keeps what it showed. */
     private var rendered by mutableStateOf(false)
 
-    override val showsVideo: Boolean get() = rendered && error == null
+    override val showsVideo: Boolean get() = rendered
 
     override val aspect: Float?
         get() = videoSize.takeIf { it.width > 0 && it.height > 0 }
@@ -215,6 +233,7 @@ internal class PhonePlayback(
     private val titleId = TitleId(slot.titleId)
     private val episodeId = slot.episodeId?.let(::EpisodeId)
     private var lastSave: Position? = null
+    private var requestedStartMs = 0L
     private var startingPosition = 0L
     private var loaded = false
     private var watched = false
@@ -229,8 +248,8 @@ internal class PhonePlayback(
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     override val trailer: Boolean get() = slot.trailer
 
-    /** Whether the video is in the player, so its position is where it plays rather than 0 before it opened. */
-    val ready: Boolean get() = loaded
+    /** Whether the current position is known, including where playback stood before a retry opened. */
+    val canSavePlayer: Boolean get() = loaded || recovery.resumeMs != null
 
     init {
         app.appScope.launch {
@@ -275,22 +294,33 @@ internal class PhonePlayback(
 
     /** Copies where the player stands into Compose state. */
     private fun sample() {
-        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        // The length stays known while the stream fails and opens again.
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: durationMs
         durationMs = duration
-        positionMs = player.currentPosition.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
-        bufferedMs = player.bufferedPosition.takeIf { duration > 0 }
+        // While it fails, where it stopped (or was seeked to since), not wherever the idle player stands.
+        val failedAt = recovery.resumeMs?.takeIf { recovery.failing }
+        positionMs = (failedAt ?: player.currentPosition).coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        bufferedMs = player.bufferedPosition.takeIf { duration > 0 && failedAt == null }
     }
 
-    @Suppress("TooGenericExceptionCaught") // Any failure to open shows the same message; the log says which.
     override fun load() {
+        if (recovery.failing) recovery.retryNow() else open(retryPosition = null)
+    }
+
+    /**
+     * Opens the stream, afresh with a new link from the server: where it resumes, or at [retryPosition] when it tries
+     * again after a failure.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever stopped it opening, it tries again.
+    private fun open(retryPosition: Long?) {
         loadJob?.cancel()
-        val retryPosition = player.currentPosition.takeIf { loaded }
+        val retrying = recovery.failing
         loaded = false
+        restoreMs = null
         opening = true
-        error = null
-        rendered = false
+        if (!retrying) rendered = false
         val ready = handedOver.also { handedOver = null }
-        if (ready != null && retryPosition == null && ready.player.playerError == null) {
+        if (ready != null && !retrying && ready.player.playerError == null) {
             takeOver(ready)
             return
         }
@@ -306,9 +336,13 @@ internal class PhonePlayback(
                 livePlayer.fullDurationMs = source.liveDurationMs
                 val saved = savedProgress(slot)
                 watched = watched || saved?.watched == true
-                startingPosition = retryPosition ?: startPositionSeconds?.millis()
-                    ?: freshStart(saved, source.serverPosition)
-                val item = mediaItem(slot, source, metadata(slot, title, episode))
+                val metadata = metadata(slot, title, episode)
+                // A seek while this try opened moved where it resumes; read once nothing is left to wait for.
+                requestedStartMs = recovery.resumeMs?.takeIf { retrying } ?: retryPosition
+                    ?: startPositionSeconds?.millis() ?: freshStart(saved, source.serverPosition)
+                startingPosition = requestedStartMs
+                val item = mediaItem(slot, source, metadata)
+                restoreMs = startingPosition.takeIf { source.liveDurationMs != null }
                 player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
                 loaded = true
                 player.playWhenReady = wantsPlay
@@ -318,10 +352,9 @@ internal class PhonePlayback(
                 // A newer load took over; it says when it opened.
                 throw cancelled
             } catch (failure: Exception) {
-                // Why it failed (such as the server out of reach) shows only in the log; the screen says it did.
                 Log.w("QuayPlayback", "Could not start playback", failure)
-                error = "Could not start playback."
                 opening = false
+                recovery.fail(playbackFailureOf(failure))
             }
         }
     }
@@ -496,8 +529,16 @@ internal class PhonePlayback(
         if (status.showsPause) pause() else play()
     }
 
-    /** Plays, from the start when it played to the end; does nothing while play is already wanted. */
+    /**
+     * Plays, from the start when it played to the end; does nothing while play is already wanted. After an error it
+     * tries the stream again at once, and plays once it is back.
+     */
     override fun play() {
+        if (recovery.failing) {
+            wantsPlay = true
+            recovery.retryNow()
+            return
+        }
         val action = status.onPlay
         if (action == PlayAction.NONE) return
         wantsPlay = true
@@ -511,6 +552,12 @@ internal class PhonePlayback(
     }
 
     override fun seekTo(positionMs: Long) {
+        // While the stream fails, the next try resumes there.
+        if (recovery.failing) {
+            recovery.seekTo(positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+            sample()
+            return
+        }
         pendingSeekMs = positionMs.coerceAtLeast(0)
         // Shown at once, ahead of the next sample.
         this.positionMs = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
@@ -522,8 +569,26 @@ internal class PhonePlayback(
         // A media control can pause or play the player directly, while the stream opens too.
         if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) wantsPlay = player.playWhenReady
         if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+            startWithinAvailable()
+            val state = player.playbackState
+            val opened = player.playerError == null && (state == Player.STATE_READY || state == Player.STATE_ENDED)
+            if (loaded && restoreMs == null && opened) {
+                recovery.recovered(requestedStartMs) { target -> pendingSeekMs = target }
+            }
             applyPendingSeek()
         }
+    }
+
+    /** Moves a growing package's start back within what exists of it, once the player knows how much that is. */
+    private fun startWithinAvailable() {
+        val target = restoreMs ?: return
+        if (!loaded) return
+        val within = livePlayer.restorePositionMs(target) ?: return
+        restoreMs = null
+        if (within == target) return
+        startingPosition = within
+        player.seekTo(within)
+        sample()
     }
 
     private fun applyPendingSeek() {
@@ -535,8 +600,10 @@ internal class PhonePlayback(
         sample()
     }
 
+    /** The player stopped on an error: it holds where it stood and tries again, never closing. */
     override fun onPlayerError(error: PlaybackException) {
-        this.error = "Playback stopped."
+        recovery.fail(error.kind(), player.currentPosition.takeIf { loaded })
+        sample()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -672,8 +739,9 @@ internal class PhonePlayback(
 
     fun savePosition(finished: Boolean = false) {
         if (trailer) return
-        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
-        val position = player.currentPosition.coerceIn(0, duration)
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: durationMs.takeIf { it > 0 } ?: return
+        val failedAt = recovery.resumeMs?.takeIf { recovery.failing }
+        val position = (failedAt ?: player.currentPosition).coerceIn(0, duration)
         // Still where it resumed, it has nothing new to save, unless it is left for the next episode.
         val unmoved = lastSave == null && position == startingPosition
         if (!loaded || (unmoved && !finished)) return
@@ -726,6 +794,24 @@ internal class PhonePlayback(
         val youtube = YouTubeStreamResolver()
 
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
+
+        /** What went wrong, for the error card: the server's answer where it gave one, else the kind of error. */
+        fun PlaybackException.kind(): PlaybackFailure {
+            var cause: Throwable? = cause
+            while (cause != null) {
+                if (cause is HttpDataSource.InvalidResponseCodeException) {
+                    return playbackFailureOfStatus(cause.responseCode)
+                }
+                cause = cause.cause
+            }
+            return when (errorCode) {
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                -> PlaybackFailure.OFFLINE
+
+                else -> playbackFailureOf(this)
+            }
+        }
 
         /** How often the screen learns where playback stands. */
         const val SAMPLE_MS = 100L

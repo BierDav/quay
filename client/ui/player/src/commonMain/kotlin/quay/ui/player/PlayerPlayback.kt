@@ -20,7 +20,15 @@ interface PlayerPlayback {
     /** What playback does, from the shared model every platform uses. */
     val status: PlaybackStatus
     val loading: Boolean get() = status.loading
+
+    /**
+     * Why playback stopped, while it does: the player stays open and tries again on its own ([retryAtMs]) until the
+     * stream is back; null while it plays.
+     */
     val error: String?
+
+    /** When the next try after an [error] starts, in epoch milliseconds; null while one runs and while none failed. */
+    val retryAtMs: Long? get() = null
     val positionMs: Long
     val durationMs: Long
 
@@ -59,11 +67,13 @@ interface PlayerPlayback {
     var speed: Float
     var volume: Float
 
-    /** Opens the video, or opens it again after an error. */
+    /** Opens the video. */
     fun load()
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
     fun togglePlay()
+
+    /** Plays; after an error it tries again at once rather than waiting for the next try. */
     fun play()
     fun pause()
     fun seekTo(positionMs: Long)

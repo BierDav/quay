@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -173,6 +174,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                 if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
             }
         }
+        keepScreenOnWhilePlaying { playback }
         setContent {
             QuayTheme {
                 playback?.let { current ->
@@ -243,7 +245,7 @@ class PhonePlaybackActivity : ComponentActivity() {
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) &&
                     (windowStarted || isInPictureInPictureMode)
                 ) {
-                    session.savedPlayer()?.copy(playing = player.playWhenReady)?.let { uiState?.updatePlayer(it) }
+                    session.savedPlayer()?.let { uiState?.updatePlayer(it) }
                 }
             }
         })
@@ -451,7 +453,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
 /** What a restart reopens: this video, where it stands, whether it plays; null for a trailer or before it opens. */
 internal fun PhonePlayback.savedPlayer(): SavedPlayer? {
-    if (trailer || !ready) return null
+    if (trailer || !canSavePlayer) return null
     return SavedPlayer(
         titleId = slot.titleId,
         episodeId = slot.episodeId,
@@ -477,3 +479,16 @@ internal fun seekButtons(): List<CommandButton> = listOf(
         .setSlots(CommandButton.SLOT_FORWARD)
         .build(),
 )
+
+/** Keeps playback in front through buffering and retries while the viewer still wants it to play. */
+internal fun ComponentActivity.keepScreenOnWhilePlaying(playback: () -> PhonePlayback?) {
+    lifecycleScope.launch {
+        snapshotFlow { playback()?.status?.showsPause == true }.distinctUntilChanged().collect { awake ->
+            if (awake) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+}

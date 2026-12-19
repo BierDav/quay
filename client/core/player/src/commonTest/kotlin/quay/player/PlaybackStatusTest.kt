@@ -80,7 +80,10 @@ class PlaybackStatusTest {
         assertEquals(PlaybackPhase.FAILED, failed.phase)
         assertFalse(failed.playing)
         assertFalse(failed.loading)
-        assertFalse(failed.showsPause)
+        // It still wants to play, and does once the stream is back.
+        assertTrue(failed.showsPause)
+        assertEquals(PlayAction.NONE, failed.onPlay)
+        assertFalse(status(failed = true, playWhenReady = false).showsPause)
     }
 
     @Test
@@ -116,10 +119,10 @@ class PlaybackStatusTest {
     }
 
     @Test
-    fun `the media session goes away at the end and on a failure, even one before the stream opened`() {
+    fun `the media session goes away at the end, and stays through a failure the player tries again after`() {
         assertTrue(status(opening = true).controllable)
         assertTrue(status(playWhenReady = false).controllable)
         assertFalse(status(ended = true).controllable)
-        assertFalse(status(opening = true, failed = true).controllable)
+        assertTrue(status(opening = true, failed = true).controllable)
     }
 }

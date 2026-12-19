@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 
 /**
@@ -18,8 +19,8 @@ internal class LivePackagePlayer(player: Player) : ForwardingPlayer(player) {
     /** The whole video's duration while its package is still being made; null for any other video. */
     @Volatile var fullDurationMs: Long? = null
 
-    /** What exists of the video, while it grows; null once it is whole (or for any other video). */
-    private val availableMs: Long?
+    /** What exists of the video, while it grows; null once it is whole (or for any other video), and until known. */
+    val availableMs: Long?
         get() {
             if (fullDurationMs == null || !wrappedPlayer.isCurrentMediaItemDynamic) return null
             return wrappedPlayer.duration.takeIf { it != C.TIME_UNSET }
@@ -36,9 +37,10 @@ internal class LivePackagePlayer(player: Player) : ForwardingPlayer(player) {
     /** A video still being made plays from where it is, as any other video does; it is not live television. */
     override fun isCurrentMediaItemLive(): Boolean = availableMs == null && super.isCurrentMediaItemLive()
 
-    override fun seekTo(positionMs: Long) = super.seekTo(clamp(positionMs))
+    override fun seekTo(positionMs: Long) = super.seekTo(withinAvailable(positionMs))
 
-    override fun seekTo(mediaItemIndex: Int, positionMs: Long) = super.seekTo(mediaItemIndex, clamp(positionMs))
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
+        super.seekTo(mediaItemIndex, withinAvailable(positionMs))
 
     override fun seekForward() {
         if (availableMs == null) super.seekForward() else seekTo(currentPosition + seekForwardIncrement)
@@ -48,9 +50,19 @@ internal class LivePackagePlayer(player: Player) : ForwardingPlayer(player) {
         if (availableMs == null) super.seekBack() else seekTo((currentPosition - seekBackIncrement).coerceAtLeast(0))
     }
 
-    private fun clamp(positionMs: Long): Long {
+    /** [positionMs] within what exists of a video still being made, a little before its end; where a seek lands. */
+    fun withinAvailable(positionMs: Long): Long {
         val available = availableMs ?: return positionMs
         return positionMs.coerceAtMost((available - LIVE_EDGE_MS).coerceAtLeast(0))
+    }
+
+    /** Resolves a growing package's start when its first real timeline arrives, even if it has already finished. */
+    fun restorePositionMs(positionMs: Long): Long? {
+        val timeline = currentTimeline
+        if (timeline.isEmpty) return null
+        val window = timeline.getWindow(currentMediaItemIndex, Timeline.Window())
+        if (window.isPlaceholder || window.durationMs == C.TIME_UNSET) return null
+        return withinAvailable(positionMs).coerceAtMost(window.durationMs)
     }
 
     companion object {

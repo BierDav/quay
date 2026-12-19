@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,13 +42,17 @@ internal class DesktopPlayerBackend(
         val session = DesktopDownloads.streamCache.open(videoId, remote.streamUrl, remote.packageId) {
             auth.startPlayback(videoId, profile).let { StreamUrl(it.streamUrl, it.packageId) }
         }
-        val cached = try {
-            session.awaitReady()
-        } catch (cancelled: CancellationException) {
-            session.close()
-            hold.release()
-            throw cancelled
+        // Cancelled, or offline while reading the package: the player tries again with a new session.
+        var ready: Boolean? = null
+        try {
+            ready = session.awaitReady()
+        } finally {
+            if (ready == null) {
+                session.close()
+                hold.release()
+            }
         }
+        val cached = ready == true
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (remote.live == true) remote.durationSeconds ?: 0.0 else null
         if (!cached) {
