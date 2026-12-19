@@ -439,7 +439,7 @@ class PlayerSession(
         ended = false
         reapplyTracks = retrying && chosenTracks.isNotEmpty()
         val ready = handedOver.also { handedOver = null }
-        if (ready != null && retryPosition == null && !retrying && player.error == null) {
+        if (ready != null && !retrying && player.error == null) {
             takeOver(ready)
             return
         }
