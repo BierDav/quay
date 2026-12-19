@@ -88,6 +88,7 @@ internal fun PhonePlayerScreen(
     tv: Boolean = false,
     /** Opens the next episode, offered in a show's credits; without it the player offers none. */
     playNext: ((PlaybackRequest) -> Unit)? = null,
+    onBack: () -> Unit = close,
 ) {
     val remote = remember { TvRemote() }
     val next = rememberPhoneNextEpisode(playback, playNext)
@@ -111,6 +112,7 @@ internal fun PhonePlayerScreen(
             hud = hud,
             window = PhonePlayerWindow,
             close = close,
+            onBack = onBack,
             modifier = modifier.playerPinch(
                 enabled = !pip && !tv && !hud.panelOpen,
                 selectedZoom = hud.zoom,
@@ -150,7 +152,7 @@ internal fun PhonePlayerScreen(
         // (docked in a corner of the TV's pages, say), it leaves the remote's focus and Back to the screens around it.
         TvRemoteScope(
             remote,
-            onExit = close,
+            onExit = onBack,
             modifier = Modifier.onPreviewKeyEvent { it.backTo(remote) },
             active = !pip,
         ) { screen() }
@@ -210,9 +212,7 @@ private class PhonePlayerExtras(
     @Composable
     override fun RowScope.Actions() {
         // While casting there is no video on the phone to keep watching in a window.
-        if (canUsePip &&
-            !cast.connected
-        ) {
+        if (canUsePip && !cast.connected && playback.status.showsPause) {
             PlayerIconButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture", enterPip)
         }
     }

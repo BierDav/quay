@@ -183,7 +183,8 @@ class PhonePlaybackActivity : ComponentActivity() {
                         pip = pip || pipTransition,
                         canUsePip = supportsPip,
                         close = ::finish,
-                        enterPip = ::enterPip,
+                        onBack = { if (!enterPip()) finish() },
+                        enterPip = { enterPip() },
                         onVideoView = ::setVideoView,
                         keys = playerKeys,
                         tv = tv,
@@ -336,7 +337,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && playback?.isCasting != true) enterPip()
+        if (Build.VERSION.SDK_INT < 31) enterPip()
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
@@ -368,22 +369,21 @@ class PhonePlaybackActivity : ComponentActivity() {
         updatePip()
     }
 
-    private fun enterPip() {
-        // While casting there is no video on the phone to keep watching in a window.
-        if (playback?.isCasting == true) return
-        if (!supportsPip || isFinishing || isInPictureInPictureMode) return
-        val params = pipParams() ?: return
+    private fun enterPip(): Boolean {
+        if (pipTransition || isInPictureInPictureMode) return true
+        if (!supportsPip || isFinishing || playback?.canEnterPip != true) return false
+        val params = pipParams() ?: return false
         pipTransition = true
-        if (!runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)) {
-            pipTransition = false
-        }
+        val entered = runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)
+        if (!entered) pipTransition = false
+        return entered
     }
 
     private fun updatePip(fromVideoLayout: Boolean = false) {
         if (!supportsPip || isFinishing) return
         if (isInPictureInPictureMode && !fromVideoLayout) return
         val params = pipParams() ?: return
-        if (params == lastPipParams || (params.rect == null && lastPipParams != null)) return
+        if (params == lastPipParams) return
         setPictureInPictureParams(params.androidParams())
         lastPipParams = params
     }
@@ -391,14 +391,13 @@ class PhonePlaybackActivity : ComponentActivity() {
     private fun pipParams(): PipParams? {
         val session = playback ?: return null
         val player = session.player
-        val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty }
-        return PipParams(player.videoSize.aspect(), rect, autoEnter = !session.isCasting)
+        val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty } ?: lastPipParams?.rect
+        return PipParams(player.videoSize.aspect(), rect, autoEnter = session.canEnterPip)
     }
 
     private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {
         fun androidParams(): PictureInPictureParams {
             val builder = PictureInPictureParams.Builder().setAspectRatio(aspect).setSourceRectHint(rect)
-            // While casting there is no video on the phone to keep watching in a window.
             if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
             return builder.build()
         }

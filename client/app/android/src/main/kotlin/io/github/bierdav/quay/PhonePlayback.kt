@@ -103,6 +103,12 @@ internal class PhonePlayback(
     /** Whether the video plays on a Cast device rather than on the phone. */
     val isCasting: Boolean get() = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
 
+    /** The local video is playing or waiting for media with playback requested. */
+    val canEnterPip: Boolean
+        get() = !isCasting && player.run {
+            isPlaying || (playWhenReady && playbackState == Player.STATE_BUFFERING)
+        }
+
     /** Whether the stream comes from the server, which a Cast device can play too; downloads cannot be cast. */
     var castable by mutableStateOf(false)
         private set

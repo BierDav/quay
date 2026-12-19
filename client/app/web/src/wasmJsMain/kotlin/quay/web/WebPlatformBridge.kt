@@ -8,6 +8,7 @@ import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.tv.TvPlayerDock
 
 /** The browser's side of the shared screens: streaming in the shared player, no offline downloads. */
 internal class WebPlatformBridge(private val auth: WebAuth, val profile: String) : QuayPlatformBridge {
@@ -30,13 +31,16 @@ internal class WebPlatformBridge(private val auth: WebAuth, val profile: String)
 
     /** What the player shows over the app; null while it is closed. */
     val nowPlaying: StateFlow<PlaybackRequest?> = nowPlayingState.asStateFlow()
+    val playerDock = TvPlayerDock(onStop = ::closePlayer)
 
     override fun play(request: PlaybackRequest) {
         nowPlayingState.value = request
+        playerDock.show(request.title)
     }
 
     fun closePlayer() {
         nowPlayingState.value = null
+        playerDock.ended()
     }
 
     override fun openExternalUrl(url: String) = openLink(url)
