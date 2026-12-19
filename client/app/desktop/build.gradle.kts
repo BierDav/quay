@@ -89,6 +89,8 @@ if (System.getProperty("os.name").startsWith("Mac")) {
                 "-framework",
                 "AVFoundation",
                 "-framework",
+                "CoreMedia",
+                "-framework",
                 "AVKit",
                 "-I$javaIncludes",
                 "-I$javaIncludes/darwin",

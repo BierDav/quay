@@ -14,6 +14,9 @@ import quay.desktop.DesktopAuth
 import quay.desktop.DesktopConnect
 import quay.desktop.DesktopDownloads
 import quay.desktop.DesktopPlatformBridge
+import quay.desktop.MacNative
+import quay.desktop.pip.MacPip
+import quay.desktop.pip.nativeSessionId
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
@@ -55,8 +58,19 @@ internal class DesktopPlayerBackend(
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (remote.live == true) remote.durationSeconds ?: 0.0 else null
         if (directUrl != null) {
+            val bandwidth = session.directFallbackBandwidth
             session.close()
-            return PlayerStream(directUrl, remote.positionSeconds, hold::release, liveDurationSeconds = live)
+            return PlayerStream(
+                url = directUrl,
+                positionSeconds = remote.positionSeconds,
+                release = hold::release,
+                liveDurationSeconds = live,
+                beforeSeek = { player, target ->
+                    if (bandwidth != null && MacNative.loaded) {
+                        player.nativeSessionId()?.let { MacPip.prepareSeek(it, bandwidth.toDouble(), target) }
+                    }
+                },
+            )
         }
         return PlayerStream(
             url = LocalHlsServer.streamUrl(session),

@@ -260,6 +260,43 @@ static void onMain(dispatch_block_t block) {
     if ([NSThread isMainThread]) block(); else dispatch_async(dispatch_get_main_queue(), block);
 }
 
+// Keep the cap on the item that was seeked, even if the player opens another item.
+@interface QuaySeekBandwidth : NSObject
+@property (nonatomic) double previousBandwidth;
+@property (nonatomic) double target;
+@property (nonatomic) CFTimeInterval deadline;
+@property (nonatomic) BOOL reachedTarget;
+@end
+
+@implementation QuaySeekBandwidth
+@end
+
+static char seekBandwidthKey;
+
+static void checkSeekBandwidth(AVPlayer *player, AVPlayerItem *item, QuaySeekBandwidth *seek) {
+    if (objc_getAssociatedObject(item, &seekBandwidthKey) != seek) return;
+    double position = CMTimeGetSeconds(item.currentTime);
+    // On a backward seek the old playhead may still be ahead of the target.
+    if (position >= seek.target - 2.0 && position <= seek.target + 2.0) {
+        seek.reachedTarget = YES;
+    }
+    // Let playback build a buffer on the smaller rendition before adapting again.
+    BOOL bufferedAfterSeek = seek.reachedTarget && player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+        position >= seek.target + 6.0;
+    if (player.currentItem != item || item.status == AVPlayerItemStatusFailed ||
+        bufferedAfterSeek || CACurrentMediaTime() >= seek.deadline) {
+        item.preferredPeakBitRate = seek.previousBandwidth;
+        objc_setAssociatedObject(item, &seekBandwidthKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    __weak AVPlayer *weakPlayer = player;
+    __weak AVPlayerItem *weakItem = item;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        AVPlayerItem *current = weakItem;
+        if (current) checkSeekBandwidth(weakPlayer, current, seek);
+    });
+}
+
 /** Hosts an AVPlayerLayer; black where the layer letterboxes. */
 @interface QuayPipVideoView : NSView
 @property (readonly, nonatomic) AVPlayerLayer *playerLayer;
@@ -641,6 +678,26 @@ JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_airPlaySupported(JNIEnv 
 
 JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_hasPlayer(JNIEnv *env, jobject self, jlong sid) {
     return QuayPipPlayer(sid) != nil;
+}
+
+JNIEXPORT void JNICALL Java_quay_desktop_pip_MacPip_prepareSeek(
+    JNIEnv *env, jobject self, jlong sid, jdouble bandwidth, jlong positionMs
+) {
+    onMain(^{
+        AVPlayer *player = QuayPipPlayer(sid);
+        AVPlayerItem *item = player.currentItem;
+        if (!item || bandwidth <= 0) return;
+        QuaySeekBandwidth *previous = objc_getAssociatedObject(item, &seekBandwidthKey);
+        QuaySeekBandwidth *seek = [QuaySeekBandwidth new];
+        seek.previousBandwidth = previous ? previous.previousBandwidth : item.preferredPeakBitRate;
+        seek.target = positionMs / 1000.0;
+        seek.deadline = CACurrentMediaTime() + 10.0;
+        objc_setAssociatedObject(item, &seekBandwidthKey, seek, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        item.preferredPeakBitRate = seek.previousBandwidth > 0 ? MIN(seek.previousBandwidth, bandwidth) : bandwidth;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            checkSeekBandwidth(player, item, seek);
+        });
+    });
 }
 
 JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_enter(
