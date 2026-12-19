@@ -133,7 +133,7 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         internal set
     internal var outroStartMs by mutableStateOf<Long?>(null)
     internal var enabled by mutableStateOf(false)
-    internal var advance: (PlaybackRequest) -> Unit = {}
+    internal var advance: (PlaybackRequest) -> Boolean = { false }
     private var dismissed by mutableStateOf(false)
     private var advanced by mutableStateOf(false)
     private val countdown = Animatable(0f)
@@ -153,12 +153,11 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         dismissed = true
     }
 
-    /** Starts the next episode now, once. */
+    /** Starts the next episode once its player accepts the handoff. */
     fun play() {
         val following = next ?: return
-        if (advanced) return
-        advanced = true
-        advance(following)
+        if (!visible) return
+        advanced = advance(following)
     }
 
     /** Playback left the credits: they offer the next episode again when they come round. */
@@ -176,6 +175,7 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         val left = ((1f - countdown.value) * NextEpisodeTiming.COUNTDOWN_MS).toInt()
         countdown.animateTo(1f, tween(left, easing = LinearEasing))
         play()
+        if (!advanced) countdown.snapTo(0f)
     }
 }
 
@@ -184,7 +184,8 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
  * [outroStartMs]): the button shows and counts down [NextEpisodeTiming.COUNTDOWN_MS] while [counting] (playing, or at
  * the end), holding while paused, then [advance]s to it. Leaving the credits puts the button away and resets its
  * countdown. [NextEpisodeTiming.PRELOAD_LEAD_MS] before the credits, [NextEpisodeState.preload] says to load the next
- * episode. Nothing shows while not [enabled] (e.g. while the video plays somewhere else).
+ * episode. Nothing shows while not [enabled] (e.g. while the video plays somewhere else). [advance] returns true
+ * once the player accepts the handoff.
  */
 @Composable
 fun rememberNextEpisode(
@@ -195,7 +196,7 @@ fun rememberNextEpisode(
     durationMs: () -> Long,
     counting: Boolean,
     enabled: Boolean,
-    advance: (PlaybackRequest) -> Unit,
+    advance: (PlaybackRequest) -> Boolean,
 ): NextEpisodeState {
     val language = tmdbLanguageTag()
     val state = remember(request) { NextEpisodeState(positionMs, durationMs) }
@@ -236,6 +237,7 @@ fun NextEpisodeButtons(
     fill: Color,
     ink: Color,
     modifier: Modifier = Modifier,
+    playModifier: Modifier = Modifier,
     glass: @Composable Modifier.() -> Modifier = { this },
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,7 +252,7 @@ fun NextEpisodeButtons(
         }
         val label = quayString(Res.string.player_next_episode)
         Row(
-            Modifier.height(NextButtonHeight).clip(CircleShape).glass().background(container)
+            playModifier.height(NextButtonHeight).clip(CircleShape).glass().background(container)
                 .drawBehind { drawRect(fill, size = Size(size.width * state.progress, size.height)) }
                 .clickable(role = Role.Button, onClick = state::play)
                 .semantics { contentDescription = listOfNotNull(label, state.next?.subtitle).joinToString(", ") }

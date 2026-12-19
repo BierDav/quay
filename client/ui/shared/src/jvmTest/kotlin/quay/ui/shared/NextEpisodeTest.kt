@@ -4,9 +4,34 @@ import quay.data.db.SelectShowEpisodes
 import quay.data.model.LocalizedText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 class NextEpisodeTest {
+    @Test
+    fun rejectedHandoffCanBeRetriedAfterReturningToFullscreen() {
+        val state = NextEpisodeState(positionMs = { 599_000L }, durationMs = { 600_000L })
+        state.next = PlaybackRequest("show", "episode", "video", "Show", subtitle = null)
+        state.enabled = true
+        var acceptsHandoff = false
+        var attempts = 0
+        state.advance = {
+            attempts++
+            acceptsHandoff
+        }
+        state.play()
+        state.enabled = false
+        assertFalse(state.visible)
+        state.enabled = true
+        assertTrue(state.visible)
+        acceptsHandoff = true
+        state.play()
+        state.play()
+        assertFalse(state.visible)
+        assertEquals(2, attempts)
+    }
+
     private fun episode(season: Long, number: Long, video: Boolean = true) = SelectShowEpisodes(
         id = "e$season-$number",
         season_number = season,

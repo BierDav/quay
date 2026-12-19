@@ -188,7 +188,6 @@ class PhonePlaybackActivity : ComponentActivity() {
                         onVideoView = ::setVideoView,
                         keys = playerKeys,
                         tv = tv,
-                        // The remote has no way to the next episode's buttons yet; on a TV the credits play out.
                         playNext = if (tv) null else { next -> playNext(app, active, next) },
                     )
                 }
@@ -257,9 +256,10 @@ class PhonePlaybackActivity : ComponentActivity() {
      * one loaded ahead for it, so it starts at once, and the notification, the lock screen and Connect follow along.
      * The current session saves where it ended and closes.
      */
-    private fun playNext(app: QuayApplication, active: PhoneAuthState.SignedIn, next: PlaybackRequest) {
-        val current = playback ?: return
-        val episodeId = next.episodeId ?: return
+    private fun playNext(app: QuayApplication, active: PhoneAuthState.SignedIn, next: PlaybackRequest): Boolean {
+        val current = playback ?: return false
+        val episodeId = next.episodeId ?: return false
+        current.finish()
         val slot = current.slot.copy(titleId = next.titleId, episodeId = episodeId, videoId = next.videoId)
         val session = PhonePlayback(
             app,
@@ -279,6 +279,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         intent = intent(this, slot, next.title, next.subtitle)
         current.close()
         session.load()
+        return true
     }
 
     // Activity.dispatchKeyEvent is public API; lint trips on the @RestrictTo
