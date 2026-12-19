@@ -463,14 +463,12 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		return err
 	}
 	type mediaPlaylist struct {
-		name   string
-		text   []byte
-		files  []string
-		length float64
-		err    error
+		name  string
+		text  []byte
+		files []string
+		err   error
 	}
 	var changed []*mediaPlaylist
-	seconds := map[string]float64{}
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == "master.m3u8" || !strings.HasSuffix(name, ".m3u8") || !entry.Type().IsRegular() {
@@ -483,57 +481,72 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		}
 		// Only end the playlists after the worker verifies the source read.
 		text = withoutEndList(text)
-		files, length := playlistFiles(string(text))
+		files, _ := playlistFiles(string(text))
 		if len(files) == 0 {
 			continue
 		}
-		seconds[name] = length
 		if p.playlists[name] != string(text) {
-			changed = append(changed, &mediaPlaylist{name: name, text: text, files: files, length: length})
+			changed = append(changed, &mediaPlaylist{name: name, text: text, files: files})
 		}
 	}
 
 	// A slow rendition must not hold up an already playable rendition. Each
 	// playlist waits for its own media, sharing the package's write limit.
 	var workers sync.WaitGroup
-	writes := semaphore.NewWeighted(packageWriteConcurrency)
+	// Reserve one write for playlists so a backlog of slice writes cannot
+	// stop a player from discovering the slices that are already stored.
+	mediaWrites := semaphore.NewWeighted(packageWriteConcurrency - 1)
+	playlistWrites := semaphore.NewWeighted(1)
 	for _, playlist := range changed {
 		workers.Go(func() {
 			filesStarted := time.Now()
-			playlist.err = p.publishPlaylistFiles(ctx, root, playlist.name, playlist.files, writes)
-			if playlist.err != nil {
-				return
-			}
-			playlistStarted := time.Now()
-			if acquireErr := writes.Acquire(ctx, 1); acquireErr != nil {
-				playlist.err = acquireErr
-				return
-			}
-			putErr := p.service.Storage.Put(ctx, p.prefix+"/"+playlist.name, bytes.NewReader(playlist.text), int64(len(playlist.text)), packageContentType(playlist.name))
-			writes.Release(1)
-			if putErr != nil {
-				playlist.err = errors.New("could not store the HLS package")
-				return
-			}
-			if elapsed := time.Since(started); elapsed >= slowLivePublication {
-				p.logger.Warn("slow live playlist publication", "video_id", p.id, "playlist", playlist.name,
-					"elapsed_ms", elapsed.Milliseconds(), "slice_store_ms", playlistStarted.Sub(filesStarted).Milliseconds(),
-					"playlist_store_ms", time.Since(playlistStarted).Milliseconds(), "playable_seconds", playlist.length)
-			}
+			playlist.err = p.publishPlaylistFiles(ctx, root, playlist.name, playlist.files, mediaWrites, func() error {
+				p.storedMu.Lock()
+				ready := storedPlaylistPrefix(playlist.text, p.stored)
+				p.storedMu.Unlock()
+				if len(ready) == 0 {
+					return nil
+				}
+				if acquireErr := playlistWrites.Acquire(ctx, 1); acquireErr != nil {
+					return acquireErr
+				}
+				defer playlistWrites.Release(1)
+				if string(ready) == p.playlists[playlist.name] {
+					return nil
+				}
+				playlistStarted := time.Now()
+				if err := p.service.Storage.Put(ctx, p.prefix+"/"+playlist.name, bytes.NewReader(ready), int64(len(ready)), packageContentType(playlist.name)); err != nil {
+					return errors.New("could not store the HLS package")
+				}
+				p.playlists[playlist.name] = string(ready)
+				if elapsed := time.Since(started); elapsed >= slowLivePublication {
+					_, playable := playlistFiles(string(ready))
+					p.logger.Warn("slow live playlist publication", "video_id", p.id, "playlist", playlist.name,
+						"elapsed_ms", elapsed.Milliseconds(), "slice_store_ms", playlistStarted.Sub(filesStarted).Milliseconds(),
+						"playlist_store_ms", time.Since(playlistStarted).Milliseconds(), "playable_seconds", playable)
+				}
+				// Retry availability at the end of the pass if this update fails.
+				if err := p.publishMaster(ctx, root); err != nil && ctx.Err() == nil {
+					p.logger.Warn("could not update live playback availability", "video_id", p.id, "error", err)
+				}
+				return nil
+			})
 		})
 	}
 	workers.Wait()
 	var publicationErr error
 	for _, playlist := range changed {
-		if playlist.err != nil {
-			publicationErr = errors.Join(publicationErr, playlist.err)
-			continue
-		}
-		p.playlists[playlist.name] = string(playlist.text)
+		publicationErr = errors.Join(publicationErr, playlist.err)
 	}
-	if publicationErr != nil {
-		return publicationErr
+	if ctx.Err() != nil {
+		return errors.Join(publicationErr, ctx.Err())
 	}
+	return errors.Join(publicationErr, p.publishMaster(ctx, root))
+}
+
+// publishMaster advertises only playlists that have been stored. Calls are
+// serialized with media playlist writes so availability follows storage order.
+func (p *livePublisher) publishMaster(ctx context.Context, root *os.Root) error {
 	// ffmpeg writes its master playlist once it knows each variant's
 	// bandwidth, which for a copied stream is at the end; until then players
 	// get one that estimates it from the source.
@@ -541,7 +554,7 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	_, mainReady := seconds["main.m3u8"]
+	_, mainReady := p.playlists["main.m3u8"]
 	switch {
 	case p.fallback != nil && !mainReady:
 		// The smaller rendition can start while FFmpeg is still closing
@@ -558,10 +571,11 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	}
 	playable, ok := 0.0, false
 	for _, name := range masterPlaylists(string(master)) {
-		length, stored := seconds[name]
+		text, stored := p.playlists[name]
 		if !stored {
 			return nil
 		}
+		_, length := playlistFiles(text)
 		if !ok || length < playable {
 			playable, ok = length, true
 		}
@@ -588,7 +602,7 @@ func (p *livePublisher) publish(ctx context.Context) error {
 
 // publishPlaylistFiles stores the new files referenced by one playlist. A
 // partial batch records its successful writes for the next publication pass.
-func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string, permits *semaphore.Weighted) error {
+func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string, permits *semaphore.Weighted, publishReady func() error) error {
 	var pending []os.FileInfo
 	seen := make(map[string]bool)
 	for _, name := range names {
@@ -605,37 +619,73 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 		seen[name] = true
 		pending = append(pending, info)
 	}
-	stored := make([]bool, len(pending))
-	writes, writeCtx := errgroup.WithContext(ctx)
-	writes.SetLimit(packageWriteConcurrency)
-	for index, info := range pending {
-		if writeCtx.Err() != nil {
+	uploadCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	writes, writeCtx := errgroup.WithContext(uploadCtx)
+	writes.SetLimit(packageWriteConcurrency - 1)
+	updated := make(chan struct{}, 1)
+	finished := make(chan error, 1)
+	go func() {
+		for _, info := range pending {
+			if writeCtx.Err() != nil {
+				break
+			}
+			writes.Go(func() error {
+				if err := permits.Acquire(writeCtx, 1); err != nil {
+					return err
+				}
+				defer permits.Release(1)
+				if err := p.service.publishFile(writeCtx, root, p.prefix, info, packageContentType(info.Name())); err != nil {
+					return err
+				}
+				p.storedMu.Lock()
+				p.stored[info.Name()] = info.Size()
+				p.storedMu.Unlock()
+				select {
+				case updated <- struct{}{}:
+				default:
+				}
+				return nil
+			})
+		}
+		finished <- writes.Wait()
+	}()
+	for {
+		select {
+		case <-updated:
+			if err := publishReady(); err != nil {
+				cancel()
+				return errors.Join(err, <-finished)
+			}
+		case err := <-finished:
+			return errors.Join(err, publishReady(), ctx.Err())
+		}
+	}
+}
+
+// storedPlaylistPrefix ends at the last consecutive stored segment. Its
+// initialization section must also be stored before the segment is listed.
+func storedPlaylistPrefix(text []byte, stored map[string]int64) []byte {
+	var offset, end int
+	for line := range bytes.SplitAfterSeq(text, []byte("\n")) {
+		offset += len(line)
+		value := strings.TrimSpace(string(line))
+		if strings.HasPrefix(value, "#EXT-X-MAP:") {
+			_, uri, _ := strings.Cut(value, "URI=\"")
+			name, _, _ := strings.Cut(uri, "\"")
+			if _, ok := stored[name]; !ok {
+				break
+			}
+		}
+		if value == "" || strings.HasPrefix(value, "#") {
+			continue
+		}
+		if _, ok := stored[value]; !ok {
 			break
 		}
-		writes.Go(func() error {
-			if err := permits.Acquire(writeCtx, 1); err != nil {
-				return err
-			}
-			defer permits.Release(1)
-			if err := p.service.publishFile(writeCtx, root, p.prefix, info, packageContentType(info.Name())); err != nil {
-				return err
-			}
-			stored[index] = true
-			return nil
-		})
+		end = offset
 	}
-	err := writes.Wait()
-	p.storedMu.Lock()
-	for index, info := range pending {
-		if stored[index] {
-			p.stored[info.Name()] = info.Size()
-		}
-	}
-	p.storedMu.Unlock()
-	if err != nil {
-		return err
-	}
-	return ctx.Err()
+	return text[:end]
 }
 
 // published returns the size of every segment and init section stored so far,
