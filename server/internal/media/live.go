@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
@@ -471,18 +472,8 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		if len(files) == 0 {
 			continue
 		}
-		for _, file := range files {
-			if _, done := p.stored[file]; done {
-				continue
-			}
-			info, statErr := root.Stat(file)
-			if statErr != nil || packageContentType(file) == "" {
-				return fmt.Errorf("%s lists %q, which is not in the package", name, file)
-			}
-			if putErr := p.service.publishFile(ctx, root, p.prefix, info, packageContentType(file)); putErr != nil {
-				return putErr
-			}
-			p.stored[file] = info.Size()
+		if putErr := p.publishPlaylistFiles(ctx, root, name, files); putErr != nil {
+			return putErr
 		}
 		if p.playlists[name] != string(text) {
 			if putErr := p.service.Storage.Put(ctx, p.prefix+"/"+name, bytes.NewReader(text), int64(len(text)), packageContentType(name)); putErr != nil {
@@ -533,6 +524,52 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		p.playable = playable
 	}
 	return nil
+}
+
+// publishPlaylistFiles stores the new files referenced by one playlist. A
+// partial batch records its successful writes for the next publication pass.
+func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string) error {
+	var pending []os.FileInfo
+	seen := make(map[string]bool)
+	for _, name := range names {
+		if _, done := p.stored[name]; done || seen[name] {
+			continue
+		}
+		info, err := root.Stat(name)
+		if err != nil || !info.Mode().IsRegular() || packageContentType(name) == "" {
+			return fmt.Errorf("%s lists %q, which is not in the package", playlist, name)
+		}
+		seen[name] = true
+		pending = append(pending, info)
+	}
+	stored := make([]bool, len(pending))
+	writes, writeCtx := errgroup.WithContext(ctx)
+	writes.SetLimit(packageWriteConcurrency)
+	for index, info := range pending {
+		if writeCtx.Err() != nil {
+			break
+		}
+		writes.Go(func() error {
+			if err := writeCtx.Err(); err != nil {
+				return err
+			}
+			if err := p.service.publishFile(writeCtx, root, p.prefix, info, packageContentType(info.Name())); err != nil {
+				return err
+			}
+			stored[index] = true
+			return nil
+		})
+	}
+	err := writes.Wait()
+	for index, info := range pending {
+		if stored[index] {
+			p.stored[info.Name()] = info.Size()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // published returns the size of every segment and init section stored so far,

@@ -4,6 +4,12 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(slot_id)::uuid::text, 666
 -- name: LockMediaBudget :exec
 SELECT pg_advisory_xact_lock(66602);
 
+-- name: LockUpload :exec
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(video_id)::uuid::text, 66603));
+
+-- name: TryLockUpload :one
+SELECT pg_try_advisory_xact_lock(hashtextextended(sqlc.arg(video_id)::uuid::text, 66603));
+
 -- name: ReservedMediaBytes :one
 -- Archived packages do not count: the worker evicts them from S3 for room.
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.package_bytes
@@ -26,13 +32,13 @@ SELECT * FROM videos WHERE id = $1;
 SELECT * FROM videos WHERE id = $1 FOR UPDATE;
 
 -- name: RaiseUploadOffset :one
-UPDATE videos SET received_bytes = $2, updated_at = now()
+UPDATE videos SET received_bytes = $2, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
 
 -- name: QueueCompletedUpload :one
 -- A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
-UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > now() THEN 'packaging' ELSE 'queued' END,
-    s3_upload_id = NULL, received_bytes = size_bytes, updated_at = now()
+UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > statement_timestamp() THEN 'packaging' ELSE 'queued' END,
+    s3_upload_id = NULL, received_bytes = size_bytes, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
 
 -- name: ClaimLiveVideo :one
