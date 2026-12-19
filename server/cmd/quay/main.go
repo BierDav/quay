@@ -126,7 +126,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 			return openErr
 		}
 		videos = &media.Service{
-			DB: s, Storage: bucket, Limit: cfg.StorageLimit,
+			DB: s, Storage: bucket, Limit: cfg.StorageLimit, FragmentScratch: cfg.FragmentScratch,
 			StreamKey: []byte(cfg.StreamKey), PublicURL: cfg.PublicURL,
 		}
 		if cfg.Drive.Enabled() {

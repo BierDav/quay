@@ -57,7 +57,7 @@ func processingOf(ctx context.Context, t *testing.T, db *store.Store, id uuid.UU
 }
 
 func wantProcessing(
-	ctx context.Context, t *testing.T, db *store.Store, id uuid.UUID, state model.VideoState, stage string, fraction float64,
+	ctx context.Context, t *testing.T, db *store.Store, id uuid.UUID, state model.VideoState, fraction float64,
 ) {
 	t.Helper()
 	row := processingOf(ctx, t, db, id)
@@ -71,8 +71,8 @@ func wantProcessing(
 	if row.Progress != nil {
 		gotFraction = *row.Progress
 	}
-	if row.State != state || gotStage != stage || math.Abs(gotFraction-fraction) > 1e-9 {
-		t.Fatalf("processing is %s/%q at %v, want %s/%q at %v", row.State, gotStage, gotFraction, state, stage, fraction)
+	if row.State != state || gotStage != "" || math.Abs(gotFraction-fraction) > 1e-9 {
+		t.Fatalf("processing is %s/%q at %v, want %s with no stage at %v", row.State, gotStage, gotFraction, state, fraction)
 	}
 }
 
@@ -85,10 +85,10 @@ func uploadAll(ctx context.Context, t *testing.T, db *store.Store, service *Serv
 			t.Fatal(err)
 		}
 		if offset+length < video.SizeBytes {
-			wantProcessing(ctx, t, db, video.ID, model.VideoStateUploading, "", float64(offset+length)/float64(video.SizeBytes))
+			wantProcessing(ctx, t, db, video.ID, model.VideoStateUploading, float64(offset+length)/float64(video.SizeBytes))
 		}
 	}
-	wantProcessing(ctx, t, db, video.ID, model.VideoStateQueued, "", -1)
+	wantProcessing(ctx, t, db, video.ID, model.VideoStateQueued, -1)
 }
 
 type zeros struct{}
@@ -131,7 +131,7 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 			t.Fatal(createErr)
 		}
 		// The file has arrived: clients see it from now on.
-		wantProcessing(ctx, t, db, video.ID, model.VideoStateUploading, "", 0)
+		wantProcessing(ctx, t, db, video.ID, model.VideoStateUploading, 0)
 		if row := processingOf(ctx, t, db, video.ID); row.TitleID != show.ID || row.EpisodeID == nil || *row.EpisodeID != episode {
 			t.Fatalf("processing row is for %s/%v, want episode %s", row.TitleID, row.EpisodeID, episode)
 		}
@@ -144,7 +144,7 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 		if claimErr != nil || job.ID != id {
 			t.Fatalf("claim %s: got %s, %v", id, job.ID, claimErr)
 		}
-		wantProcessing(ctx, t, db, id, model.VideoStatePackaging, "", -1)
+		wantProcessing(ctx, t, db, id, model.VideoStatePackaging, -1)
 		return attempt
 	}
 
@@ -158,14 +158,14 @@ func TestProcessingFollowsAVideoUntilItIsReady(t *testing.T) {
 			t.Fatal(failErr)
 		}
 		if attempt < 3 {
-			wantProcessing(ctx, t, db, first.ID, model.VideoStateQueued, "", -1)
+			wantProcessing(ctx, t, db, first.ID, model.VideoStateQueued, -1)
 		}
 	}
-	wantProcessing(ctx, t, db, first.ID, model.VideoStateFailed, "", -1)
+	wantProcessing(ctx, t, db, first.ID, model.VideoStateFailed, -1)
 
 	// Sent again, the episode is ready: its processing row and the failed one go.
 	second := upload("second.mkv")
-	wantProcessing(ctx, t, db, first.ID, model.VideoStateFailed, "", -1)
+	wantProcessing(ctx, t, db, first.ID, model.VideoStateFailed, -1)
 	packaging := claim(second.ID)
 	prefix := videoPrefix(second.ID) + "/" + packaging.String()
 	job := sqlcgen.ClaimVideoRow{ID: second.ID, TitleID: show.ID, EpisodeID: &episode}
@@ -218,12 +218,12 @@ func TestPackagingProgressIsDeliveredWithoutUpdatingTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	if _, err := conn.Exec(ctx, "LISTEN quay_packaging_progress"); err != nil {
-		t.Fatal(err)
+	if _, listenErr := conn.Exec(ctx, "LISTEN quay_packaging_progress"); listenErr != nil {
+		t.Fatal(listenErr)
 	}
 	fraction := 0.61
-	if err := f.service.recordPackaging(video.ID, attempt)(ctx, stageEncoding, &fraction); err != nil {
-		t.Fatal(err)
+	if recordErr := f.service.recordPackaging(video.ID, attempt)(ctx, stageEncoding, &fraction); recordErr != nil {
+		t.Fatal(recordErr)
 	}
 	notification, err := conn.WaitForNotification(ctx)
 	if err != nil {
@@ -247,5 +247,5 @@ func TestPackagingProgressIsDeliveredWithoutUpdatingTheRow(t *testing.T) {
 		rows[0].Progress == nil || *rows[0].Progress != fraction {
 		t.Fatalf("processing snapshot = %s", snapshot)
 	}
-	wantProcessing(ctx, t, f.db, video.ID, model.VideoStatePackaging, "", -1)
+	wantProcessing(ctx, t, f.db, video.ID, model.VideoStatePackaging, -1)
 }

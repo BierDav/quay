@@ -47,7 +47,10 @@ func TestConnectSocketAuthenticatesBeforeAnnouncingPresence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	endpoint := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/connect/socket?id=phone&name=Pixel&kind=phone"
-	socket, _, err := websocket.Dial(ctx, endpoint, nil)
+	socket, response, err := websocket.Dial(ctx, endpoint, nil)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,12 +28,14 @@ type Querier interface {
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
 	CountOpenPairings(ctx context.Context, clientIp string) (CountOpenPairingsRow, error)
+	CreateFragmentUpload(ctx context.Context, videoID uuid.UUID) error
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteExpiredPairings(ctx context.Context) error
+	DeleteFragmentUpload(ctx context.Context, videoID uuid.UUID) error
 	DeletePairing(ctx context.Context, id uuid.UUID) error
 	DeleteStalePairingMisses(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
@@ -56,6 +58,7 @@ type Querier interface {
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
 	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
 	FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error)
+	FinishFragmentUpload(ctx context.Context, arg FinishFragmentUploadParams) (int64, error)
 	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
 	GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams) (GetArchiveEntryRow, error)
@@ -63,6 +66,7 @@ type Querier interface {
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetFallbackEntry(ctx context.Context, arg GetFallbackEntryParams) (GetFallbackEntryRow, error)
 	GetFallbackMaster(ctx context.Context, arg GetFallbackMasterParams) (GetFallbackMasterRow, error)
+	GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 	// and deletes the progress in one transaction, so reading them apart could see neither.
@@ -145,6 +149,7 @@ type Querier interface {
 	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
+	RecordFragmentReadiness(ctx context.Context, arg RecordFragmentReadinessParams) error
 	// Records the first playable publication. Later extent changes travel as notifications.
 	// The trigger clears readiness when a new attempt takes over.
 	RecordLivePackage(ctx context.Context, arg RecordLivePackageParams) (int64, error)
@@ -170,6 +175,8 @@ type Querier interface {
 	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	SaveFragmentCheckpoint(ctx context.Context, arg SaveFragmentCheckpointParams) error
+	SaveFragmentInitialization(ctx context.Context, arg SaveFragmentInitializationParams) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
 	SaveUploadChunk(ctx context.Context, arg SaveUploadChunkParams) error
 	SaveUploadMetadata(ctx context.Context, arg SaveUploadMetadataParams) error
