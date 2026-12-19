@@ -80,6 +80,7 @@ class PlayerRetryTest {
                 onAllNodesWithText("Can't reach the server").fetchSemanticsNodes().isNotEmpty()
             }
             // Tried again after each pause (their lengths are PlaybackRecoveryTest's), never giving up.
+            mainClock.advanceTimeBy(15_000)
             waitUntil("it kept trying", TIMEOUT_MS) { backend.opens.size >= 5 }
             onNodeWithText("Can't reach the server").assertExists()
             assertTrue(
@@ -87,7 +88,7 @@ class PlayerRetryTest {
                 "it says when it tries again",
             )
 
-            // Try now doesn't wait for the next pause (8 s by now).
+            // Try now doesn't wait for the next scheduled attempt.
             val before = backend.opens.size
             onNodeWithText("Try now").performClick()
             waitUntil("Try now tried at once", 2_000) { backend.opens.size > before }

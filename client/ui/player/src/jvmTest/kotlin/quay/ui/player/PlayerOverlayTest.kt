@@ -152,6 +152,27 @@ class PlayerOverlayTest {
         }
 
     @Test
+    fun `retry seeks to the restored position before playing`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = false, request = ARRIVAL.copy(startPositionSeconds = START_MS / 1_000.0))
+            fake.session.ready(DURATION_MS)
+            idle(TICK_MS)
+            assertEquals(START_MS, fake.session.startedAtMs)
+
+            val failed = fake.session
+            failed.fail()
+            idle(TICK_MS)
+            onNodeWithText("Try now").performClick()
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== failed }
+            fake.session.ready(DURATION_MS)
+            idle(TICK_MS)
+
+            assertEquals(listOf(START_MS), fake.session.seeks)
+            assertEquals(START_MS, fake.session.startedAtMs)
+            assertTrue(texts("Can't reach the server").isEmpty(), "the error clears once the retry lands")
+        }
+
+    @Test
     fun `on a TV the overlay goes through every playback state`() =
         runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
             val fake = showPlayer(tv = true)
@@ -265,12 +286,16 @@ class PlayerOverlayTest {
             assertTrue(fake.session.playing, "playback went on throughout")
         }
 
-    private fun DesktopComposeUiTest.showPlayer(tv: Boolean, close: () -> Unit = {}): FakePlayer {
+    private fun DesktopComposeUiTest.showPlayer(
+        tv: Boolean,
+        close: () -> Unit = {},
+        request: PlaybackRequest = ARRIVAL,
+    ): FakePlayer {
         val fake = FakePlayer()
         val player = @Composable {
             fake.dispatcher = rememberCoroutineScope().coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
             PlayerScreen(
-                request = ARRIVAL,
+                request = request,
                 store = store,
                 backend = FakeBackend,
                 hostScope = scope,
