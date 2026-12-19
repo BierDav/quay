@@ -41,9 +41,12 @@ const (
 	// liveStall is how long a live package waits for the next chunk before it
 	// gives up; the video is then packaged once its upload is complete.
 	liveStall = 10 * time.Minute
-	// livePoll is how often a waiting reader looks for the next chunk, and how
-	// often new segments are published.
-	livePoll = 2 * time.Second
+	// A chunk can arrive just after the reader checks, and ffmpeg can finish
+	// the next segment just after the publisher checks. Leave time for both
+	// waits, storage and playlist reload within the playback latency budget.
+	livePoll = 500 * time.Millisecond
+	// Idle workers check for uploads whose first chunk has arrived.
+	liveClaimPoll = time.Second
 )
 
 var (
@@ -59,7 +62,7 @@ var (
 // runLive packages uploads while they arrive, one at a time, until ctx ends;
 // the queue of complete uploads goes on beside it.
 func (s *Service) runLive(ctx context.Context, scratch string, logger *slog.Logger) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(liveClaimPoll)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		worked, err := s.packageLive(ctx, scratch, logger)

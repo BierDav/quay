@@ -323,7 +323,7 @@ class StreamCache(
         const val USED = ".used"
         const val PACKAGE = ".package"
         const val KEEP_BEHIND_SECONDS = 60.0
-        const val LIVE_RELOAD_MS = 6_000L
+        const val LIVE_RELOAD_MS = 1_000L
         val STREAM_RETRY_DELAYS_MS = listOf(500L, 1_000L, 2_000L, 4_000L)
     }
 }
