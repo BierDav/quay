@@ -299,8 +299,23 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 		}
 	}
 
-	// The rest arrives, a chunk at a time.
-	f.send(t, video, data, 2*chunk, int64(len(data)), 300*time.Millisecond)
+	// Commit more input while the upload is still open. The next segment
+	// must appear in the same playlist within the playback latency budget.
+	f.send(t, video, data, 2*chunk, 5*chunk, 0)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		files, _ := playlistFiles(f.streamText(t, playback, "main.m3u8"))
+		if time.Now().After(deadline) {
+			t.Fatal("the next live segment was not published within three seconds of committing its input")
+		}
+		if len(files) > len(liveFiles) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Finish the upload, a chunk at a time.
+	f.send(t, video, data, 5*chunk, int64(len(data)), 300*time.Millisecond)
 	f.waitFor(t, "the video is ready", func() bool { return f.video(t, video.ID).State == model.VideoStateReady })
 	ready := f.video(t, video.ID)
 	livePrefix := videoPrefix(video.ID) + "/" + early.PackagingID.String()
