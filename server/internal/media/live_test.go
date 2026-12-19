@@ -702,16 +702,22 @@ type gatedLiveStorage struct {
 	*memoryStorage
 	started          chan string
 	proceed          chan struct{}
+	firstMainProceed chan struct{}
+	mainPublished    chan string
 	fallbackProceed  chan struct{}
 	fallbackUploaded chan struct{}
+	masterPublished  chan string
 }
 
 func (s gatedLiveStorage) Put(ctx context.Context, key string, source io.Reader, size int64, contentType string) error {
 	name := filepath.Base(key)
 	if strings.HasSuffix(name, ".m4s") {
 		proceed := s.proceed
-		if name == "fallback0.m4s" {
+		switch name {
+		case "fallback0.m4s":
 			proceed = s.fallbackProceed
+		case "main0.m4s":
+			proceed = s.firstMainProceed
 		}
 		select {
 		case s.started <- name:
@@ -725,8 +731,14 @@ func (s gatedLiveStorage) Put(ctx context.Context, key string, source io.Reader,
 		}
 	}
 	err := s.memoryStorage.Put(ctx, key, source, size, contentType)
+	if err == nil && name == "main.m3u8" {
+		s.mainPublished <- s.text(key)
+	}
 	if err == nil && name == "fallback.m3u8" {
 		close(s.fallbackUploaded)
+	}
+	if err == nil && name == "master.m3u8" {
+		s.masterPublished <- s.text(key)
 	}
 	return err
 }
@@ -760,7 +772,8 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 	publisher.fallback = out.Video
 	storage := gatedLiveStorage{
 		memoryStorage: f.storage, started: make(chan string, 3), proceed: make(chan struct{}),
-		fallbackProceed: make(chan struct{}), fallbackUploaded: make(chan struct{}),
+		firstMainProceed: make(chan struct{}), mainPublished: make(chan string, 2),
+		fallbackProceed: make(chan struct{}), fallbackUploaded: make(chan struct{}), masterPublished: make(chan string, 2),
 	}
 	f.service.Storage = storage
 	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
@@ -793,8 +806,29 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 	case <-ctx.Done():
 		t.Fatal("the smaller playlist waited for the blocked main slices")
 	}
-	if !f.storage.has(prefix+"/fallback0.m4s") || f.storage.has(prefix+"/main.m3u8") || f.storage.has(prefix+"/master.m3u8") {
+	if !f.storage.has(prefix+"/fallback0.m4s") || f.storage.has(prefix+"/main.m3u8") {
 		t.Fatal("the smaller playlist must publish independently once its slices are stored")
+	}
+	select {
+	case master := <-storage.masterPublished:
+		if names := masterPlaylists(master); len(names) != 1 || names[0] != "fallback.m3u8" {
+			t.Fatalf("the initial master must expose the smaller rendition while main is blocked:\n%s", master)
+		}
+	case <-ctx.Done():
+		t.Fatal("the initial master waited for the blocked main slices")
+	}
+	close(storage.firstMainProceed)
+	select {
+	case published := <-storage.mainPublished:
+		files, length := playlistFiles(published)
+		if len(files) != 2 || files[0] != "init.mp4" || files[1] != "main0.m4s" || length != 4 {
+			t.Fatalf("the playlist must expose only its completed prefix:\n%s", published)
+		}
+		if !f.storage.has(prefix+"/main0.m4s") || f.storage.has(prefix+"/main1.m4s") {
+			t.Fatal("the first slice must be stored while the second write is still blocked")
+		}
+	case <-ctx.Done():
+		t.Fatal("the first main slice waited for the later write")
 	}
 	close(storage.proceed)
 	<-done
