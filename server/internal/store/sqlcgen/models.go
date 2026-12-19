@@ -319,6 +319,12 @@ type VideoFallbackEntry struct {
 	SizeBytes  int64
 }
 
+type VideoFragmentUpload struct {
+	VideoID        uuid.UUID
+	Initialization []byte
+	Checkpoint     []byte
+}
+
 type VideoProcessing struct {
 	ID        uuid.UUID
 	TitleID   uuid.UUID
@@ -331,4 +337,15 @@ type VideoProcessing struct {
 	UpdatedAt       time.Time
 	DurationSeconds *float64
 	PlayableSeconds *float64
+}
+
+type VideoUploadChunk struct {
+	VideoID     uuid.UUID
+	StartBytes  int64
+	LengthBytes int64
+}
+
+type VideoUploadMetadatum struct {
+	VideoID  uuid.UUID
+	Metadata string
 }

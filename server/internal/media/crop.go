@@ -173,14 +173,35 @@ func detectCrop(ctx context.Context, open packageOpener, width, height int) (*mo
 	if err != nil {
 		return nil, fmt.Errorf("open video playlist: %w", err)
 	}
-	initName, segments, err := parseVideoPlaylist(playlist)
+	sections, err := parseVideoPlaylistSections(playlist)
 	_ = playlist.Close()
 	if err != nil {
 		return nil, err
 	}
-	frames, err := decodeBars(ctx, &chainReader{ctx: ctx, open: open, names: append([]string{initName}, sampleSegments(segments, cropSegments)...)}, width, height)
-	if err != nil {
-		return nil, err
+	var segments []string
+	for _, section := range sections {
+		segments = append(segments, section.segments...)
+	}
+	sampled := make(map[string]bool)
+	for _, name := range sampleSegments(segments, cropSegments) {
+		sampled[name] = true
+	}
+	var frames []barEdges
+	for _, section := range sections {
+		names := []string{section.init}
+		for _, name := range section.segments {
+			if sampled[name] {
+				names = append(names, name)
+			}
+		}
+		if len(names) == 1 {
+			continue
+		}
+		batch, err := decodeBars(ctx, &chainReader{ctx: ctx, open: open, names: names}, width, height)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, batch...)
 	}
 	return decideCrop(width, height, frames), nil
 }
@@ -221,11 +242,20 @@ func decodeBars(ctx context.Context, stream io.ReadCloser, width, height int) ([
 	return frames, nil
 }
 
-// parseVideoPlaylist returns the init segment and media segments an HLS media
-// playlist lists, all package file names.
-func parseVideoPlaylist(source io.Reader) (string, []string, error) {
-	var initName string
-	var segments []string
+type videoPlaylistSection struct {
+	init     string
+	segments []string
+}
+
+// parseVideoPlaylistSections associates each media segment with its active initialization map.
+func parseVideoPlaylistSections(source io.Reader) ([]videoPlaylistSection, error) {
+	var sections []videoPlaylistSection
+	var current videoPlaylistSection
+	flush := func() {
+		if len(current.segments) != 0 {
+			sections = append(sections, current)
+		}
+	}
 	scanner := bufio.NewScanner(source)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -233,27 +263,41 @@ func parseVideoPlaylist(source io.Reader) (string, []string, error) {
 		case strings.HasPrefix(line, "#EXT-X-MAP:"):
 			_, rest, found := strings.Cut(line, `URI="`)
 			name, _, closed := strings.Cut(rest, `"`)
-			if !found || !closed {
-				return "", nil, errors.New("video playlist has an invalid init segment")
+			if !found || !closed || strings.ContainsAny(name, "/\\?#") || packageContentType(name) != "video/mp4" {
+				return nil, errors.New("video playlist has an invalid init segment")
 			}
-			initName = name
+			if name != current.init {
+				flush()
+				current = videoPlaylistSection{init: name}
+			}
 		case line == "" || strings.HasPrefix(line, "#"):
 		default:
-			segments = append(segments, line)
+			if current.init == "" || strings.ContainsAny(line, "/\\?#") || packageContentType(line) != "video/iso.segment" {
+				return nil, fmt.Errorf("unexpected package file %q in the video playlist", line)
+			}
+			current.segments = append(current.segments, line)
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	flush()
+	if len(sections) == 0 {
+		return nil, errors.New("video playlist lists no fragmented MP4 segments")
+	}
+	return sections, nil
+}
+
+// parseVideoPlaylist reads the single-map playlists produced by one muxer run.
+func parseVideoPlaylist(source io.Reader) (string, []string, error) {
+	sections, err := parseVideoPlaylistSections(source)
+	if err != nil {
 		return "", nil, err
 	}
-	if initName == "" || len(segments) == 0 {
-		return "", nil, errors.New("video playlist lists no fragmented MP4 segments")
+	if len(sections) != 1 {
+		return "", nil, errors.New("video playlist has multiple initialization maps")
 	}
-	for _, name := range append([]string{initName}, segments...) {
-		if strings.ContainsAny(name, "/\\?#") || packageContentType(name) == "" {
-			return "", nil, fmt.Errorf("unexpected package file %q in the video playlist", name)
-		}
-	}
-	return initName, segments, nil
+	return sections[0].init, sections[0].segments, nil
 }
 
 // sampleSegments picks up to n segments spread evenly over the middle of the

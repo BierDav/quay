@@ -126,7 +126,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 			return openErr
 		}
 		videos = &media.Service{
-			DB: s, Storage: bucket, Limit: cfg.StorageLimit,
+			DB: s, Storage: bucket, Limit: cfg.StorageLimit, FragmentScratch: cfg.FragmentScratch,
 			StreamKey: []byte(cfg.StreamKey), PublicURL: cfg.PublicURL,
 		}
 		if cfg.Drive.Enabled() {
@@ -147,6 +147,17 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		logger.Warn("browser app not found; serving the API only", "dir", cfg.WebDir)
 	}
 	connectHub := connect.NewHub()
+	var processing *media.ProcessingFeed
+	if videos != nil {
+		processing = media.NewProcessingFeed()
+		feedCtx, stopFeed := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			processing.Run(feedCtx, s, logger)
+		}()
+		defer func() { stopFeed(); <-done }()
+	}
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
 		Store:   s,
@@ -160,6 +171,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Episodes:       episodes,
 		Home:           homeFeed,
 		Connect:        connectHub,
+		Processing:     processing,
 		Version:        version,
 		Web:            webApp,
 	})

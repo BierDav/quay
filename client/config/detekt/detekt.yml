@@ -38,6 +38,8 @@ Compose:
     allowedCompositionLocals:
       - LocalQuayLanguage
       - LocalLanguageSettings
+      # Title pages share the current profile’s connection for live library status.
+      - LocalLibraryConnect
   ComposableAnnotationNaming:
     active: true
   ComposableNaming:

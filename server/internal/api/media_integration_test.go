@@ -3,8 +3,8 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -191,25 +192,41 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 		return rec
 	}
 
-	payload := fmt.Sprintf("{\"titleId\":%q,\"fileName\":\"source.mp4\",\"size\":%d,\"clientKey\":\"fixture\"}", movie.ID.String(), len(data))
-	request(http.MethodPost, "/v1/uploads", "", strings.NewReader(payload), nil, http.StatusUnauthorized)
-	created := request(http.MethodPost, "/v1/uploads", credential, strings.NewReader(payload), map[string]string{"Content-Type": "application/json"}, http.StatusCreated)
-	var video struct{ ID uuid.UUID }
-	if decodeErr := json.Unmarshal(created.Body.Bytes(), &video); decodeErr != nil || video.ID == uuid.Nil {
-		t.Fatalf("invalid upload response: %v", decodeErr)
+	headers := tusCreationHeaders(movie.ID, len(data), "fixture")
+	options := request(http.MethodOptions, "/v1/uploads", "", nil, nil, http.StatusNoContent)
+	if options.Header().Get("Tus-Version") != "1.0.0" || options.Header().Get("Tus-Extension") != "creation" {
+		t.Fatalf("tus capabilities: %v", options.Header())
 	}
-	uploadPath := "/v1/uploads/" + video.ID.String()
-	initial := request(http.MethodHead, uploadPath, credential, nil, nil, http.StatusNoContent)
-	if initial.Header().Get("Upload-Offset") != "0" {
-		t.Fatalf("initial upload offset = %q", initial.Header().Get("Upload-Offset"))
+	request(http.MethodPost, "/v1/uploads", "", nil, headers, http.StatusUnauthorized)
+	request(http.MethodPost, "/v1/uploads", credential, nil, nil, http.StatusPreconditionFailed)
+	created := request(http.MethodPost, "/v1/uploads", credential, nil, headers, http.StatusCreated)
+	uploadPath := created.Header().Get("Location")
+	video := tusUploadVideo(t, created)
+	repeated := request(http.MethodPost, "/v1/uploads", credential, nil, headers, http.StatusCreated)
+	if repeated.Header().Get("Location") != uploadPath {
+		t.Fatal("repeating creation with the same client key returned a different upload")
 	}
-	appendHeaders := map[string]string{"Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}
-	request(http.MethodPatch, uploadPath, "", bytes.NewReader(data), appendHeaders, http.StatusUnauthorized)
-	queued := request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data), appendHeaders, http.StatusNoContent)
-	if queued.Header().Get("Upload-State") != "queued" {
-		t.Fatalf("upload state = %q", queued.Header().Get("Upload-State"))
+	tus := map[string]string{"Tus-Resumable": "1.0.0"}
+	initial := request(http.MethodHead, uploadPath, credential, nil, tus, http.StatusNoContent)
+	if initial.Header().Get("Upload-Offset") != "0" || initial.Header().Get("Cache-Control") != "no-store" ||
+		initial.Header().Get("Upload-Length") != headers["Upload-Length"] ||
+		initial.Header().Get("Upload-Metadata") != headers["Upload-Metadata"] {
+		t.Fatalf("initial tus HEAD: %v", initial.Header())
 	}
-	request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data), appendHeaders, http.StatusConflict)
+	appendHeaders := map[string]string{"Tus-Resumable": "1.0.0", "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}
+	split := len(data) / 3
+	request(http.MethodPatch, uploadPath, "", bytes.NewReader(data[:split]), appendHeaders, http.StatusUnauthorized)
+	request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data[:split]), appendHeaders, http.StatusNoContent)
+	request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data[:split]), appendHeaders, http.StatusConflict)
+	resumed := request(http.MethodHead, uploadPath, credential, nil, tus, http.StatusNoContent)
+	if got := resumed.Header().Get("Upload-Offset"); got != strconv.Itoa(split) {
+		t.Fatalf("resumed tus offset = %q, want %d", got, split)
+	}
+	appendHeaders["Upload-Offset"] = strconv.Itoa(split)
+	queued := request(http.MethodPatch, uploadPath, credential, bytes.NewReader(data[split:]), appendHeaders, http.StatusNoContent)
+	if queued.Header().Get("Upload-State") != "queued" || queued.Header().Get("Upload-Offset") != strconv.Itoa(len(data)) {
+		t.Fatalf("completed tus upload: %v", queued.Header())
+	}
 
 	startWorker := func() func() {
 		workerContext, stop := context.WithCancel(ctx)
@@ -238,14 +255,13 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 			t.Fatal("package writes did not overlap")
 		}
 	}
-	// While the package is stored, clients see it publishing.
+	// Publication progress is transient. Only the lifecycle state is written here.
 	publishing, err := q.GetVideoProcessing(ctx, video.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if publishing.State != model.VideoStatePackaging || publishing.Stage == nil || *publishing.Stage != "publishing" ||
-		publishing.Progress == nil || *publishing.Progress >= 1 {
-		t.Fatalf("processing while storing the package is %s/%v at %v", publishing.State, publishing.Stage, publishing.Progress)
+	if publishing.State != model.VideoStatePackaging || publishing.Stage != nil || publishing.Progress != nil {
+		t.Fatalf("stored processing state = %+v", publishing)
 	}
 	stopInterruptedWorker()
 	requeued, err := q.GetVideo(ctx, video.ID)
@@ -277,7 +293,7 @@ waitForReady:
 			}
 			if stored.State == model.VideoStateReady {
 				bucket.mu.Lock()
-				_, sourceExists := bucket.objects["uploads/"+video.ID.String()+".chunks/000000"]
+				_, sourceExists := bucket.objects["uploads/"+video.ID.String()+".chunks/offset-000000000000"]
 				bucket.mu.Unlock()
 				if !sourceExists {
 					break waitForReady
@@ -351,4 +367,23 @@ waitForReady:
 		t.Fatal(err)
 	}
 	request(http.MethodGet, segmentPath, "", nil, nil, http.StatusUnauthorized)
+}
+
+func tusCreationHeaders(title uuid.UUID, size int, key string) map[string]string {
+	encode := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
+	return map[string]string{
+		"Tus-Resumable": "1.0.0", "Upload-Length": strconv.Itoa(size),
+		"Upload-Metadata": "titleId " + encode(title.String()) + ",filename " + encode("source.mp4") + ",clientKey " + encode(key),
+	}
+}
+
+func tusUploadVideo(t *testing.T, response *httptest.ResponseRecorder) struct{ ID uuid.UUID } {
+	t.Helper()
+	location := response.Header().Get("Location")
+	rest, ok := strings.CutPrefix(location, "/v1/uploads/")
+	id, err := uuid.Parse(rest)
+	if !ok || err != nil || id == uuid.Nil || response.Header().Get("Tus-Resumable") != "1.0.0" || response.Body.Len() != 0 {
+		t.Fatalf("invalid tus creation response: %v %q", response.Header(), response.Body)
+	}
+	return struct{ ID uuid.UUID }{ID: id}
 }

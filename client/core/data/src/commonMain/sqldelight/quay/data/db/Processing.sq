@@ -1,4 +1,0 @@
-selectProcessingForTitle:
-SELECT id, episode_id, state, stage, progress, duration_seconds, playable_seconds, created_at
-FROM video_processing
-WHERE title_id = ?;
