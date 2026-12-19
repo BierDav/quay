@@ -125,11 +125,14 @@ func (s *Service) BackfillFallback(ctx context.Context, scratch string, id uuid.
 	if video.State != model.VideoStateReady || video.S3Prefix == nil {
 		return false, errors.New("video has no ready package")
 	}
-	_, err = q.GetFallbackMaster(ctx, sqlcgen.GetFallbackMasterParams{VideoID: id, PackagePrefix: *video.S3Prefix})
+	existing, err := q.GetFallbackMaster(ctx, sqlcgen.GetFallbackMasterParams{VideoID: id, PackagePrefix: *video.S3Prefix})
+	open := s.packageOpener(video)
+	if err == nil {
+		return false, s.repairFallbackMaster(ctx, video, open, existing.MasterPlaylist)
+	}
 	if !store.IsNotFound(err) {
 		return false, err
 	}
-	open := s.packageOpener(video)
 	reader, err := open(ctx, "master.m3u8")
 	if err != nil {
 		return false, err
@@ -172,11 +175,12 @@ func (s *Service) BackfillFallback(ctx context.Context, scratch string, id uuid.
 	if err != nil {
 		return false, err
 	}
-	if len(audio) > 0 {
-		// Allow for the separate audio selected by the player.
-		bandwidth += 400_000
+	mainPeak, audioPeak, err := s.originalBandwidth(ctx, video, open, audio)
+	if err != nil {
+		return false, err
 	}
-	master, err = archivedFallbackMaster(master, *fallback, bandwidth)
+	master = withMainBandwidth(master, mainPeak+audioPeak)
+	master, err = archivedFallbackMaster(master, *fallback, bandwidth+audioPeak)
 	if err != nil {
 		return false, err
 	}
@@ -240,6 +244,93 @@ func (s *Service) BackfillFallback(ctx context.Context, scratch string, id uuid.
 	return published, nil
 }
 
+// repairFallbackMaster updates the existing declaration without uploading a
+// replacement pack. A concurrent package replacement keeps its own master.
+func (s *Service) repairFallbackMaster(ctx context.Context, video sqlcgen.Video, open packageOpener, master []byte) error {
+	audio, err := parseAudioRenditions(bytes.NewReader(master))
+	if err != nil {
+		return err
+	}
+	mainPeak, audioPeak, err := s.originalBandwidth(ctx, video, open, audio)
+	if err != nil {
+		return err
+	}
+	updated := withMainBandwidth(master, mainPeak+audioPeak)
+	if bytes.Equal(updated, master) {
+		return nil
+	}
+	_, err = s.DB.Queries().UpdateFallbackMaster(ctx, sqlcgen.UpdateFallbackMasterParams{
+		VideoID: video.ID, PackagePrefix: *video.S3Prefix, PreviousMaster: master, UpdatedMaster: updated,
+	})
+	return err
+}
+
+func withMainBandwidth(master []byte, bandwidth int64) []byte {
+	lines := strings.Split(string(master), "\n")
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "main.m3u8" && strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
+			lines[i-1] = setStreamBandwidth(lines[i-1], bandwidth)
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// originalBandwidth reads playlist text and indexed object sizes. It never
+// needs to download a video or audio slice to repair a master.
+func (s *Service) originalBandwidth(ctx context.Context, video sqlcgen.Video, open packageOpener, audio []string) (int64, int64, error) {
+	q := s.DB.Queries()
+	prefix := *video.S3Prefix
+	sizes := make(map[string]int64)
+	archive, err := q.GetStreamArchive(ctx, video.ID)
+	switch {
+	case err == nil:
+		rows, listErr := q.ListArchiveEntries(ctx, sqlcgen.ListArchiveEntriesParams{
+			VideoID: video.ID, ArchiveFileID: archive.ArchiveFileID, PackagePrefix: prefix,
+		})
+		if listErr != nil {
+			return 0, 0, listErr
+		}
+		for _, row := range rows {
+			if row.ArchiveFileID == archive.ArchiveFileID {
+				sizes[prefix+"/"+row.Name] = row.SizeBytes
+			}
+		}
+	case store.IsNotFound(err):
+		sizes, err = s.Storage.List(ctx, prefix)
+		if err != nil {
+			return 0, 0, err
+		}
+	default:
+		return 0, 0, err
+	}
+	measure := func(name string) (int64, error) {
+		file, openErr := open(ctx, name)
+		if openErr != nil {
+			return 0, openErr
+		}
+		defer func() { _ = file.Close() }()
+		return measureSegmentBitrate(file, name, func(segment string) (int64, error) {
+			if size := sizes[prefix+"/"+segment]; size > 0 {
+				return size, nil
+			}
+			return 0, fmt.Errorf("missing size for %q in %s", segment, name)
+		})
+	}
+	mainPeak, err := measure("main.m3u8")
+	if err != nil {
+		return 0, 0, err
+	}
+	var audioPeak int64
+	for _, name := range audio {
+		peak, measureErr := measure(name)
+		if measureErr != nil {
+			return 0, 0, measureErr
+		}
+		audioPeak = max(audioPeak, peak)
+	}
+	return mainPeak, audioPeak, nil
+}
+
 // openFallbackFile handles the additional rendition only. New packages that
 // already contain their own fallback use the normal package read path.
 func (s *Service) openFallbackFile(ctx context.Context, video sqlcgen.Video, name string, start StreamStart) (io.ReadSeekCloser, time.Time, error) {
@@ -252,7 +343,7 @@ func (s *Service) openFallbackFile(ctx context.Context, video sqlcgen.Video, nam
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		return fallbackMasterReader{bytes.NewReader(row.MasterPlaylist)}, row.PublishedAt, nil
+		return fallbackMasterReader{bytes.NewReader(row.MasterPlaylist)}, time.Time{}, nil
 	}
 	if name != "fallback.m3u8" && name != "init-fallback.mp4" && !fallbackSegmentName.MatchString(name) {
 		return nil, time.Time{}, nil

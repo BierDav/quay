@@ -178,6 +178,7 @@ type Querier interface {
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
+	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
 	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
 	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)

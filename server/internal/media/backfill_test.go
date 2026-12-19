@@ -192,8 +192,8 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 		t.Fatalf("original playlist: %v", err)
 	}
 	originalSegment := f.streamText(t, playback, originalSegments[0])
-	if published, err := f.service.BackfillFallback(f.ctx, f.scratch, id); err != nil || !published {
-		t.Fatalf("publish fallback: %t, %v", published, err)
+	if published, publishErr := f.service.BackfillFallback(f.ctx, f.scratch, id); publishErr != nil || !published {
+		t.Fatalf("publish fallback: %t, %v", published, publishErr)
 	}
 	master := f.streamText(t, playback, "master.m3u8")
 	if !hasBothVideoPlaylists([]byte(master)) {
@@ -212,10 +212,30 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 		f.streamText(t, playback, originalSegments[0]) != originalSegment {
 		t.Fatal("backfill changed the original media")
 	}
+	q := f.db.Queries()
+	video, err := q.GetVideo(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleMaster := withMainBandwidth([]byte(master), 176000)
+	if string(staleMaster) == master {
+		t.Fatal("the backfill did not measure the main rendition bandwidth")
+	}
+	if changed, updateErr := q.UpdateFallbackMaster(f.ctx, sqlcgen.UpdateFallbackMasterParams{
+		VideoID: id, PackagePrefix: *video.S3Prefix, PreviousMaster: []byte(master), UpdatedMaster: staleMaster,
+	}); updateErr != nil || changed != 1 {
+		t.Fatalf("install stale bitrate: %d rows, %v", changed, updateErr)
+	}
+	if got := f.streamText(t, playback, "master.m3u8"); got != string(staleMaster) {
+		t.Fatal("the issued URL did not serve the stale master")
+	}
 	token, _, _ := strings.Cut(strings.TrimPrefix(playback.StreamURL, f.service.PublicURL+"/stream/"), "/")
 	assertFallbackRange(t, f, playback, token)
 	if published, err := f.service.BackfillFallback(f.ctx, f.scratch, id); err != nil || published || len(archive.files) != 2 {
 		t.Fatalf("repeat backfill: %t, %v, %d archive files", published, err, len(archive.files))
+	}
+	if got := f.streamText(t, playback, "master.m3u8"); got != master {
+		t.Fatal("repeating backfill did not repair the bitrate on the issued URL")
 	}
 	if warmed, err := f.service.warmFallbackNext(f.ctx); err != nil || !warmed {
 		t.Fatalf("warm fallback for cached package: %t, %v", warmed, err)
