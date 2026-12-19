@@ -87,11 +87,14 @@ internal fun PhonePlayerScreen(
     keys: Flow<PlayerKey> = emptyFlow(),
     tv: Boolean = false,
     /** Opens the next episode, offered in a show's credits; without it the player offers none. */
-    playNext: ((PlaybackRequest) -> Unit)? = null,
+    playNext: ((PlaybackRequest) -> Boolean)? = null,
     onBack: () -> Unit = close,
 ) {
     val remote = remember { TvRemote() }
-    val next = rememberPhoneNextEpisode(playback, playNext)
+    // A docked TV player cannot offer the credits controls. Advancing there would reopen it full screen.
+    val next = rememberPhoneNextEpisode(playback, enabled = playNext != null && !(tv && pip)) { following ->
+        playNext?.invoke(following) == true
+    }
     val activity = LocalActivity.current as Activity
     val levels = remember(activity) { PlayerLevels(activity) }
     LaunchedEffect(levels) { levels.applyVolumeChanges() }
@@ -243,7 +246,8 @@ private object PhonePlayerWindow : PlayerWindow {
 @Composable
 private fun rememberPhoneNextEpisode(
     playback: PhonePlayback,
-    playNext: ((PlaybackRequest) -> Unit)?,
+    enabled: Boolean,
+    advance: (PlaybackRequest) -> Boolean,
 ): NextEpisodeState {
     val store = playback.store
     val slot = playback.slot
@@ -258,12 +262,9 @@ private fun rememberPhoneNextEpisode(
         positionMs = { playback.positionMs },
         durationMs = { playback.durationMs },
         counting = status.playing || status.phase == PlaybackPhase.ENDED,
-        enabled = playNext != null && !playback.isCasting,
-    ) { following ->
-        // Left from its credits, the episode counts as watched, however early they start.
-        playback.finish()
-        playNext?.invoke(following)
-    }
+        enabled = enabled && !playback.isCasting,
+        advance = advance,
+    )
     LaunchedEffect(next) {
         snapshotFlow { next.preload }.collect { preload ->
             val following = next.next
