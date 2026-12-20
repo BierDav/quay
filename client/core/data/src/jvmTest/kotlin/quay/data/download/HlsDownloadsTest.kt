@@ -477,15 +477,20 @@ class HlsDownloadsTest {
 
     @Test
     fun removingADownloadWhileItPlaysLeavesNoRecordOfIt() = runBlocking<Unit> {
-        val cache = cache()
+        // Room for about two segments once it is no longer kept.
+        val cache = cache(maxBytes = 2_500L)
         val engine = downloads(cache = cache)
         engine.enqueue("v1")
         engine.awaitStatus("v1", DownloadStatus.DONE)
         val session = play(cache, "v1")
         engine.remove("v1")
-        withTimeout(10_000) { while (Path(root, "v1", HlsDownloads.COMPLETE).exists()) kotlinx.coroutines.delay(10) }
+        // The removal notes itself at once and goes last of the records, once the job stopped.
+        withTimeout(10_000) { while (Path(root, "v1", HlsDownloads.REMOVED).exists()) kotlinx.coroutines.delay(10) }
         assertNull(engine.localPlaylist("v1"), "the removed download still plays offline")
-        assertFalse(Path(root, "v1", HlsDownloads.REMOVED).exists())
+        // What it has now counts toward the cache, which shrinks to its size, and fetching ahead stays within it.
+        session.position(0.0)
+        kotlinx.coroutines.delay(500)
+        assertTrue(cache.usedBytes.value <= 2_500L, "used ${cache.usedBytes.value} of 2500 after the removal")
 
         // Downloaded again while it plays, it stays after a restart.
         engine.enqueue("v1")

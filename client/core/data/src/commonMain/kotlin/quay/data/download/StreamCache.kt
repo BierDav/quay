@@ -904,9 +904,9 @@ class StreamSession internal constructor(
         if (cache.has(videoId, name)) return dest
 
         // Fetched ahead, it may only take room it has; what the player waits for always gets it. A kept video that
-        // plays what its download keeps takes no room of the cache: all of it is saved.
+        // plays what its download keeps takes no room of the cache, for as long as it stays kept: all of it is saved.
         suspend fun reserve(bytes: Long) = cache.reserve(bytes, start.takeIf { name !in pinned.value })
-        val limited = !savesAll
+        val limited = !savesAllNow()
         var held = 0L
         var saved = false
         try {
@@ -952,6 +952,9 @@ class StreamSession internal constructor(
         cache.trim()
         return dest
     }
+
+    /** Whether this session saves all of the video, without room limits: it is kept, and was when it opened. */
+    private fun savesAllNow() = savesAll && cache.keptNow(videoId)
 
     /** Runs [block] with the current master URL, and once more with a new one if the server refused the old one. */
     private suspend fun <T> withFreshUrl(block: suspend (String) -> T): T {
