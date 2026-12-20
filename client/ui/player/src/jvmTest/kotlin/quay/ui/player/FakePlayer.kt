@@ -62,6 +62,8 @@ internal class FakePlaybackSession(val uri: String, private val listener: Sessio
     var released = false
         private set
 
+    override var seekableMs: LongRange? = null
+
     override var positionMs: Long = 0
         private set
 
@@ -100,7 +102,12 @@ internal class FakePlaybackSession(val uri: String, private val listener: Sessio
         listener.onSeekCompleted(positionMs)
     }
 
-    override fun setVolume(volume: Float) = Unit
+    var appliedVolume = 1f
+        private set
+
+    override fun setVolume(volume: Float) {
+        appliedVolume = volume
+    }
 
     override fun setRate(rate: Float) = Unit
 
