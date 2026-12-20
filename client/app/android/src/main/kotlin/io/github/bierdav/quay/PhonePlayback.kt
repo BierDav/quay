@@ -251,6 +251,14 @@ internal class PhonePlayback(
 
     /** Keeps what this player streams on disk and fetches ahead of it; see [PhoneDownloads.streamCache]. */
     private var cacheSession: StreamSession? = null
+        set(value) {
+            field = value
+            value?.fetchVideo(!soundOnly)
+        }
+
+    /** Whether only the sound plays, as with the screen off; see [playSoundOnly]. */
+    var soundOnly = false
+        private set
 
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     override val trailer: Boolean get() = slot.trailer
@@ -673,7 +681,24 @@ internal class PhonePlayback(
     private fun choose(type: Int, off: Boolean = false, choice: TrackSelectionParameters.Builder.() -> Unit) {
         selection =
             selection.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, off).apply(choice).build()
-        player.trackSelectionParameters = selection
+        applySelection()
+    }
+
+    /**
+     * Plays only the sound, or the picture again. With the screen off the player drops its video track, so it
+     * streams and decodes the sound alone, and the stream cache stops fetching the video ahead; with the screen on
+     * again the video comes back where the sound is.
+     */
+    fun playSoundOnly(on: Boolean) {
+        if (soundOnly == on) return
+        soundOnly = on
+        applySelection()
+        cacheSession?.fetchVideo(!on)
+    }
+
+    /** The profile's tracks, without the picture while only the sound plays. */
+    private fun applySelection() {
+        player.trackSelectionParameters = if (soundOnly) withoutPicture(selection) else selection
     }
 
     private fun PlayerTrackKind.mediaType(): Int = when (this) {
@@ -861,6 +886,10 @@ internal class PhonePreload(
     }
 }
 
+/** [parameters] without the picture: the player loads no video, only the sound and subtitles. */
+internal fun withoutPicture(parameters: TrackSelectionParameters): TrackSelectionParameters =
+    parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+
 /** The phone's own ExoPlayer: streams from the server go through the stream cache while one of its sessions is open. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder(app)
@@ -872,6 +901,8 @@ internal fun phoneExoPlayer(app: QuayApplication): ExoPlayer = ExoPlayer.Builder
     .build().apply {
         setAudioAttributes(AudioAttributes.DEFAULT, true)
         setHandleAudioBecomingNoisy(true)
+        // Keeps the device and Wi-Fi awake while it plays, so a stream goes on with the screen off.
+        setWakeMode(C.WAKE_MODE_NETWORK)
     }
 
 /**
