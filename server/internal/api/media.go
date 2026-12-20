@@ -202,11 +202,19 @@ func registerMediaRoutes(api huma.API, service *media.Service) {
 		if format != "" && format != media.FragmentUploadFormat {
 			return nil, mediaError(media.ErrUploadInput)
 		}
+		policy, specified := metadata["quayIfExists"]
+		if specified && policy != "skip" && policy != "replace" {
+			return nil, mediaError(media.ErrUploadInput)
+		}
 		v, err := service.Create(ctx, media.UploadRequest{
 			TitleID: title, EpisodeID: episode, ProfileID: p.ProfileID,
 			FileName: metadata["filename"], Size: input.Length, Key: key, Metadata: input.Metadata,
-			Fragmented: format == media.FragmentUploadFormat,
+			Fragmented: format == media.FragmentUploadFormat, OnlyIfMissing: policy == "skip",
 		})
+		if errors.Is(err, media.ErrAlreadyReady) {
+			// Distinguish an occupied slot from a tus protocol version error.
+			return nil, huma.ErrorWithHeaders(huma.Error412PreconditionFailed("video already available"), http.Header{"Quay-Upload-Result": {"already-ready"}})
+		}
 		if err != nil {
 			return nil, mediaError(err)
 		}
