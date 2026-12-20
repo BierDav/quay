@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +55,7 @@ import quay.ui.player.FullscreenTransition
 import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerIconButton
+import quay.ui.player.PlayerProcessingStatus
 import quay.ui.player.PlayerScaffold
 import quay.ui.player.PlayerVideoFrame
 import quay.ui.player.PlayerWindow
@@ -128,6 +130,12 @@ internal fun PhonePlayerScreen(
             ),
             next = next,
             extras = extras,
+            processingStatus = {
+                val app = activity.application as QuayApplication
+                val host by app.connect.host.collectAsStateWithLifecycle()
+                val slot = playback.slot
+                if (!slot.trailer) PlayerProcessingStatus(slot.videoId, host?.connect?.processing)
+            },
             insets = WindowInsets.safeDrawing,
             gestureModifier = if (tv) {
                 Modifier

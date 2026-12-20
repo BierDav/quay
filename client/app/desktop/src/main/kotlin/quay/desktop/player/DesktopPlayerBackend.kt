@@ -119,6 +119,7 @@ internal fun NowPlaying(
         key(current.titleId, current.trailer) {
             PlayerScreen(
                 request = current,
+                processing = connect.connect.processing,
                 store = store,
                 backend = backend,
                 hostScope = hostScope,

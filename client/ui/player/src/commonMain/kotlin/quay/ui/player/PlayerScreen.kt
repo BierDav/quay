@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import dev.nucleusframework.mediaplayer.VideoPlayerState
 import dev.nucleusframework.mediaplayer.createVideoPlayerState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import quay.api.connect.ConnectVideoProcessing
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlaybackPhase
 import quay.ui.shared.NextEpisodeState
@@ -52,6 +54,7 @@ fun PlayerScreen(
     close: () -> Unit,
     modifier: Modifier = Modifier,
     playNext: ((PlaybackRequest) -> Unit)? = null,
+    processing: StateFlow<List<ConnectVideoProcessing>>? = null,
     newPlayer: () -> VideoPlayerState = { createVideoPlayerState() },
     extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
 ) {
@@ -75,6 +78,7 @@ fun PlayerScreen(
         modifier,
         next = next,
         extras = hostExtras,
+        processingStatus = { if (!request.trailer) PlayerProcessingStatus(request.videoId, processing) },
         onBack = { if (!hostExtras.enterPictureInPicture()) close() },
     ) { frame, videoModifier ->
         Box(videoModifier) {

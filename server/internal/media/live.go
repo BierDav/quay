@@ -50,8 +50,6 @@ const (
 	// Log when publishing a changed playlist consumes a substantial part of
 	// the three-second budget, leaving less time for encoding and playback.
 	slowLivePublication = time.Second
-	// Idle workers check for uploads whose first chunk has arrived.
-	liveClaimPoll = time.Second
 )
 
 var (
@@ -63,40 +61,6 @@ var (
 	// errUploadGone indicates that the upload was deleted or expired.
 	errUploadGone = errors.New("upload is gone")
 )
-
-// runLive packages uploads while they arrive, one at a time, until ctx ends;
-// the queue of complete uploads goes on beside it.
-func (s *Service) runLive(ctx context.Context, scratch string, logger *slog.Logger) {
-	ticker := time.NewTicker(liveClaimPoll)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		worked, err := s.packageLive(ctx, scratch, logger)
-		if err != nil {
-			logger.Warn("live packaging failed", "error", err)
-		}
-		if worked && err == nil {
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-func (s *Service) packageLive(ctx context.Context, scratch string, logger *slog.Logger) (bool, error) {
-	attempt := uuid.New()
-	claimed, err := s.DB.Queries().ClaimLiveVideo(ctx, attempt)
-	if store.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("claim upload: %w", err)
-	}
-	logger.Info("packaging upload while it arrives", "video_id", claimed.ID, "received_bytes", claimed.ReceivedBytes)
-	return true, s.runJob(ctx, scratch, sqlcgen.ClaimVideoRow(claimed), attempt, true, logger)
-}
 
 // uploadWatch knows how much of an upload is stored, asking PostgreSQL at
 // most every livePoll, and fails a wait once nothing arrived for stall.

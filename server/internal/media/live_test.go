@@ -264,7 +264,7 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 
 	workerCtx, stop := context.WithCancel(f.ctx)
 	worker := make(chan struct{})
-	go func() { defer close(worker); f.service.runLive(workerCtx, f.scratch, f.logger) }()
+	go func() { defer close(worker); f.service.runPackaging(workerCtx, f.scratch, f.logger) }()
 	defer func() { stop(); <-worker }()
 
 	q := f.db.Queries()
@@ -439,7 +439,7 @@ func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
 	video := f.create(t, "film.mp4", data)
 	f.send(t, video, data, 0, 2*chunk, 0)
 
-	worked, err := f.service.packageLive(f.ctx, f.scratch, f.logger)
+	worked, err := f.service.packageNext(f.ctx, f.scratch, f.logger)
 	if !worked || err != nil {
 		t.Fatalf("live packaging: worked %v, error %v", worked, err)
 	}
@@ -449,7 +449,7 @@ func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
 		t.Fatalf("after the live try, the video is %s, live %v, attempt %v, attempts %d",
 			waiting.State, waiting.LivePackaging, waiting.PackagingID, waiting.Attempts)
 	}
-	if worked, err = f.service.packageLive(f.ctx, f.scratch, f.logger); worked || err != nil {
+	if worked, err = f.service.packageNext(f.ctx, f.scratch, f.logger); worked || err != nil {
 		t.Fatalf("the upload was tried live again: %v, %v", worked, err)
 	}
 	if _, err = f.service.Playback(f.ctx, video.ID, f.profile, f.token); !store.IsNotFound(err) {
@@ -493,21 +493,21 @@ func TestLiveClaimHoldsAShortLease(t *testing.T) {
 		return time.Duration(left * float64(time.Second))
 	}
 	first := uuid.New()
-	if _, err := q.ClaimLiveVideo(f.ctx, first); err != nil {
+	if _, err := q.ClaimVideo(f.ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if left := leaseLeft(); left <= 0 || left > liveLease {
-		t.Fatalf("a live claim holds its lease for %v, want at most %v", left, liveLease)
+	if left := leaseLeft(); left <= 0 || left > packageLease {
+		t.Fatalf("a live claim holds its lease for %v, want at most %v", left, packageLease)
 	}
 	if count, err := q.ExtendPackagingLease(f.ctx, sqlcgen.ExtendPackagingLeaseParams{
-		LeaseSeconds: liveLease.Seconds(), ID: video.ID, PackagingID: first,
+		LeaseSeconds: packageLease.Seconds(), ID: video.ID, PackagingID: first,
 	}); err != nil || count != 1 {
 		t.Fatalf("renew the live lease: %d, %v", count, err)
 	}
-	if left := leaseLeft(); left <= liveLease-time.Minute || left > liveLease {
-		t.Fatalf("a renewed live lease lasts %v, want %v", left, liveLease)
+	if left := leaseLeft(); left <= packageLease-time.Minute || left > packageLease {
+		t.Fatalf("a renewed live lease lasts %v, want %v", left, packageLease)
 	}
-	if _, err := q.ClaimLiveVideo(f.ctx, uuid.New()); !store.IsNotFound(err) {
+	if _, err := q.ClaimVideo(f.ctx, uuid.New()); !store.IsNotFound(err) {
 		t.Fatalf("an upload with a live lease was claimed again: %v", err)
 	}
 
@@ -517,12 +517,12 @@ func TestLiveClaimHoldsAShortLease(t *testing.T) {
 	}
 	// A renewal that arrives after the lease ran out does not bring it back.
 	if count, err := q.ExtendPackagingLease(f.ctx, sqlcgen.ExtendPackagingLeaseParams{
-		LeaseSeconds: liveLease.Seconds(), ID: video.ID, PackagingID: first,
+		LeaseSeconds: packageLease.Seconds(), ID: video.ID, PackagingID: first,
 	}); err != nil || count != 0 {
 		t.Fatalf("renew a lease that ran out: %d, %v", count, err)
 	}
 	second := uuid.New()
-	claimed, err := q.ClaimLiveVideo(f.ctx, second)
+	claimed, err := q.ClaimVideo(f.ctx, second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestLivePackagingRenewsWhileAnUploadChunkIsInFlight(t *testing.T) {
 	video := f.create(t, "film.mkv", data)
 	f.send(t, video, data, 0, chunk, 0)
 	attempt := uuid.New()
-	if _, err := q.ClaimLiveVideo(f.ctx, attempt); err != nil {
+	if _, err := q.ClaimVideo(f.ctx, attempt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -560,7 +560,7 @@ func TestLivePackagingRenewsWhileAnUploadChunkIsInFlight(t *testing.T) {
 	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
 	defer cancel()
 	if count, err := q.ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
-		ID: video.ID, PackagingID: attempt, LeaseSeconds: liveLease.Seconds(),
+		ID: video.ID, PackagingID: attempt, LeaseSeconds: packageLease.Seconds(),
 	}); err != nil || count != 1 {
 		t.Fatalf("renew while the upload is in flight: %d, %v", count, err)
 	}
@@ -591,7 +591,7 @@ func TestLeaseRenewalEndsAJobThatLostItsClaim(t *testing.T) {
 	video := f.create(t, "film.mkv", data)
 	f.send(t, video, data, 0, f.service.chunkSize(), 0)
 	first := uuid.New()
-	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, first); err != nil {
+	if _, err := f.db.Queries().ClaimVideo(f.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	renew := func(every time.Duration, claimed time.Time) error {
@@ -601,7 +601,7 @@ func TestLeaseRenewalEndsAJobThatLostItsClaim(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			f.service.renewLease(job, video.ID, first, every, liveLease, claimed, stop, f.logger)
+			f.service.renewLease(job, video.ID, first, every, packageLease, claimed, stop, f.logger)
 		}()
 		select {
 		case <-done:
@@ -612,7 +612,7 @@ func TestLeaseRenewalEndsAJobThatLostItsClaim(t *testing.T) {
 	}
 
 	// Its lease ran out while no renewal went through.
-	if cause := renew(time.Hour, time.Now().Add(-liveLease)); !errors.Is(cause, errLeaseLost) {
+	if cause := renew(time.Hour, time.Now().Add(-packageLease)); !errors.Is(cause, errLeaseLost) {
 		t.Fatalf("a job past its lease goes on: %v", cause)
 	}
 
@@ -620,7 +620,7 @@ func TestLeaseRenewalEndsAJobThatLostItsClaim(t *testing.T) {
 	if _, err := f.db.Pool().Exec(f.ctx, "UPDATE videos SET lease_until = now() - interval '1 second' WHERE id = $1", video.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, uuid.New()); err != nil {
+	if _, err := f.db.Queries().ClaimVideo(f.ctx, uuid.New()); err != nil {
 		t.Fatal(err)
 	}
 	if cause := renew(10*time.Millisecond, time.Now()); !errors.Is(cause, errLeaseLost) {
@@ -796,7 +796,7 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 	video := f.create(t, "film.mkv", data)
 	f.send(t, video, data, 0, f.service.chunkSize(), 0)
 	attempt, duration := uuid.New(), 40.0
-	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, attempt); err != nil {
+	if _, err := f.db.Queries().ClaimVideo(f.ctx, attempt); err != nil {
 		t.Fatal(err)
 	}
 	prefix := videoPrefix(video.ID) + "/" + attempt.String()
@@ -889,7 +889,7 @@ func TestLivePlaybackStartsBeforeMainPlaylist(t *testing.T) {
 	f.send(t, video, data, 0, chunk, 0)
 
 	attempt := uuid.New()
-	if _, err := f.db.Queries().ClaimLiveVideo(f.ctx, attempt); err != nil {
+	if _, err := f.db.Queries().ClaimVideo(f.ctx, attempt); err != nil {
 		t.Fatal(err)
 	}
 	prefix, duration := videoPrefix(video.ID)+"/"+attempt.String(), 40.0
