@@ -249,6 +249,7 @@ fun PlayerScaffold(
     next: NextEpisodeState? = null,
     extras: PlayerExtras = PlayerExtras.None,
     insets: WindowInsets = WindowInsets(0),
+    processingStatus: @Composable () -> Unit = {},
     overlay: @Composable BoxScope.() -> Unit = {},
     onBack: () -> Unit = close,
     video: @Composable (PlayerVideoFrame, Modifier) -> Unit,
@@ -362,6 +363,7 @@ fun PlayerScaffold(
                 visible = hudVisible,
                 titleOnly = titleOnly,
                 loading = loading,
+                processingStatus = processingStatus,
                 extras = extras,
                 modifier = Modifier.matchParentSize(),
             )
@@ -801,6 +803,7 @@ private fun PlayerChrome(
     visible: Boolean,
     titleOnly: Boolean,
     loading: Boolean,
+    processingStatus: @Composable () -> Unit,
     extras: PlayerExtras,
     modifier: Modifier = Modifier,
 ) {
@@ -820,20 +823,25 @@ private fun PlayerChrome(
             exit = fadeOut(effects) + slideOutVertically(slide) { -it / 6 },
         ) {
             if (lights != null) TrafficLightsFollow(transition, window, lights)
-            PlayerTopBar(
-                playback,
-                hud,
-                window,
-                lights,
-                fullscreen,
-                margin,
-                safe,
-                wideMargin,
-                titleOnly,
-                close,
-                extras,
-                title,
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                PlayerTopBar(
+                    playback,
+                    hud,
+                    window,
+                    lights,
+                    fullscreen,
+                    margin,
+                    safe,
+                    wideMargin,
+                    titleOnly,
+                    close,
+                    extras,
+                    title,
+                )
+                if (!titleOnly) {
+                    Box(Modifier.padding(horizontal = margin + safe.side)) { processingStatus() }
+                }
+            }
         }
         // While playback fails it neither loads nor plays: the play button stays, over the error card.
         if (!loading) {
