@@ -229,7 +229,17 @@ func (q *Queries) ExtendPackagingLease(ctx context.Context, arg ExtendPackagingL
 
 const findAbandonedUpload = `-- name: FindAbandonedUpload :one
 SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos
-WHERE state = 'uploading' AND updated_at < now() - interval '24 hours'
+WHERE state = 'uploading' AND (lease_until IS NULL OR lease_until <= now())
+  AND (updated_at < now() - interval '24 hours' OR (
+    -- Ferry can recreate an empty reservation or resend the initialization.
+    -- Keep the normal resume window once any media has been committed.
+    updated_at < now() - interval '1 hour'
+    AND client_key ~ '^ferry-[0-9a-f]{64}(-retry)?$'
+    AND packaging_id IS NULL AND s3_prefix IS NULL AND s3_upload_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM video_processing p WHERE p.id = videos.id AND p.playable_seconds > 0)
+    AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = videos.id AND octet_length(f.checkpoint) > 0)
+    AND received_bytes = COALESCE((SELECT octet_length(f.initialization) FROM video_fragment_uploads f WHERE f.video_id = videos.id), 0)
+  ))
 ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED
 `
 

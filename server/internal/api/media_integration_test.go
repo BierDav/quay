@@ -207,6 +207,14 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 		t.Fatal("repeating creation with the same client key returned a different upload")
 	}
 	tus := map[string]string{"Tus-Resumable": "1.0.0"}
+	busy := request(http.MethodPost, "/v1/uploads", credential, nil, tusCreationHeaders(movie.ID, len(data), "other"), http.StatusConflict)
+	if busy.Header().Get("Quay-Upload-Result") != "slot-busy" || busy.Header().Get("Retry-After") != "60" {
+		t.Fatalf("missing retry indication for busy slot: %v", busy.Header())
+	}
+	mismatch := request(http.MethodPost, "/v1/uploads", credential, nil, tusCreationHeaders(movie.ID, len(data)+1, "fixture"), http.StatusConflict)
+	if mismatch.Header().Get("Quay-Upload-Result") != "" {
+		t.Fatal("same-key mismatch marked retryable")
+	}
 	initial := request(http.MethodHead, uploadPath, credential, nil, tus, http.StatusNoContent)
 	if initial.Header().Get("Upload-Offset") != "0" || initial.Header().Get("Cache-Control") != "no-store" ||
 		initial.Header().Get("Upload-Length") != headers["Upload-Length"] ||
