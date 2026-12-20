@@ -173,8 +173,11 @@ func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Vide
 		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds
 		return v, true, nil
 	}
-	if (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) &&
-		v.PackagingID != nil && v.LivePackaging != nil && *v.LivePackaging &&
+	// A complete, seekable source can also publish a growing playlist.
+	// LivePackaging describes input handling during upload, not output readiness.
+	if (v.State == model.VideoStatePackaging ||
+		(v.State == model.VideoStateUploading && v.LivePackaging != nil && *v.LivePackaging)) &&
+		v.PackagingID != nil &&
 		row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
 		prefix := videoPrefix(id) + "/" + v.PackagingID.String()
 		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds

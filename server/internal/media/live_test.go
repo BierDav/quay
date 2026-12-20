@@ -399,6 +399,35 @@ func slicesHavePrefix(list, prefix []string) bool {
 	return true
 }
 
+func TestUploadWatchRefreshesBeforeDeclaringAStall(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	chunk := f.service.chunkSize()
+	data := make([]byte, 3*chunk)
+	video := f.create(t, "source.mkv", data)
+	f.send(t, video, data, 0, chunk, 0)
+	watch := &uploadWatch{db: f.db, id: video.ID, received: chunk, grew: time.Now().Add(-time.Hour), stall: time.Minute, poll: time.Millisecond}
+	f.send(t, video, data, chunk, 2*chunk, 0)
+	if err := watch.wait(f.ctx, chunk+1); err != nil {
+		t.Fatalf("new committed bytes reported stalled: %v", err)
+	}
+	watch.grew = time.Now().Add(-time.Hour)
+	f.send(t, video, data, 2*chunk, 3*chunk, 0)
+	if err := watch.wait(f.ctx, 3*chunk); err != nil || !watch.complete || watch.err() != nil {
+		t.Fatalf("completed upload failed: %v, complete %v, stored error %v", err, watch.complete, watch.err())
+	}
+}
+
+func TestUploadWatchStillDetectsAnIdleUpload(t *testing.T) {
+	t.Parallel()
+	f := newUploadFixture(t)
+	video := f.create(t, "idle.mkv", make([]byte, 100))
+	watch := &uploadWatch{db: f.db, id: video.ID, grew: time.Now().Add(-time.Hour), stall: time.Minute, poll: time.Millisecond}
+	if err := watch.wait(f.ctx, 1); !errors.Is(err, errUploadStalled) || !errors.Is(watch.err(), errUploadStalled) {
+		t.Fatalf("idle upload returned %v, stored %v", err, watch.err())
+	}
+}
+
 func TestLivePackageWaitsForAWholeMP4WithItsIndexAtTheEnd(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t)
@@ -940,6 +969,92 @@ func TestStreamableSources(t *testing.T) {
 	} {
 		if got := streamable(bytes.NewReader(test.data), int64(len(test.data))); got != test.want {
 			t.Errorf("%s: streamable %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+func TestQueuedPackagePlaysBeforeEncodingEnds(t *testing.T) {
+	f := newLiveFixture(t)
+	data := makeVideo(t, "queued.mp4")
+	video := f.create(t, "queued.mp4", data)
+	f.send(t, video, data, 0, int64(len(data)), 0)
+	if got := f.video(t, video.ID); got.State != model.VideoStateQueued {
+		t.Fatalf("expected queued source, got %s", got.State)
+	}
+	if _, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token); !store.IsNotFound(err) {
+		t.Fatalf("unpublished source was playable: %v", err)
+	}
+	real, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// Slow the synthetic input enough to observe the real EVENT playlist.
+	script := "#!/bin/sh\nexec \"$QUAY_TEST_REAL_FFMPEG\" -readrate 5 \"$@\"\n"
+	//nolint:gosec // Executable test wrapper inside a private temporary directory.
+	if err = os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QUAY_TEST_REAL_FFMPEG", real)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	var workerErr error
+	go func() {
+		defer close(done)
+		_, workerErr = f.service.packageNext(ctx, f.scratch, f.logger)
+	}()
+	defer func() { cancel(); <-done }()
+	f.waitFor(t, "queued package publishes its first playable segments", func() bool {
+		select {
+		case <-done:
+			t.Fatalf("packaging ended before live playback was available: %v", workerErr)
+		default:
+		}
+		row, queryErr := f.db.Queries().GetVideoProcessing(f.ctx, video.ID)
+		return queryErr == nil && row.PlayableSeconds != nil && *row.PlayableSeconds > 0
+	})
+	early := f.video(t, video.ID)
+	if early.State != model.VideoStatePackaging || early.PackagingID == nil || early.ReceivedBytes != early.SizeBytes {
+		t.Fatalf("unexpected queued job state %s, attempt %v", early.State, early.PackagingID)
+	}
+	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil || !playback.Live || playback.PackageID != early.PackagingID.String() {
+		t.Fatalf("queued playback: %+v, %v", playback, err)
+	}
+	master := f.streamText(t, playback, "master.m3u8")
+	playlists := masterPlaylists(master)
+	if len(playlists) < 3 {
+		t.Fatalf("missing video or audio renditions: %s", master)
+	}
+	for _, name := range playlists {
+		text := f.streamText(t, playback, name)
+		files, seconds := playlistFiles(text)
+		if !strings.Contains(text, "#EXT-X-PLAYLIST-TYPE:EVENT") || strings.Contains(text, "#EXT-X-ENDLIST") || seconds <= 0 || seconds >= 40 || len(files) < 2 {
+			t.Fatalf("invalid early playlist %s: %s", name, text)
+		}
+		for _, file := range files {
+			if f.streamText(t, playback, file) == "" {
+				t.Fatalf("empty published file %s", file)
+			}
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("queued package did not finish")
+	}
+	if workerErr != nil {
+		t.Fatal(workerErr)
+	}
+	ready := f.video(t, video.ID)
+	if ready.State != model.VideoStateReady || ready.S3Prefix == nil || *ready.S3Prefix != videoPrefix(video.ID)+"/"+playback.PackageID {
+		t.Fatalf("queued package changed at completion: %s %v", ready.State, ready.S3Prefix)
+	}
+	for _, name := range playlists {
+		final := f.streamText(t, playback, name)
+		if !strings.Contains(final, "#EXT-X-PLAYLIST-TYPE:VOD") || !strings.Contains(final, "#EXT-X-ENDLIST") {
+			t.Fatalf("original URL did not serve finished %s", name)
 		}
 	}
 }
