@@ -104,7 +104,7 @@ private fun rememberPlayerNextEpisode(
         request = request,
         outroStartMs = rememberOutroStartMs(store, request.videoId),
         positionMs = { playback.positionMs },
-        durationMs = { playback.durationMs },
+        durationMs = { playback.episodeDurationMs },
         counting = status.playing || status.phase == PlaybackPhase.ENDED,
         enabled = playNext != null && here,
     ) { following ->
