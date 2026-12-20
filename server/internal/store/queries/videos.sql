@@ -43,24 +43,6 @@ UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > s
     s3_upload_id = NULL, received_bytes = size_bytes, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
 
--- name: ClaimLiveVideo :one
--- An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
--- Its lease is short, and renewed often, so another worker carries on promptly after the first one died.
--- Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
-WITH job AS (
-    SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
-    WHERE q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL AND q.live_packaging IS NOT FALSE
-      AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id)
-      AND (q.packaging_id IS NULL OR q.lease_until <= now())
-    ORDER BY q.created_at
-    LIMIT 1 FOR UPDATE OF q SKIP LOCKED
-)
-UPDATE videos v
-SET attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid, live_packaging = true,
-    lease_until = now() + interval '3 minutes', updated_at = now()
-FROM job WHERE v.id = job.id
-RETURNING v.*, job.old_packaging_id;
-
 -- name: ReleaseLivePackaging :execrows
 -- Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
 -- the upload is complete (requeued at once when it already is), NULL lets another worker try again.
@@ -87,6 +69,9 @@ WITH job AS (
     SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
     LEFT JOIN episodes qe ON qe.id = q.episode_id
     WHERE q.state = 'queued' OR (q.state = 'packaging' AND q.lease_until <= now())
+       OR (q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL
+           AND q.live_packaging IS NOT FALSE AND (q.packaging_id IS NULL OR q.lease_until <= now())
+           AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id))
     ORDER BY EXISTS (
         SELECT 1 FROM videos r LEFT JOIN episodes re ON re.id = r.episode_id
         WHERE r.title_id = q.title_id AND r.state = 'ready'
@@ -95,8 +80,10 @@ WITH job AS (
     LIMIT 1 FOR UPDATE OF q SKIP LOCKED
 )
 UPDATE videos v
-SET state = 'packaging', attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid,
-    lease_until = now() + interval '95 minutes', updated_at = now()
+SET state = CASE WHEN v.state = 'uploading' THEN v.state ELSE 'packaging' END,
+    live_packaging = CASE WHEN v.state = 'uploading' THEN true ELSE v.live_packaging END,
+    attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid,
+    lease_until = now() + interval '3 minutes', updated_at = now()
 FROM job WHERE v.id = job.id
 RETURNING v.*, job.old_packaging_id;
 

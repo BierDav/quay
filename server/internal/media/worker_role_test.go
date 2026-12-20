@@ -56,7 +56,7 @@ func (a *stuckArchive) Delete(context.Context, string) error {
 }
 
 // TestWorkerRolesPackageTogether runs two workers on one database, one with
-// every tier and one that only packages: both package a queued video at the
+// every tier and one that only packages: both fill their two packaging slots at the
 // same time, and only the first runs the archive tier.
 func TestWorkerRolesPackageTogether(t *testing.T) {
 	t.Parallel()
@@ -65,7 +65,7 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 	q := db.Queries()
 	logger := slog.New(slog.DiscardHandler)
 
-	for n := range int32(2) {
+	for n := range int32(4) {
 		title, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
 			Kind: model.TitleKindMovie, TmdbID: 7000 + n, OriginalTitle: "Film", OriginalLanguage: "en",
 			Genres: model.LocalizedTextList{},
@@ -87,7 +87,7 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opened := make(chan string, 2)
+	opened := make(chan string, 4)
 	release := make(chan struct{})
 	type replica struct {
 		archive *stuckArchive
@@ -118,24 +118,30 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 	})
 	all, packager := replicas[0], replicas[1]
 
-	// Each worker packages one video at a time, so two sources open at
-	// once are two workers packaging side by side.
-	var first, second string
-	for _, got := range []*string{&first, &second} {
+	// Hold all four slots at the storage barrier to verify both roles can
+	// fill either slot from the shared queue without opening a source twice.
+	keys := make(map[string]bool)
+	counts := make(map[string]int)
+	deadline := time.After(10 * time.Second)
+	for range 4 {
 		select {
-		case *got = <-opened:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("only %q started packaging; want both workers packaging at once", first)
+		case got := <-opened:
+			name, key, ok := strings.Cut(got, " ")
+			if !ok || keys[key] {
+				t.Fatalf("invalid or duplicate source %q", got)
+			}
+			keys[key] = true
+			counts[name]++
+		case <-deadline:
+			t.Fatalf("timed out waiting for four simultaneous claims: %v", counts)
 		}
 	}
-	nameOf := func(opened string) string { name, _, _ := strings.Cut(opened, " "); return name }
-	keyOf := func(opened string) string { _, key, _ := strings.Cut(opened, " "); return key }
-	if nameOf(first) == nameOf(second) || keyOf(first) == keyOf(second) {
-		t.Fatalf("packaging %q and %q; want two workers on two videos", first, second)
+	if counts["all"] != 2 || counts["package"] != 2 {
+		t.Fatalf("want two claims per worker, got %v", counts)
 	}
 	close(release)
 
-	for deadline := time.Now().Add(10 * time.Second); all.archive.deletes.Load() == 0; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); all.archive.deletes.Load() == 0 || all.removes.Load() == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for the worker with every tier to run the archive tier")
 		}
@@ -156,7 +162,7 @@ func TestWorkerRolesPackageTogether(t *testing.T) {
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM videos WHERE attempts >= 1`).Scan(&attempted); err != nil {
 		t.Fatal(err)
 	}
-	if attempted != 2 {
-		t.Fatalf("%d videos were attempted, want 2", attempted)
+	if attempted != 4 {
+		t.Fatalf("%d videos were attempted, want 4", attempted)
 	}
 }

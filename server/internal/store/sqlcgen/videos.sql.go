@@ -13,93 +13,14 @@ import (
 	"github.com/google/uuid"
 )
 
-const claimLiveVideo = `-- name: ClaimLiveVideo :one
-WITH job AS (
-    SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
-    WHERE q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL AND q.live_packaging IS NOT FALSE
-      AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id)
-      AND (q.packaging_id IS NULL OR q.lease_until <= now())
-    ORDER BY q.created_at
-    LIMIT 1 FOR UPDATE OF q SKIP LOCKED
-)
-UPDATE videos v
-SET attempts = v.attempts + 1, packaging_id = $1::uuid, live_packaging = true,
-    lease_until = now() + interval '3 minutes', updated_at = now()
-FROM job WHERE v.id = job.id
-RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, job.old_packaging_id
-`
-
-type ClaimLiveVideoRow struct {
-	ID              uuid.UUID
-	TitleID         uuid.UUID
-	EpisodeID       *uuid.UUID
-	State           model.VideoState
-	Attempts        int32
-	LeaseUntil      *time.Time
-	S3UploadID      *string
-	FileName        string
-	SizeBytes       int64
-	ReceivedBytes   int64
-	DurationSeconds *float64
-	Video           *model.VideoInfo
-	Audio           model.TrackList
-	Subtitles       model.TrackList
-	Error           *string
-	UploadedBy      *uuid.UUID
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	ClientKey       *string
-	PackagingID     *uuid.UUID
-	S3Prefix        *string
-	PackageBytes    int64
-	Crop            *model.VideoCrop
-	CropCheckedAt   *time.Time
-	LivePackaging   *bool
-	OldPackagingID  *uuid.UUID
-}
-
-// An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
-// Its lease is short, and renewed often, so another worker carries on promptly after the first one died.
-// Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
-func (q *Queries) ClaimLiveVideo(ctx context.Context, packagingID uuid.UUID) (ClaimLiveVideoRow, error) {
-	row := q.db.QueryRow(ctx, claimLiveVideo, packagingID)
-	var i ClaimLiveVideoRow
-	err := row.Scan(
-		&i.ID,
-		&i.TitleID,
-		&i.EpisodeID,
-		&i.State,
-		&i.Attempts,
-		&i.LeaseUntil,
-		&i.S3UploadID,
-		&i.FileName,
-		&i.SizeBytes,
-		&i.ReceivedBytes,
-		&i.DurationSeconds,
-		&i.Video,
-		&i.Audio,
-		&i.Subtitles,
-		&i.Error,
-		&i.UploadedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.ClientKey,
-		&i.PackagingID,
-		&i.S3Prefix,
-		&i.PackageBytes,
-		&i.Crop,
-		&i.CropCheckedAt,
-		&i.LivePackaging,
-		&i.OldPackagingID,
-	)
-	return i, err
-}
-
 const claimVideo = `-- name: ClaimVideo :one
 WITH job AS (
     SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
     LEFT JOIN episodes qe ON qe.id = q.episode_id
     WHERE q.state = 'queued' OR (q.state = 'packaging' AND q.lease_until <= now())
+       OR (q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL
+           AND q.live_packaging IS NOT FALSE AND (q.packaging_id IS NULL OR q.lease_until <= now())
+           AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id))
     ORDER BY EXISTS (
         SELECT 1 FROM videos r LEFT JOIN episodes re ON re.id = r.episode_id
         WHERE r.title_id = q.title_id AND r.state = 'ready'
@@ -108,8 +29,10 @@ WITH job AS (
     LIMIT 1 FOR UPDATE OF q SKIP LOCKED
 )
 UPDATE videos v
-SET state = 'packaging', attempts = v.attempts + 1, packaging_id = $1::uuid,
-    lease_until = now() + interval '95 minutes', updated_at = now()
+SET state = CASE WHEN v.state = 'uploading' THEN v.state ELSE 'packaging' END,
+    live_packaging = CASE WHEN v.state = 'uploading' THEN true ELSE v.live_packaging END,
+    attempts = v.attempts + 1, packaging_id = $1::uuid,
+    lease_until = now() + interval '3 minutes', updated_at = now()
 FROM job WHERE v.id = job.id
 RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, job.old_packaging_id
 `

@@ -14,10 +14,6 @@ import (
 type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
-	// An upload whose first chunk arrived, to package while the rest arrives. It stays 'uploading' until its last chunk.
-	// Its lease is short, and renewed often, so another worker carries on promptly after the first one died.
-	// Uploads still made of one S3 multipart upload (s3_upload_id) cannot be read before they are complete.
-	ClaimLiveVideo(ctx context.Context, packagingID uuid.UUID) (ClaimLiveVideoRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
 	// Oldest first, except that a film, or an episode of a season, with nothing
 	// ready yet goes ahead: the first episode of a new season is playable while
