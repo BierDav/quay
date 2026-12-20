@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -69,7 +70,7 @@ func TestFragmentUploadRetriesAfterFFmpegIsKilled(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), real, "-v", "error",
 		"-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-		"-t", "18", "-c:v", "libx264", "-preset", "ultrafast", "-g", "150", "-sc_threshold", "0",
+		"-t", "18", "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-g", "150", "-sc_threshold", "0",
 		"-flags", "+cgop", "-c:a", "aac", "-movflags", "+empty_moov+default_base_moof+frag_keyframe+skip_trailer", source)
 	if output, runErr := cmd.CombinedOutput(); runErr != nil {
 		t.Fatalf("make fragmented fixture: %v: %s", runErr, output)
@@ -173,7 +174,7 @@ exec "$QUAY_TEST_REAL_FFMPEG" "$@"
 	}
 	playlist := f.streamText(t, playback, "main.m3u8")
 	_, duration := playlistFiles(playlist)
-	if duration < 17.9 || duration > 18.1 || strings.Count(playlist, "#EXT-X-DISCONTINUITY\n") != 2 || !strings.Contains(playlist, "#EXT-X-ENDLIST") {
+	if duration < 17.9 || duration > 18.1 || strings.Contains(playlist, "#EXT-X-DISCONTINUITY") || strings.Count(playlist, "#EXT-X-MAP:") != 1 || !strings.Contains(playlist, "#EXT-X-ENDLIST") {
 		t.Fatalf("unexpected resumed timeline (%fs):\n%s", duration, playlist)
 	}
 	// Materialize the final package and let FFmpeg read the same playlists as
@@ -225,6 +226,40 @@ exec "$QUAY_TEST_REAL_FFMPEG" "$@"
 		t.Fatalf("unexpected package size: actual %d, accounted %d, baseline %d", recoveredBytes, ready.PackageBytes, baselineBytes)
 	}
 	for _, name := range []string{"main.m3u8", "fallback.m3u8", "audio-0.m3u8"} {
+		manifest := f.streamText(t, playback, name)
+		if strings.Count(manifest, "#EXT-X-MAP:") != 1 || strings.Contains(manifest, "#EXT-X-DISCONTINUITY") {
+			t.Fatalf("%s: compatible batches restarted the timeline", name)
+		}
+		raw, readErr := os.ReadFile(filepath.Join(recovered, name)) //nolint:gosec // Test-owned directory.
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		files, _ := playlistFiles(string(raw))
+		var sequence uint32
+		for _, file := range files[1:] {
+			segment, fileErr := os.ReadFile(filepath.Join(recovered, file)) //nolint:gosec // Test-owned directory.
+			if fileErr != nil {
+				t.Fatal(fileErr)
+			}
+			prior := sequence
+			walkErr := walkMP4Boxes(segment, func(kind string, payload []byte) error {
+				if kind != "moof" {
+					return nil
+				}
+				return walkMP4Boxes(payload, func(child string, header []byte) error {
+					if child == "mfhd" {
+						sequence++
+						if len(header) != 8 || binary.BigEndian.Uint32(header[4:]) != sequence {
+							t.Fatalf("%s: expected fragment %d, got %x", file, sequence, header)
+						}
+					}
+					return nil
+				})
+			})
+			if walkErr != nil || sequence == prior {
+				t.Fatalf("%s: missing or invalid fragment header: %v", file, walkErr)
+			}
+		}
 		actual := decodeFragmentTrack(t, real, filepath.Join(recovered, name))
 		expected := decodeFragmentTrack(t, real, filepath.Join(uninterrupted, name))
 		if name != "audio-0.m3u8" && actual.Frames != expected.Frames {
