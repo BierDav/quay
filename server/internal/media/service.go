@@ -190,7 +190,12 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 			if budgetErr != nil {
 				return budgetErr
 			}
-			if in.Size*2 > s.Limit-reserved {
+			// Only ordinary uploads stage the source in S3 alongside the package.
+			need := in.Size
+			if !in.Fragmented {
+				need += in.Size
+			}
+			if need > s.Limit-reserved {
 				return ErrStorageLimit
 			}
 		}
