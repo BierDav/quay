@@ -117,6 +117,31 @@ class TitleProcessingRenderTest {
     }
 
     @Test
+    fun `an unavailable episode shows a standalone thumbnail label until uploading starts`() {
+        sql("DELETE FROM videos WHERE id = '${episodeVideo(7)}'")
+        render(1920, 1300) {
+            waitForText("Unavailable")
+            expect("Unavailable")
+            assertEquals(
+                1,
+                onAllNodesWithText("Unavailable", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+            )
+            assertTrue(onAllNodesWithTag(PROCESSING_TAG).fetchSemanticsNodes().isEmpty())
+            capture("episodes-unavailable")
+
+            onItsWay(episodeVideo(7), SHOW, episodeId(7), "uploading", 0.43)
+            waitForText("Uploading · 43%")
+            assertTrue(
+                onAllNodesWithText(
+                    "Unavailable",
+                    substring = true,
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes().isEmpty(),
+            )
+        }
+    }
+
+    @Test
     fun `an episode shows its upload, then packaging, live until it plays`() {
         onItsWay(episodeVideo(6), SHOW, episodeId(6), "failed", null)
         onItsWay(episodeVideo(7), SHOW, episodeId(7), "uploading", 0.43)
