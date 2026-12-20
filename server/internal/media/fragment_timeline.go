@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -46,8 +47,11 @@ func walkMP4Boxes(data []byte, visit func(string, []byte) error) error {
 
 // shiftSegmentTimeline adjusts each track in its own timescale. Both the
 // decode time and the segment index must agree with the committed timeline.
-func shiftSegmentTimeline(data []byte, shifts map[uint32]int64) error {
-	return walkMP4Boxes(data, func(kind string, box []byte) error {
+func shiftSegmentTimeline(data []byte, shifts map[uint32]int64, sequence *uint32) error {
+	// FFmpeg restarts mfhd numbering on each invocation. A segment can
+	// contain several movie fragments, each with its own sequence number.
+	next := *sequence
+	err := walkMP4Boxes(data, func(kind string, box []byte) error {
 		switch kind {
 		case "sidx":
 			if len(box) < 16 {
@@ -55,15 +59,38 @@ func shiftSegmentTimeline(data []byte, shifts map[uint32]int64) error {
 			}
 			return shiftMP4Time(box[12:], box[0], shifts[binary.BigEndian.Uint32(box[4:])])
 		case "moof":
-			return walkMP4Boxes(box, func(kind string, child []byte) error {
-				if kind != "traf" {
-					return nil
+			found := false
+			walkErr := walkMP4Boxes(box, func(kind string, child []byte) error {
+				switch kind {
+				case "mfhd":
+					if found || len(child) != 8 || binary.BigEndian.Uint32(child) != 0 || next == math.MaxUint32 {
+						return errFragmentTimeline
+					}
+					found = true
+					next++
+					binary.BigEndian.PutUint32(child[4:], next)
+				case "traf":
+					return shiftTrackTimeline(child, shifts)
 				}
-				return shiftTrackTimeline(child, shifts)
+				return nil
 			})
+			if walkErr != nil {
+				return walkErr
+			}
+			if !found {
+				return errFragmentTimeline
+			}
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if next == *sequence {
+		return errFragmentTimeline
+	}
+	*sequence = next
+	return nil
 }
 
 func shiftTrackTimeline(data []byte, shifts map[uint32]int64) error {
@@ -120,20 +147,76 @@ func shiftMP4Time(field []byte, version byte, delta int64) error {
 	return nil
 }
 
+// fragmentInitID compares decoder parameters and fragment defaults. FFmpeg's
+// per-batch edit lists and estimated bitrates do not affect decoder compatibility.
+func fragmentInitID(init []byte, streams []json.RawMessage) (string, error) {
+	if len(streams) == 0 {
+		return "", errFragmentTimeline
+	}
+	h := sha256.New()
+	for _, stream := range streams {
+		var config struct {
+			Hash string `json:"extradata_hash"`
+		}
+		if err := json.Unmarshal(stream, &config); err != nil {
+			return "", err
+		}
+		if config.Hash == "" {
+			return "", nil
+		}
+		_, _ = h.Write(stream)
+	}
+	found := false
+	err := walkMP4Boxes(init, func(kind string, box []byte) error {
+		if kind != "moov" {
+			return nil
+		}
+		return walkMP4Boxes(box, func(child string, payload []byte) error {
+			if child == "mvex" {
+				found = true
+				_, _ = h.Write(payload)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", errFragmentTimeline
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
 // fragmentTrackRanges reads decode times and durations in each output track's
-// own time base. Probe the init and media together so stream IDs match tfhd.
-func fragmentTrackRanges(ctx context.Context, root *os.Root, names []string) (map[uint32]fragmentTrackRange, error) {
+// own time base. Ignore the per-batch presentation edits because tfdt and
+// sidx store raw media times. Applying those edits here introduces jitter.
+func fragmentTrackRanges(ctx context.Context, root *os.Root, names []string) (map[uint32]fragmentTrackRange, string, error) {
 	source := &chainReader{ctx: ctx, names: names, open: func(_ context.Context, name string) (io.ReadCloser, error) {
 		return root.Open(name)
 	}}
 	defer func() { _ = source.Close() }()
-	command := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_entries", "stream=index,id:packet=stream_index,dts,duration", "-of", "json", "-f", "mov", "-i", "pipe:0")
+	command := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_data_hash", "sha256", "-show_entries",
+		"stream=index,id,codec_name,codec_tag_string,time_base,width,height,pix_fmt,sample_rate,channels,channel_layout,extradata_hash:packet=stream_index,dts,duration", "-of", "json", "-ignore_editlist", "1", "-f", "mov", "-i", "pipe:0")
 	command.Stdin = source
 	raw, err := command.Output()
 	if err != nil {
-		return nil, fmt.Errorf("probe packaged fragment timeline: %w", err)
+		return nil, "", fmt.Errorf("probe packaged fragment timeline: %w", err)
 	}
-	return parseFragmentTrackRanges(raw)
+	var metadata struct{ Streams []json.RawMessage }
+	if err = json.Unmarshal(raw, &metadata); err != nil {
+		return nil, "", err
+	}
+	init, err := root.ReadFile(names[0])
+	if err != nil {
+		return nil, "", err
+	}
+	identity, err := fragmentInitID(init, metadata.Streams)
+	if err != nil {
+		return nil, "", err
+	}
+	ranges, err := parseFragmentTrackRanges(raw)
+	return ranges, identity, err
 }
 
 func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error) {

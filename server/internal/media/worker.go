@@ -575,7 +575,7 @@ func remux(
 }
 
 // remuxSource also accepts a non-seekable fragmented MP4 on stdin. Each
-// independently packaged batch starts a new HLS discontinuity sequence.
+// batch retains its input frame cadence, including when its first PTS is nonzero.
 func remuxSource(
 	ctx context.Context, dir string, input []string, source io.Reader, probe probeResult,
 	out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
@@ -609,6 +609,10 @@ func remuxSource(
 		}
 		args = append(args, "-map", "0:V:0")
 		args = appendFallbackCodec(args, 1, fallback, crop)
+		if source != nil {
+			// A fresh CFR encoder can fill the initial PTS offset with duplicate frames.
+			args = append(args, "-fps_mode:v:1", "passthrough")
+		}
 		if live != nil {
 			live.fallback = fallback
 		}
