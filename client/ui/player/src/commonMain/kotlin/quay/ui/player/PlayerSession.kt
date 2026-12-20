@@ -253,12 +253,41 @@ class PlayerSession(
     private fun VideoPlayerState.canSeek(): Boolean =
         playback.durationMs > 0 || (playback.isLive && playback.seekableEndMs > 0)
 
+    /** User volume to restore after the foreground player has sampled a late live range. */
+    private var startupVolume by mutableStateOf<Float?>(null)
+
+    /** Nucleus samples a live range at readiness and then only while playing. AVPlayer can publish it later. */
+    private suspend fun VideoPlayerState.awaitSeekable() {
+        snapshotFlow { canSeek() || (hasMedia && playback.isLive) || error != null }.first { it }
+        if (canSeek() || error != null) return
+        val previousVolume = volume
+        if (this === player) startupVolume = previousVolume
+        volume = 0f
+        try {
+            play()
+            checkNotNull(
+                withTimeoutOrNull(LIVE_RANGE_WAIT_MS) {
+                    snapshotFlow { canSeek() || error != null }.first { it }
+                },
+            ) { "Live stream has no seekable range" }
+        } finally {
+            pause()
+            if (this === player) {
+                volume = startupVolume ?: previousVolume
+                startupVolume = null
+            } else {
+                volume = previousVolume
+            }
+        }
+    }
+
     /**
      * Seeks to [startMs] once the player knows where it can seek, within what exists of a growing package; a
      * growing package would otherwise open at its end, as live streams do.
      */
     private suspend fun VideoPlayerState.seekWhenReady(startMs: Long, opened: PlayerStream) {
-        snapshotFlow { canSeek() }.first { it }
+        awaitSeekable()
+        check(error == null) { "Preloaded stream failed to open" }
         val end = playback.seekableEndMs.takeIf { playback.isLive }
         val target = end?.let { startMs.coerceAtMost((it - LIVE_EDGE_MS).coerceAtLeast(0)) } ?: startMs
         opened.beforeSeek(this, target)
@@ -326,9 +355,9 @@ class PlayerSession(
         }
 
     override var volume: Float
-        get() = player.volume
+        get() = startupVolume ?: player.volume
         set(value) {
-            player.volume = value
+            if (startupVolume != null) startupVolume = value.coerceIn(0f, 1f) else player.volume = value
         }
 
     private val sends = Channel<Position>(Channel.CONFLATED)
@@ -525,7 +554,7 @@ class PlayerSession(
                 val position = saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis() ?: 0L
                 val savedDuration = saved?.duration_seconds?.millis()
                 val start = if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
-                nextPlayer = newPlayer().apply { volume = player.volume }
+                nextPlayer = newPlayer().apply { volume = this@PlayerSession.volume }
                 nextPlayer.openUri(opened.url, InitialPlayerState.PAUSE)
                 if (start > 0 || opened.liveDurationSeconds != null) nextPlayer.seekWhenReady(start, opened)
                 preloaded = PreloadedPlayer(next.videoId, nextPlayer, opened, start, saved?.watched == true)
@@ -549,7 +578,7 @@ class PlayerSession(
         preloadJob?.cancel()
         val ready = preloaded?.takeIf { it.videoId == next.videoId } ?: return
         preloaded = null
-        ready.player.volume = player.volume
+        ready.player.volume = volume
         PlayerHandoff.put(ready, hostScope)
     }
 
@@ -575,7 +604,8 @@ class PlayerSession(
         loaded = true
         if (!resumes) return
         // AVPlayer drops seeks issued before the item knows its duration.
-        snapshotFlow { player.canSeek() }.first { it }
+        player.awaitSeekable()
+        if (player.error != null) return
         // A seek while this try opened moved where it resumes.
         startingPosition = withinAvailable(recovery.resumeMs ?: startingPosition)
         val landed = if (startingPosition == 0L) {
@@ -671,7 +701,7 @@ class PlayerSession(
 
     override fun pause() {
         wantsPlay = false
-        player.pause()
+        if (startupVolume == null) player.pause()
     }
 
     override fun seekTo(positionMs: Long) {
@@ -737,7 +767,7 @@ class PlayerSession(
     }
 
     private fun savePosition(finished: Boolean = false) {
-        if (trailer) return
+        if (trailer || preparing) return
         val duration = durationMs.takeIf { it > 0 } ?: return
         val position = positionMs.coerceIn(0, duration)
         // Still where it resumed, it has nothing new to save, unless it is left for the next episode.
@@ -804,6 +834,8 @@ private const val RESUME_PLAY_WAIT_MS = 10_000L
 
 /** How far before the end of what exists of a growing package a seek past it lands, so playback does not stall. */
 private const val LIVE_EDGE_MS = 3_000L
+
+private const val LIVE_RANGE_WAIT_MS = 10_000L
 
 /**
  * Whether a resume seek to [start] landed at [position]: close enough short of it or past it, and off the start, as
