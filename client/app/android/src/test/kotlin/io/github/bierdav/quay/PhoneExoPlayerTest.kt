@@ -5,11 +5,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.metadata.MetadataRenderer
+import androidx.media3.test.utils.FakeAudioRenderer
 import androidx.media3.test.utils.FakeClock
+import androidx.media3.test.utils.FakeVideoRenderer
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
 import com.sun.net.httpserver.HttpServer
@@ -205,6 +209,50 @@ class PhoneExoPlayerTest {
         assertNull(exo.playerError)
     }
 
+    @Test
+    fun `without the picture only the sound of a package with its own audio track loads`() {
+        for (name in AUDIO_FIXTURE) {
+            server.files[name] = checkNotNull(javaClass.getResourceAsStream("/hls-audio/$name")).use { it.readBytes() }
+        }
+        val url = server.url("master.m3u8")
+        val video = listOf("main-0.m4s", "main-1.m4s")
+
+        playToEnd(url) { it }
+        assertTrue(video.all { server.requests(it) == 1 }, "the picture played")
+
+        // The metadata renderer would take the ID3 track an HLS package carries with its video, which must not keep
+        // the video loading.
+        playToEnd(url, ::withoutPicture)
+        assertTrue(video.all { server.requests(it) == 1 }, "a video segment loaded without the picture")
+        assertTrue(server.requests("audio-1.m4s") == 2, "the sound played")
+    }
+
+    /**
+     * Plays [url] to its end straight from the server, with the track selection [parameters] makes. Besides the
+     * fake video and audio renderers it has the app's metadata renderer, as the app's player does.
+     */
+    private fun playToEnd(url: String, parameters: (TrackSelectionParameters) -> TrackSelectionParameters) {
+        player?.release()
+        val clock = FakeClock(true)
+        val built = TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
+            .setClock(clock)
+            .setRenderersFactory { handler, video, audio, _, metadata ->
+                arrayOf(
+                    FakeVideoRenderer(clock.createHandler(handler.looper, null), video),
+                    FakeAudioRenderer(clock.createHandler(handler.looper, null), audio),
+                    MetadataRenderer(metadata, handler.looper),
+                )
+            }
+            .build()
+        player = built
+        built.trackSelectionParameters = parameters(built.trackSelectionParameters)
+        built.setMediaItem(MediaItem.fromUri(url))
+        built.prepare()
+        built.play()
+        TestPlayerRunHelper.advance(built).untilState(Player.STATE_ENDED)
+        assertNull(built.playerError)
+    }
+
     /** No waits between the cache's retries, so a 404 fails at once. */
     private fun cache() = StreamCache(
         root = Path(root.path),
@@ -285,6 +333,24 @@ class PhoneExoPlayerTest {
 
     private companion object {
         const val VIDEO_ID = "v1"
+
+        /**
+         * A package as the server makes one, with the sound in its own playlist: two one-second fMP4 segments of
+         * 64×36 H.264 and AAC, from `ffmpeg … -f hls -hls_segment_type fmp4 -var_stream_map …`, and a master
+         * playlist written by hand with the video as its only variant.
+         */
+        val AUDIO_FIXTURE = listOf(
+            "master.m3u8",
+            "main.m3u8",
+            "audio.m3u8",
+            "init-main.mp4",
+            "init-audio.mp4",
+            "main-0.m4s",
+            "main-1.m4s",
+            "audio-0.m4s",
+            "audio-1.m4s",
+            "audio-2.m4s",
+        )
         const val CACHE_BYTES = 64L * 1024 * 1024
         const val HTTP_OK = 200
         const val HTTP_NOT_FOUND = 404
