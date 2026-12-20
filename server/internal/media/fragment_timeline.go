@@ -133,6 +133,10 @@ func fragmentTrackRanges(ctx context.Context, root *os.Root, names []string) (ma
 	if err != nil {
 		return nil, fmt.Errorf("probe packaged fragment timeline: %w", err)
 	}
+	return parseFragmentTrackRanges(raw)
+}
+
+func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error) {
 	var result struct {
 		Streams []struct {
 			Index int
@@ -156,19 +160,39 @@ func fragmentTrackRanges(ctx context.Context, root *os.Root, names []string) (ma
 		ids[stream.Index] = uint32(id)
 	}
 	ranges := make(map[uint32]fragmentTrackRange, len(ids))
+	latest := make(map[uint32]int64, len(ids))
 	for _, packet := range result.Packets {
 		id := ids[packet.StreamIndex]
-		if id == 0 || packet.DTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.DTS > math.MaxInt64-*packet.Duration {
+		if id == 0 || packet.DTS == nil {
 			return nil, errFragmentTimeline
 		}
-		start, end := *packet.DTS, *packet.DTS+*packet.Duration
-		if previous, ok := ranges[id]; ok {
-			start, end = min(start, previous.First), max(end, previous.End)
+		dts := *packet.DTS
+		track, seen := ranges[id]
+		if !seen {
+			track = fragmentTrackRange{First: dts, End: math.MinInt64}
+			latest[id] = dts
+		} else {
+			track.First = min(track.First, dts)
+			latest[id] = max(latest[id], dts)
 		}
-		ranges[id] = fragmentTrackRange{First: start, End: end}
+		// FFprobe 5 can omit the first AAC packet's duration. Its DTS
+		// still establishes the start, and a later packet establishes the end.
+		if packet.Duration != nil && *packet.Duration != 0 {
+			duration := *packet.Duration
+			if duration < 0 || dts > math.MaxInt64-duration {
+				return nil, errFragmentTimeline
+			}
+			track.End = max(track.End, dts+duration)
+		}
+		ranges[id] = track
 	}
 	if len(ranges) == 0 || len(ranges) != len(ids) {
 		return nil, errFragmentTimeline
+	}
+	for id, track := range ranges {
+		if track.End <= latest[id] {
+			return nil, fmt.Errorf("track %d has no duration for its final packet: %w", id, errFragmentTimeline)
+		}
 	}
 	return ranges, nil
 }
