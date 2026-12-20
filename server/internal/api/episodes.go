@@ -27,7 +27,43 @@ type resolveEpisodeOutput struct {
 	}
 }
 
-func registerEpisodeRoutes(api huma.API, episodes *catalog.Episodes) {
+type readyEpisodesInput struct {
+	IMDbID string `query:"imdbId" required:"true" pattern:"^tt[0-9]{7,16}$"`
+}
+
+type readyEpisode struct {
+	Season  int32 `json:"seasonNumber"`
+	Episode int32 `json:"episodeNumber"`
+}
+
+type readyEpisodesOutput struct {
+	Body struct {
+		Episodes []readyEpisode `json:"episodes" nullable:"false"`
+	}
+}
+
+func registerEpisodeRoutes(api huma.API, deps Dependencies) {
+	huma.Register(api, huma.Operation{
+		OperationID: "listReadyEpisodes", Method: http.MethodGet, Path: "/v1/catalog/episodes/ready",
+		Summary: "List ready episodes by IMDb show ID, including archived videos",
+		Tags:    []string{"catalog"}, Security: bearerSecurity, Errors: []int{401, 422, 503},
+	}, func(ctx context.Context, input *readyEpisodesInput) (*readyEpisodesOutput, error) {
+		if deps.Store == nil {
+			return nil, huma.Error503ServiceUnavailable("database not configured")
+		}
+		rows, err := deps.Store.Queries().ListReadyEpisodesByIMDb(ctx, &input.IMDbID)
+		if err != nil {
+			return nil, huma.Error503ServiceUnavailable("episode availability is unavailable")
+		}
+		out := &readyEpisodesOutput{}
+		out.Body.Episodes = make([]readyEpisode, 0, len(rows))
+		for _, row := range rows {
+			out.Body.Episodes = append(out.Body.Episodes, readyEpisode{Season: row.SeasonNumber, Episode: row.EpisodeNumber})
+		}
+		return out, nil
+	})
+
+	episodes := deps.Episodes
 	huma.Register(api, huma.Operation{
 		OperationID: "resolveShowEpisode", Method: http.MethodPost, Path: "/v1/catalog/episodes/resolve",
 		Summary: "Resolve or import a show episode by IMDb show ID and episode number",
