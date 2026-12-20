@@ -156,8 +156,11 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   queues the video. Uploads begun before chunks were stored on their own
   (one S3 multipart upload, `s3_upload_id`) finish as they began, and are
   packaged once complete. Quay refuses an upload
-  that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`, summed
-  from `videos.size_bytes`; an upload counts twice until it is packaged).
+  that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`). Each
+  unfinished upload reserves its declared size for the package. Ordinary
+  uploads reserve the same amount again for the source stored in S3.
+  Live fragment uploads package each batch directly, so they only reserve
+  space for the package. Ready videos count at their actual package size.
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
 - **Packaging while it uploads:** besides the queue, every worker packages
@@ -272,8 +275,8 @@ playback of an evicted package ── each file is a ranged read of the pack
   (`supportsAllDrives`, an OAuth refresh token), about 0.5-2 s to the first
   byte and a 6 s segment in 2-3 s. Through rclone's union and `serve s3`
   the same read took 11-36 s, too slow for playback.
-- **Evict:** whenever S3 (packages not evicted, plus twice every unfinished
-  upload) is over the limit, the worker deletes the archived package played
+- **Evict:** whenever cached packages and unfinished upload reservations
+  exceed the limit, the worker deletes the archived package played
   longest ago from S3. Packages not archived yet are never evicted; they
   still count against the limit for new uploads.
 - **Play:** `POST /v1/videos/{id}/playback` marks the package played. If it

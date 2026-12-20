@@ -218,14 +218,16 @@ func (q *Queries) GetStreamArchive(ctx context.Context, videoID uuid.UUID) (GetS
 const hotMediaBytes = `-- name: HotMediaBytes :one
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
                          THEN v.package_bytes + COALESCE(f.size_bytes, 0)
-                         WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
+                         WHEN v.state IN ('uploading','queued','packaging') THEN
+                              v.size_bytes * CASE WHEN fu.video_id IS NULL THEN 2 ELSE 1 END
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
+LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id
 LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 `
 
-// Bytes in S3 now: packages not evicted or being restored, plus source and
-// package room for every unfinished upload.
+// Count cached and restoring packages, plus package room for unfinished
+// uploads. Only ordinary uploads also stage the source in S3.
 func (q *Queries) HotMediaBytes(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, hotMediaBytes)
 	var column_1 int64
