@@ -29,6 +29,8 @@ var (
 	ErrUploadInput = errors.New("invalid video upload")
 	// ErrUploadConflict indicates a conflicting file, offset or slot.
 	ErrUploadConflict = errors.New("upload state changed or slot already has a pending upload")
+	// ErrSlotBusy means another upload currently owns this slot.
+	ErrSlotBusy = fmt.Errorf("upload slot busy: %w", ErrUploadConflict)
 	// ErrAlreadyReady indicates a conditional upload found a playable video.
 	ErrAlreadyReady = errors.New("video already available")
 	// ErrStorageLimit indicates there is insufficient capacity for the upload.
@@ -197,7 +199,7 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 			return err
 		}
 		if busy {
-			return ErrUploadConflict
+			return ErrSlotBusy
 		}
 		if s.Limit > 0 {
 			reserved, budgetErr := q.ReservedMediaBytes(ctx)

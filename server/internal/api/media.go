@@ -211,6 +211,11 @@ func registerMediaRoutes(api huma.API, service *media.Service) {
 			FileName: metadata["filename"], Size: input.Length, Key: key, Metadata: input.Metadata,
 			Fragmented: format == media.FragmentUploadFormat, OnlyIfMissing: policy == "skip",
 		})
+		if errors.Is(err, media.ErrSlotBusy) {
+			return nil, huma.ErrorWithHeaders(huma.Error409Conflict("another upload is active"), http.Header{
+				"Quay-Upload-Result": {"slot-busy"}, "Retry-After": {"60"},
+			})
+		}
 		if errors.Is(err, media.ErrAlreadyReady) {
 			// Distinguish an occupied slot from a tus protocol version error.
 			return nil, huma.ErrorWithHeaders(huma.Error412PreconditionFailed("video already available"), http.Header{"Quay-Upload-Result": {"already-ready"}})
