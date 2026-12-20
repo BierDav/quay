@@ -29,6 +29,8 @@ var (
 	ErrUploadInput = errors.New("invalid video upload")
 	// ErrUploadConflict indicates a conflicting file, offset or slot.
 	ErrUploadConflict = errors.New("upload state changed or slot already has a pending upload")
+	// ErrAlreadyReady indicates a conditional upload found a playable video.
+	ErrAlreadyReady = errors.New("video already available")
 	// ErrStorageLimit indicates there is insufficient capacity for the upload.
 	ErrStorageLimit = errors.New("media storage limit reached")
 )
@@ -78,14 +80,15 @@ func (s *Service) chunkSize() int64 {
 
 // UploadRequest identifies one video file and its catalogue slot.
 type UploadRequest struct {
-	TitleID    uuid.UUID
-	EpisodeID  *uuid.UUID
-	ProfileID  uuid.UUID
-	FileName   string
-	Size       int64
-	Key        *string
-	Metadata   string
-	Fragmented bool
+	TitleID       uuid.UUID
+	EpisodeID     *uuid.UUID
+	ProfileID     uuid.UUID
+	FileName      string
+	Size          int64
+	Key           *string
+	Metadata      string
+	Fragmented    bool
+	OnlyIfMissing bool
 }
 
 // sourceKey is where an upload made of one S3 multipart upload (before
@@ -176,6 +179,17 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 			}
 			if episodeTitle != in.TitleID {
 				return ErrUploadInput
+			}
+		}
+		// Resolve retries first. The slot lock serializes this check with both
+		// ordinary and fragmented publication until the reservation commits.
+		if in.OnlyIfMissing {
+			_, lookupErr := q.FindReadyVideoForSlot(ctx, sqlcgen.FindReadyVideoForSlotParams{TitleID: in.TitleID, EpisodeID: in.EpisodeID})
+			if lookupErr == nil {
+				return ErrAlreadyReady
+			}
+			if !store.IsNotFound(lookupErr) {
+				return lookupErr
 			}
 		}
 		busy, err := q.HasOtherActiveUpload(ctx, sqlcgen.HasOtherActiveUploadParams{TitleID: in.TitleID, EpisodeID: in.EpisodeID})
