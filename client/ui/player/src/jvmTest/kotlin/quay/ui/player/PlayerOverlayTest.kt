@@ -100,6 +100,76 @@ class PlayerOverlayTest {
     }
 
     @Test
+    fun `a live episode starts at zero when its seekable range arrives after readiness`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = false, backend = LiveBackend)
+            fake.session.advance(836_760L)
+            fake.session.ready(0L)
+            idle(TICK_MS)
+            assertTrue(spinnerShows())
+            assertEquals(0f, fake.session.appliedVolume)
+            fake.session.seekableMs = 0L..850_000L
+            idle(2_000L)
+            assertEquals(listOf(0L), fake.session.seeks)
+            assertTrue(fake.session.playing)
+            assertEquals(1f, fake.session.appliedVolume)
+            assertFalse(spinnerShows())
+        }
+
+    @Test
+    fun `pause and volume changes survive a late live range`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            lateinit var session: PlayerSession
+            val fake = showPlayer(tv = false, backend = LiveBackend, request = ARRIVAL.copy(startPositionSeconds = 42.0)) {
+                session = it
+                PlayerExtras.None
+            }
+            fake.session.ready(0L)
+            idle(TICK_MS)
+            runOnIdle {
+                session.pause()
+                session.volume = 0.4f
+            }
+            idle(TICK_MS)
+            assertEquals(0f, fake.session.appliedVolume)
+            fake.session.seekableMs = 0L..850_000L
+            idle(2_000L)
+            assertEquals(listOf(42_000L), fake.session.seeks)
+            assertFalse(fake.session.playing)
+            assertEquals(0.4f, fake.session.appliedVolume)
+            assertFalse(spinnerShows())
+        }
+
+    @Test
+    fun `a missing live range stops muted playback and retries`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            lateinit var session: PlayerSession
+            val fake = showPlayer(tv = false, backend = LiveBackend) {
+                session = it
+                PlayerExtras.None
+            }
+            val first = fake.session
+            first.ready(0L)
+            idle(TICK_MS)
+            assertTrue(first.playing)
+            assertEquals(0f, first.appliedVolume)
+            waitUntil("the missing range schedules a retry", timeoutMillis = 30_000) {
+                session.retryAtMs != null || fake.session !== first
+            }
+            waitForIdle()
+            assertFalse(first.playing)
+            assertEquals(1f, first.appliedVolume)
+            assertTrue(first.seeks.isEmpty())
+            idle(1_500L)
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== first }
+            fake.session.seekableMs = 0L..850_000L
+            fake.session.ready(0L)
+            idle(TICK_MS)
+            assertEquals(0L, fake.session.startedAtMs)
+            assertFalse(spinnerShows())
+        }
+
+    @Test
     fun `on a phone the overlay goes through every playback state`() =
         runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
             val fake = showPlayer(tv = false)
@@ -500,6 +570,10 @@ class PlayerOverlayTest {
     private fun ComposeUiTest.capture(name: String) {
         val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
         File(screenshots, "$name.png").writeBytes(checkNotNull(png).bytes)
+    }
+
+    private object LiveBackend : PlayerBackend by FakeBackend {
+        override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8", liveDurationSeconds = 0.0)
     }
 
     private object FakeBackend : PlayerBackend {
