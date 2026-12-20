@@ -11,12 +11,16 @@ import kotlinx.io.files.Path
 import quay.data.download.DEFAULT_STREAM_CACHE_BYTES
 import quay.data.download.HlsDownloads
 import quay.data.download.StreamCache
+import quay.data.download.StreamUrl
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.prefs.Preferences
 
-/** Offline downloads and the stream cache on macOS, both run by the shared engine in `core:data`. */
+/**
+ * Offline downloads and the stream cache on macOS, both run by the shared engine in `core:data`: one store of video
+ * files, in which downloads are the videos it keeps.
+ */
 internal object DesktopDownloads {
     private val prefs = Preferences.userRoot().node("io/github/bierdav/quay/desktop")
     private const val KEY_TRACKED_SERIES = "smart_download_series"
@@ -32,10 +36,22 @@ internal object DesktopDownloads {
 
     fun rootDir(): File = File(System.getProperty("user.home").orEmpty(), "Library/Application Support/Quay/downloads")
 
-    private fun cacheDir(): File = File(System.getProperty("user.home").orEmpty(), "Library/Caches/Quay/stream")
+    /** Where the stream cache was before it moved in with the downloads. */
+    private fun oldCacheDir(): File = File(System.getProperty("user.home").orEmpty(), "Library/Caches/Quay/stream")
+
+    /**
+     * Every video file on this Mac, streamed or downloaded: what the player streams is kept up to
+     * [streamCacheBytes], downloads whole.
+     */
+    val streamCache = StreamCache(
+        root = Path(rootDir().apply { mkdirs() }.path),
+        scope = scope,
+        io = Dispatchers.IO,
+        maxBytes = streamCacheBytes,
+    )
 
     val engine = HlsDownloads(
-        root = Path(rootDir().apply { mkdirs() }.path),
+        cache = streamCache,
         scope = scope,
         io = Dispatchers.IO,
         streamUrl = { videoId ->
@@ -46,13 +62,9 @@ internal object DesktopDownloads {
         isMetered = ::isMacNetworkMetered,
     )
 
-    /** What the player streams, kept on disk up to [streamCacheBytes]. */
-    val streamCache = StreamCache(
-        root = Path(cacheDir().apply { mkdirs() }.path),
-        scope = scope,
-        io = Dispatchers.IO,
-        maxBytes = streamCacheBytes,
-    )
+    init {
+        scope.launch { oldCacheDir().deleteRecursively() }
+    }
 
     /** Runs downloads one at a time and pauses them while the player streams from the server. */
     val gate get() = engine.gate

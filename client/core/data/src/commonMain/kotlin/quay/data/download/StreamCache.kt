@@ -51,16 +51,21 @@ interface StreamTransfer {
 }
 
 /**
- * Keeps what the player streams on disk, up to [maxBytes]: every file a player asks for goes through it, and while
- * a video plays it fetches ahead of the playhead to the end of the video, as far as the size allows. It makes room
- * by dropping, in this order, videos that are no longer playing (least recently played first), then whatever lies
- * more than [keepBehindSeconds] behind the playhead, then what lies furthest ahead of it, and finally the rest of
- * what is behind: the size wins over the minute behind. Files still being written count toward the size. What the
- * player is waiting for, or asked for moments ago, stays until it could read it, so a file too big to fit is served
- * and dropped soon after.
+ * The one place on this device that holds the files of videos, one folder per video: what the player streams and
+ * what [HlsDownloads] keeps for offline playback alike. Every file a player asks for goes through it and is served
+ * from disk when it is there, from a download or an earlier stream; what it fetches it saves. While a video plays it
+ * fetches ahead of the playhead to the end of the video.
+ *
+ * Videos the user wants offline are kept ([keep]): nothing of them is dropped and they do not count toward
+ * [maxBytes], so watching one fetches all of it ahead and downloads it while it plays. The rest is a cache of up to
+ * [maxBytes], which makes room by dropping, in this order, videos that are no longer playing (least recently played
+ * first), then whatever lies more than [keepBehindSeconds] behind the playhead, then what lies furthest ahead of it,
+ * and finally the rest of what is behind: the size wins over the minute behind. Files still being written count
+ * toward the size. What the player is waiting for, or asked for moments ago, stays until it could read it, so a
+ * file too big to fit is served and dropped soon after.
  */
 class StreamCache(
-    private val root: Path,
+    internal val root: Path,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     val maxBytes: StateFlow<Long>,
@@ -75,7 +80,12 @@ class StreamCache(
     private var index: MutableMap<String, MutableMap<String, Long>>? = null
     private val lastUsed = mutableMapOf<String, Long>()
     private val sessions = MutableStateFlow<Map<String, StreamSession>>(emptyMap())
+
+    /** What the cache part holds: every video but the kept ones. */
     private val used = MutableStateFlow(0L)
+
+    /** Videos kept for offline playback, which are never dropped and take no room of [maxBytes]. */
+    private val kept = MutableStateFlow<Set<String>>(emptySet())
 
     /** Room taken by files being written now: what was set aside for each, or what it grew to. */
     private val reserved = MutableStateFlow(0L)
@@ -86,7 +96,7 @@ class StreamCache(
     /** How many sessions were opened, numbering each so a late close never replaces a newer stopping one. */
     private val opened = MutableStateFlow(0L)
 
-    /** How much the cache holds now. */
+    /** How much the cache holds now, besides the videos kept for offline playback. */
     val usedBytes: StateFlow<Long> = used.asStateFlow()
 
     init {
@@ -137,11 +147,72 @@ class StreamCache(
     /** The open session whose player asked for [url], if any. */
     fun sessionFor(url: String): StreamSession? = sessions.value.values.firstOrNull { it.nameOf(url) != null }
 
-    /** Empties the cache, except what open sessions are using. */
+    /** Empties the cache, except what open sessions are using and the videos kept for offline playback. */
     suspend fun clear() = lock.withLock {
         val index = loadIndex()
         for (videoId in index.keys.toList()) {
-            if (videoId !in sessions.value) deleteVideo(videoId)
+            if (videoId !in sessions.value && videoId !in kept.value) deleteVideo(videoId)
+        }
+    }
+
+    /**
+     * Keeps [videoId] for offline playback: what is cached of it stays, it takes no room of [maxBytes], and a player
+     * that streams it fetches all of it ahead.
+     */
+    internal suspend fun keep(videoId: String) = lock.withLock {
+        val index = loadIndex()
+        if (videoId in kept.value) return@withLock
+        kept.update { it + videoId }
+        used.update { it - index[videoId].orEmpty().values.sum() }
+        SystemFileSystem.createDirectories(dir(videoId))
+    }
+
+    /**
+     * Stops keeping [videoId] and deletes its folder; while a player still streams it, what it has stays as part of
+     * the cache instead, to make room for in its turn, without any record of the download.
+     */
+    internal suspend fun forget(videoId: String) = lock.withLock {
+        val index = loadIndex()
+        if (videoId in sessions.value || videoId in stopping.value) {
+            for (marker in HlsDownloads.MARKERS) SystemFileSystem.delete(Path(dir(videoId), marker), mustExist = false)
+            if (videoId in kept.value) used.update { it + index[videoId].orEmpty().values.sum() }
+            kept.update { it - videoId }
+            enforce(target = null)
+        } else {
+            // Deleted while still kept, so the bytes it never counted are not taken off the cache's.
+            deleteVideo(videoId)
+            kept.update { it - videoId }
+        }
+    }
+
+    /** Whether [videoId] is kept for offline playback. */
+    internal suspend fun isKept(videoId: String): Boolean = lock.withLock {
+        loadIndex()
+        videoId in kept.value
+    }
+
+    /** [isKept] without waiting, once the cache has read what is on disk. */
+    internal fun keptNow(videoId: String): Boolean = videoId in kept.value
+
+    /** Deletes every file of [videoId] but [names], such as what a player streamed that its download doesn't need. */
+    internal suspend fun retain(videoId: String, names: Set<String>) = lock.withLock {
+        val files = loadIndex()[videoId] ?: return@withLock
+        for (name in files.keys.toList()) if (name !in names) deleteFile(videoId, name)
+    }
+
+    /**
+     * Saves [name] of [videoId] unless it is saved already: [fetch] writes it to the file it is given, which becomes
+     * [name] once it is complete. A player may fetch the same file meanwhile; whichever finishes last replaces it.
+     */
+    internal suspend fun save(videoId: String, name: String, fetch: suspend (Path) -> Unit) {
+        if (has(videoId, name)) return
+        SystemFileSystem.createDirectories(dir(videoId))
+        val part = Path(dir(videoId), "$name.$SAVE_PART")
+        try {
+            fetch(part)
+            withContext(NonCancellable) { commit(videoId, name, part, held = 0L) }
+        } finally {
+            SystemFileSystem.delete(part, mustExist = false)
         }
     }
 
@@ -187,10 +258,22 @@ class StreamCache(
         Path(dir(videoId), PACKAGE).writeTextAtomically(packageId)
     }
 
-    /** Forgets everything cached of [videoId]: its package changed. */
+    /**
+     * Forgets every file of [videoId]: its package changed. A kept video keeps the record that it is wanted offline,
+     * and why it failed if it did, and starts over.
+     */
     internal suspend fun reset(videoId: String) = lock.withLock {
-        deleteVideo(videoId)
-        loadIndex()[videoId] = mutableMapOf()
+        val index = loadIndex()
+        if (videoId in kept.value) {
+            for (file in dir(videoId).children()) {
+                val record = file.name in HlsDownloads.RECORD || file.name == HlsDownloads.FAILED
+                if (!record && file.name != USED) file.deleteRecursively()
+            }
+            index[videoId] = mutableMapOf()
+        } else {
+            deleteVideo(videoId)
+            index[videoId] = mutableMapOf()
+        }
         SystemFileSystem.createDirectories(dir(videoId))
     }
 
@@ -198,11 +281,11 @@ class StreamCache(
     internal suspend fun putText(videoId: String, name: String, text: String) = lock.withLock {
         val path = Path(dir(videoId), name)
         val files = loadIndex().getOrPut(videoId) { mutableMapOf() }
-        used.update { it - (files[name] ?: 0L) }
+        SystemFileSystem.createDirectories(dir(videoId))
         path.writeTextAtomically(text)
         val size = path.sizeOrZero()
+        if (videoId !in kept.value) used.update { it - (files[name] ?: 0L) + size }
         files[name] = size
-        used.update { it + size }
     }
 
     /**
@@ -215,7 +298,7 @@ class StreamCache(
         SystemFileSystem.atomicMove(part, dest)
         val size = dest.sizeOrZero()
         reserved.update { it - held }
-        used.update { it - (files[name] ?: 0L) + size }
+        if (videoId !in kept.value) used.update { it - (files[name] ?: 0L) + size }
         files[name] = size
         size
     }
@@ -265,8 +348,10 @@ class StreamCache(
     private fun victim(target: Double?): (() -> Unit)? {
         val index = index ?: return null
         val open = sessions.value
-        fun List<CachedSegment>.cached() = filter { index[it.videoId]?.containsKey(it.name) == true }
-        val idle = index.keys.filter { it !in open && index[it].orEmpty().isNotEmpty() }
+        val keep = kept.value
+        fun List<CachedSegment>.cached() =
+            filter { it.videoId !in keep && index[it.videoId]?.containsKey(it.name) == true }
+        val idle = index.keys.filter { it !in open && it !in keep && index[it].orEmpty().isNotEmpty() }
             .minByOrNull { lastUsed[it] ?: 0L }
         val segment = open.values.flatMap { it.evictableBehind(keepBehindSeconds).cached() }.minByOrNull { it.start }
             ?: open.values.flatMap { it.segmentsAfter(target ?: it.playheadSeconds).cached() }.maxByOrNull { it.start }
@@ -291,20 +376,21 @@ class StreamCache(
         if (index?.get(videoId)?.containsKey(name) != true) return
         SystemFileSystem.delete(Path(dir(videoId), name), mustExist = false)
         val size = index?.get(videoId)?.remove(name) ?: return
-        used.update { it - size }
+        if (videoId !in kept.value) used.update { it - size }
     }
 
     private fun deleteVideo(videoId: String) {
         dir(videoId).deleteRecursively()
         val size = index?.remove(videoId)?.values?.sum() ?: 0L
         lastUsed.remove(videoId)
-        used.update { it - size }
+        if (videoId !in kept.value) used.update { it - size }
     }
 
     /** What is on disk, read once; unfinished files from before are dropped. */
     private fun loadIndex(): MutableMap<String, MutableMap<String, Long>> {
         index?.let { return it }
         val loaded = mutableMapOf<String, MutableMap<String, Long>>()
+        val wanted = mutableSetOf<String>()
         for (dir in root.children()) {
             if (!dir.isDirectory() || !isSafeFileName(dir.name)) continue
             val files = mutableMapOf<String, Long>()
@@ -316,9 +402,11 @@ class StreamCache(
             }
             loaded[dir.name] = files
             lastUsed[dir.name] = Path(dir, USED).readTextOrNull()?.trim()?.toLongOrNull() ?: 0L
+            if (HlsDownloads.isWanted(dir)) wanted += dir.name
         }
         index = loaded
-        used.value = loaded.values.sumOf { it.values.sum() }
+        kept.update { it + wanted }
+        used.value = loaded.filterKeys { it !in kept.value }.values.sumOf { it.values.sum() }
         return loaded
     }
 
@@ -342,6 +430,9 @@ class StreamCache(
     private companion object {
         const val USED = ".used"
         const val PACKAGE = ".package"
+
+        /** How a file saved through [save] is named while it is written, apart from a player's fetch of it. */
+        const val SAVE_PART = "save.part"
         const val KEEP_BEHIND_SECONDS = 60.0
         const val LIVE_RELOAD_MS = 1_000L
         val STREAM_RETRY_DELAYS_MS = listOf(500L, 1_000L, 2_000L, 4_000L)
@@ -421,6 +512,18 @@ class StreamSession internal constructor(
     /** Whether a playlist of the package has not ended: the server still makes it. */
     @Volatile var live: Boolean = false
         private set
+
+    /**
+     * Whether the video is kept for offline playback: the player then gets the master playlist of what the download
+     * keeps ([HlsDownloads.ENTRY]), so every file it plays is one the download needs.
+     */
+    @Volatile private var offline = false
+
+    /**
+     * Whether the video was kept when this session opened: then it saves all of it, without room limits. A
+     * session that opened before its download started stays within the cache's size.
+     */
+    @Volatile private var savesAll = false
     private val reloadLock = Mutex()
 
     /** The master playlist's name; the player opens the video at this name. */
@@ -512,8 +615,8 @@ class StreamSession internal constructor(
         // ahead of where the playhead is.
         pinned.update { it + (name to (it[name] ?: 0) + 1) }
         try {
-            val path = Path(cache.dir(videoId), name)
-            if (cache.has(videoId, name)) return path
+            val stored = if (offline && name == entryName) HlsDownloads.ENTRY else name
+            if (cache.has(videoId, stored)) return Path(cache.dir(videoId), stored)
             while (true) {
                 try {
                     return fetch(name)
@@ -535,9 +638,11 @@ class StreamSession internal constructor(
     private suspend fun prepare(): Boolean {
         val masterText = withFreshUrl { cache.fetchText(resolveUrl(it, entryName)) }
         val playlists = mutableMapOf(entryName to masterText)
+        val kept = cache.isKept(videoId)
         if (Hls.isMaster(masterText)) {
             val master = Hls.parseMaster(masterText)
-            if (!cacheAdaptiveStreams && master.variants.size > 1) {
+            // A kept video plays the one variant its download keeps, through the cache, which saves it as it plays.
+            if (!cacheAdaptiveStreams && master.variants.size > 1 && !kept) {
                 directFallbackBandwidth = master.variants.singleOrNull { it.uri == "fallback.m3u8" }
                     ?.bandwidth?.takeIf { it > 0 }
                 return false
@@ -549,16 +654,24 @@ class StreamSession internal constructor(
         if (changedSinceCached(playlists)) cache.reset(videoId)
         if (packageId != null) cache.setPackage(videoId, packageId)
         cache.touch(videoId)
-        val parsed = mutableMapOf<String, HlsMediaPlaylist>()
-        for ((name, text) in playlists) {
-            cache.putText(videoId, name, text)
-            if (name == entryName && Hls.isMaster(text)) continue
-            val playlist = Hls.parseMedia(text)
-            if (!playlist.isSafe()) return false
-            parsed[name] = playlist
-        }
+        savesAll = kept
+        offline = kept && Hls.isMaster(masterText)
+        val parsed = save(playlists) ?: return false
         adopt(parsed)
         return true
+    }
+
+    /** Saves [playlists] and reads their media playlists; null when one names a file outside the package's folder. */
+    private suspend fun save(playlists: Map<String, String>): Map<String, HlsMediaPlaylist>? {
+        val parsed = mutableMapOf<String, HlsMediaPlaylist>()
+        for ((name, text) in playlists) {
+            if (name == entryName) saveMaster(text) else cache.putText(videoId, name, text)
+            if (name == entryName && Hls.isMaster(text)) continue
+            val playlist = Hls.parseMedia(text)
+            if (!playlist.isSafe()) return null
+            parsed[name] = playlist
+        }
+        return parsed
     }
 
     /**
@@ -570,12 +683,21 @@ class StreamSession internal constructor(
         val dir = cache.dir(videoId)
         val cachedPackage = cache.packageOf(videoId)
         val samePackage = packageId != null && cachedPackage == packageId
-        return cachedPackage != packageId || playlists.any { (name, text) ->
+        // A folder with no package on record, such as a download from before Quay noted it, holds the same package
+        // when its playlists are the same.
+        val otherPackage = cachedPackage != null && cachedPackage != packageId
+        return otherPackage || playlists.any { (name, text) ->
             Path(dir, name).readTextOrNull()?.let { if (samePackage) !Hls.continues(it, text) else it != text } == true
         }
     }
 
     private fun HlsMediaPlaylist.isSafe() = (initUris + segments.map { it.uri }).all(::isSafeFileName)
+
+    /** Saves the master playlist, and for a kept video the one of what its download keeps, which the player gets. */
+    private suspend fun saveMaster(text: String) {
+        cache.putText(videoId, entryName, text)
+        if (offline) cache.putText(videoId, HlsDownloads.ENTRY, HlsPackage.offlineEntry(text))
+    }
 
     /** Takes [playlists] as the package's timeline, and whether it is [live]. */
     private fun adopt(playlists: Map<String, HlsMediaPlaylist>) {
@@ -608,7 +730,7 @@ class StreamSession internal constructor(
     private suspend fun reloadForPlayer(name: String) {
         try {
             if (name == entryName) {
-                cache.putText(videoId, name, withFreshUrl { cache.fetchText(resolveUrl(it, name)) })
+                saveMaster(withFreshUrl { cache.fetchText(resolveUrl(it, name)) })
             } else {
                 reload(listOf(name))
             }
@@ -636,7 +758,7 @@ class StreamSession internal constructor(
         adopt(updated)
         if (wasLive && !live) {
             // The finished package's master playlist names its subtitles too.
-            cache.putText(videoId, entryName, withFreshUrl { cache.fetchText(resolveUrl(it, entryName)) })
+            saveMaster(withFreshUrl { cache.fetchText(resolveUrl(it, entryName)) })
         }
         wake()
     }
@@ -781,14 +903,18 @@ class StreamSession internal constructor(
         // Another fetch of it may have finished since the caller last looked: fetch it only once.
         if (cache.has(videoId, name)) return dest
 
-        // Fetched ahead, it may only take room it has; what the player waits for always gets it.
+        // Fetched ahead, it may only take room it has; what the player waits for always gets it. A kept video that
+        // plays what its download keeps takes no room of the cache, for as long as it stays kept: all of it is saved.
         suspend fun reserve(bytes: Long) = cache.reserve(bytes, start.takeIf { name !in pinned.value })
+        val limited = !savesAllNow()
         var held = 0L
         var saved = false
         try {
-            val estimate = segmentBytesEstimate()
-            if (!reserve(estimate)) throw NoRoomException()
-            held = estimate
+            if (limited) {
+                val estimate = segmentBytesEstimate()
+                if (!reserve(estimate)) throw NoRoomException()
+                held = estimate
+            }
             retryTransient(::isTransientDownloadFailure, cache.retries) {
                 var written = 0L
                 withFreshUrl { url ->
@@ -799,7 +925,7 @@ class StreamSession internal constructor(
                         cache.fetchFile(fileUrl, part) { bytes ->
                             transfer?.onBytes(bytes)
                             written += bytes
-                            if (written > held) {
+                            if (limited && written > held) {
                                 if (!reserve(written - held)) {
                                     if (written > largestSegment) largestSegment = written
                                     throw NoRoomException()
@@ -826,6 +952,9 @@ class StreamSession internal constructor(
         cache.trim()
         return dest
     }
+
+    /** Whether this session saves all of the video, without room limits: it is kept, and was when it opened. */
+    private fun savesAllNow() = savesAll && cache.keptNow(videoId)
 
     /** Runs [block] with the current master URL, and once more with a new one if the server refused the old one. */
     private suspend fun <T> withFreshUrl(block: suspend (String) -> T): T {

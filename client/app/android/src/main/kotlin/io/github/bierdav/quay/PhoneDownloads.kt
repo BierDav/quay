@@ -40,8 +40,9 @@ private const val NOTIFY_STEP_PERCENT = 3
 private val FINAL_STATUSES = setOf(DownloadStatus.DONE, DownloadStatus.FAILED)
 
 /**
- * Offline downloads and the stream cache on Android, both run by the shared engine in `core:data`; this adds
- * what is Android's own: settings, the metered-network check, notifications and [DownloadService].
+ * Offline downloads and the stream cache on Android, both run by the shared engine in `core:data` as one store of
+ * video files, in which downloads are the videos it keeps; this adds what is Android's own: settings, the
+ * metered-network check, notifications and [DownloadService].
  */
 internal object PhoneDownloads {
     private lateinit var prefs: SharedPreferences
@@ -53,7 +54,10 @@ internal object PhoneDownloads {
     lateinit var engine: HlsDownloads
         private set
 
-    /** What the player streams, kept on disk up to [streamCacheBytes]; see [StreamCacheDataSource]. */
+    /**
+     * Every video file on this device, streamed or downloaded: what the player streams is kept up to
+     * [streamCacheBytes], downloads whole; see [StreamCacheDataSource].
+     */
     lateinit var streamCache: StreamCache
         private set
 
@@ -69,19 +73,11 @@ internal object PhoneDownloads {
         prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _pauseOnMetered.value = prefs.getBoolean(KEY_PAUSE_METERED, true)
         _streamCacheBytes.value = prefs.getLong(KEY_STREAM_CACHE_BYTES, DEFAULT_STREAM_CACHE_BYTES)
-        engine = HlsDownloads(
-            root = Path(File(app.filesDir, "downloads").apply { mkdirs() }.path),
-            scope = app.appScope,
-            io = Dispatchers.IO,
-            streamUrl = { videoId -> app.phoneAuth.downloadStreamUrl(videoId) },
-            pauseOnMetered = pauseOnMetered,
-            isMetered = { isNetworkMetered(app) },
-        )
         val meter = DefaultBandwidthMeter.getSingletonInstance(app)
         // Ktor handles the transfers. Media3 uses this source only as their event sender.
         val transferSource = DefaultDataSource.Factory(app).createDataSource()
         streamCache = StreamCache(
-            root = Path(File(app.cacheDir, "stream").apply { mkdirs() }.path),
+            root = Path(File(app.filesDir, "downloads").apply { mkdirs() }.path),
             scope = app.appScope,
             io = Dispatchers.IO,
             maxBytes = streamCacheBytes,
@@ -94,6 +90,16 @@ internal object PhoneDownloads {
                 }
             },
         )
+        engine = HlsDownloads(
+            cache = streamCache,
+            scope = app.appScope,
+            io = Dispatchers.IO,
+            streamUrl = { videoId -> app.phoneAuth.downloadStreamUrl(videoId) },
+            pauseOnMetered = pauseOnMetered,
+            isMetered = { isNetworkMetered(app) },
+        )
+        // Where the stream cache was before it moved in with the downloads.
+        app.appScope.launch { File(app.cacheDir, "stream").deleteRecursively() }
         app.appScope.launch { engine.refresh() }
         app.appScope.launch { engine.running.collect { if (it) DownloadService.start(app) } }
         app.appScope.launch { postNotifications(app) }
