@@ -120,10 +120,11 @@ class PlayerOverlayTest {
     fun `pause and volume changes survive a late live range`() =
         runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
             lateinit var session: PlayerSession
-            val fake = showPlayer(tv = false, backend = LiveBackend, request = ARRIVAL.copy(startPositionSeconds = 42.0)) {
-                session = it
-                PlayerExtras.None
-            }
+            val fake =
+                showPlayer(tv = false, backend = LiveBackend, request = ARRIVAL.copy(startPositionSeconds = 42.0)) {
+                    session = it
+                    PlayerExtras.None
+                }
             fake.session.ready(0L)
             idle(TICK_MS)
             runOnIdle {

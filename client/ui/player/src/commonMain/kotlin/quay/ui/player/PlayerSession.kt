@@ -265,9 +265,11 @@ class PlayerSession(
         volume = 0f
         try {
             play()
-            checkNotNull(withTimeoutOrNull(LIVE_RANGE_WAIT_MS) {
-                snapshotFlow { canSeek() || error != null }.first { it }
-            }) { "Live stream has no seekable range" }
+            checkNotNull(
+                withTimeoutOrNull(LIVE_RANGE_WAIT_MS) {
+                    snapshotFlow { canSeek() || error != null }.first { it }
+                },
+            ) { "Live stream has no seekable range" }
         } finally {
             pause()
             if (this === player) {
