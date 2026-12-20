@@ -40,7 +40,7 @@ class ForwardHistory {
 @Composable
 internal fun TrackForwardHistory(backStack: NavBackStack<NavKey>, history: ForwardHistory) {
     LaunchedEffect(backStack, history) {
-        history.open = { backStack.add(it) }
+        history.open = { openPage(backStack, it) }
         var previous = backStack.toList()
         snapshotFlow { backStack.toList() }.collect { now ->
             val popped = now.size < previous.size && previous.subList(0, now.size) == now
