@@ -38,10 +38,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import quay.api.connect.ConnectVideoProcessing
 import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
@@ -64,6 +66,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
@@ -168,6 +171,35 @@ class PlayerOverlayTest {
             idle(TICK_MS)
             assertEquals(0L, fake.session.startedAtMs)
             assertFalse(spinnerShows())
+        }
+
+    @Test
+    fun `the HUD tracks only the playing video and clears on completion`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val row = ConnectVideoProcessing(
+                id = ARRIVAL.videoId,
+                titleId = ARRIVAL.titleId,
+                state = "packaging",
+                stage = "encoding",
+                progress = 0.37,
+                createdAt = Instant.fromEpochMilliseconds(0),
+            )
+            val replacement = row.copy(id = "replacement", progress = 0.75)
+            val processing = MutableStateFlow(listOf(replacement, row))
+            startPlaying(showPlayer(tv = false, processing = processing))
+            idle(HUD_TIMEOUT_MS)
+            assertTrue(texts("Processing · Encoding 37%").isEmpty())
+            tapVideo()
+            val badge = onNodeWithText("Processing · Encoding 37%").fetchSemanticsNode().boundsInRoot
+            val settings = onNodeWithContentDescription("Playback settings").fetchSemanticsNode().boundsInRoot
+            assertTrue(badge.top >= settings.bottom && badge.right > PHONE_WIDTH * 0.9f)
+            processing.value = listOf(replacement, row.copy(progress = 0.5))
+            idle(TICK_MS)
+            assertTrue(texts("Processing · Encoding 50%").isNotEmpty())
+            processing.value = listOf(replacement)
+            idle(TICK_MS)
+            assertTrue(texts("Processing · Encoding 50%").isEmpty())
+            assertTrue(texts("Processing · Encoding 75%").isEmpty())
         }
 
     @Test
@@ -549,6 +581,7 @@ class PlayerOverlayTest {
         tv: Boolean,
         close: () -> Unit = {},
         request: PlaybackRequest = ARRIVAL,
+        processing: MutableStateFlow<List<ConnectVideoProcessing>>? = null,
         backend: PlayerBackend = FakeBackend,
         playNext: ((PlaybackRequest) -> Unit)? = null,
         extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
@@ -558,6 +591,7 @@ class PlayerOverlayTest {
             fake.dispatcher = rememberCoroutineScope().coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
             PlayerScreen(
                 request = request,
+                processing = processing,
                 store = store,
                 backend = backend,
                 hostScope = scope,
