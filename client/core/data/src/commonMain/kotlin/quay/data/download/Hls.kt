@@ -180,27 +180,3 @@ private val safeName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 /** Whether [name] can be a file in one video's folder: no path, no hidden file, nothing a shell would mangle. */
 internal fun isSafeFileName(name: String): Boolean = safeName.matches(name) && !name.endsWith(".part")
-
-/**
- * Gives each URI of a package a file name of its own in one flat folder: the URI's last path segment where that
- * is safe and still free, otherwise a numbered name with the same extension.
- */
-internal class LocalNames(private val reserved: Set<String>) {
-    private val byUri = mutableMapOf<String, String>()
-    private val taken = reserved.toMutableSet()
-
-    /** The name of [uri]; [key] tells URIs apart that look the same but sit in different playlists. */
-    fun nameFor(uri: String, key: String = uri): String = byUri.getOrPut(key) {
-        val last = uri.substringBefore('#').substringBefore('?').substringAfterLast('/')
-        val name = if (isSafeFileName(last) && last !in taken) {
-            last
-        } else {
-            val ext = last.substringAfterLast('.', "").takeIf { it.isNotEmpty() && isSafeFileName("f.$it") }
-            generateSequence(byUri.size) { it + 1 }
-                .map { if (ext != null) "file-$it.$ext" else "file-$it" }
-                .first { it !in taken }
-        }
-        taken += name
-        name
-    }
-}

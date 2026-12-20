@@ -195,6 +195,28 @@ class StreamCacheTest {
     }
 
     @Test
+    fun neverDropsAVideoKeptForOfflinePlayback() = runBlocking<Unit> {
+        val cache = cache()
+        cache.keep("kept")
+        val first = play(cache, "kept")
+        first.position(0.0)
+        eventually("the kept video is saved") { cached("kept", "main").size == 40 }
+        first.close()
+        assertEquals(0L, cache.usedBytes.value, "the kept video takes room of the cache")
+
+        maxBytes.value = 72_000
+        val second = play(cache, "new")
+        second.position(0.0)
+        eventually("the new video filled the cache") { cached("new", "main").size >= 30 }
+        assertEquals(40, cached("kept", "main").size, "the cache dropped part of a kept video")
+        assertTrue(cache.usedBytes.value <= maxBytes.value)
+
+        // Removed from the downloads, it is gone.
+        cache.forget("kept")
+        assertFalse(Path(root, "kept").exists())
+    }
+
+    @Test
     fun refreshesAnExpiredStreamUrl() = runBlocking<Unit> {
         val cache = cache()
         val session = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }

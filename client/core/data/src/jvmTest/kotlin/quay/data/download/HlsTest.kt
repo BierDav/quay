@@ -79,14 +79,4 @@ class HlsTest {
         assertEquals("https://cdn.test/a.m4s", resolveUrl(base, "https://cdn.test/a.m4s"))
         assertEquals("https://cdn.test/a.m4s", resolveUrl(base, "//cdn.test/a.m4s"))
     }
-
-    @Test
-    fun givesEveryUriAFlatNameOfItsOwn() {
-        val names = LocalNames(reserved = setOf("quay.m3u8"))
-        assertEquals("seg.m4s", names.nameFor("a/seg.m4s", key = "a"))
-        assertEquals("file-1.m4s", names.nameFor("b/seg.m4s", key = "b"))
-        assertEquals("seg.m4s", names.nameFor("a/seg.m4s", key = "a"))
-        assertEquals("file-2.m3u8", names.nameFor("quay.m3u8"))
-        assertEquals("file-3.m4s", names.nameFor("../.hidden.m4s"))
-    }
 }
