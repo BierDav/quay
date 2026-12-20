@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"os"
@@ -14,6 +15,47 @@ import (
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
+
+func TestFragmentUploadStorageBudget(t *testing.T) {
+	f := newUploadFixture(t)
+	q := f.db.Queries()
+	f.service.Limit = 1000
+	in := UploadRequest{TitleID: f.title, ProfileID: f.profile, FileName: "source.mp4", Size: 1000}
+	if _, err := f.service.Create(f.ctx, in); !errors.Is(err, ErrStorageLimit) {
+		t.Fatalf("ordinary upload without space for its source: %v", err)
+	}
+	in.Fragmented = true
+	in.Size++
+	if _, err := f.service.Create(f.ctx, in); !errors.Is(err, ErrStorageLimit) {
+		t.Fatalf("oversized fragment upload: %v", err)
+	}
+	in.Size--
+	if _, err := f.service.Create(f.ctx, in); err != nil {
+		t.Fatalf("fragment package fits exactly: %v", err)
+	}
+	second, err := q.UpsertTitle(f.ctx, sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindMovie, TmdbID: 2, OriginalTitle: "Second", OriginalLanguage: "en",
+		Genres: model.LocalizedTextList{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.TitleID, in.Fragmented, in.Size = second.ID, false, 500
+	f.service.Limit = 1999
+	if _, err := f.service.Create(f.ctx, in); !errors.Is(err, ErrStorageLimit) {
+		t.Fatalf("mixed uploads one byte over budget: %v", err)
+	}
+	f.service.Limit++
+	if _, err := f.service.Create(f.ctx, in); err != nil {
+		t.Fatalf("mixed uploads fit exactly: %v", err)
+	}
+	if got, err := q.ReservedMediaBytes(f.ctx); err != nil || got != 2000 {
+		t.Fatalf("reserved bytes = %d, %v, want 2000", got, err)
+	}
+	if got, err := q.HotMediaBytes(f.ctx); err != nil || got != 2000 {
+		t.Fatalf("hot bytes = %d, %v, want 2000", got, err)
+	}
+}
 
 func TestFragmentUploadRetriesAfterFFmpegIsKilled(t *testing.T) {
 	f := newLiveFixture(t)
