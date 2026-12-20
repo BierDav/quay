@@ -102,6 +102,7 @@ fun main(args: Array<String>) {
     // A trackpad pan ends as the fingers lift and Compose flings from its own velocity; the trackpad monitor
     // drops macOS's momentum, so Nucleus has none to wait for.
     System.setProperty("nucleus.tao.trackpadMomentumGraceMillis", "0")
+    installImageCache()
     nucleusApplication(args = args) {
         val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
         val driverFactory = remember { DatabaseDriverFactory() }
