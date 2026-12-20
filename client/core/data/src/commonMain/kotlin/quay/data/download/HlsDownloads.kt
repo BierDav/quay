@@ -345,14 +345,14 @@ class HlsDownloads(
             if (Path(dir, COMPLETE).exists()) return
             // What a removal left behind as the app quit is gone for good; this one starts over.
             if (Path(dir, REMOVED).exists()) cache.forget(videoId)
-            SystemFileSystem.createDirectories(dir)
+            // Kept first, so the cache never drops the record written next. From now on what is cached of it stays,
+            // and a player that streams it saves all of it.
+            cache.keep(videoId)
             val state = states.value[videoId]
             Path(dir, LABEL).writeText(state?.label.orEmpty())
             state?.order?.let { Path(dir, ORDER).writeText(it.encode()) }
             SystemFileSystem.delete(Path(dir, FAILED), mustExist = false)
             Path(dir, PENDING).writeText("")
-            // From now on what is cached of it stays, and a player that streams it saves all of it.
-            cache.keep(videoId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -450,6 +450,8 @@ class HlsDownloads(
             report()
         }
         cache.putText(videoId, ENTRY, pkg.entry)
+        // What a player streamed of other variants is of no use offline.
+        cache.retain(videoId, pkg.files.map { it.name }.toSet() + pkg.playlists.map { it.first } + ENTRY)
         Path(dir, COMPLETE).writeText("ok")
         return true
     }
@@ -461,13 +463,15 @@ class HlsDownloads(
     }
 
     /**
-     * Whether what is on disk of [videoId] is of another package than [pkg]: another package on record, another
-     * package than an earlier try fetched, or, for files a player streamed, playlists that differ.
+     * Whether what is on disk of [videoId] is of another package than [pkg]: another package on record or, with
+     * none on record, another package than an earlier try fetched, or, for files a player streamed, playlists that
+     * differ. The same package stays the same whatever the server adds to its master playlist, such as a smaller
+     * variant.
      */
     private suspend fun isOtherPackage(videoId: String, packageId: String?, pkg: HlsPackage): Boolean {
         val dir = dir(videoId)
         val cached = cache.packageOf(videoId)
-        if (packageId != null && cached != null && cached != packageId) return true
+        if (packageId != null && cached != null) return cached != packageId
         val source = Path(dir, SOURCE).readTextOrNull()
         if (source != null) return source != pkg.signature
         return pkg.playlists.any { (name, text) -> Path(dir, name).readTextOrNull()?.let { it != text } == true }
@@ -533,6 +537,9 @@ class HlsDownloads(
 
         /** What notes that a download is wanted, and as what: kept when its package files are replaced. */
         val RECORD = setOf(PENDING, LABEL, ORDER)
+
+        /** Every file that tells of a download, rather than holding the video. */
+        val MARKERS = RECORD + setOf(COMPLETE, SOURCE, TOTAL, ESTIMATE, FAILED, REMOVED)
 
         /**
          * Whether the folder [dir] holds a download the user wants, finished, running, waiting or failed: the cache

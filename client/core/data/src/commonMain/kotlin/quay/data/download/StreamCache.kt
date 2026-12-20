@@ -169,11 +169,12 @@ class StreamCache(
 
     /**
      * Stops keeping [videoId] and deletes its folder; while a player still streams it, what it has stays as part of
-     * the cache instead, to make room for in its turn.
+     * the cache instead, to make room for in its turn, without any record of the download.
      */
     internal suspend fun forget(videoId: String) = lock.withLock {
         val index = loadIndex()
         if (videoId in sessions.value || videoId in stopping.value) {
+            for (marker in HlsDownloads.MARKERS) SystemFileSystem.delete(Path(dir(videoId), marker), mustExist = false)
             if (videoId in kept.value) used.update { it + index[videoId].orEmpty().values.sum() }
             kept.update { it - videoId }
             enforce(target = null)
@@ -192,6 +193,12 @@ class StreamCache(
 
     /** [isKept] without waiting, once the cache has read what is on disk. */
     internal fun keptNow(videoId: String): Boolean = videoId in kept.value
+
+    /** Deletes every file of [videoId] but [names], such as what a player streamed that its download doesn't need. */
+    internal suspend fun retain(videoId: String, names: Set<String>) = lock.withLock {
+        val files = loadIndex()[videoId] ?: return@withLock
+        for (name in files.keys.toList()) if (name !in names) deleteFile(videoId, name)
+    }
 
     /**
      * Saves [name] of [videoId] unless it is saved already: [fetch] writes it to the file it is given, which becomes
@@ -253,13 +260,14 @@ class StreamCache(
 
     /**
      * Forgets every file of [videoId]: its package changed. A kept video keeps the record that it is wanted offline,
-     * and starts over.
+     * and why it failed if it did, and starts over.
      */
     internal suspend fun reset(videoId: String) = lock.withLock {
         val index = loadIndex()
         if (videoId in kept.value) {
             for (file in dir(videoId).children()) {
-                if (file.name !in HlsDownloads.RECORD && file.name != USED) file.deleteRecursively()
+                val record = file.name in HlsDownloads.RECORD || file.name == HlsDownloads.FAILED
+                if (!record && file.name != USED) file.deleteRecursively()
             }
             index[videoId] = mutableMapOf()
         } else {
@@ -510,6 +518,12 @@ class StreamSession internal constructor(
      * keeps ([HlsDownloads.ENTRY]), so every file it plays is one the download needs.
      */
     @Volatile private var offline = false
+
+    /**
+     * Whether the video was kept when this session opened: then it saves all of it, without room limits. A
+     * session that opened before its download started stays within the cache's size.
+     */
+    @Volatile private var savesAll = false
     private val reloadLock = Mutex()
 
     /** The master playlist's name; the player opens the video at this name. */
@@ -640,6 +654,7 @@ class StreamSession internal constructor(
         if (changedSinceCached(playlists)) cache.reset(videoId)
         if (packageId != null) cache.setPackage(videoId, packageId)
         cache.touch(videoId)
+        savesAll = kept
         offline = kept && Hls.isMaster(masterText)
         val parsed = save(playlists) ?: return false
         adopt(parsed)
@@ -888,10 +903,10 @@ class StreamSession internal constructor(
         // Another fetch of it may have finished since the caller last looked: fetch it only once.
         if (cache.has(videoId, name)) return dest
 
-        // Fetched ahead, it may only take room it has; what the player waits for always gets it. A kept video takes
-        // no room of the cache: all of it is saved.
+        // Fetched ahead, it may only take room it has; what the player waits for always gets it. A kept video that
+        // plays what its download keeps takes no room of the cache: all of it is saved.
         suspend fun reserve(bytes: Long) = cache.reserve(bytes, start.takeIf { name !in pinned.value })
-        val limited = !cache.keptNow(videoId)
+        val limited = !savesAll
         var held = 0L
         var saved = false
         try {
