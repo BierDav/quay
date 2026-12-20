@@ -109,6 +109,8 @@ type Querier interface {
 	// last_watched_at is the Unix epoch for titles the profile never played.
 	ListProfileTitleSignals(ctx context.Context, profileID uuid.UUID) ([]ListProfileTitleSignalsRow, error)
 	ListProgressByProfile(ctx context.Context, arg ListProgressByProfileParams) ([]ListProgressByProfileRow, error)
+	// Archived videos remain playable even after eviction from the S3 cache.
+	ListReadyEpisodesByIMDb(ctx context.Context, imdbID *string) ([]ListReadyEpisodesByIMDbRow, error)
 	ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) ([]ListReadyTitleVideosRow, error)
 	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
 	ListStoSlugsToIdentify(ctx context.Context, accountID uuid.UUID) ([]string, error)

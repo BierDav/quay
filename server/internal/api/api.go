@@ -129,7 +129,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerCatalogRoutes(api, deps)
 	registerTrailerRoutes(api, deps)
 	registerHomeRoutes(api, deps)
-	registerEpisodeRoutes(api, deps.Episodes)
+	registerEpisodeRoutes(api, deps)
 	registerMediaRoutes(api, deps.Media)
 	registerPlaybackRoutes(api, deps.Media)
 	registerProgressRoutes(api, deps)
