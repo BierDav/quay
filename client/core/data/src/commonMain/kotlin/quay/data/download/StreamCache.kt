@@ -525,7 +525,7 @@ class StreamSession internal constructor(
      */
     @Volatile private var savesAll = false
 
-    /** The playlists of the package's video variants, as the master playlist names them. */
+    /** The playlists of the package's variants that hold only the picture, their sound in a playlist of its own. */
     @Volatile private var videoPlaylists: Set<String> = emptySet()
 
     /** Whether the player shows the picture, so the video is fetched ahead too; see [fetchVideo]. */
@@ -665,7 +665,7 @@ class StreamSession internal constructor(
             }
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
             if (!refs.all(::isSafeFileName)) return false
-            videoPlaylists = master.variants.map { it.uri }.toSet()
+            videoPlaylists = master.variants.filter { it.audioGroup != null }.map { it.uri }.toSet()
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
         }
         if (changedSinceCached(playlists)) cache.reset(videoId)

@@ -696,13 +696,9 @@ internal class PhonePlayback(
         cacheSession?.fetchVideo(!on)
     }
 
-    /** The profile's tracks, without the video while only the sound plays. */
+    /** The profile's tracks, without the picture while only the sound plays. */
     private fun applySelection() {
-        player.trackSelectionParameters = if (soundOnly) {
-            selection.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
-        } else {
-            selection
-        }
+        player.trackSelectionParameters = if (soundOnly) withoutPicture(selection) else selection
     }
 
     private fun PlayerTrackKind.mediaType(): Int = when (this) {
@@ -889,6 +885,10 @@ internal class PhonePreload(
         source.release()
     }
 }
+
+/** [parameters] without the picture: the player loads no video, only the sound and subtitles. */
+internal fun withoutPicture(parameters: TrackSelectionParameters): TrackSelectionParameters =
+    parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
 
 /** The phone's own ExoPlayer: streams from the server go through the stream cache while one of its sessions is open. */
 @androidx.annotation.OptIn(UnstableApi::class)

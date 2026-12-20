@@ -88,6 +88,24 @@ class StreamCacheTest {
     }
 
     @Test
+    fun fetchesAVideoWithItsSoundInsideAheadWhileThePictureIsOff() = runBlocking<Unit> {
+        // One or no audio track: the server puts the sound in the video's own playlist.
+        val muxed = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000
+            main.m3u8
+        """.trimIndent()
+        server.files["master.m3u8"] = muxed.encodeToByteArray()
+        val cache = cache()
+        val session = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+        session.fetchVideo(false)
+        assertTrue(session.awaitReady())
+        listOf(session.entryName, "main.m3u8").forEach { session.file(it) }
+        session.position(0.0)
+        eventually("the video and its sound are cached") { cached("v1", "main").size == 40 }
+    }
+
+    @Test
     fun reportsNetworkBytesOnceWhenAPlayerReadsTheSameSliceTwice() = runBlocking<Unit> {
         val name = server.segmentName("main", 0)
         val samples = mutableListOf<Pair<String, Int>>()
