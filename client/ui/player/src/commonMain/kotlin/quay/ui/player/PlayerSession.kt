@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -240,6 +241,14 @@ class PlayerSession(
      * known while the stream fails and opens again.
      */
     override val durationMs: Long get() = playerDurationMs.takeIf { it > 0 } ?: knownDurationMs
+
+    /** The live edge can move for the entire upload. Only a known runtime or actual end can identify credits. */
+    internal val episodeDurationMs: Long
+        get() = when {
+            !resumed || recovery.failing -> 0L
+            ended || availableMs == null -> durationMs
+            else -> liveDurationMs ?: 0L
+        }
     private var knownDurationMs by mutableLongStateOf(0L)
 
     /** The duration the player says now, the whole video's while its package is still being made. */
@@ -414,6 +423,14 @@ class PlayerSession(
                 if (resumed && !recovery.failing && player.error == null) lastPositionMs = position.coerceAtLeast(0)
             }
         }
+        // AVPlayer can stay buffering without reporting an error. Reset the timer on progress or pause.
+        scope.launch {
+            snapshotFlow { stalledPosition() }.collectLatest { position ->
+                if (position == null) return@collectLatest
+                delay(STALL_TIMEOUT_MS)
+                if (stalledPosition() == position) recovery.fail(PlaybackFailure.STREAM, position)
+            }
+        }
         // The player stopped on an error: it holds where it stood and tries again, never closing.
         scope.launch {
             snapshotFlow { player.error }.collect { failure ->
@@ -452,6 +469,15 @@ class PlayerSession(
             ended = true
             savePosition()
         }
+    }
+
+    private fun stalledPosition(): Long? {
+        val buffering = player.isPlaying && player.isLoading && player.error == null
+        if (!resumed || ended || !buffering) return null
+        val position = player.playback.positionMs.coerceAtLeast(0)
+        // Waiting for the uploader to supply more media is normal at the end of a growing playlist.
+        if (availableMs?.let { position >= it - LIVE_EDGE_MS } == true) return null
+        return position
     }
 
     override fun load() {
@@ -836,6 +862,8 @@ private const val RESUME_PLAY_WAIT_MS = 10_000L
 private const val LIVE_EDGE_MS = 3_000L
 
 private const val LIVE_RANGE_WAIT_MS = 10_000L
+
+private const val STALL_TIMEOUT_MS = 15_000L
 
 /**
  * Whether a resume seek to [start] landed at [position]: close enough short of it or past it, and off the start, as
