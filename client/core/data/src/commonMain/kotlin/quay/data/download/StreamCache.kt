@@ -524,6 +524,12 @@ class StreamSession internal constructor(
      * session that opened before its download started stays within the cache's size.
      */
     @Volatile private var savesAll = false
+
+    /** The playlists of the package's variants that hold only the picture, their sound in a playlist of its own. */
+    @Volatile private var videoPlaylists: Set<String> = emptySet()
+
+    /** Whether the player shows the picture, so the video is fetched ahead too; see [fetchVideo]. */
+    @Volatile private var videoWanted = true
     private val reloadLock = Mutex()
 
     /** The master playlist's name; the player opens the video at this name. */
@@ -574,6 +580,16 @@ class StreamSession internal constructor(
         throw cancelled
     } catch (_: Exception) {
         false
+    }
+
+    /**
+     * Whether to fetch the video ahead, or only the sound and subtitles, such as while the player plays only the
+     * sound with the screen off. A package whose video and sound share one playlist is fetched whole either way.
+     */
+    fun fetchVideo(wanted: Boolean) {
+        if (videoWanted == wanted) return
+        videoWanted = wanted
+        wake()
     }
 
     /** Tells the cache where the playhead is now. */
@@ -649,6 +665,7 @@ class StreamSession internal constructor(
             }
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
             if (!refs.all(::isSafeFileName)) return false
+            videoPlaylists = master.variants.filter { it.audioGroup != null }.map { it.uri }.toSet()
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
         }
         if (changedSinceCached(playlists)) cache.reset(videoId)
@@ -808,9 +825,12 @@ class StreamSession internal constructor(
 
     private fun currentScopeActive() = scope.isActive
 
-    /** The nearest file at or after the playhead that is not cached yet, of the renditions the player uses. */
+    /**
+     * The nearest file at or after the playhead that is not cached yet, of the renditions the player uses: no video
+     * while only the sound plays.
+     */
     private fun nextMissing(cached: Map<String, Long>, busy: Set<String>): Pair<String, Double>? {
-        val wanted = requested.value
+        val wanted = if (videoWanted) requested.value else requested.value - videoPlaylists
         val position = playhead.value
         wanted.flatMap { inits[it].orEmpty() }.firstOrNull { it !in cached && it !in busy }?.let {
             return it to
