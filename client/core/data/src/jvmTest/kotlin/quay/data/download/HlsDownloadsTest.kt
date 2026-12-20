@@ -323,13 +323,15 @@ class HlsDownloadsTest {
         Path(dir, HlsDownloads.ORDER).writeText(DownloadOrder("show", 1, 1).encode())
         Path(dir, HlsDownloads.SOURCE).writeText("old")
         Path(dir, HlsDownloads.TOTAL).writeText("3")
+        Path(dir, HlsDownloads.FAILED).writeText("No connection to the server")
         Path(dir, "seg0.m4s").writeText("x")
         Path(dir, "audio", "seg0.m4s").writeText("x")
 
         cache().reset("v1")
 
+        // A failed download has no PENDING: its reason keeps it listed, and kept.
         assertEquals(
-            setOf(HlsDownloads.PENDING, HlsDownloads.LABEL, HlsDownloads.ORDER),
+            setOf(HlsDownloads.PENDING, HlsDownloads.LABEL, HlsDownloads.ORDER, HlsDownloads.FAILED),
             SystemFileSystem.list(dir).map { it.name }.toSet(),
         )
     }
@@ -471,6 +473,60 @@ class HlsDownloadsTest {
         engine.awaitStatus("v1", DownloadStatus.DONE)
         for (name in segments) assertEquals(1, server.requestsOf(name), "$name was fetched twice")
         assertNotNull(engine.localPlaylist("v1"))
+    }
+
+    @Test
+    fun removingADownloadWhileItPlaysLeavesNoRecordOfIt() = runBlocking<Unit> {
+        val cache = cache()
+        val engine = downloads(cache = cache)
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        val session = play(cache, "v1")
+        engine.remove("v1")
+        withTimeout(10_000) { while (Path(root, "v1", HlsDownloads.COMPLETE).exists()) kotlinx.coroutines.delay(10) }
+        assertNull(engine.localPlaylist("v1"), "the removed download still plays offline")
+        assertFalse(Path(root, "v1", HlsDownloads.REMOVED).exists())
+
+        // Downloaded again while it plays, it stays after a restart.
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        session.close()
+        val next = downloads()
+        next.resumeInterrupted()
+        assertNotNull(next.localPlaylist("v1"), "the download came back removed")
+    }
+
+    @Test
+    fun aFinishedDownloadKeepsOnlyWhatItPlaysOffline() = runBlocking<Unit> {
+        val cache = cache()
+        play(cache, "v1").close()
+        // Something a player streamed that the download has no use for, such as another variant's playlist.
+        cache.putText("v1", "other.m3u8", "#EXTM3U\n")
+        val engine = downloads(cache = cache)
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertFalse(Path(root, "v1", "other.m3u8").exists())
+        assertTrue(Path(root, "v1", server.segmentName("main", 0)).exists())
+    }
+
+    @Test
+    fun aMasterPlaylistTheServerRewroteKeepsWhatTheDownloadSaved() = runBlocking<Unit> {
+        val broken = server.segmentName("main", 2)
+        server.failing[broken] = 404
+        val engine = downloads()
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.FAILED)
+        server.failing.clear()
+        // Same package, and the server added a smaller variant to its master playlist.
+        val fallback = """
+            #EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO="audio"
+            fallback.m3u8
+        """.trimIndent()
+        server.files["master.m3u8"] = (FakeHlsServer.MASTER + fallback).encodeToByteArray()
+        val saved = server.segmentName("main", 0)
+        engine.retry("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertEquals(1, server.requestsOf(saved), "the download started over")
     }
 
     private companion object {
