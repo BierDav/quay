@@ -20,6 +20,7 @@ import quay.api.generated.models.PlaybackOutputBody
 import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
+import quay.data.download.StreamUrl
 import quay.data.model.ProfileId
 import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
@@ -281,12 +282,12 @@ internal class DesktopAuth(
      * The stream URL of [videoId] for this Mac's downloads, which belong to the Mac rather than a profile: as the
      * profile open now asks for it.
      */
-    suspend fun downloadStreamUrl(videoId: String): String = withContext(Dispatchers.IO) {
+    suspend fun downloadStreamUrl(videoId: String): StreamUrl = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Not signed in.")
         val playback = startPlayback(videoId, session.profileId)
         // Only a ready package is downloaded, never one still being made.
         check(playback.live != true) { "This video is still being packaged" }
-        playback.streamUrl
+        StreamUrl(playback.streamUrl, playback.packageId)
     }
 
     /**

@@ -20,6 +20,7 @@ import quay.api.generated.models.SessionDTO
 import quay.api.generated.models.SessionInputBody
 import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
+import quay.data.download.StreamUrl
 import quay.data.model.ProfileId
 import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
@@ -264,12 +265,12 @@ internal class PhoneAuth(
      * The stream URL of [videoId] for this device's downloads, which belong to the device rather than a profile: as
      * the profile open now asks for it.
      */
-    suspend fun downloadStreamUrl(videoId: String): String = withContext(Dispatchers.IO) {
+    suspend fun downloadStreamUrl(videoId: String): StreamUrl = withContext(Dispatchers.IO) {
         val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
         val playback = startPlayback(videoId, session.profileId)
         // Only a ready package is downloaded, never one still being made.
         check(playback.live != true) { "This video is still being packaged" }
-        playback.streamUrl
+        StreamUrl(playback.streamUrl, playback.packageId)
     }
 
     suspend fun startPlayback(videoId: String, profile: String): PlaybackOutputBody =
