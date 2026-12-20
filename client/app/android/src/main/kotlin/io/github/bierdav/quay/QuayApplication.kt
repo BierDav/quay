@@ -55,6 +55,7 @@ class QuayApplication : Application() {
                 uiStates().forEach { if (down) it.saveAndFreeze() else it.thaw() }
             },
         )
+        installImageCache(this)
         PhoneDownloads.init(this)
         phoneAuth = PhoneAuth(this, profileHost, DatabaseDriverFactory(applicationContext))
         appScope.launch { phoneAuth.start() }
