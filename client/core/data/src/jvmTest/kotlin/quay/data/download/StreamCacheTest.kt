@@ -71,6 +71,23 @@ class StreamCacheTest {
     }
 
     @Test
+    fun fetchesOnlyTheSoundAheadWhileThePictureIsOff() = runBlocking<Unit> {
+        val cache = cache()
+        val session = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+        // As with the screen off: the player plays the sound alone.
+        session.fetchVideo(false)
+        assertTrue(session.awaitReady())
+        listOf(session.entryName, "main.m3u8", "audio-0.m3u8").forEach { session.file(it) }
+        session.position(0.0)
+        eventually("the whole audio track is cached") { cached("v1", "audio-0").size == 40 }
+        assertEquals(emptyList(), cached("v1", "main"), "video was fetched ahead while only the sound plays")
+
+        // The screen comes on again: the video follows.
+        session.fetchVideo(true)
+        eventually("the video is cached") { cached("v1", "main").size == 40 }
+    }
+
+    @Test
     fun reportsNetworkBytesOnceWhenAPlayerReadsTheSameSliceTwice() = runBlocking<Unit> {
         val name = server.segmentName("main", 0)
         val samples = mutableListOf<Pair<String, Int>>()
