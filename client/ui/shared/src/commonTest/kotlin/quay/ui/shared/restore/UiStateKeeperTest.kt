@@ -53,6 +53,20 @@ class UiStateKeeperTest {
         SavedUi(SAVED_UI_VERSION, savedAtMs, listOf(SavedPage(QuayRoute.Home)), player, exitedAtMs)
 
     @Test
+    fun aPageSavedTwiceInARowOpensOnce() {
+        // What an earlier version saved after a double click on a card: the title's page over itself.
+        val ui = SavedUi(
+            SAVED_UI_VERSION,
+            1_000L,
+            listOf(SavedPage(QuayRoute.Home), SavedPage(show), SavedPage(show)),
+            player = null,
+            exitedAtMs = 1_000L,
+        )
+        val keeper = keeper(FakeStorage(SavedUiCodec.encode(ui)))
+        assertEquals(listOf(QuayRoute.Home, show), keeper.initialStack)
+    }
+
+    @Test
     fun playsOnWithinAMinuteOfQuittingWhilePlaying() {
         val quit = 5_000_000L
         val ui = saved(episode, quit - 4_000L, exitedAtMs = quit)

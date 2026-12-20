@@ -289,8 +289,7 @@ private fun QuayAppContent(
                 BarShell(items, activeDestination, onSelect, chrome, navColors, clearance, pages)
             }
             ShellConnectOverlay(bar, session.store, wide, chrome.windowInsets, connect.cast) { titleId ->
-                val page = QuayRoute.TitleDetail(titleId)
-                if (backStack.lastOrNull() != page) backStack.add(page)
+                openPage(backStack, QuayRoute.TitleDetail(titleId))
             }
         }
     }
@@ -564,9 +563,9 @@ private fun QuayNavHost(
             rememberViewModelStoreNavEntryDecorator(),
         ),
         entryProvider = entryProvider {
-            val openTitle: (String) -> Unit = { id -> backStack.add(QuayRoute.TitleDetail(id)) }
+            val openTitle: (String) -> Unit = { id -> openPage(backStack, QuayRoute.TitleDetail(id)) }
             val openCategory: (String, String) -> Unit = { title, source ->
-                backStack.add(QuayRoute.CategoryList(title, source))
+                openPage(backStack, QuayRoute.CategoryList(title, source))
             }
             entry<QuayRoute.Home> { route ->
                 PageMemoryOf(uiState, route) {
@@ -644,6 +643,14 @@ private fun TvBackToHome(enabled: Boolean, toHome: () -> Unit) {
 
 @Composable
 private fun whenSearchIsVisible(request: Int): Int = if (LocalPageSettled.current) request else 0
+
+/**
+ * Opens [page] over the top of [backStack], unless it is the top already: a second click on a card that lands before
+ * its page covers it opens nothing more. The same page twice in a row would compose twice under one key.
+ */
+internal fun openPage(backStack: MutableList<NavKey>, page: NavKey) {
+    if (backStack.lastOrNull() != page) backStack.add(page)
+}
 
 private fun switchTab(backStack: MutableList<NavKey>, destination: QuayRoute) {
     backStack.clear()
