@@ -25,15 +25,25 @@ class HlsDownloadsTest {
     private val root = FakeHlsServer.tempDir()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private fun cache(scope: CoroutineScope = this.scope, maxBytes: Long = DEFAULT_STREAM_CACHE_BYTES) = StreamCache(
+        root,
+        scope,
+        Dispatchers.IO,
+        MutableStateFlow(maxBytes),
+        HlsHttp(server.client),
+        retryDelaysMs = emptyList(),
+    )
+
     private fun downloads(
         gate: DownloadGate = DownloadGate(),
         scope: CoroutineScope = this.scope,
         metered: Boolean = false,
+        cache: StreamCache = cache(scope),
     ) = HlsDownloads(
-        root = root,
+        cache = cache,
         scope = scope,
         io = Dispatchers.IO,
-        streamUrl = { server.masterUrl() },
+        streamUrl = { StreamUrl(server.masterUrl(), PACKAGE) },
         pauseOnMetered = MutableStateFlow(metered),
         isMetered = { metered },
         gate = gate,
@@ -305,7 +315,7 @@ class HlsDownloadsTest {
     }
 
     @Test
-    fun replacingThePackageKeepsTheRecordThatItIsWanted() {
+    fun replacingThePackageKeepsTheRecordThatItIsWanted() = runBlocking<Unit> {
         val dir = Path(root, "v1")
         SystemFileSystem.createDirectories(Path(dir, "audio"))
         Path(dir, HlsDownloads.PENDING).writeText("")
@@ -316,7 +326,7 @@ class HlsDownloadsTest {
         Path(dir, "seg0.m4s").writeText("x")
         Path(dir, "audio", "seg0.m4s").writeText("x")
 
-        downloads().clearPackage(dir)
+        cache().reset("v1")
 
         assertEquals(
             setOf(HlsDownloads.PENDING, HlsDownloads.LABEL, HlsDownloads.ORDER),
@@ -388,5 +398,82 @@ class HlsDownloadsTest {
         assertNull(next.downloads.value["v2"])
         assertFalse(next.running.value)
         assertFalse(Path(root, "v2").exists(), "what the removal left behind stays on disk")
+    }
+
+    /** Opens [videoId] through [cache] the way a player does, reading the playlists of the video and first audio. */
+    private suspend fun play(cache: StreamCache, videoId: String): StreamSession {
+        val session = cache.open(videoId, server.masterUrl(), PACKAGE) { StreamUrl(server.masterUrl(), PACKAGE) }
+        assertTrue(session.awaitReady())
+        session.file(session.entryName)
+        session.file("main.m3u8")
+        session.file("audio-0.m3u8")
+        return session
+    }
+
+    @Test
+    fun aDownloadSkipsWhatAPlayerStreamedOfTheVideo() = runBlocking<Unit> {
+        val cache = cache()
+        val session = play(cache, "v1")
+        val streamed = listOf("init-main.mp4", server.segmentName("main", 0), server.segmentName("main", 1))
+        streamed.forEach { session.file(it) }
+        session.close()
+
+        val engine = downloads(cache = cache)
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        for (name in streamed) assertEquals(1, server.requestsOf(name), "$name was fetched again")
+        assertNotNull(engine.localPlaylist("v1"))
+    }
+
+    @Test
+    fun aPlayerPlaysWhatAPartialDownloadSavedAndFetchesTheRest() = runBlocking<Unit> {
+        val cache = cache()
+        val missing = server.segmentName("main", 2)
+        server.failing[missing] = 503
+        val engine = downloads(cache = cache)
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.FAILED)
+        server.failing.clear()
+        val saved = server.segmentName("main", 1)
+        assertEquals(1, server.requestsOf(saved))
+
+        val session = play(cache, "v1")
+        // The player gets what the download keeps, and plays the segments the download saved from disk.
+        assertEquals(Path(root, "v1", HlsDownloads.ENTRY), session.file(session.entryName))
+        assertEquals(Path(root, "v1", saved), session.file(saved))
+        assertEquals(1, server.requestsOf(saved), "a downloaded segment was fetched again")
+        assertTrue(session.file(missing).exists())
+        session.close()
+    }
+
+    @Test
+    fun watchingAVideoThatIsDownloadingSavesAllOfItWhateverTheCacheSize() = runBlocking<Unit> {
+        // Room for two segments: a cache this small would drop what it fetched ahead long before the end.
+        val cache = cache(maxBytes = 250L)
+        val gate = DownloadGate()
+        val hold = gate.holdForStream()
+        val engine = downloads(gate, cache = cache)
+        engine.enqueue("v1", "Show S1E1")
+        engine.awaitStatus("v1", DownloadStatus.WAITING_FOR_STREAM)
+
+        val session = play(cache, "v1")
+        session.position(0.0)
+        val segments = (0 until 4).map { server.segmentName("main", it) }
+        withTimeout(10_000) {
+            while (!segments.all { Path(root, "v1", it).exists() }) kotlinx.coroutines.delay(20)
+        }
+        // The download shows what the player saved for it.
+        withTimeout(10_000) { engine.downloads.first { (it["v1"]?.bytes ?: 0L) >= 400L } }
+        assertEquals(0L, cache.usedBytes.value, "a kept video took room of the cache")
+        session.close()
+        hold.release()
+
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        for (name in segments) assertEquals(1, server.requestsOf(name), "$name was fetched twice")
+        assertNotNull(engine.localPlaylist("v1"))
+    }
+
+    private companion object {
+        const val PACKAGE = "package-1"
     }
 }
