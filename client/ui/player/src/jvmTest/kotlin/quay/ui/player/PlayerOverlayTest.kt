@@ -431,20 +431,92 @@ class PlayerOverlayTest {
         }
 
     @Test
+    fun `prolonged buffering retries from the stalled position without an engine error`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = false)
+            startPlaying(fake)
+            val first = fake.session
+            first.buffering(true)
+            idle(5_000L)
+            assertEquals(1, fake.engine.sessions.size)
+            waitUntil("the stalled stream reopens", timeoutMillis = 30_000) { fake.session !== first }
+            fake.session.ready(DURATION_MS)
+            idle(TICK_MS)
+            assertEquals(START_MS, fake.session.startedAtMs)
+            assertTrue(fake.session.playing)
+            assertFalse(spinnerShows())
+        }
+
+    @Test
+    fun `waiting at the live edge and pausing during buffering never trigger a retry`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            lateinit var session: PlayerSession
+            val fake = showPlayer(tv = false, backend = LiveBackend) {
+                session = it
+                PlayerExtras.None
+            }
+            val current = fake.session
+            current.seekableMs = 0L..850_000L
+            current.ready(0L)
+            idle(TICK_MS)
+            current.advance(849_000L)
+            idle(TICK_MS)
+            current.buffering(true)
+            idle(18_000L)
+            assertEquals(1, fake.engine.sessions.size)
+            assertEquals(null, session.retryAtMs)
+            current.seekableMs = 0L..900_000L
+            idle(TICK_MS)
+            runOnIdle { session.pause() }
+            idle(18_000L)
+            assertEquals(1, fake.engine.sessions.size)
+            assertEquals(null, session.retryAtMs)
+            assertFalse(current.playing)
+        }
+
+    private fun seedTwoEpisodes() {
+        runBlocking {
+            val db = store.powerSync
+            db.execute("INSERT INTO seasons (id, title_id, number) VALUES ('season', 'show', 1)")
+            db.execute(
+                "INSERT INTO episodes (id, season_id, title_id, number, name) VALUES " +
+                    "('first', 'season', 'show', 1, '{}'), ('second', 'season', 'show', 2, '{}')",
+            )
+            db.execute(
+                "INSERT INTO videos (id, title_id, episode_id, state) VALUES " +
+                    "('first-video', 'show', 'first', 'ready'), ('second-video', 'show', 'second', 'ready')",
+            )
+        }
+    }
+
+    @Test
+    fun `the temporary live edge never preloads the next episode during startup or playback`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            seedTwoEpisodes()
+            val fake = showPlayer(
+                tv = false,
+                request = PlaybackRequest("show", "first", "first-video", "Show", subtitle = null),
+                backend = LiveBackend,
+                playNext = { error("The upload is still growing") },
+            )
+            val current = fake.session
+            current.advance(2_060_000L)
+            current.ready(0L)
+            idle(TICK_MS)
+            current.seekableMs = 0L..2_075_000L
+            idle(2_000L)
+            assertEquals(listOf(0L), current.seeks)
+            assertEquals(1, fake.engine.sessions.size)
+            current.advance(2_060_000L)
+            idle(2_000L)
+            assertEquals(1, fake.engine.sessions.size)
+            assertTrue(onAllNodesWithTag(NEXT_EPISODE_TAG).fetchSemanticsNodes().isEmpty())
+        }
+
+    @Test
     fun `Down and OK advance to the next episode on TV without an outro marker`() =
         runDesktopComposeUiTest(TV_WIDTH, TV_HEIGHT, testTimeout = 6.minutes) {
-            runBlocking {
-                val db = store.powerSync
-                db.execute("INSERT INTO seasons (id, title_id, number) VALUES ('season', 'show', 1)")
-                db.execute(
-                    "INSERT INTO episodes (id, season_id, title_id, number, name) VALUES " +
-                        "('first', 'season', 'show', 1, '{}'), ('second', 'season', 'show', 2, '{}')",
-                )
-                db.execute(
-                    "INSERT INTO videos (id, title_id, episode_id, state) VALUES " +
-                        "('first-video', 'show', 'first', 'ready'), ('second-video', 'show', 'second', 'ready')",
-                )
-            }
+            seedTwoEpisodes()
             var advanced: PlaybackRequest? = null
             val fake = showPlayer(
                 tv = true,
