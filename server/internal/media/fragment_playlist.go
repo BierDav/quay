@@ -12,12 +12,15 @@ import (
 // A new FFmpeg run can change the initialization section and timestamp base.
 type fragmentPlaylist struct {
 	DecodeEnds map[uint32]int64
+	Sequence   uint32
+	InitID     string
+	InitName   string
 	Target     int
 	Seconds    float64
 	Entries    string
 }
 
-func (p fragmentPlaylist) appendBatch(text string, names map[string]string) (fragmentPlaylist, error) {
+func (p fragmentPlaylist) appendBatch(text string, names map[string]string, reuseInit bool) (fragmentPlaylist, error) {
 	var entries strings.Builder
 	var durationLine string
 	segments := 0
@@ -49,10 +52,14 @@ func (p fragmentPlaylist) appendBatch(text string, names map[string]string) (fra
 	if segments == 0 || !strings.HasPrefix(entries.String(), "#EXT-X-MAP:") || durationLine != "" {
 		return fragmentPlaylist{}, errors.New("incomplete fragment playlist")
 	}
-	if p.Entries != "" {
+	batch := entries.String()
+	if reuseInit {
+		// The existing map remains in force throughout this continuous timeline.
+		_, batch, _ = strings.Cut(batch, "\n")
+	} else if p.Entries != "" {
 		p.Entries += "#EXT-X-DISCONTINUITY\n"
 	}
-	p.Entries += entries.String()
+	p.Entries += batch
 	return p, nil
 }
 

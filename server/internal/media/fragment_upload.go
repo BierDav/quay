@@ -154,17 +154,40 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	}
 	prefix := fragmentPrefix(id)
 	names := make(map[string]string)
-	for _, playlist := range masterPlaylists(checkpoint.Master) {
-		text, err := root.ReadFile(playlist)
-		if err != nil {
-			return out, err
+	playlists := masterPlaylists(checkpoint.Master)
+	// All renditions must agree on discontinuity boundaries. An older checkpoint
+	// has no init identity, so it starts a new sequence once on upgrade.
+	reuseInit := len(checkpoint.Media) != 0
+	type batchTrack struct {
+		text     string
+		files    []string
+		ranges   map[uint32]fragmentTrackRange
+		identity string
+	}
+	batches := make(map[string]batchTrack, len(playlists))
+	for _, playlist := range playlists {
+		text, readErr := root.ReadFile(playlist)
+		if readErr != nil {
+			return out, readErr
 		}
 		files, _ := playlistFiles(string(text))
-		previous := checkpoint.Media[playlist]
-		tracks, err := fragmentTrackRanges(ctx, root, files)
-		if err != nil {
-			return out, fmt.Errorf("%s: %w", playlist, err)
+		if len(files) < 2 || packageContentType(files[0]) != "video/mp4" {
+			return out, errFragmentTimeline
 		}
+		tracks, identity, probeErr := fragmentTrackRanges(ctx, root, files)
+		if probeErr != nil {
+			return out, fmt.Errorf("%s: %w", playlist, probeErr)
+		}
+		batches[playlist] = batchTrack{text: string(text), files: files, ranges: tracks, identity: identity}
+		previous := checkpoint.Media[playlist]
+		if previous.Sequence == 0 || identity == "" || previous.InitID != identity || previous.InitName == "" {
+			reuseInit = false
+		}
+	}
+	for _, playlist := range playlists {
+		current := batches[playlist]
+		files, tracks := current.files, current.ranges
+		previous := checkpoint.Media[playlist]
 		shifts := make(map[uint32]int64, len(tracks))
 		ends := make(map[uint32]int64, len(tracks))
 		for id, track := range tracks {
@@ -179,6 +202,7 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 			shifts[id] = shift
 			ends[id] = track.End + shift
 		}
+		sequence := previous.Sequence
 		for _, name := range files {
 			if names[name] != "" {
 				continue
@@ -187,13 +211,17 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 			if strings.ContainsAny(name, "/\\") || (kind != "video/mp4" && kind != "video/iso.segment") {
 				return out, errors.New("unexpected fragmented upload output")
 			}
+			if kind == "video/mp4" && reuseInit {
+				names[name] = previous.InitName
+				continue
+			}
 			stored := fmt.Sprintf("part-%d-%s", offset, name)
 			content, readErr := root.ReadFile(name)
 			if readErr != nil {
 				return out, readErr
 			}
 			if kind == "video/iso.segment" {
-				if shiftErr := shiftSegmentTimeline(content, shifts); shiftErr != nil {
+				if shiftErr := shiftSegmentTimeline(content, shifts, &sequence); shiftErr != nil {
 					return out, fmt.Errorf("%s: %w", name, shiftErr)
 				}
 			}
@@ -204,11 +232,14 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 			names[name] = stored
 			checkpoint.Bytes += size
 		}
-		next, err := previous.appendBatch(string(text), names)
+		next, err := previous.appendBatch(current.text, names, reuseInit)
 		if err != nil {
 			return out, err
 		}
+		next.Sequence = sequence
 		next.DecodeEnds = ends
+		next.InitID = current.identity
+		next.InitName = names[files[0]]
 		checkpoint.Media[playlist] = next
 	}
 	if checkpoint.Media["main.m3u8"].Seconds <= 0 {
