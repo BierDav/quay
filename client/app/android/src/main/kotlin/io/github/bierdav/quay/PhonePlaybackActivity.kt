@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Rational
 import android.view.KeyEvent
@@ -144,8 +145,9 @@ class PhonePlaybackActivity : ComponentActivity() {
             while (true) {
                 playback?.let(app.connect::report)
                 // Where it stands, every few seconds; play and pause are saved as they happen ([watch]). In the
-                // background it was paused on the way there ([onStop]), which a restart shouldn't undo.
-                if (windowStarted || isInPictureInPictureMode) playback?.savedPlayer()?.let(keeper::updatePlayer)
+                // background it was paused on the way there ([onStop]), which a restart shouldn't undo, unless it
+                // plays on as sound with the screen off.
+                if (inSight()) playback?.savedPlayer()?.let(keeper::updatePlayer)
                 delay(CONNECT_REPORT_MS)
             }
         }
@@ -242,14 +244,15 @@ class PhonePlaybackActivity : ComponentActivity() {
                 updatePip()
                 app.connect.report(session)
                 // In the background it was paused on the way there ([onStop]), which a restart shouldn't undo.
-                if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) &&
-                    (windowStarted || isInPictureInPictureMode)
-                ) {
+                if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && inSight()) {
                     session.savedPlayer()?.let { uiState?.updatePlayer(it) }
                 }
             }
         })
     }
+
+    /** Whether the player is on screen or in picture in picture, or plays on as sound with the screen off. */
+    private fun inSight() = windowStarted || isInPictureInPictureMode || playback?.soundOnly == true
 
     /**
      * Moves on to [next], the following episode, in this window: a new session takes over the player the current
@@ -298,6 +301,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         // The service may have been refused while the player was in the background; in front, it can start.
         val ms = mediaSession
         if (ms != null && playback?.status?.controllable == true) PlaybackService.show(this, ms)
+        playback?.playSoundOnly(false)
     }
 
     override fun onResume() {
@@ -315,7 +319,15 @@ class PhonePlaybackActivity : ComponentActivity() {
         playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }
         // A Cast device keeps playing while the phone's screen is off or another app is in front.
         // Through the playback, so a pause while the stream still opens sticks once it arrives.
-        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.pause()
+        when {
+            isInPictureInPictureMode || playback?.isCasting == true -> Unit
+
+            // With the screen off a video plays on as sound only, streaming no picture, until the screen comes on.
+            // A TV whose screen goes off is off.
+            !tv && !getSystemService(PowerManager::class.java).isInteractive -> playback?.playSoundOnly(true)
+
+            else -> playback?.pause()
+        }
         playback?.savePosition()
         super.onStop()
     }
