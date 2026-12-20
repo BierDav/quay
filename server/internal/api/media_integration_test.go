@@ -306,6 +306,27 @@ waitForReady:
 		t.Fatalf("a ready video still shows processing: %v", processingErr)
 	}
 
+	// A different upload completed after the client planned its download.
+	guarded := tusCreationHeaders(movie.ID, len(data), "automatic")
+	guarded["Upload-Metadata"] += ",quayIfExists " + base64.StdEncoding.EncodeToString([]byte("skip"))
+	skipped := request(http.MethodPost, "/v1/uploads", credential, nil, guarded, http.StatusPreconditionFailed)
+	if skipped.Header().Get("Quay-Upload-Result") != "already-ready" || skipped.Header().Get("Location") != "" {
+		t.Fatalf("unexpected conditional upload response: %v", skipped.Header())
+	}
+	guarded["Upload-Metadata"] += ",quayFormat " + base64.StdEncoding.EncodeToString([]byte(media.FragmentUploadFormat))
+	request(http.MethodPost, "/v1/uploads", credential, nil, guarded, http.StatusPreconditionFailed)
+	retry := tusCreationHeaders(movie.ID, len(data), "fixture")
+	retry["Upload-Metadata"] += ",quayIfExists " + base64.StdEncoding.EncodeToString([]byte("skip"))
+	if got := request(http.MethodPost, "/v1/uploads", credential, nil, retry, http.StatusCreated).Header().Get("Location"); got != uploadPath {
+		t.Fatalf("same-key retry lost the original upload: %s", got)
+	}
+	replacement := tusCreationHeaders(movie.ID, len(data), "replacement")
+	replacement["Upload-Metadata"] += ",quayIfExists " + base64.StdEncoding.EncodeToString([]byte("invalid"))
+	request(http.MethodPost, "/v1/uploads", credential, nil, replacement, http.StatusBadRequest)
+	replacement = tusCreationHeaders(movie.ID, len(data), "replacement")
+	replacement["Upload-Metadata"] += ",quayIfExists " + base64.StdEncoding.EncodeToString([]byte("replace"))
+	request(http.MethodPost, "/v1/uploads", credential, nil, replacement, http.StatusCreated)
+	// The original must remain playable while the replacement is pending.
 	playbackPath := "/v1/videos/" + video.ID.String() + "/playback"
 	request(http.MethodPost, playbackPath, "", nil, nil, http.StatusUnauthorized)
 	play := request(http.MethodPost, playbackPath, credential, nil, nil, http.StatusOK)
