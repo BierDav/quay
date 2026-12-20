@@ -13,9 +13,11 @@ SELECT pg_try_advisory_xact_lock(hashtextextended(sqlc.arg(video_id)::uuid::text
 -- name: ReservedMediaBytes :one
 -- Archived packages do not count: the worker evicts them from S3 for room.
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.package_bytes
-                         WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
+                         WHEN v.state IN ('uploading','queued','packaging') THEN
+                              v.size_bytes * CASE WHEN fu.video_id IS NULL THEN 2 ELSE 1 END
                          ELSE 0 END), 0)::bigint
-FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id;
+FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
+LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id;
 
 -- name: InsertUpload :one
 INSERT INTO videos (id, title_id, episode_id, state, s3_upload_id, file_name, size_bytes, uploaded_by, client_key)

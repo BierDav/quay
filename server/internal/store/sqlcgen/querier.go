@@ -85,8 +85,8 @@ type Querier interface {
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
-	// Bytes in S3 now: packages not evicted or being restored, plus source and
-	// package room for every unfinished upload.
+	// Count cached and restoring packages, plus package room for unfinished
+	// uploads. Only ordinary uploads also stage the source in S3.
 	HotMediaBytes(ctx context.Context) (int64, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
