@@ -428,14 +428,13 @@ func (s *Service) packageVideo(
 	if err != nil {
 		return errors.Join(source.err(), err)
 	}
-	var publisher *livePublisher
-	if live {
-		publisher = s.newLivePublisher(dir, out, job.SizeBytes, logger)
-	}
+	// Both seekable uploads and growing sources can publish EVENT playlists.
+	// The input mode still determines how FFmpeg reads and verifies the source.
+	publisher := s.newLivePublisher(dir, out, job.SizeBytes, logger)
 	if err = remux(ctx, dir, source.input, probe, out, nil, progress, publisher); err != nil {
 		return errors.Join(source.err(), err)
 	}
-	var published map[string]int64
+	published := publisher.published()
 	if live {
 		// ffmpeg takes a source that stopped early for one that ended.
 		if err = source.err(); err != nil {
@@ -449,9 +448,13 @@ func (s *Service) packageVideo(
 				return err
 			}
 		}
-		published = publisher.published()
-	} else if err = cutBars(ctx, dir, source.input, probe, out, progress, logger); err != nil {
-		return err
+	} else if len(published) == 0 {
+		// A short job may finish before the first publication. Once segments
+		// have been stored, keep them immutable for players and leave cropping
+		// to trim-bars, just as for a package started during an upload.
+		if err = cutBars(ctx, dir, source.input, probe, out, progress, logger); err != nil {
+			return err
+		}
 	}
 	packaged := time.Now()
 	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix, progress, published)
