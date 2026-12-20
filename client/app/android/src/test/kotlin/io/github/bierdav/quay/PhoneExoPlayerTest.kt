@@ -220,8 +220,9 @@ class PhoneExoPlayerTest {
         playToEnd(url) { it }
         assertTrue(video.all { server.requests(it) == 1 }, "the picture played")
 
-        // The metadata renderer would take the ID3 track an HLS package carries with its video, which must not keep
-        // the video loading.
+        // The ID3 track an HLS package carries with its video stays unselected with the video off, as
+        // DefaultTrackSelector picks a metadata track only with its primary track group: a custom track selector or a
+        // Media3 upgrade must keep it so, or the video loads for that track.
         playToEnd(url, ::withoutPicture)
         assertTrue(video.all { server.requests(it) == 1 }, "a video segment loaded without the picture")
         assertTrue(server.requests("audio-1.m4s") == 2, "the sound played")
