@@ -1137,6 +1137,36 @@ components:
         - watchlisted
         - watched
       type: object
+    ReadyEpisode:
+      additionalProperties: false
+      properties:
+        episodeNumber:
+          format: int32
+          type: integer
+        seasonNumber:
+          format: int32
+          type: integer
+      required:
+        - seasonNumber
+        - episodeNumber
+      type: object
+    ReadyEpisodesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ReadyEpisodesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        episodes:
+          items:
+            $ref: "#/components/schemas/ReadyEpisode"
+          type: array
+      required:
+        - episodes
+      type: object
     ReportPlaybackInputBody:
       additionalProperties: false
       properties:
@@ -2444,6 +2474,53 @@ paths:
       summary: Exchange a one-time phone login code
       tags:
         - auth
+  /v1/catalog/episodes/ready:
+    get:
+      operationId: listReadyEpisodes
+      parameters:
+        - explode: false
+          in: query
+          name: imdbId
+          required: true
+          schema:
+            pattern: ^tt[0-9]{7,16}$
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyEpisodesOutputBody"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: List ready episodes by IMDb show ID, including archived videos
+      tags:
+        - catalog
   /v1/catalog/episodes/resolve:
     post:
       operationId: resolveShowEpisode
