@@ -124,33 +124,45 @@ func newUploadWatch(db *store.Store, video sqlcgen.ClaimVideoRow) *uploadWatch {
 func (w *uploadWatch) wait(ctx context.Context, end int64) error {
 	for {
 		w.mu.Lock()
-		done, failed, since := w.complete || w.received >= end, w.failed, time.Since(w.grew)
+		done, failed := w.complete || w.received >= end, w.failed
 		w.mu.Unlock()
-		switch {
-		case done:
+		if done {
 			return nil
-		case failed != nil:
+		}
+		if failed != nil {
 			return failed
-		case since > w.stall:
-			return w.fail(errUploadStalled)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(w.poll):
 		}
+		// An encoder can spend longer than the stall interval consuming
+		// already stored chunks. Refresh the durable offset before timing out.
 		video, err := w.db.Queries().GetVideo(ctx, w.id)
 		switch {
 		case store.IsNotFound(err) || (err == nil && video.State == model.VideoStateFailed):
 			return w.fail(errUploadGone)
 		case err != nil:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			w.mu.Lock()
+			expired := !w.complete && w.received < end && time.Since(w.grew) > w.stall
+			w.mu.Unlock()
+			if expired {
+				return err
+			}
 			continue
 		}
 		w.mu.Lock()
 		if video.ReceivedBytes > w.received {
 			w.received, w.grew = video.ReceivedBytes, time.Now()
 		}
-		w.complete = video.State != model.VideoStateUploading
+		w.complete = w.complete || video.State != model.VideoStateUploading
+		if !w.complete && w.received < end && time.Since(w.grew) > w.stall && w.failed == nil {
+			w.failed = errUploadStalled
+		}
 		w.mu.Unlock()
 	}
 }
