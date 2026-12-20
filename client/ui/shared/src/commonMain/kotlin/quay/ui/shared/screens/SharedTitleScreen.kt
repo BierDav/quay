@@ -155,7 +155,6 @@ import quay.ui.resources.title_seasons
 import quay.ui.resources.title_seasons_one
 import quay.ui.resources.title_status
 import quay.ui.resources.title_trailer
-import quay.ui.resources.title_unavailable
 import quay.ui.resources.title_watch_now
 import quay.ui.resources.title_watched
 import quay.ui.resources.title_watchlist
@@ -1158,7 +1157,11 @@ internal fun EpisodeCard(
                     )
                 }
                 watchFraction?.let { WatchProgressBar(it, Modifier.align(Alignment.BottomStart), motion) }
-                EpisodeProcessingBadge(processing, Modifier.align(Alignment.BottomStart).padding(8.dp))
+                EpisodeStatusBadge(
+                    processing = processing,
+                    available = video != null,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                )
             }
             Column(Modifier.padding(horizontal = 4.dp)) {
                 CardText(
@@ -1171,8 +1174,6 @@ internal fun EpisodeCard(
                 val info = listOfNotNull(
                     number,
                     episode.runtime_minutes?.let { quayString(Res.string.title_minutes, it) },
-                    // A video on its way says so on the still instead.
-                    quayString(Res.string.title_unavailable).takeIf { video == null && processing == null },
                 )
                 CardText(
                     text = info.joinToString(" · "),
