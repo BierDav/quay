@@ -45,8 +45,6 @@ private class DesktopPlayerExtras(
     private val canEnterPip: Boolean
         get() = session.status.let { it.playing || (it.loading && it.playWhenReady) }
 
-    override fun enterPictureInPicture(): Boolean = !airPlay.isActive && canEnterPip && pip.enter(pip.videoRect)
-
     override val pinsControls: Boolean get() = airPlay.pickerOpen
 
     override val hasConnect: Boolean get() = true

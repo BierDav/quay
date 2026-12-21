@@ -15,6 +15,7 @@ import quay.ui.player.PlayerElsewhere
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerSession
 import quay.ui.player.videoElement
+import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.TvPlayerDock
 import quay.web.cast.BrowserCast
 import quay.web.cast.BrowserPictureInPicture
@@ -31,14 +32,16 @@ internal class WebPlayerExtras(
     private val pip: BrowserPictureInPicture,
     private val cast: BrowserCast,
     private val connect: WebConnect,
+    /** Whether this is the TV app, where Back docks the playing video rather than closing the player. */
+    private val tv: Boolean,
 ) : PlayerExtras {
     override val videoOnly: Boolean get() = dock.docked
 
     private val canFloat: Boolean
         get() = !casting && session.status.let { it.playing || (it.loading && it.playWhenReady) }
 
-    override fun enterPictureInPicture(): Boolean {
-        if (!canFloat) return false
+    override fun dockOnBack(): Boolean {
+        if (!tv || !canFloat) return false
         dock.dock()
         return true
     }
@@ -104,7 +107,8 @@ internal fun rememberWebPlayerExtras(session: PlayerSession, connect: WebConnect
         snapshotFlow { cast.isConnected && cast.pickedHere && session.showsVideo }.first { it }
         cast.join()
     }
-    return remember(session, dock, pip, cast, connect) { WebPlayerExtras(session, dock, pip, cast, connect) }
+    val tv = LocalTvMode.current
+    return remember(session, dock, pip, cast, connect, tv) { WebPlayerExtras(session, dock, pip, cast, connect, tv) }
 }
 
 private const val MILLIS_PER_SECOND = 1_000.0

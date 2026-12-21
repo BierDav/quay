@@ -137,7 +137,7 @@ internal fun NowPlaying(
                     val extras = rememberWebPlayerExtras(session, connect, platform.playerDock)
                     SideEffect {
                         browserBack.leave = {
-                            if (!extras.enterPictureInPicture()) platform.closePlayer()
+                            if (!extras.dockOnBack()) platform.closePlayer()
                         }
                     }
                     // While casting, the paused page player is not what plays: Connect leaves it alone.
