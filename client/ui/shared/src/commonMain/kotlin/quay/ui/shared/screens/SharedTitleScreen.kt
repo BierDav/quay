@@ -521,7 +521,7 @@ fun SharedTitleScreen(
 
                         artwork?.kind == TitleKind.SHOW -> item {
                             SeasonEpisodes(
-                                titleId = titleId,
+                                show = artwork,
                                 episodes = episodes,
                                 nextEpisode = nextEpisode,
                                 episodeProgress = episodeProgress,
@@ -995,7 +995,7 @@ private fun TitleImportantInfo(
 
 @Composable
 private fun SeasonEpisodes(
-    titleId: String,
+    show: TitleSummary,
     episodes: List<SelectShowEpisodes>,
     nextEpisode: SelectShowEpisodes?,
     episodeProgress: Map<String, SelectForTitle>,
@@ -1008,13 +1008,14 @@ private fun SeasonEpisodes(
 ) {
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
     // The season picked comes back with the page after a restart.
-    var selected by rememberPageSeason(titleId)
+    var selected by rememberPageSeason(show.id.value)
     var menuOpen by remember { mutableStateOf(false) }
     val season = selected?.takeIf { it in seasons }
         ?: nextEpisode?.season_number?.takeIf { it in seasons }
         ?: seasons.keys.firstOrNull()
         ?: return
     val seasonEpisodes = seasons.getValue(season)
+    val showArtwork = titleArtworkUrl(show)
     val rowState = rememberLazyListState()
     LaunchedEffect(season, nextEpisode?.id) {
         if (nextEpisode != null && nextEpisode.season_number == season) {
@@ -1072,7 +1073,8 @@ private fun SeasonEpisodes(
         ) {
             items(seasonEpisodes, key = { it.id }) { episode ->
                 EpisodeCard(
-                    titleId = titleId,
+                    titleId = show.id.value,
+                    showArtwork = showArtwork,
                     episode = episode,
                     epProgress = episodeProgress[episode.id],
                     processing = processing[episode.id],
@@ -1080,7 +1082,7 @@ private fun SeasonEpisodes(
                     language = language,
                     // A video still being made has nothing to download yet.
                     onDownload = onDownloadEpisode?.takeUnless {
-                        episode.live
+                        episode.live || episode.video_id == null
                     }?.let { download -> { download(episode.id) } },
                     play = play,
                 )
@@ -1099,6 +1101,7 @@ internal fun EpisodeCard(
     onDownload: (() -> Unit)?,
     play: (String, String?, String?, Boolean) -> Unit,
     processing: VideoProcessing? = null,
+    showArtwork: String? = null,
 ) {
     val number = episodeCode(episode.season_number, episode.episode_number).orEmpty()
     val name = episode.name.resolve(language, quayString(Res.string.title_episode, episode.episode_number))
@@ -1110,8 +1113,11 @@ internal fun EpisodeCard(
     }
     val motion = rememberCardMotion()
     val subtitle = "$number · $name"
+    val still = tmdbArtworkUrl(episode.still, "w300")
+    val artwork = still ?: showArtwork
+    val placeholder = still == null
     val menu = CardMenuContent(
-        header = CardMenuHeader(name, number, tmdbArtworkUrl(episode.still, "w300")),
+        header = CardMenuHeader(name, number, artwork, placeholder = placeholder),
         actions = episodeCardActions(
             titleId = titleId,
             episodeId = episode.id,
@@ -1131,10 +1137,10 @@ internal fun EpisodeCard(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                 ArtworkImage(
-                    model = tmdbArtworkUrl(episode.still, "w300"),
+                    model = artwork,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().cardArtworkZoom(motion),
+                    modifier = Modifier.fillMaxSize().cardArtworkZoom(motion).episodePlaceholder(placeholder),
                 )
                 if (isWatched) {
                     Box(
@@ -1161,6 +1167,7 @@ internal fun EpisodeCard(
                 EpisodeStatusBadge(
                     processing = processing,
                     available = video != null,
+                    airDate = episode.air_date,
                     modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 )
             }

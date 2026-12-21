@@ -53,12 +53,14 @@ import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
+import quay.ui.shared.screens.episodeReleaseLabel
 import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.launchTrailer
 import quay.ui.shared.screens.processingText
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.rememberTitleTrailer
 import quay.ui.shared.screens.resolveNextEpisode
+import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.tvShowWhole
 
@@ -307,6 +309,7 @@ private fun TvSeasonEpisodes(
     modifier: Modifier = Modifier,
 ) {
     val episodes = data.episodes
+    val showArtwork = data.title?.summary?.let(::titleArtworkUrl)
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
     // The season picked comes back with the page after a restart.
     var selected by rememberPageSeason(titleId)
@@ -356,7 +359,15 @@ private fun TvSeasonEpisodes(
             TvShelf(title = null, state = rowState, focus = focus, focusKeys = focusKeys) {
                 items(seasonEpisodes, key = { it.id }) { episode ->
                     val processing = data.processing[episode.id]
-                    TvEpisodeCard(episode, episodeProgress[episode.id], processing, language, focus, play)
+                    TvEpisodeCard(
+                        episode,
+                        episodeProgress[episode.id],
+                        processing,
+                        language,
+                        focus,
+                        play,
+                        showArtwork,
+                    )
                 }
             }
         }
@@ -371,23 +382,25 @@ private fun TvEpisodeCard(
     language: String,
     focus: TvFocusMemory,
     play: (String, String?, String?) -> Unit,
+    showArtwork: String?,
     modifier: Modifier = Modifier,
 ) {
     val videoId = episode.video_id
+    val still = tmdbArtworkUrl(episode.still, "w300")
     val episodeName = episode.name.resolve(language).ifBlank { "Episode ${episode.episode_number}" }
     val processingLine = processing?.let { processingText(it).line }
     val subtitle = when {
         processingLine != null -> processingLine
-        videoId == null -> "Not available"
+        videoId == null -> episodeReleaseLabel(episode.air_date, playable = false) ?: "Not available"
         progress?.watched == true -> "Watched"
         else -> episode.runtime_minutes?.let { "$it min" }
     }
     TvArtworkCard(
-        imageUrl = tmdbArtworkUrl(episode.still, "w300"),
+        imageUrl = still ?: showArtwork,
         title = "${episode.episode_number}. $episodeName",
         subtitle = subtitle,
         progress = processing?.progress?.takeIf { videoId == null } ?: progress?.takeIf { it.inProgress() }?.fraction(),
-        dimmed = videoId == null,
+        dimmed = videoId == null || (still == null && showArtwork != null),
         width = 236.dp,
         aspectRatio = 16f / 9f,
         onClick = {
