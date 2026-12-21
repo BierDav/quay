@@ -47,6 +47,7 @@ import quay.api.generated.models.HeroItemDTO
 import quay.player.PreviewPlayerSurface
 import quay.ui.shared.screens.TitleLogoImage
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tmdbLogoUrl
 
 internal val TV_HERO_HEIGHT = 380.dp
 
@@ -220,7 +221,7 @@ private fun TvHeroText(item: HeroItemDTO, modifier: Modifier = Modifier) {
 /** The title's logo artwork, or its name in large type when there is no logo. */
 @Composable
 internal fun TvTitleLogo(logoPath: String?, name: String, modifier: Modifier = Modifier) {
-    val logo = tmdbArtworkUrl(logoPath, "w500")
+    val logo = tmdbLogoUrl(logoPath)
     if (logo != null) {
         TitleLogoImage(
             url = logo,
