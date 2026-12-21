@@ -160,7 +160,7 @@ type chunkSource struct {
 	url      string
 	server   *http.Server
 	listener net.Listener
-	// read is how far into the file the furthest read got.
+	// read tracks the packaging request alone, excluding probes and crop samples.
 	read atomic.Int64
 }
 
@@ -179,7 +179,7 @@ func (s *Service) openChunkSource(ctx context.Context, video sqlcgen.ClaimVideoR
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-		reader := &chunkReader{ctx: r.Context(), source: source}
+		reader := &chunkReader{ctx: r.Context(), source: source, packaging: r.URL.Query().Has("package")}
 		defer reader.Close()
 		http.ServeContent(w, r, "", time.Time{}, reader)
 	})
@@ -199,11 +199,12 @@ func (c *chunkSource) readToEnd() bool {
 
 // chunkReader reads one request's range of a chunkSource, chunk by chunk.
 type chunkReader struct {
-	ctx    context.Context //nolint:containedctx // One HTTP request's reader, which http.ServeContent drives.
-	source *chunkSource
-	pos    int64
-	end    int64
-	object io.ReadSeekCloser
+	ctx       context.Context //nolint:containedctx // One HTTP request's reader, which http.ServeContent drives.
+	source    *chunkSource
+	packaging bool
+	pos       int64
+	end       int64
+	object    io.ReadSeekCloser
 }
 
 func (r *chunkReader) Seek(offset int64, whence int) (int64, error) {
@@ -254,7 +255,7 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 	}
 	n, err := r.object.Read(p[:min(int64(len(p)), r.end-r.pos)])
 	r.pos += int64(n)
-	for {
+	for r.packaging {
 		read := r.source.read.Load()
 		if r.pos <= read || r.source.read.CompareAndSwap(read, r.pos) {
 			break

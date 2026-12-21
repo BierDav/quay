@@ -437,8 +437,14 @@ func (s *Service) packageVideo(
 	}
 	// Both seekable uploads and growing sources can publish EVENT playlists.
 	// The input mode still determines how FFmpeg reads and verifies the source.
+	crop, confident := headCrop(ctx, source.input, nil, probe)
+	out.Crop = crop
+	if job.State == model.VideoStateUploading {
+		// Only the packaging read can prove that ffmpeg consumed the upload.
+		source.input = liveInput(source.chunks.url + "?package")
+	}
 	publisher := s.newLivePublisher(dir, out, job.SizeBytes, logger)
-	if err = remux(ctx, dir, source.input, probe, out, nil, progress, publisher); err != nil {
+	if err = remux(ctx, dir, source.input, probe, out, crop, progress, publisher); err != nil {
 		return errors.Join(source.err(), err)
 	}
 	published := publisher.published()
@@ -455,13 +461,15 @@ func (s *Service) packageVideo(
 				return err
 			}
 		}
-	} else if len(published) == 0 {
-		// A short job may finish before the first publication. Once segments
-		// have been stored, keep them immutable for players and leave cropping
-		// to trim-bars, just as for a package started during an upload.
+	}
+	if job.State != model.VideoStateUploading && len(published) == 0 && crop == nil {
+		// A seekable source with nothing published can still be packaged again.
 		if err = cutBars(ctx, dir, source.input, probe, out, progress, logger); err != nil {
 			return err
 		}
+	} else {
+		progress.Stage(ctx, stageAnalyzing, false)
+		out.CropCheckedAt = checkLiveCrop(ctx, dirOpener(dir), out.Video, confident, dolbyVision(probe))
 	}
 	packaged := time.Now()
 	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix, progress, published)
@@ -607,6 +615,14 @@ func remuxSource(
 	args = append(args, input...)
 	args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
 	args, encoded := appendVideoCodec(args, out.Video, sourcePixFmt(probe), crop)
+	if source != nil && crop != nil {
+		// Each PATCH must encode both renditions within fragmentBatchTimeout.
+		preset := "veryfast"
+		if out.Video.Codec == "hevc" {
+			preset = "ultrafast"
+		}
+		args = append(args, "-preset:v:0", preset, "-fps_mode:v:0", "passthrough")
+	}
 	fallback := fallbackVideo(probe, out.Video)
 	if fallback != nil {
 		// FFmpeg 5 omits a copied stream whose bitrate is unknown from a

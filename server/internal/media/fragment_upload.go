@@ -27,9 +27,12 @@ const fragmentBatchTimeout = 2 * time.Minute
 var fragmentedInput = []string{"-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0"}
 
 type fragmentCheckpoint struct {
-	Master string
-	Media  map[string]fragmentPlaylist
-	Bytes  int64
+	Crop          *model.VideoCrop
+	CropConfident bool
+	DolbyVision   bool
+	Master        string
+	Media         map[string]fragmentPlaylist
+	Bytes         int64
 }
 
 func fragmentPrefix(id uuid.UUID) string { return videoPrefix(id) + "/fragments" }
@@ -136,7 +139,13 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	// A partial probe reports the end timestamp of this batch, not the
 	// duration of the entire upload. The final package uses its playlist.
 	probe.Format.Duration = ""
-	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, nil, nil, nil); remuxErr != nil {
+	// An existing playlist fixes the dimensions, including checkpoints from
+	// before crop detection. A nil crop is a decision too.
+	if checkpoint.Media == nil {
+		checkpoint.Crop, checkpoint.CropConfident = headCrop(ctx, fragmentedInput, source(), probe)
+		checkpoint.DolbyVision = dolbyVision(probe)
+	}
+	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
 		return out, remuxErr
 	}
 	root, err := os.OpenRoot(dir)
@@ -278,13 +287,22 @@ func (s *Service) finishFragmentPackage(ctx context.Context, q *sqlcgen.Queries,
 	if err := put("master.m3u8", checkpoint.Master); err != nil {
 		return err
 	}
+	// Reserve time for the transaction to finish even if package reads stall.
+	deadline, _ := ctx.Deadline()
+	checkCtx, cancel := context.WithTimeout(ctx, min(15*time.Second, time.Until(deadline)-5*time.Second))
+	defer cancel()
+	open := func(ctx context.Context, name string) (io.ReadCloser, error) {
+		file, _, _, err := s.Storage.Get(ctx, prefix+"/"+name)
+		return file, err
+	}
+	checked := checkLiveCrop(checkCtx, open, out.Video, checkpoint.CropConfident, checkpoint.DolbyVision)
 	if err := retirePreviousPackage(ctx, q, video.TitleID, video.EpisodeID); err != nil {
 		return err
 	}
 	duration := checkpoint.Media["main.m3u8"].Seconds
 	count, err := q.FinishFragmentUpload(ctx, sqlcgen.FinishFragmentUploadParams{
 		ID: video.ID, Prefix: &prefix, PackageBytes: total, DurationSeconds: &duration,
-		Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles,
+		Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles, Crop: checkpoint.Crop, CropCheckedAt: checked,
 	})
 	if err != nil {
 		return err

@@ -269,8 +269,9 @@ const finishFragmentUpload = `-- name: FinishFragmentUpload :execrows
 UPDATE videos
 SET state = 'ready', received_bytes = size_bytes, s3_prefix = $1,
     package_bytes = $2, duration_seconds = $3,
-    video = $4, audio = $5, subtitles = $6, updated_at = now()
-WHERE id = $7 AND state = 'uploading'
+    video = $4, audio = $5, subtitles = $6,
+    crop = $7, crop_checked_at = $8, updated_at = now()
+WHERE id = $9 AND state = 'uploading'
 `
 
 type FinishFragmentUploadParams struct {
@@ -280,6 +281,8 @@ type FinishFragmentUploadParams struct {
 	Video           *model.VideoInfo
 	Audio           model.TrackList
 	Subtitles       model.TrackList
+	Crop            *model.VideoCrop
+	CropCheckedAt   *time.Time
 	ID              uuid.UUID
 }
 
@@ -291,6 +294,8 @@ func (q *Queries) FinishFragmentUpload(ctx context.Context, arg FinishFragmentUp
 		arg.Video,
 		arg.Audio,
 		arg.Subtitles,
+		arg.Crop,
+		arg.CropCheckedAt,
 		arg.ID,
 	)
 	if err != nil {
