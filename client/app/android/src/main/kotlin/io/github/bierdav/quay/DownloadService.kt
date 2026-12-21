@@ -21,8 +21,9 @@ import kotlinx.coroutines.launch
 /**
  * Keeps Quay running while downloads are queued, so they go on when the app is in the background or the screen is
  * off. Without it Android stops the app's network and then the app itself soon after it leaves the screen. It
- * holds a partial wake lock (the CPU would otherwise sleep with the screen) and stops once [PhoneDownloads] has
- * nothing left to do.
+ * holds a partial wake lock (the CPU would otherwise sleep with the screen) only while a download fetches
+ * ([PhoneDownloads.transferring]): one waiting for Wi-Fi or for a player lets the device sleep until the network
+ * changes or the player stops. It stops once [PhoneDownloads] has nothing left to do.
  */
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -53,12 +54,19 @@ class DownloadService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         if (wakeLock == null) {
-            wakeLock = getSystemService(PowerManager::class.java)
+            val lock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quay:downloads")
-                .apply {
-                    setReferenceCounted(false)
-                    acquire()
+                .apply { setReferenceCounted(false) }
+            wakeLock = lock
+            scope.launch {
+                PhoneDownloads.transferring.collect { fetching ->
+                    if (fetching) {
+                        lock.acquire()
+                    } else if (lock.isHeld) {
+                        lock.release()
+                    }
                 }
+            }
             scope.launch {
                 PhoneDownloads.running.first { !it }
                 stopSelf()

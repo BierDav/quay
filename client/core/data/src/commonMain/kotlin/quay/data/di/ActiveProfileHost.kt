@@ -152,6 +152,9 @@ class ActiveProfileHost(
     private var scopeCounter = 0
     private var closed = false
 
+    /** See [setSyncPaused]. */
+    private var syncPaused = false
+
     val activeStore: ProfileSyncStore?
         get() = active.value?.store
 
@@ -330,6 +333,18 @@ class ActiveProfileHost(
     }
 
     /**
+     * Pauses the sync stream of the active profile, and of every profile connected from now on, while [paused]: such
+     * as while nobody uses the app, which then neither keeps a connection open nor applies what other devices change.
+     * See [ProfileSyncStore.setPaused].
+     */
+    suspend fun setSyncPaused(paused: Boolean) {
+        switchMutex.withLock {
+            syncPaused = paused
+            active.value?.store?.setPaused(paused)
+        }
+    }
+
+    /**
      * Clears persisted session state (when a [sessionStore] is configured and
      * [clearPersistedSession] is `true`), disconnects and closes any active authenticated profile
      * store, and falls back to an isolated local offline-first store on [connectionFactory].
@@ -452,6 +467,7 @@ class ActiveProfileHost(
                 options = config.storeOptions,
             )
             store = opened
+            opened.setPaused(syncPaused)
             opened.connect(options = config.syncOptions)
             swapActiveLocked(store = opened, ownedApiClient = ownedApiClient)
             attached = true
@@ -481,6 +497,7 @@ class ActiveProfileHost(
         if (active.value?.store === store) {
             return
         }
+        store.setPaused(syncPaused)
         scopeCounter += 1
         val koinScope = koinApp.koin.createScope<ProfileSession>(
             scopeId = "profile-${store.profileId.value}-$scopeCounter",

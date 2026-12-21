@@ -9,8 +9,11 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
@@ -21,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import quay.data.download.DEFAULT_STREAM_CACHE_BYTES
@@ -37,6 +41,9 @@ private const val KEY_TRACKED_SERIES = "smart_download_series"
 private const val KEY_PAUSE_METERED = "pause_on_metered"
 private const val KEY_STREAM_CACHE_BYTES = "stream_cache_bytes"
 private const val NOTIFY_STEP_PERCENT = 3
+
+/** How long a network that turned unmetered keeps the CPU awake for a waiting download to start again. */
+private const val NETWORK_CHANGE_WAKE_MS = 30_000L
 private val FINAL_STATUSES = setOf(DownloadStatus.DONE, DownloadStatus.FAILED)
 
 /**
@@ -67,6 +74,12 @@ internal object PhoneDownloads {
     /** Whether any download is queued or running; [DownloadService] keeps Quay alive in the background meanwhile. */
     val running get() = engine.running
 
+    /** Whether a download is fetching now; only then does [DownloadService] keep the CPU awake. */
+    val transferring get() = engine.transferring
+
+    /** Whether the default network is metered, as Android reports each change. */
+    private val metered = MutableStateFlow(true)
+
     /** Sets up downloads and the stream cache; call once from [QuayApplication.onCreate]. */
     @androidx.annotation.OptIn(UnstableApi::class)
     fun init(app: QuayApplication) {
@@ -90,6 +103,8 @@ internal object PhoneDownloads {
                 }
             },
         )
+        // Before the engine reads it; it follows each change once the engine is there.
+        metered.value = isNetworkMetered(app)
         engine = HlsDownloads(
             cache = streamCache,
             scope = app.appScope,
@@ -97,7 +112,9 @@ internal object PhoneDownloads {
             streamUrl = { videoId -> app.phoneAuth.downloadStreamUrl(videoId) },
             pauseOnMetered = pauseOnMetered,
             isMetered = { isNetworkMetered(app) },
+            meteredUpdates = metered,
         )
+        watchMetered(app)
         // Where the stream cache was before it moved in with the downloads.
         app.appScope.launch { File(app.cacheDir, "stream").deleteRecursively() }
         app.appScope.launch { engine.refresh() }
@@ -127,6 +144,32 @@ internal object PhoneDownloads {
 
     private fun isNetworkMetered(context: Context): Boolean =
         context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+
+    /**
+     * Follows whether the default network is metered as Android reports it, so a download paused for an unmetered
+     * network waits without a timer, and goes on as soon as Wi-Fi is there. The CPU is kept awake for a moment then,
+     * until the download takes it over ([DownloadService]).
+     */
+    private fun watchMetered(app: QuayApplication) {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return
+        val wake = app.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quay:network-change")
+            .apply { setReferenceCounted(false) }
+        connectivity.registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                // Asked again rather than read from the capabilities, so it means just what the check before did.
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = update()
+
+                override fun onLost(network: Network) = update()
+
+                private fun update() {
+                    val now = connectivity.isActiveNetworkMetered
+                    val was = metered.getAndUpdate { now }
+                    if (was && !now && engine.running.value) wake.acquire(NETWORK_CHANGE_WAKE_MS)
+                }
+            },
+        )
+    }
 
     /** The playlist a finished download plays from, or null. */
     fun localPlaylistUri(videoId: String): Uri? =

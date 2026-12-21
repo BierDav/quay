@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -88,6 +90,12 @@ class HlsDownloads(
     private val http: HlsHttp = HlsHttp(),
     private val retryDelaysMs: List<Long> = DOWNLOAD_RETRY_DELAYS_MS,
     private val meteredRecheckMs: Long = METERED_RECHECK_MS,
+    /**
+     * Whether the network is metered, as the platform reports each change; when given, it replaces asking
+     * [isMetered] every [meteredRecheckMs], so a download paused for a metered network wakes nothing until the
+     * network changes.
+     */
+    private val meteredUpdates: StateFlow<Boolean>? = null,
 ) {
     private val states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     private val jobs = MutableStateFlow<Map<String, Job>>(emptyMap())
@@ -103,6 +111,14 @@ class HlsDownloads(
 
     /** Whether any download is queued or running, so the app keeps itself alive in the background. */
     val running: StateFlow<Boolean> = jobs.map { it.isNotEmpty() }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /**
+     * Whether a download is fetching now, or about to, rather than queued or waiting for a player or an unmetered
+     * network: only then does it need the CPU kept awake.
+     */
+    val transferring: StateFlow<Boolean> =
+        states.map { all -> all.values.any { it.status == DownloadStatus.DOWNLOADING } }
+            .stateIn(scope, SharingStarted.Eagerly, false)
 
     private val root: Path get() = cache.root
 
@@ -419,41 +435,57 @@ class HlsDownloads(
         // The server's playlists, as a player streaming the video reads them too.
         for ((name, text) in pkg.playlists) cache.putText(videoId, name, text)
 
-        var windowStart = Clock.System.now().toEpochMilliseconds()
-        var windowBytes = 0L
-        suspend fun report() {
-            val sizes = cache.sizes(videoId)
-            val saved = pkg.files.filter { it.name in sizes }
-            val bytes = saved.sumOf { sizes.getValue(it.name) }
-            val elapsed = (Clock.System.now().toEpochMilliseconds() - windowStart).coerceAtLeast(1L)
-            val fraction = (saved.size.toFloat() / pkg.files.size.coerceAtLeast(1)).coerceAtMost(MAX_RUNNING_PROGRESS)
-            set(videoId) {
-                it.copy(
-                    progress = fraction,
-                    bytesPerSecond = windowBytes * 1_000L / elapsed,
-                    bytes = bytes,
-                    totalBytes = totalBytes(pkg.estimatedBytes, bytes),
-                )
-            }
-        }
-        report()
-        for (file in pkg.files) {
-            if (cache.has(videoId, file.name)) continue
-            // A player streaming this video saves its files meanwhile, which shows as the download's progress.
-            if (awaitNetwork(videoId, whileStreaming = ::report)) return false
-            cache.save(videoId, file.name) { part ->
-                retryTransient(::isTransientDownloadFailure, retryDelaysMs) {
-                    http.file(file.url(stream.url), part) { windowBytes += it }
+        val progress = PassProgress(pkg, Clock.System.now().toEpochMilliseconds())
+        progress.recount(cache.sizes(videoId))
+        report(videoId, progress, now = true)
+        try {
+            for (file in pkg.files) {
+                if (cache.has(videoId, file.name)) continue
+                // A player streaming this video saves its files meanwhile, which shows as the download's progress.
+                val paused = awaitNetwork(videoId) {
+                    progress.recount(cache.sizes(videoId))
+                    report(videoId, progress, now = true)
                 }
+                if (paused) return false
+                val size = cache.save(videoId, file.name) { part ->
+                    retryTransient(::isTransientDownloadFailure, retryDelaysMs) {
+                        http.file(file.url(stream.url), part) { progress.received += it }
+                    }
+                }
+                progress.saved(size)
+                currentCoroutineContext().ensureActive()
+                report(videoId, progress, now = false)
             }
-            currentCoroutineContext().ensureActive()
-            report()
+        } finally {
+            // What it got so far shows also when it stops, failed or paused.
+            report(videoId, progress, now = true)
         }
         cache.putText(videoId, ENTRY, pkg.entry)
         // What a player streamed of other variants is of no use offline.
         cache.retain(videoId, pkg.files.map { it.name }.toSet() + pkg.playlists.map { it.first } + ENTRY)
         Path(dir, COMPLETE).writeText("ok")
         return true
+    }
+
+    /**
+     * Shows [progress] at most every [PROGRESS_REPORT_MS], unless [now]: each report reaches the notifications and
+     * every screen that shows downloads.
+     */
+    private fun report(videoId: String, progress: PassProgress, now: Boolean) {
+        val at = Clock.System.now().toEpochMilliseconds()
+        if (!now && at - progress.reportedAt < PROGRESS_REPORT_MS) return
+        progress.reportedAt = at
+        val fraction = progress.fraction
+        val bytes = progress.savedBytes
+        val bytesPerSecond = progress.bytesPerSecond(at)
+        set(videoId) {
+            it.copy(
+                progress = fraction,
+                bytesPerSecond = bytesPerSecond,
+                bytes = bytes,
+                totalBytes = totalBytes(progress.pkg.estimatedBytes, bytes),
+            )
+        }
     }
 
     /** Shows how much of [videoId] is on disk before the download read its package, such as what a player saved. */
@@ -494,7 +526,7 @@ class HlsDownloads(
 
                 pauseOnMetered.value && isMeteredNow() -> {
                     set(videoId) { it.copy(status = DownloadStatus.WAITING_FOR_UNMETERED, bytesPerSecond = 0L) }
-                    delay(meteredRecheckMs)
+                    awaitMeteredChange()
                 }
 
                 else -> {
@@ -506,8 +538,24 @@ class HlsDownloads(
         }
     }
 
-    /** [isMetered] at most every few seconds: on macOS it starts a process. */
+    /**
+     * Waits until the network or the setting may let a download paused for a metered network go on: with
+     * [meteredUpdates], until either changes, which needs no timer that wakes the device; otherwise a few seconds.
+     */
+    private suspend fun awaitMeteredChange() {
+        val updates = meteredUpdates ?: return delay(meteredRecheckMs)
+        // Looks again after a long while too, in case a change was never reported.
+        withTimeoutOrNull(METERED_FALLBACK_MS) {
+            combine(pauseOnMetered, updates) { pause, metered -> pause && metered }.first { !it }
+        }
+    }
+
+    /**
+     * [isMetered] at most every few seconds (on macOS it starts a process); with [meteredUpdates], metered only while
+     * both say so, so an unmetered network a report missed still lets the download go on.
+     */
     private fun isMeteredNow(): Boolean {
+        meteredUpdates?.let { return it.value && isMetered() }
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - meteredCheckedAt >= meteredRecheckMs) {
             metered = isMetered()
@@ -552,9 +600,59 @@ class HlsDownloads(
         const val INTERRUPTED = "Stopped before it finished"
         const val METERED_RECHECK_MS = 5_000L
 
+        /** How long a download waiting for an unmetered network trusts [meteredUpdates] before it asks again. */
+        const val METERED_FALLBACK_MS = 15 * 60_000L
+
+        /** How often a running download shows its progress at most. */
+        const val PROGRESS_REPORT_MS = 1_000L
+
         /** How often the progress of a download shows what a player streaming its video saved. */
         const val STREAM_PROGRESS_MS = 2_000L
         const val MAX_RUNNING_PROGRESS = 0.99f
+    }
+}
+
+/**
+ * What one pass of a download has of [pkg] on disk: counted once, then kept up as each file is saved. A film has
+ * thousands of files, and counting them all again after each one cost more CPU than receiving them.
+ */
+private class PassProgress(val pkg: HlsPackage, private val startedAt: Long) {
+    var savedFiles = 0
+        private set
+    var savedBytes = 0L
+        private set
+
+    /** Bytes received in this pass, for its speed. */
+    var received = 0L
+
+    /** When it was last shown. */
+    var reportedAt = Long.MIN_VALUE
+
+    val fraction: Float
+        get() = (savedFiles.toFloat() / pkg.files.size.coerceAtLeast(1)).coerceAtMost(
+            HlsDownloads.MAX_RUNNING_PROGRESS,
+        )
+
+    fun bytesPerSecond(now: Long) = received * MILLIS_PER_SECOND / (now - startedAt).coerceAtLeast(1L)
+
+    /** Counts what of the package is in [sizes], the files on disk, such as after a player saved some. */
+    fun recount(sizes: Map<String, Long>) {
+        savedFiles = 0
+        savedBytes = 0L
+        for (file in pkg.files) {
+            val size = sizes[file.name] ?: continue
+            savedFiles++
+            savedBytes += size
+        }
+    }
+
+    fun saved(size: Long) {
+        savedFiles++
+        savedBytes += size
+    }
+
+    private companion object {
+        const val MILLIS_PER_SECOND = 1_000L
     }
 }
 
@@ -597,6 +695,7 @@ internal class HlsPackage(
             val playlistRefs = offlinePlaylists(master)
             check(playlistRefs.all(::isSafeFileName)) { UNSUPPORTED }
             val files = mutableListOf<HlsFile>()
+            val names = HashSet<String>()
             val playlists = mutableListOf(masterName to masterText)
             val texts = StringBuilder(masterText)
             var estimatedBytes = 0L
@@ -607,7 +706,7 @@ internal class HlsPackage(
                 // A package still being made lists only part of the video; only a finished one is kept offline.
                 check(media.ended) { STILL_PACKAGED }
                 if (ref == variant.uri) estimatedBytes = estimateBytes(variant, media)
-                for (name in media.fileNames()) if (files.none { it.name == name }) files += HlsFile(name, ref)
+                for (name in media.fileNames()) if (names.add(name)) files += HlsFile(name, ref)
                 playlists += ref to text
             }
             return HlsPackage(files, playlists, offlineEntry(masterText), texts.toString(), estimatedBytes)
