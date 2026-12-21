@@ -154,9 +154,18 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 					}
 					send(offsets[i], offsets[i+4])
 				}
-				f.waitFor(t, "both live renditions", func() bool {
-					v := f.video(t, video.ID)
-					return v.PackagingID != nil && hasBothVideoPlaylists([]byte(f.storage.text(videoPrefix(video.ID)+"/"+v.PackagingID.String()+"/master.m3u8")))
+				// The master is stored before the first playable duration is committed.
+				// Playback needs that commit, and this test inspects both renditions.
+				f.waitFor(t, "both live renditions and playback readiness", func() bool {
+					row, queryErr := f.db.Queries().GetPlayableVideo(f.ctx, video.ID)
+					if queryErr != nil {
+						t.Fatal(queryErr)
+					}
+					if row.Video.PackagingID == nil || row.PlayableSeconds == nil || *row.PlayableSeconds <= 0 {
+						return false
+					}
+					prefix := videoPrefix(video.ID) + "/" + row.Video.PackagingID.String()
+					return hasBothVideoPlaylists([]byte(f.storage.text(prefix + "/master.m3u8")))
 				})
 			}
 			playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
