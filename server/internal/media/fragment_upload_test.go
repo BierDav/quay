@@ -364,3 +364,23 @@ func TestFragmentCropEncodeBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestFragmentCheckpointPreservesDolbyVisionDecision(t *testing.T) {
+	t.Parallel()
+	var probe probeResult
+	if err := json.Unmarshal([]byte(`{"streams":[{"codec_type":"video","codec_name":"hevc","width":3840,"height":2160,"side_data_list":[{"side_data_type":"DOVI configuration record"}]}]}`), &probe); err != nil {
+		t.Fatal(err)
+	}
+	source := func() io.Reader { t.Fatal("unexpected crop sampling for HEVC"); return nil }
+	cp := fragmentCheckpoint{HeadSeconds: 49}
+	cp.decideCrop(t.Context(), probe, source)
+	if !cp.DolbyVision || !cp.CropConfident || cp.Crop != nil {
+		t.Fatalf("Dolby Vision checkpoint: %+v", cp)
+	}
+	probe.Streams[0].SideData = nil
+	plain := fragmentCheckpoint{HeadSeconds: 42}
+	plain.decideCrop(t.Context(), probe, source)
+	if plain.DolbyVision || plain.CropConfident || plain.Crop != nil {
+		t.Fatalf("plain HEVC checkpoint: %+v", plain)
+	}
+}
