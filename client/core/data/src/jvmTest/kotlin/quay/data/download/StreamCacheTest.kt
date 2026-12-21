@@ -88,6 +88,38 @@ class StreamCacheTest {
     }
 
     @Test
+    fun reportsWhereThePictureAndTheSoundAreBothOnDisk() = runBlocking<Unit> {
+        val cache = cache()
+        val session = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+        assertTrue(session.awaitReady())
+        assertEquals(emptyList(), session.cachedSeconds(), "something was on disk before the player asked for it")
+        // Opened two minutes in, so fetching ahead starts there and never reaches back to the start.
+        session.position(120.0)
+        listOf(session.entryName, "main.m3u8", "audio-0.m3u8").forEach { session.file(it) }
+        eventually("the rest of the video is cached") {
+            cached("v1", "main").size == 20 && cached("v1", "audio-0").size == 20
+        }
+        assertEquals(listOf(120.0..240.0), session.cachedSeconds())
+
+        // A seek back to the start reads the first segment of the picture: without its sound, it is not on hand.
+        session.file(server.segmentName("main", 0))
+        assertEquals(listOf(120.0..240.0), session.cachedSeconds())
+        session.file(server.segmentName("audio-0", 0))
+        assertEquals(listOf(0.0..6.0, 120.0..240.0), session.cachedSeconds())
+
+        // With only the sound playing, the picture does not count.
+        session.fetchVideo(false)
+        session.file(server.segmentName("audio-0", 1))
+        assertEquals(listOf(0.0..12.0, 120.0..240.0), session.cachedSeconds())
+
+        // Opened again, as after a failure: what is on disk shows before the player asks for any playlist.
+        session.close()
+        val again = cache.open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+        assertTrue(again.awaitReady())
+        assertEquals(listOf(0.0..6.0, 120.0..240.0), again.cachedSeconds())
+    }
+
+    @Test
     fun fetchesAVideoWithItsSoundInsideAheadWhileThePictureIsOff() = runBlocking<Unit> {
         // One or no audio track: the server puts the sound in the video's own playlist.
         val muxed = """
