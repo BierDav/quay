@@ -374,10 +374,10 @@ func TestLivePackagePlaysBeforeTheUploadEnds(t *testing.T) {
 	if len(finalFiles) <= len(liveFiles) || !slicesHavePrefix(finalFiles, liveFiles) {
 		t.Fatalf("the finished playlist %v does not go on from the live one %v", finalFiles, liveFiles)
 	}
-	// Players of the EVENT playlist may still play it, so no package with its
-	// black bars cut is swapped in; `quay trim-bars` looks for them later.
+	// The upload paused after two chunks until playback started. The head
+	// sample timed out, so `quay trim-bars` looks for them later.
 	if after := f.video(t, video.ID); after.CropCheckedAt != nil || after.S3Prefix == nil || *after.S3Prefix != livePrefix {
-		t.Fatalf("the live package was checked for black bars or swapped: prefix %v, checked %v", after.S3Prefix, after.CropCheckedAt)
+		t.Fatalf("the timed-out sample was marked checked or the package swapped: prefix %v, checked %v", after.S3Prefix, after.CropCheckedAt)
 	}
 
 	// The chunks go once the package is done.

@@ -27,9 +27,34 @@ const fragmentBatchTimeout = 2 * time.Minute
 var fragmentedInput = []string{"-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0"}
 
 type fragmentCheckpoint struct {
-	Master string
-	Media  map[string]fragmentPlaylist
-	Bytes  int64
+	HeldOffsets   []int64
+	HeadSeconds   float64
+	CompleteHead  bool
+	Crop          *model.VideoCrop
+	CropConfident bool
+	DolbyVision   bool
+	Master        string
+	Media         map[string]fragmentPlaylist
+	Bytes         int64
+}
+
+// An existing playlist fixes the dimensions, including checkpoints from
+// before crop detection. A nil crop is a decision too.
+func (cp *fragmentCheckpoint) decideCrop(ctx context.Context, probe probeResult, source func() io.Reader) {
+	if cp.Media != nil {
+		return
+	}
+	// Dolby Vision always keeps its bars, regardless of the encode budget.
+	if dolbyVision(probe) {
+		cp.DolbyVision, cp.CropConfident = true, true
+		return
+	}
+	if (cp.HeadSeconds < fragmentHeadSeconds && !cp.CompleteHead) || !canCropFragmentHead(probe, cp.HeadSeconds) {
+		return
+	}
+	sampleCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cp.Crop, cp.CropConfident = headCrop(sampleCtx, fragmentedInput, source(), probe)
 }
 
 func fragmentPrefix(id uuid.UUID) string { return videoPrefix(id) + "/fragments" }
@@ -87,11 +112,18 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 				return decodeErr
 			}
 		}
-		out, err := s.packageFragments(ctx, video.ID, offset, upload.Initialization, batch, &checkpoint)
+		end := offset + length
+		var out sqlcgen.FinishPackagedVideoParams
+		if checkpoint.Media == nil {
+			out, err = s.fragmentHead(ctx, q, video, upload.Initialization, batch, &checkpoint)
+		} else {
+			out, err = s.packageFragments(ctx, video.ID, offset, func() io.Reader {
+				return io.MultiReader(bytes.NewReader(upload.Initialization), bytes.NewReader(batch))
+			}, &checkpoint)
+		}
 		if err != nil {
 			return err
 		}
-		end := offset + length
 		if end == video.SizeBytes {
 			if finishErr := s.finishFragmentPackage(ctx, q, video, out, checkpoint); finishErr != nil {
 				return finishErr
@@ -107,7 +139,7 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 			return saveErr
 		}
 		video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: video.ID, ReceivedBytes: end})
-		if err != nil {
+		if err != nil || checkpoint.Media == nil {
 			return err
 		}
 		playable := checkpoint.Media["main.m3u8"].Seconds
@@ -116,9 +148,8 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 	return video, err
 }
 
-func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int64, init, batch []byte, checkpoint *fragmentCheckpoint) (sqlcgen.FinishPackagedVideoParams, error) {
+func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int64, source func() io.Reader, checkpoint *fragmentCheckpoint) (sqlcgen.FinishPackagedVideoParams, error) {
 	var out sqlcgen.FinishPackagedVideoParams
-	source := func() io.Reader { return io.MultiReader(bytes.NewReader(init), bytes.NewReader(batch)) }
 	probe, err := probeMedia(ctx, fragmentedInput, source())
 	if err != nil {
 		return out, err
@@ -136,7 +167,8 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	// A partial probe reports the end timestamp of this batch, not the
 	// duration of the entire upload. The final package uses its playlist.
 	probe.Format.Duration = ""
-	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, nil, nil, nil); remuxErr != nil {
+	checkpoint.decideCrop(ctx, probe, source)
+	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
 		return out, remuxErr
 	}
 	root, err := os.OpenRoot(dir)
@@ -278,13 +310,22 @@ func (s *Service) finishFragmentPackage(ctx context.Context, q *sqlcgen.Queries,
 	if err := put("master.m3u8", checkpoint.Master); err != nil {
 		return err
 	}
+	// Reserve time for the transaction to finish even if package reads stall.
+	deadline, _ := ctx.Deadline()
+	checkCtx, cancel := context.WithTimeout(ctx, min(15*time.Second, time.Until(deadline)-5*time.Second))
+	defer cancel()
+	open := func(ctx context.Context, name string) (io.ReadCloser, error) {
+		file, _, _, err := s.Storage.Get(ctx, prefix+"/"+name)
+		return file, err
+	}
+	checked := checkLiveCrop(checkCtx, open, out.Video, checkpoint.CropConfident, checkpoint.DolbyVision)
 	if err := retirePreviousPackage(ctx, q, video.TitleID, video.EpisodeID); err != nil {
 		return err
 	}
 	duration := checkpoint.Media["main.m3u8"].Seconds
 	count, err := q.FinishFragmentUpload(ctx, sqlcgen.FinishFragmentUploadParams{
 		ID: video.ID, Prefix: &prefix, PackageBytes: total, DurationSeconds: &duration,
-		Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles,
+		Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles, Crop: checkpoint.Crop, CropCheckedAt: checked,
 	})
 	if err != nil {
 		return err
