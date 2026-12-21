@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -41,8 +42,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -397,6 +400,14 @@ fun PlayerScaffold(
         }
     }
 }
+
+/**
+ * A phone's insets for the player: [safeDrawing], and at the bottom at least the system's own gesture zone
+ * ([systemGestures], Android's mandatory system gestures). With the system bars hidden the bottom of [safeDrawing] is
+ * 0, but a swipe up from the edge still brings them back, so the timeline keeps out of its way.
+ */
+fun playerInsets(safeDrawing: WindowInsets, systemGestures: WindowInsets): WindowInsets =
+    safeDrawing.union(systemGestures.only(WindowInsetsSides.Bottom))
 
 /** The window's insets, as wide on the left as on the right, so the HUD stays centered on the video. */
 internal class PlayerInsets(val side: Dp, val top: Dp, val bottom: Dp) {

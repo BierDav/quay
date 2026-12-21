@@ -1,7 +1,11 @@
 package quay.ui.player
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
@@ -12,9 +16,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -26,9 +32,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
 import com.powersync.DatabaseDriverFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -463,6 +471,86 @@ class PlayerOverlayTest {
         }
 
     @Test
+    fun `a swipe up from the seeker never seeks, while a sideways drag, a tap and a mouse do`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            val fake = showPlayer(tv = false)
+            startPlaying(fake)
+            idle(HUD_TIMEOUT_MS)
+            tapVideo()
+            // Someone bringing back the navigation bar: a finger lands on the seeker and heads up off it.
+            touchSeeker {
+                down(Offset(width * 0.3f, centerY))
+                repeat(SWIPE_STEPS) { moveBy(Offset(width * 0.004f, -height * 0.4f)) }
+                up()
+            }
+            // A flick whose only move past the touch slop is the one it lifts with.
+            touchSeeker {
+                down(Offset(width * 0.3f, centerY))
+                updatePointerTo(0, Offset(width * 0.3f, -height * 2f))
+                up()
+            }
+            // A drag the system takes over partway, as it does with its own gestures.
+            touchSeeker {
+                down(Offset(width * 0.25f, centerY))
+                moveBy(Offset(width * 0.25f, 0f))
+                cancel()
+            }
+            assertTrue(fake.session.seeks.isEmpty(), "swipes up and cancelled drags don't seek: ${fake.session.seeks}")
+
+            touchSeeker {
+                down(Offset(width * 0.25f, centerY))
+                repeat(SWIPE_STEPS) { moveBy(Offset(width * 0.05f, -height * 0.05f)) }
+                up()
+            }
+            assertNear(DURATION_MS / 2, fake.session.seeks.last(), "a sideways drag seeks to where it let go")
+            touchSeeker { click(Offset(width * 0.25f, centerY)) }
+            assertNear(DURATION_MS / 4, fake.session.seeks.last(), "a tap seeks to where it landed")
+            // A mouse seeks from the press on, even heading up first, which on a touch screen would seek nothing.
+            onNodeWithContentDescription("Seek").performMouseInput {
+                moveTo(Offset(width * 0.25f, centerY))
+                press()
+                moveBy(Offset(0f, -height.toFloat()))
+                moveBy(Offset(width * 0.5f, 0f))
+                release()
+            }
+            waitForIdle()
+            assertNear(DURATION_MS * 3 / 4, fake.session.seeks.last(), "a mouse drag seeks")
+            assertEquals(3, fake.session.seeks.size, "one seek each for the drag, the tap and the mouse")
+        }
+
+    @Test
+    fun `the timeline keeps clear of the system's gesture zone at the bottom edge`() =
+        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
+            // A gesture-navigation phone with its bars hidden: nothing to draw around, but the system still takes a
+            // swipe up from the bottom 32 dp, and the back gesture's zones along the sides.
+            val hiddenBars = WindowInsets(0)
+            val gestures = WindowInsets(left = 30.dp, bottom = 32.dp, right = 30.dp)
+            var insets by mutableStateOf(hiddenBars)
+            val fake = showPlayer(tv = false, insets = { insets })
+            startPlaying(fake)
+            idle(HUD_TIMEOUT_MS)
+            tapVideo()
+            val before = onNodeWithContentDescription("Seek").getBoundsInRoot()
+
+            insets = playerInsets(hiddenBars, gestures)
+            idle(TICK_MS)
+            capture("phone-gesture-inset")
+            val after = onNodeWithContentDescription("Seek").getBoundsInRoot()
+            assertEquals(before.bottom - 32.dp, after.bottom, "the seeker moves up by the gesture zone")
+            assertEquals(before.left, after.left, "and only up: the side zones leave it as wide as before")
+
+            // With the bars showing, whichever is taller wins: three-button navigation's 48 dp bar, say.
+            insets = playerInsets(WindowInsets(bottom = 48.dp), gestures)
+            idle(TICK_MS)
+            assertEquals(before.bottom - 48.dp, onNodeWithContentDescription("Seek").getBoundsInRoot().bottom)
+        }
+
+    private fun assertNear(expectedMs: Long, actualMs: Long, message: String) {
+        // The track starts and ends a thumb's inset (10 dp) inside the seeker, which moves a seek a little.
+        assertTrue(abs(actualMs - expectedMs) <= DURATION_MS / 50, "$message, near $expectedMs: $actualMs")
+    }
+
+    @Test
     fun `prolonged buffering retries from the stalled position without an engine error`() =
         runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
             val fake = showPlayer(tv = false)
@@ -584,6 +672,7 @@ class PlayerOverlayTest {
         processing: MutableStateFlow<List<ConnectVideoProcessing>>? = null,
         backend: PlayerBackend = FakeBackend,
         playNext: ((PlaybackRequest) -> Unit)? = null,
+        insets: () -> WindowInsets = { WindowInsets(0) },
         extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
     ): FakePlayer {
         val fake = FakePlayer()
@@ -600,6 +689,7 @@ class PlayerOverlayTest {
                 newPlayer = fake::newPlayer,
                 extras = extras,
                 playNext = playNext,
+                insets = insets(),
             )
         }
         setContent {
@@ -650,6 +740,11 @@ class PlayerOverlayTest {
             down(Offset(width * from, centerY))
             moveTo(Offset(width * to, centerY))
         }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.touchSeeker(gesture: TouchInjectionScope.() -> Unit) {
+        onNodeWithContentDescription("Seek").performTouchInput(gesture)
         waitForIdle()
     }
 
@@ -710,6 +805,7 @@ class PlayerOverlayTest {
         const val START_MS = 12 * 60 * 1_000L
         const val HUD_TIMEOUT_MS = 3_500L
         const val TICK_MS = 300L
+        const val SWIPE_STEPS = 5
         const val OPEN_TIMEOUT_MS = 10_000L
         val ARRIVAL = PlaybackRequest(
             titleId = "0195a000-0000-7000-8000-000000000001",
