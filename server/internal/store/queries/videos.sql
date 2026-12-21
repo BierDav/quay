@@ -233,5 +233,6 @@ WHERE id = $1;
 UPDATE videos
 SET state = 'ready', received_bytes = size_bytes, s3_prefix = sqlc.arg(prefix),
     package_bytes = sqlc.arg(package_bytes), duration_seconds = sqlc.arg(duration_seconds),
-    video = sqlc.arg(video), audio = sqlc.arg(audio), subtitles = sqlc.arg(subtitles), updated_at = now()
+    video = sqlc.arg(video), audio = sqlc.arg(audio), subtitles = sqlc.arg(subtitles),
+    crop = sqlc.arg(crop), crop_checked_at = sqlc.arg(crop_checked_at), updated_at = now()
 WHERE id = sqlc.arg(id) AND state = 'uploading';

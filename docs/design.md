@@ -182,9 +182,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   upload's size. When the last chunk arrives the video turns `packaging`
   under the same attempt; once ffmpeg ends, the playlists become VOD,
   subtitles are added, the rest is stored, and the video is `ready` at the
-  prefix it played from. Its black bars are left for `quay trim-bars`:
-  players may still play the package, so none is swapped in on its own
-  (`crop_checked_at` stays empty). Matroska and WebM,
+  prefix it played from. The worker checks the opening for black bars
+  before making the first segment and keeps the same crop throughout
+  both renditions. Matroska and WebM,
   MPEG-TS and MP4 with its index (`moov`) first can be read front to back;
   any other source (an MP4 with its index at the end, AVI) is released at
   once (`live_packaging` false) and packaged from the queue once complete.
@@ -209,21 +209,39 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
   and some minutes of CPU per film.
-- **Black bars:** bars burned into the picture (a 2.39:1 film letterboxed
-  in a 16:9 frame, a 4:3 show pillarboxed) are cut out, so the video's
-  shape is the picture's and players never show them. After the remux the
-  worker decodes the keyframes of 40 segments spread over the middle 80 % of
-  the video and measures the dark band at each edge. An edge is a bar when
-  90 % of the frames are dark at least that far and half of them end their
-  dark band on that line (dark scenes end theirs anywhere, so they never
-  crop), and only pairs of bars are cut. A video with bars is packaged again
-  with the picture alone encoded (`libx264 -crf 18`, or `libx265 -crf 20`
-  for HEVC in 10 bits): cropping flags in the H.264/HEVC headers would keep
-  the copy, but Apple's decoders ignore their offsets. `videos.crop` keeps
-  the rectangle and `crop_checked_at` when it was looked for; `quay
-  trim-bars [-dry-run] [-video id] [-limit n] [-recheck]` does the same for
-  videos packaged before, from their stored package, and swaps the new
-  package in (the archive then copies it anew).
+- **Black bars:** Quay looks for black bars burned into the picture, such
+  as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
+  The worker samples keyframes from the first three minutes, skipping the
+  first ten seconds and spacing samples at least two seconds apart. It
+  needs six pictures with visible content. The sample gets eight seconds
+  of wall time, including any wait for more upload data.
+  - For `fmp4-fragments-v1` uploads the first PATCH contains only the MP4
+    initialization. The first media PATCH usually contains just four
+    keyframes. Quay decodes that batch and samples one picture per second
+    after the first four seconds. It needs at least twelve non-black
+    pictures with identical bar edges. Playback can start after that PATCH
+    without storing batches for a later encode. An opening that lasts the
+    entire batch can still have a different shape from the rest of the
+    film. The checkpoint keeps the decision, including a decision to leave
+    the picture intact, for every subsequent PATCH.
+  - Quay decodes each sample to grey and measures the dark band at each
+    edge. An edge is a bar when 90 % of frames are dark at least that far
+    and half end their dark band on that line. Only pairs of bars are cut.
+    For a live decision every sampled picture must also fit inside the
+    proposed crop. Quay encodes the cropped picture from the first segment
+    in both renditions (`libx264 -crf 18` for the main rendition, or
+    `libx265 -crf 20` for HEVC, retaining 10-bit video). Dolby Vision
+    keeps its bars.
+  - Once the package is complete Quay checks keyframes from up to 40
+    segments spread over the middle 80 % of the video, sampling shorter
+    videos whole. A seekable upload with nothing published can still be
+    packaged again. Published segments stay in place for existing players.
+    `videos.crop` keeps the rectangle applied to the original picture.
+    A timed-out or insufficient live sample, a failed final check or
+    remaining removable bars leave `crop_checked_at` empty for
+    `quay trim-bars [-dry-run] [-video id] [-limit n] [-recheck]`.
+    That command checks stored packages and swaps in a cropped replacement
+    when needed. The archive then copies it anew.
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
   - `stereo`: AAC for every track (copied if it already is AAC, otherwise
