@@ -250,10 +250,12 @@ internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowI
     val tint = scrimTint(background(), length, edgeAtEnd = rtl, horizontal = true)
     val tv = LocalTvMode.current
     // The blur sits at the start, the window's edge in either direction, with the tint drawn over it.
-    Box(Modifier.fillMaxHeight().width(with(density) { length.toDp() }).drawWithContent {
-        drawContent()
-        drawRect(tint)
-    }) {
+    Box(
+        Modifier.fillMaxHeight().width(with(density) { length.toDp() }).drawWithContent {
+            drawContent()
+            drawRect(tint)
+        },
+    ) {
         // A TV's web engine (32-bit ARM on a Samsung TV) can't afford the live blur: there the tint alone does it.
         if (!tv) {
             val blur = scrimBlur(background(), rail, edgeAtEnd = rtl, horizontal = true)
