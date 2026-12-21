@@ -44,6 +44,7 @@ kotlin {
             // The logos TMDB has as SVGs, which it serves as SVG at every size: without it they fall back to the name.
             implementation(libs.coil.svg)
             implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.datetime)
             implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {

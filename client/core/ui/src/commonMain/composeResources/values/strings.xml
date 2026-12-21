@@ -116,6 +116,7 @@
     <string name="title_choose_season">Choose season</string>
     <string name="title_episode">Episode %1$d</string>
     <string name="title_watched">Watched</string>
+    <string name="title_coming">Coming %1$s</string>
     <string name="title_unavailable">Unavailable</string>
     <string name="title_download_episode">Download episode</string>
     <string name="processing_uploading">Uploading</string>

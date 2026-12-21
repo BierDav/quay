@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -108,10 +109,27 @@ private fun animatedProgress(processing: VideoProcessing): Float? {
     return progress
 }
 
-/** The episode thumbnail shows live processing status or a static unavailable label. */
+private fun episodeBadgeIcon(processing: VideoProcessing?, release: String?): ImageVector = when {
+    processing != null -> processing.icon()
+    release != null -> Icons.Rounded.CalendarMonth
+    else -> Icons.Rounded.VideocamOff
+}
+
+/** Live processing takes precedence over the release date or the unavailable label. */
 @Composable
-internal fun EpisodeStatusBadge(processing: VideoProcessing?, available: Boolean, modifier: Modifier = Modifier) {
+internal fun EpisodeStatusBadge(
+    processing: VideoProcessing?,
+    available: Boolean,
+    airDate: String?,
+    modifier: Modifier = Modifier,
+) {
     if (available && processing == null) return
+    val release = if (processing == null) episodeReleaseLabel(airDate, available) else null
+    EpisodeBadgeContent(processing, release, modifier)
+}
+
+@Composable
+private fun EpisodeBadgeContent(processing: VideoProcessing?, release: String?, modifier: Modifier = Modifier) {
     val failed = processing?.state == VideoState.FAILED
     val statusModifier = if (processing == null) {
         modifier.semantics(mergeDescendants = true) {}
@@ -130,7 +148,7 @@ internal fun EpisodeStatusBadge(processing: VideoProcessing?, available: Boolean
     ) {
         when {
             processing == null || failed -> Icon(
-                processing?.icon() ?: Icons.Rounded.VideocamOff,
+                episodeBadgeIcon(processing, release),
                 contentDescription = null,
                 tint = content,
                 modifier = Modifier.size(16.dp),
@@ -147,7 +165,7 @@ internal fun EpisodeStatusBadge(processing: VideoProcessing?, available: Boolean
             else -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = content)
         }
         Text(
-            processing?.let { processingText(it).line } ?: quayString(Res.string.title_unavailable),
+            processing?.let { processingText(it).line } ?: release ?: quayString(Res.string.title_unavailable),
             style = MaterialTheme.typography.labelMedium,
             color = content,
             maxLines = 1,
