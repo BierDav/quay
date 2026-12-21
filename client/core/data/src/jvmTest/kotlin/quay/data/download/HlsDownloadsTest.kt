@@ -376,7 +376,8 @@ class HlsDownloadsTest {
 
         metered.value = false
         engine.awaitStatus("v1", DownloadStatus.DONE)
-        assertFalse(engine.transferring.value)
+        // Derived from the states, it follows them a moment later.
+        withTimeout(10_000) { engine.transferring.first { !it } }
         assertNotNull(engine.localPlaylist("v1"))
     }
 
