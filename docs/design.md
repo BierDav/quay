@@ -212,21 +212,26 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   and some minutes of CPU per film.
 - **Black bars:** Quay looks for black bars burned into the picture, such
   as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
-  Before publishing, Quay samples keyframes from the first 75 seconds,
+  Before publishing, Quay samples keyframes from the opening,
   skipping the first ten seconds and spacing samples at least three seconds
   apart. It needs six pictures with visible content. Shorter uploads use
   the pictures available when they finish. An opening that fills the whole
   sample can still have a different shape from the rest of the film.
-  - The worker reports `analyzing` while the opening arrives. It allows
+  - The worker samples the first 75 seconds and reports `analyzing` while
+    the opening arrives. It allows
     three minutes overall and waits up to 35 seconds for each missing chunk.
     If either limit expires, packaging continues with the full picture.
   - For `fmp4-fragments-v1` uploads the first PATCH contains only the MP4
     initialization. Quay saves the opening media batches under the upload's
     chunk prefix and commits their offsets without advertising playback.
-    With 14-second batches the sixth media PATCH brings the opening to 84
-    seconds. Quay samples the first 75 seconds and packages all 84 seconds
-    together. The sample gets up to 15 seconds of the two-minute PATCH
-    budget. The checkpoint keeps the crop for every subsequent batch.
+    Quay waits for 40 seconds of video or the end of the upload. With
+    14-second batches the third media PATCH publishes all 42 seconds.
+    The sample gets up to 15 seconds of the two-minute PATCH budget.
+    To keep the opening encode within that budget, Quay only crops H.264
+    up to 1920×1080 when the combined opening covers at most 45 seconds.
+    HEVC, larger sources and longer openings keep the full picture on
+    this path. The worker retains its wider codec and resolution support.
+    The checkpoint keeps the decision for every subsequent batch.
     Quay holds at most 32 batches or 128 MiB. If another batch would exceed
     either limit before the sample is complete, playback starts with the
     full picture. Successful publication schedules cleanup of the held

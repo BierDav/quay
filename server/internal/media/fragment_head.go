@@ -18,6 +18,29 @@ import (
 // triggering PATCH is already in memory and never needs a staged copy.
 const maxFragmentHeadBytes = 128 << 20
 
+// The API node encoded cropped 1080p H.264 plus the fallback at 0.70×
+// realtime under load. Three typical Ferry batches cover 42 seconds and
+// take about 60 seconds to encode. Cap the crop at 45 seconds to leave
+// room for probing, storage and the commit within fragmentBatchTimeout.
+const (
+	fragmentHeadSeconds    = 40
+	maxFragmentCropSeconds = 45
+)
+
+// The worker has a separate encoding budget. Only the synchronous PATCH
+// path needs these limits on the cost of encoding the main rendition.
+func canCropFragmentHead(probe probeResult, seconds float64) bool {
+	if seconds <= 0 || seconds > maxFragmentCropSeconds {
+		return false
+	}
+	for _, stream := range probe.Streams {
+		if stream.Type == "video" && stream.Disposition.AttachedPic == 0 {
+			return stream.Codec == "h264" && stream.Width > 0 && stream.Width <= 1920 && stream.Height > 0 && stream.Height <= 1080
+		}
+	}
+	return false
+}
+
 // fragmentHead commits each held batch with its tus offset. The first
 // publication reads the original fragments in order, with just one init.
 // Cleanup commits with publication so a failed PATCH can replay the head.
@@ -30,7 +53,7 @@ func (s *Service) fragmentHead(ctx context.Context, q *sqlcgen.Queries, video sq
 		return out, errors.Join(ErrUploadInput, err)
 	}
 	cp.HeadSeconds += seconds
-	if end < video.SizeBytes && cp.HeadSeconds < cropHeadSeconds && end-int64(len(init)) <= maxFragmentHeadBytes && len(cp.HeldOffsets) < 32 {
+	if end < video.SizeBytes && cp.HeadSeconds < fragmentHeadSeconds && end-int64(len(init)) <= maxFragmentHeadBytes && len(cp.HeldOffsets) < 32 {
 		key := offsetChunkKey(video.ID, offset)
 		if err = s.Storage.Put(ctx, key, bytes.NewReader(batch), int64(len(batch)), "application/octet-stream"); err != nil {
 			return out, err

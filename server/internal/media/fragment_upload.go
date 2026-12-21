@@ -150,7 +150,8 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	probe.Format.Duration = ""
 	// An existing playlist fixes the dimensions, including checkpoints from
 	// before crop detection. A nil crop is a decision too.
-	if checkpoint.Media == nil && (checkpoint.HeadSeconds >= cropHeadSeconds || checkpoint.CompleteHead) {
+	if checkpoint.Media == nil && (checkpoint.HeadSeconds >= fragmentHeadSeconds || checkpoint.CompleteHead) &&
+		canCropFragmentHead(probe, checkpoint.HeadSeconds) {
 		sampleCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		checkpoint.Crop, checkpoint.CropConfident = headCrop(sampleCtx, fragmentedInput, source(), probe)
 		cancel()
