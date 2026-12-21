@@ -20,7 +20,13 @@ type fragmentPlaylist struct {
 	Entries    string
 }
 
-func (p fragmentPlaylist) appendBatch(text string, names map[string]string, reuseInit bool) (fragmentPlaylist, error) {
+// appendBatch adds the entries of one batch's playlist text, naming files by
+// names. measure says how long a segment plays; it is asked only for a segment
+// the playlist gives no length: FFmpeg 5.1 writes `#EXTINF:0.000000` for a
+// batch's last audio segment when that holds a single packet.
+func (p fragmentPlaylist) appendBatch(
+	text string, names map[string]string, reuseInit bool, measure func(name string) (float64, error),
+) (fragmentPlaylist, error) {
 	var entries strings.Builder
 	var durationLine string
 	segments := 0
@@ -37,8 +43,13 @@ func (p fragmentPlaylist) appendBatch(text string, names map[string]string, reus
 		case strings.HasPrefix(line, "#EXTINF:"):
 			durationLine = line
 		case line != "" && !strings.HasPrefix(line, "#"):
-			value, _, _ := strings.Cut(strings.TrimPrefix(durationLine, "#EXTINF:"), ",")
+			value, title, _ := strings.Cut(strings.TrimPrefix(durationLine, "#EXTINF:"), ",")
 			duration, err := strconv.ParseFloat(value, 64)
+			if err == nil && duration == 0 && names[line] != "" && measure != nil {
+				if duration, err = measure(line); err == nil {
+					durationLine = fmt.Sprintf("#EXTINF:%.6f,%s", duration, title)
+				}
+			}
 			if err != nil || duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) || names[line] == "" {
 				return fragmentPlaylist{}, errors.New("invalid fragment playlist media entry")
 			}

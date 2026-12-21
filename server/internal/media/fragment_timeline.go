@@ -284,3 +284,133 @@ type fragmentTrackRange struct {
 	First int64
 	End   int64
 }
+
+// trailingFragmentSeconds measures how long the last segment of a batch plays:
+// from its first decode time (tfdt) to the end its track reaches in the batch
+// (tracks, in each track's timescale from init's mdhd, as fragmentTrackRanges
+// reads them). FFmpeg 5.1 can end a batch's audio with a one-packet segment
+// that stores no duration for that packet and gets `#EXTINF:0.000000`; the
+// batch's end still accounts for the packet, and the next batch starts there.
+func trailingFragmentSeconds(init, segment []byte, tracks map[uint32]fragmentTrackRange) (float64, error) {
+	timescales := make(map[uint32]uint32)
+	err := walkMP4Boxes(init, func(kind string, moov []byte) error {
+		if kind != "moov" {
+			return nil
+		}
+		return walkMP4Boxes(moov, func(kind string, trak []byte) error {
+			if kind != "trak" {
+				return nil
+			}
+			return readTrackTimescale(trak, timescales)
+		})
+	})
+	if err != nil {
+		return 0, err
+	}
+	starts := make(map[uint32]int64)
+	err = walkMP4Boxes(segment, func(kind string, moof []byte) error {
+		if kind != "moof" {
+			return nil
+		}
+		return walkMP4Boxes(moof, func(kind string, traf []byte) error {
+			if kind != "traf" {
+				return nil
+			}
+			return readTrackStart(traf, starts)
+		})
+	})
+	if err != nil {
+		return 0, err
+	}
+	seconds := 0.0
+	for track, start := range starts {
+		batch, ok := tracks[track]
+		end := batch.End
+		scale := timescales[track]
+		if !ok || scale == 0 || end <= start {
+			return 0, fmt.Errorf("track %d has no length in its batch: %w", track, errFragmentTimeline)
+		}
+		seconds = max(seconds, float64(end-start)/float64(scale))
+	}
+	if seconds <= 0 {
+		return 0, errFragmentTimeline
+	}
+	return seconds, nil
+}
+
+// readTrackTimescale records a trak's track ID with its media timescale.
+func readTrackTimescale(trak []byte, timescales map[uint32]uint32) error {
+	var track, scale uint32
+	err := walkMP4Boxes(trak, func(kind string, box []byte) error {
+		switch kind {
+		case "tkhd":
+			// Version and flags, creation and modification times, then the track ID.
+			offset := 12
+			if len(box) > 0 && box[0] == 1 {
+				offset = 20
+			}
+			if len(box) < offset+4 {
+				return errFragmentTimeline
+			}
+			track = binary.BigEndian.Uint32(box[offset:])
+		case "mdia":
+			return walkMP4Boxes(box, func(kind string, mdhd []byte) error {
+				if kind != "mdhd" {
+					return nil
+				}
+				offset := 12
+				if len(mdhd) > 0 && mdhd[0] == 1 {
+					offset = 20
+				}
+				if len(mdhd) < offset+4 {
+					return errFragmentTimeline
+				}
+				scale = binary.BigEndian.Uint32(mdhd[offset:])
+				return nil
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if track == 0 || scale == 0 {
+		return errFragmentTimeline
+	}
+	timescales[track] = scale
+	return nil
+}
+
+// readTrackStart records the earliest decode time of a traf's track.
+func readTrackStart(traf []byte, starts map[uint32]int64) error {
+	var track uint32
+	return walkMP4Boxes(traf, func(kind string, box []byte) error {
+		switch kind {
+		case "tfhd":
+			if len(box) < 8 {
+				return errFragmentTimeline
+			}
+			track = binary.BigEndian.Uint32(box[4:])
+		case "tfdt":
+			if track == 0 || len(box) < 8 {
+				return errFragmentTimeline
+			}
+			var start uint64
+			switch {
+			case box[0] == 1 && len(box) >= 12:
+				start = binary.BigEndian.Uint64(box[4:])
+			case box[0] == 0:
+				start = uint64(binary.BigEndian.Uint32(box[4:]))
+			default:
+				return errFragmentTimeline
+			}
+			if start > math.MaxInt64 {
+				return errFragmentTimeline
+			}
+			if previous, ok := starts[track]; !ok || int64(start) < previous {
+				starts[track] = int64(start)
+			}
+		}
+		return nil
+	})
+}
