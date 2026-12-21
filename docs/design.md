@@ -159,8 +159,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`). Each
   unfinished upload reserves its declared size for the package. Ordinary
   uploads reserve the same amount again for the source stored in S3.
-  Live fragment uploads package each batch directly, so they only reserve
-  space for the package. Ready videos count at their actual package size.
+  Fragmented uploads reserve up to 128 MiB extra for the opening batches,
+  capped at the declared upload size. Ready videos count at their actual
+  package size.
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
 - **Packaging while it uploads:** besides the queue, every worker packages
@@ -182,9 +183,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   upload's size. When the last chunk arrives the video turns `packaging`
   under the same attempt; once ffmpeg ends, the playlists become VOD,
   subtitles are added, the rest is stored, and the video is `ready` at the
-  prefix it played from. Its black bars are left for `quay trim-bars`:
-  players may still play the package, so none is swapped in on its own
-  (`crop_checked_at` stays empty). Matroska and WebM,
+  prefix it played from. The worker checks the opening for black bars
+  before making the first segment and keeps the same crop throughout
+  both renditions. Matroska and WebM,
   MPEG-TS and MP4 with its index (`moov`) first can be read front to back;
   any other source (an MP4 with its index at the end, AVI) is released at
   once (`live_packaging` false) and packaged from the queue once complete.
@@ -209,21 +210,52 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
   and some minutes of CPU per film.
-- **Black bars:** bars burned into the picture (a 2.39:1 film letterboxed
-  in a 16:9 frame, a 4:3 show pillarboxed) are cut out, so the video's
-  shape is the picture's and players never show them. After the remux the
-  worker decodes the keyframes of 40 segments spread over the middle 80 % of
-  the video and measures the dark band at each edge. An edge is a bar when
-  90 % of the frames are dark at least that far and half of them end their
-  dark band on that line (dark scenes end theirs anywhere, so they never
-  crop), and only pairs of bars are cut. A video with bars is packaged again
-  with the picture alone encoded (`libx264 -crf 18`, or `libx265 -crf 20`
-  for HEVC in 10 bits): cropping flags in the H.264/HEVC headers would keep
-  the copy, but Apple's decoders ignore their offsets. `videos.crop` keeps
-  the rectangle and `crop_checked_at` when it was looked for; `quay
-  trim-bars [-dry-run] [-video id] [-limit n] [-recheck]` does the same for
-  videos packaged before, from their stored package, and swaps the new
-  package in (the archive then copies it anew).
+- **Black bars:** Quay looks for black bars burned into the picture, such
+  as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
+  Before publishing, Quay samples keyframes from the opening,
+  skipping the first ten seconds and spacing samples at least three seconds
+  apart. It needs six pictures with visible content. Shorter uploads use
+  the pictures available when they finish. An opening that fills the whole
+  sample can still have a different shape from the rest of the film.
+  - The worker samples the first 75 seconds and reports `analyzing` while
+    the opening arrives. It allows
+    three minutes overall and waits up to 35 seconds for each missing chunk.
+    If either limit expires, packaging continues with the full picture.
+  - For `fmp4-fragments-v1` uploads the first PATCH contains only the MP4
+    initialization. Quay saves the opening media batches under the upload's
+    chunk prefix and commits their offsets without advertising playback.
+    Quay waits for 40 seconds of video or the end of the upload. With
+    14-second batches the third media PATCH publishes all 42 seconds.
+    The sample gets up to 15 seconds of the two-minute PATCH budget.
+    To keep the opening encode within that budget, Quay only crops H.264
+    up to 1920×1080 when the combined opening covers at most 45 seconds.
+    HEVC, larger sources and longer openings keep the full picture on
+    this path. The worker retains its wider codec and resolution support.
+    The checkpoint keeps the decision for every subsequent batch.
+    Quay holds at most 32 batches or 128 MiB. If another batch would exceed
+    either limit before the sample is complete, playback starts with the
+    full picture. Successful publication schedules cleanup of the held
+    batches in the same transaction. Failed requests can replay them, and
+    abandoned uploads use the usual chunk cleanup.
+  - Quay decodes each sample to grey and measures the dark band at each
+    edge. An edge is a bar when 90 % of frames are dark at least that far
+    and half end their dark band on that line. Only pairs of bars are cut.
+    For a live decision every sampled picture must also fit inside the
+    proposed crop. Quay encodes the cropped picture from the first segment
+    in both renditions (`libx264 -crf 18` for the main rendition, or
+    `libx265 -crf 20` for HEVC, retaining 10-bit video). Dolby Vision
+    keeps its bars. Live detection also skips videos with a display matrix
+    because rotation can change the coordinates of the crop.
+  - Once the package is complete Quay checks keyframes from up to 40
+    segments spread over the middle 80 % of the video, sampling shorter
+    videos whole. A seekable upload with nothing published can still be
+    packaged again. Published segments stay in place for existing players.
+    `videos.crop` keeps the rectangle applied to the original picture.
+    A timed-out or insufficient live sample, an inconclusive final check or
+    remaining removable bars leave `crop_checked_at` empty for
+    `quay trim-bars [-dry-run] [-video id] [-limit n] [-recheck]`.
+    That command checks stored packages and swaps in a cropped replacement
+    when needed. The archive then copies it anew.
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
   - `stereo`: AAC for every track (copied if it already is AAC, otherwise

@@ -269,8 +269,9 @@ const finishFragmentUpload = `-- name: FinishFragmentUpload :execrows
 UPDATE videos
 SET state = 'ready', received_bytes = size_bytes, s3_prefix = $1,
     package_bytes = $2, duration_seconds = $3,
-    video = $4, audio = $5, subtitles = $6, updated_at = now()
-WHERE id = $7 AND state = 'uploading'
+    video = $4, audio = $5, subtitles = $6,
+    crop = $7, crop_checked_at = $8, updated_at = now()
+WHERE id = $9 AND state = 'uploading'
 `
 
 type FinishFragmentUploadParams struct {
@@ -280,6 +281,8 @@ type FinishFragmentUploadParams struct {
 	Video           *model.VideoInfo
 	Audio           model.TrackList
 	Subtitles       model.TrackList
+	Crop            *model.VideoCrop
+	CropCheckedAt   *time.Time
 	ID              uuid.UUID
 }
 
@@ -291,6 +294,8 @@ func (q *Queries) FinishFragmentUpload(ctx context.Context, arg FinishFragmentUp
 		arg.Video,
 		arg.Audio,
 		arg.Subtitles,
+		arg.Crop,
+		arg.CropCheckedAt,
 		arg.ID,
 	)
 	if err != nil {
@@ -1107,7 +1112,8 @@ func (q *Queries) RequeueInterruptedPackage(ctx context.Context, arg RequeueInte
 const reservedMediaBytes = `-- name: ReservedMediaBytes :one
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.package_bytes
                          WHEN v.state IN ('uploading','queued','packaging') THEN
-                              v.size_bytes * CASE WHEN fu.video_id IS NULL THEN 2 ELSE 1 END
+                              v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
+                                                  ELSE LEAST(v.size_bytes, 134217728) END
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
 LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id
