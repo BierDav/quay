@@ -37,7 +37,9 @@ it has no public API, so these were compared (December 2026):
   The worker fetches a small thumbnail for each distinct artwork path and
   keeps a 28-character BlurHash. PowerSync delivers completed library previews
   to everyone. Search and recommendation previews go only to the profile
-  that received the results and expire after seven days without a new lookup.
+  that received the results. The worker removes them from synced storage
+  seven days after the last lookup. Each open library can keep up to 128
+  decoded previews in memory until eviction or the end of the session.
   The server also generates private previews for profile photos on the HTTPS
   origin of the configured OIDC issuer. It declines redirects and other hosts.
   Clients start loading the full image immediately, even when a preview has

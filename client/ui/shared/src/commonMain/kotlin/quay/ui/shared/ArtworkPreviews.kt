@@ -88,7 +88,8 @@ fun ArtworkImage(
     val context = LocalPlatformContext.current
     val request = remember(context, model) { ImageRequest.Builder(context).data(model).crossfade(220).build() }
     var loaded by remember(model) { mutableStateOf(false) }
-    val preview = if (loaded) null else rememberArtworkPreview(model)
+    var failed by remember(model) { mutableStateOf(false) }
+    val preview = if (loaded || failed) null else rememberArtworkPreview(model)
     var backing by remember(model) { mutableStateOf(preview ?: fallback) }
     LaunchedEffect(preview, loaded, fallback) {
         if (!loaded) {
@@ -120,6 +121,6 @@ fun ArtworkImage(
         contentScale = contentScale,
         alpha = alpha,
         onSuccess = { loaded = true },
-        onError = { if (fallback != null) backing = fallback },
+        onError = { if (fallback != null) failed = true },
     )
 }

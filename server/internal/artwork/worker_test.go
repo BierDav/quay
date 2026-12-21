@@ -163,6 +163,18 @@ func TestPrivateCatalogPreviews(t *testing.T) {
 		}
 	}
 	check(1)
+	// A second lookup within the first day must restart the full seven days.
+	if _, err := db.Pool().Exec(ctx, "UPDATE profile_image_placeholders SET updated_at = now() - interval '23 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	remember("first", "/search.jpg")
+	if _, err := db.Pool().Exec(ctx, "UPDATE profile_image_placeholders SET updated_at = updated_at - interval '6 days 12 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := refresh(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
 	remember("second", "/search.jpg")
 	check(2)
 	if found, err := process(ctx, q, srv.Client(), srv.URL); found || err != nil {
