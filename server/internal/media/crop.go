@@ -225,10 +225,9 @@ func packageBars(ctx context.Context, open packageOpener, width, height int) ([]
 	return frames, nil
 }
 
-// Both upload paths collect about a minute of picture after opening logos.
-// FFmpeg stops at the end of a shorter upload. A stalled growing source has
-// its own shorter read timeout, independent of the packaging reader.
-const cropHeadSeconds = 75
+// A growing worker source has a separate idle timeout. Fragmented uploads
+// supply a shorter, already bounded opening and are sampled to its end.
+const workerHeadSeconds = 75
 
 // headCrop measures keyframes before any segment can be published.
 func headCrop(ctx context.Context, input []string, source io.Reader, probe probeResult) (*model.VideoCrop, bool) {
@@ -254,7 +253,10 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	args := []string{"-xerror", "-skip_frame", "nokey", "-t", fmt.Sprint(cropHeadSeconds)}
+	args := []string{"-xerror", "-skip_frame", "nokey"}
+	if source == nil {
+		args = append(args, "-t", fmt.Sprint(workerHeadSeconds))
+	}
 	filter := "select='gte(t,10)*(isnan(prev_selected_t)+gte(t-prev_selected_t,3))',"
 	frames, err := readBars(ctx, append(args, input...), source, width, height, filter)
 	if err != nil || len(frames) < cropMinFrames {

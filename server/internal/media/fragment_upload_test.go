@@ -95,9 +95,9 @@ func TestFragmentUploadRetriesAfterFFmpegIsKilled(t *testing.T) {
 	if len(boundaries) != 15 {
 		t.Fatalf("fragment boundaries = %v", boundaries)
 	}
-	// The first 78 seconds establish the crop. Keep two more PATCHes to
+	// The first 42 seconds establish the crop. Keep two more PATCHes to
 	// exercise a failed encode and retry after the first publication.
-	boundaries = []int{boundaries[0], boundaries[13], boundaries[14], len(data)}
+	boundaries = []int{boundaries[0], boundaries[7], boundaries[11], len(data)}
 
 	// Run the real FFmpeg, with a one-shot SIGKILL on the selected request.
 	marker := filepath.Join(dir, "kill-next-ffmpeg")
@@ -338,4 +338,29 @@ func decodeFragmentTrack(t *testing.T, ffmpeg, playlist string) decodedFragmentT
 		}
 	}
 	return result
+}
+
+func TestFragmentCropEncodeBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		codec         string
+		width, height int
+		seconds       float64
+		want          bool
+	}{
+		{"h264", 1920, 1080, 42, true},
+		{"h264", 1920, 1080, 45, true},
+		{"h264", 1920, 1080, 45.01, false},
+		{"h264", 1920, 1080, 84, false},
+		{"hevc", 1280, 720, 14, false},
+		{"h264", 1922, 1080, 14, false},
+		{"h264", 1920, 1082, 14, false},
+		{"h264", 3840, 2160, 14, false},
+		{"vp9", 1280, 720, 14, false},
+	} {
+		probe := probeResult{Streams: []probeStream{{Type: "video", Codec: tc.codec, Width: tc.width, Height: tc.height}}}
+		if got := canCropFragmentHead(probe, tc.seconds); got != tc.want {
+			t.Errorf("%s %dx%d %.2fs: crop allowed %v, want %v", tc.codec, tc.width, tc.height, tc.seconds, got, tc.want)
+		}
+	}
 }

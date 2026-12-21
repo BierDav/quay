@@ -120,9 +120,9 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 			}
 			if tc.fragmented {
 				send(0, offsets[0])
-				for i := 0; i < 24; i += 4 {
+				for i := 0; i < 12; i += 4 {
 					send(offsets[i], offsets[i+4])
-					if i < 20 {
+					if i < 8 {
 						if got := f.video(t, video.ID).ReceivedBytes; got != int64(offsets[i+4]) {
 							t.Fatalf("held offset %d, want %d", got, offsets[i+4])
 						}
@@ -169,10 +169,10 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 			}
 			if tc.fragmented {
 				_, seconds := playlistFiles(f.streamText(t, playback, "main.m3u8"))
-				if seconds < 83.9 || seconds > 84.1 {
-					t.Fatalf("first publication covers %.3f seconds, want 84", seconds)
+				if seconds < 41.9 || seconds > 42.1 {
+					t.Fatalf("first publication covers %.3f seconds, want 42", seconds)
 				}
-				for i := 24; i < len(offsets)-1; i += 4 {
+				for i := 12; i < len(offsets)-1; i += 4 {
 					send(offsets[i], offsets[i+4])
 				}
 				checkLivePicture(t, f, playback, tc.height)
@@ -226,8 +226,8 @@ func TestHeldFragmentOpening(t *testing.T) {
 	t.Parallel()
 	needTools(t)
 	data, offsets := liveCropFixture(t, "testsrc2=size=320x132:rate=8,pad=320:180:0:24:black")
-	// Three 14-second batches finish before the normal sampling window.
-	data = data[:offsets[12]]
+	// Two 14-second batches and a shorter final batch finish before 40 seconds.
+	data = data[:offsets[11]]
 	for _, name := range []string{"abandoned", "short upload with retry"} {
 		t.Run(name, func(t *testing.T) {
 			f := newLiveFixture(t)
@@ -273,7 +273,7 @@ func TestHeldFragmentOpening(t *testing.T) {
 					t.Fatal(err)
 				}
 				ready := f.video(t, video.ID)
-				if ready.State != model.VideoStateReady || ready.Crop == nil || ready.Crop.Height != 132 || ready.DurationSeconds == nil || *ready.DurationSeconds < 41.9 || *ready.DurationSeconds > 42.1 {
+				if ready.State != model.VideoStateReady || ready.Crop == nil || ready.Crop.Height != 132 || ready.DurationSeconds == nil || *ready.DurationSeconds < 38.4 || *ready.DurationSeconds > 38.6 {
 					t.Fatalf("short package state %s crop %+v duration %v", ready.State, ready.Crop, ready.DurationSeconds)
 				}
 			}
@@ -282,5 +282,31 @@ func TestHeldFragmentOpening(t *testing.T) {
 				t.Fatal("held opening survived cleanup")
 			}
 		})
+	}
+}
+
+func TestFragmentOpeningOverEncodeBudgetKeepsFullPicture(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	data, offsets := liveCropFixture(t, "testsrc2=size=320x132:rate=8,pad=320:180:0:24:black")
+	video, err := f.service.Create(f.ctx, UploadRequest{TitleID: f.title, ProfileID: f.profile, FileName: "overshoot.mp4", Size: int64(len(data)), Fragmented: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two held 14-second batches plus a 21-second PATCH cross the 45-second
+	// encode limit. The first publication must keep the original video packets.
+	for _, bounds := range [][2]int{{0, offsets[0]}, {offsets[0], offsets[4]}, {offsets[4], offsets[8]}, {offsets[8], offsets[14]}} {
+		from, to := bounds[0], bounds[1]
+		if _, appendErr := f.service.Append(f.ctx, video.ID, f.profile, int64(from), int64(to-from), bytes.NewReader(data[from:to])); appendErr != nil {
+			t.Fatal(appendErr)
+		}
+	}
+	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil || !playback.Live {
+		t.Fatalf("expected playback after 49 seconds: %+v, %v", playback, err)
+	}
+	first := checkLivePicture(t, f, playback, 180)
+	if firstVideoPacket(t, data) != firstVideoPacket(t, first) {
+		t.Fatal("oversized opening was re-encoded")
 	}
 }
