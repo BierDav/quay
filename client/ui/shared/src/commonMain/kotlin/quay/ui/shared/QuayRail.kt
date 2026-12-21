@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
@@ -76,7 +77,7 @@ object QuayRail {
      */
     internal val ScrimReach: Dp = 30.dp
 
-    /** How strongly the scrim blurs the page at the window's edge, easing out from there with its tint. */
+    /** How strongly the scrim blurs the page at the window's edge, easing out from there to the rail's end. */
     internal val ScrimBlur: Dp = 24.dp
 
     /** The scrim's tint at the window's edge, over whatever content lies beneath; see [scrimStrength]. */
@@ -226,11 +227,12 @@ internal fun railLayout(
 }
 
 /**
- * Blurs and darkens whatever scrolls under the rail, so its icons and labels keep their contrast over bright artwork:
- * a live blur of [haze] (the pages) under a tint toward the page [background], one gradient from the window's
- * physical edge (under any cutout in [insets]) to [QuayRail.ScrimReach] past the rail's end, strongest at the edge
- * and easing out along [scrimStrength] to nothing, with no band where it stops. Where blur is unsupported, and on a
- * TV, the tint alone keeps the contrast.
+ * Darkens and blurs whatever scrolls under the rail, so its icons and labels keep their contrast over bright artwork.
+ * A tint toward the page [background] runs as one gradient from the window's physical edge (under any cutout in
+ * [insets]) to [QuayRail.ScrimReach] past the rail's end, strongest at the edge and easing out along [scrimStrength]
+ * to nothing, with no band where it stops. Under it, a live blur of [haze] (the pages) eases out the same way but
+ * ends at the rail's end: a page's content starts there, and only what scrolls under the rail is blurred. The tint
+ * alone keeps the contrast, so where blur is unsupported, and on a TV, the scrim is the tint.
  */
 @Composable
 internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowInsets) {
@@ -241,51 +243,61 @@ internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowI
     } else {
         insets.getRight(density, direction)
     }
-    val length = cutout + with(density) { (QuayRail.Width + QuayRail.ScrimReach).toPx() }
+    val rail = cutout + with(density) { QuayRail.Width.toPx() }
+    val length = rail + with(density) { QuayRail.ScrimReach.toPx() }
     // Right to left, the rail and so the scrim sit at the right edge: the gradient runs the other way.
     val rtl = direction == LayoutDirection.Rtl
-    // A TV's web engine (32-bit ARM on a Samsung TV) can't afford the live blur: there the tint alone does it.
+    val tint = scrimTint(background(), length, edgeAtEnd = rtl, horizontal = true)
     val tv = LocalTvMode.current
-    val style = scrimStyle(background(), length, edgeAtEnd = rtl, horizontal = true)
-    val tint = if (tv) scrimTint(background(), length, edgeAtEnd = rtl, horizontal = true) else null
+    // The blur sits at the start, the window's edge in either direction, with the tint drawn over it.
     Box(
-        Modifier.fillMaxHeight()
-            .width(with(density) { length.toDp() })
-            .then(if (tint != null) Modifier.background(tint) else Modifier.hazeBlur(HazeInput.Sources(haze), style)),
-    )
+        Modifier.fillMaxHeight().width(with(density) { length.toDp() }).drawWithContent {
+            drawContent()
+            drawRect(tint)
+        },
+    ) {
+        // A TV's web engine (32-bit ARM on a Samsung TV) can't afford the live blur: there the tint alone does it.
+        if (!tv) {
+            val blur = scrimBlur(background(), rail, edgeAtEnd = rtl, horizontal = true)
+            Box(Modifier.fillMaxHeight().width(with(density) { rail.toDp() }).hazeBlur(HazeInput.Sources(haze), blur))
+        }
+    }
 }
 
 /**
- * [RailScrim] turned on its side for the bottom navigation bar of phones held upright: blurs and darkens whatever
- * scrolls under the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own gradient, from the
- * window's bottom edge to [QuayRail.ScrimReach] above the bar's top.
+ * [RailScrim] turned on its side for the bottom navigation bar of phones held upright: darkens whatever scrolls under
+ * the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own gradient from the window's bottom
+ * edge to [QuayRail.ScrimReach] above the bar's top, and blurs it up to the bar's top, where a page's content ends.
  */
 @Composable
 internal fun BoxScope.BarScrim(haze: HazeState, background: () -> Color, insets: WindowInsets, barHeight: Dp) {
     val density = LocalDensity.current
-    val length = insets.getBottom(density) + with(density) { (barHeight + QuayRail.ScrimReach).toPx() }
-    val style = scrimStyle(background(), length, edgeAtEnd = true, horizontal = false)
-    Box(
-        Modifier.align(Alignment.BottomCenter)
-            .fillMaxWidth()
-            .height(with(density) { length.toDp() })
-            .hazeBlur(input = HazeInput.Sources(haze), style = style),
-    )
+    val bar = insets.getBottom(density) + with(density) { barHeight.toPx() }
+    val length = bar + with(density) { QuayRail.ScrimReach.toPx() }
+    val tint = scrimTint(background(), length, edgeAtEnd = true, horizontal = false)
+    if (!LocalTvMode.current) {
+        val blur = scrimBlur(background(), bar, edgeAtEnd = true, horizontal = false)
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(with(density) { bar.toDp() })
+                .hazeBlur(input = HazeInput.Sources(haze), style = blur),
+        )
+    }
+    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(density) { length.toDp() }).background(tint))
 }
 
 /**
- * The scrim's blur and tint over a strip [length] pixels deep along its [horizontal] or vertical axis, with the
- * window's edge at its start or, [edgeAtEnd], at its end: both at their strongest at that edge, easing out together
- * along [scrimStrength] to nothing at the strip's other end.
+ * The scrim's blur, without a tint of its own, over a strip [length] pixels deep along its [horizontal] or vertical
+ * axis, with the window's edge at its start or, [edgeAtEnd], at its end: strongest at that edge, easing out along
+ * [scrimStrength] to nothing at the strip's other end.
  */
 @Composable
-private fun scrimStyle(background: Color, length: Float, edgeAtEnd: Boolean, horizontal: Boolean): HazeBlurStyle =
+private fun scrimBlur(background: Color, length: Float, edgeAtEnd: Boolean, horizontal: Boolean): HazeBlurStyle =
     remember(background, length, edgeAtEnd, horizontal) {
         val edge = if (edgeAtEnd) length else 0f
         val far = length - edge
-        // Haze fades the tint with the blur, so the tint is even here and the gradient comes from the fade alone:
-        // its intensity eases from 1 at the edge to 0 at the far end, 1 - easing(t) being the scrim's strength.
-        val tint = background.copy(alpha = QuayRail.SCRIM_EDGE_ALPHA)
+        // The blur's intensity eases from 1 at the edge to 0 at the far end, 1 - easing(t) being the scrim's strength.
         val easing = Easing { 1f - scrimStrength(it) }
         val progressive = if (horizontal) {
             HazeProgressive.horizontalGradient(easing, edge, 1f, far, 0f)
@@ -297,12 +309,13 @@ private fun scrimStyle(background: Color, length: Float, edgeAtEnd: Boolean, hor
             noiseFactor(0f)
             backgroundColor(background)
             progressive(progressive)
-            colorEffects(listOf(HazeColorEffect.tint(tint)))
-            fallbackColorEffect(HazeColorEffect.tint(tint))
+            // The tint drawn over the blur does the darkening, here and where blur is unsupported.
+            colorEffects(emptyList())
+            fallbackColorEffect(HazeColorEffect.tint(Color.Transparent))
         }
     }
 
-/** The scrim's tint toward [background] alone, without its blur, for a TV: the same gradient as [scrimStyle]'s. */
+/** The scrim's tint toward [background], drawn over its blur: [scrimStops] along a strip [length] pixels deep. */
 private fun scrimTint(background: Color, length: Float, edgeAtEnd: Boolean, horizontal: Boolean): Brush {
     val edge = if (edgeAtEnd) length else 0f
     val far = length - edge
