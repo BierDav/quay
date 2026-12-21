@@ -203,14 +203,15 @@ class StreamCache(
     /**
      * Saves [name] of [videoId] unless it is saved already: [fetch] writes it to the file it is given, which becomes
      * [name] once it is complete. A player may fetch the same file meanwhile; whichever finishes last replaces it.
+     * Returns the file's size.
      */
-    internal suspend fun save(videoId: String, name: String, fetch: suspend (Path) -> Unit) {
-        if (has(videoId, name)) return
+    internal suspend fun save(videoId: String, name: String, fetch: suspend (Path) -> Unit): Long {
+        lock.withLock { loadIndex()[videoId]?.get(name) }?.let { return it }
         SystemFileSystem.createDirectories(dir(videoId))
         val part = Path(dir(videoId), "$name.$SAVE_PART")
         try {
             fetch(part)
-            withContext(NonCancellable) { commit(videoId, name, part, held = 0L) }
+            return withContext(NonCancellable) { commit(videoId, name, part, held = 0L) }
         } finally {
             SystemFileSystem.delete(part, mustExist = false)
         }
