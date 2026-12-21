@@ -9,11 +9,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import quay.api.generated.models.HeroItemDTO
@@ -76,6 +78,47 @@ class HeroWheelTest {
         settle()
         assertEquals(start + 1, pager.settledPage, "one swipe, one page")
         assertEquals(0f, pager.currentPageOffsetFraction)
+    }
+
+    @Test
+    fun `fingers lifting early in the turn leave it to finish`() = runDesktopComposeUiTest(WIDTH, HEIGHT) {
+        val pager = setHero()
+        val start = pager.currentPage
+
+        // A short sideways pan whose fingers lift right after it turned the page, the turn still under way.
+        onNodeWithTag(HOME_HERO_TAG).performTrackpadInput {
+            panStart()
+            repeat(PAN_MOVES) { panMoveBy(Offset(PAN_STEP, 0f)) }
+            panEnd()
+        }
+        mainClock.advanceTimeBy(FRAME_MS * 2)
+        assertTrue(pager.isScrollInProgress, "the page is still turning")
+        settle()
+        assertEquals(start + 1, pager.settledPage, "the turn finished on the next page")
+        assertEquals(0f, pager.currentPageOffsetFraction)
+    }
+
+    @Test
+    fun `a pan held through a pause turns no second page`() = runDesktopComposeUiTest(WIDTH, HEIGHT) {
+        val pager = setHero()
+        val start = pager.currentPage
+
+        onNodeWithTag(HOME_HERO_TAG).performTrackpadInput {
+            panStart()
+            repeat(PAN_MOVES) { panMoveBy(Offset(PAN_STEP, 0f)) }
+        }
+        // The fingers rest until the turn has settled, then swipe on before lifting. The injected events keep a
+        // clock of their own: the pause goes into it as well.
+        settle()
+        onNodeWithTag(HOME_HERO_TAG).performTrackpadInput {
+            panMoveBy(Offset(PAN_STEP, 0f), delayMillis = SETTLE_MS)
+            repeat(PAN_MOVES) { panMoveBy(Offset(PAN_STEP, 0f)) }
+        }
+        settle()
+        assertEquals(start + 1, pager.settledPage, "one pan, one page")
+        onNodeWithTag(HOME_HERO_TAG).performTrackpadInput { panEnd() }
+        settle()
+        assertEquals(start + 1, pager.settledPage, "and lifting the fingers keeps it")
     }
 
     @Test
@@ -154,5 +197,7 @@ class HeroWheelTest {
         const val NOTCH_GAP_MS = 40L
         const val SWIPE_EVENTS = 60
         const val SWIPE_DELTA = 0.4f
+        const val PAN_MOVES = 4
+        const val PAN_STEP = 12f
     }
 }

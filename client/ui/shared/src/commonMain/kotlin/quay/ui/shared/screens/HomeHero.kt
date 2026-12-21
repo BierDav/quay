@@ -291,11 +291,11 @@ internal fun HeroPager(
 /**
  * Turns the hero one page for each sideways turn of a mouse wheel's notch or swipe of a touchpad, by [turn]ing one
  * page forward (1) or back (-1), as the arrows do. Compose would scroll the pager by the wheel's delta and snap it,
- * so a notch nudged it and sprang back, and a swipe ran on over several pages. A gesture is the events that follow
- * each other within [SCROLL_IDLE_MS], a touchpad's momentum included, or a touchpad's fingers lifting; it turns a
- * page once it has moved [WheelTurn] sideways, and no more. One that starts while the pager is still moving turns
- * none, so the notches of a spun wheel never pile up into a run of pages. Up and down it leaves to the page around,
- * which scrolls on over the hero.
+ * so a notch nudged it and sprang back, and a swipe ran on over several pages. A gesture is a touchpad's pan, from
+ * its fingers touching to their lifting, or the wheel events that follow each other within [SCROLL_IDLE_MS], a
+ * touchpad's momentum included; it turns a page once it has moved [WheelTurn] sideways, and no more. One that starts
+ * while the pager is still moving turns none, so the notches of a spun wheel never pile up into a run of pages. Up
+ * and down it leaves to the page around, which scrolls on over the hero.
  */
 private fun Modifier.wheelTurns(pagerState: PagerState, rtl: Boolean, turn: (Int) -> Unit): Modifier =
     pointerInput(pagerState, rtl) {
@@ -315,23 +315,32 @@ private class WheelGesture(private val step: Float, private val threshold: Float
     private var moved = Offset.Zero
     private var spent = false
 
+    /** Whether a touchpad's fingers are down: its pan runs on through any pause, until they lift. */
+    private var panning = false
+
+    /** Whether the gesture runs sideways, so its events are the hero's alone. */
+    private var taken = false
+
     /**
      * Takes [event] into the gesture, consuming it while the gesture runs sideways, and returns the pages to turn:
      * 1 once it has dragged the content [threshold] to the left, -1 to the right, otherwise 0. A gesture that
      * starts while the pager is [moving] turns none.
      */
     fun take(event: PointerEvent, moving: Boolean): Int {
-        if (event.type == PointerEventType.PanEnd) last = Long.MIN_VALUE / 2
+        if (event.type == PointerEventType.PanEnd) return end(event)
         // As a finger would drag the content: a wheel turned right drags it left.
         val delta = event.takeIf { e -> e.changes.none { it.isConsumed } }?.scrolled(step) ?: return 0
         val time = event.changes.firstOrNull()?.uptimeMillis ?: 0L
-        if (time - last > SCROLL_IDLE_MS) {
+        if (event.type == PointerEventType.PanStart || (!panning && time - last > SCROLL_IDLE_MS)) {
             moved = Offset.Zero
             spent = moving
+            taken = false
         }
+        panning = event.type != PointerEventType.Scroll
         last = time
         moved += delta
         if (abs(moved.x) <= abs(moved.y)) return 0
+        taken = true
         event.changes.forEach { it.consume() }
         val turns = !spent && abs(moved.x) >= threshold
         if (turns) spent = true
@@ -340,6 +349,18 @@ private class WheelGesture(private val step: Float, private val threshold: Float
             moved.x < 0f -> 1
             else -> -1
         }
+    }
+
+    /**
+     * Ends a touchpad's pan as its fingers lift. A sideways one keeps the lifting from the pager too, which would
+     * otherwise end a scroll of its own there and stop the page turning halfway.
+     */
+    private fun end(event: PointerEvent): Int {
+        if (taken) event.changes.forEach { it.consume() }
+        panning = false
+        taken = false
+        last = Long.MIN_VALUE / 2
+        return 0
     }
 }
 
