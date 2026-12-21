@@ -120,8 +120,7 @@ INSERT INTO profile_image_placeholders (profile_id, path)
 SELECT DISTINCT $1::uuid, candidate.path
 FROM unnest($2::text[]) AS candidate(path)
 WHERE candidate.path ~ '^/[A-Za-z0-9_-]+[.](jpg|jpeg|png)$'
-ON CONFLICT (profile_id, path) DO UPDATE SET updated_at = now()
-WHERE profile_image_placeholders.updated_at < now() - interval '1 day'
+ON CONFLICT (profile_id, path) DO UPDATE SET updated_at = GREATEST(profile_image_placeholders.updated_at, now())
 `
 
 type RememberCatalogImagesParams struct {
