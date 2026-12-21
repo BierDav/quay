@@ -293,6 +293,15 @@ fun PlayerScaffold(
     val pointerInside = rememberPointerInside(hud, window, fullscreen)
     // Each time the player shows, so its keys work at once again after it was away.
     LaunchedEffect(videoOnly) { if (!videoOnly) focus.requestFocus() }
+    // A control a click or Tab focused goes away as the HUD hides or a panel opens, and focus with it: the player
+    // takes it back, so its keys keep working.
+    var holdsFocus by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(videoOnly, holdsFocus, windowFocused) {
+        if (videoOnly || holdsFocus || !windowFocused) return@LaunchedEffect
+        withFrameNanos {}
+        if (!holdsFocus) runCatching { focus.requestFocus() }
+    }
     // Pinned while the video plays somewhere else or while the host asks, e.g. with its AirPlay menu open.
     val hostPins = extras.elsewhere != null || extras.pinsControls
     val hudPinned = hostPins || hud.pinnedBy(onControls)
@@ -333,7 +342,10 @@ fun PlayerScaffold(
 
     Box(
         modifier.fillMaxSize().clipToBounds().background(Color.Black)
-            .onFocusChanged { onControls = tv && it.isOnChild() }
+            .onFocusChanged {
+                holdsFocus = it.hasFocus
+                onControls = tv && it.isOnChild()
+            }
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
