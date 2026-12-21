@@ -167,8 +167,15 @@ class QuayRailTest {
             val height = if (bar) 915 else 800
             val shots = listOf(false, true).map { tv ->
                 var pixels: PixelMap? = null
-                renderRail("scrim-blur-${if (bar) "bar" else "rail"}-tv-$tv", width, height, Page.Busy, bar = bar,
-                    withItems = false, tv = tv) { pixels = onRoot().captureToImage().toPixelMap() }
+                renderRail(
+                    "scrim-blur-${if (bar) "bar" else "rail"}-tv-$tv",
+                    width,
+                    height,
+                    Page.Busy,
+                    bar = bar,
+                    withItems = false,
+                    tv = tv,
+                ) { pixels = onRoot().captureToImage().toPixelMap() }
                 requireNotNull(pixels)
             }
             // Along a line across the scrim, from the window's edge inwards: the last pixel the blur changed. (Near the
@@ -183,11 +190,11 @@ class QuayRailTest {
             return (blurred.last() / SCALE).dp
         }
         val rail = blurredTo(bar = false)
-        println("the blur ends ${rail} from the rail's edge")
+        println("the blur ends $rail from the rail's edge")
         assertTrue(rail > QuayRail.Width / 2, "the page under the rail is blurred, up to $rail")
         assertTrue(rail < QuayRail.Width, "no blur past the rail's end: $rail")
         val bar = blurredTo(bar = true)
-        println("the blur ends ${bar} above the bar's bottom")
+        println("the blur ends $bar above the bar's bottom")
         assertTrue(bar > 40.dp, "the page under the bar is blurred, up to $bar above the bottom")
         assertTrue(bar < 80.dp, "no blur above the bar's top: $bar above the bottom")
     }
