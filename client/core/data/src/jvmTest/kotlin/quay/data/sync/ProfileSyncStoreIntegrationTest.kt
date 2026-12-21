@@ -701,7 +701,7 @@ class ProfileSyncStoreIntegrationTest {
 }
 
 @OptIn(ExperimentalPowerSyncAPI::class)
-private fun newCheckpointSyncClient(
+internal fun newCheckpointSyncClient(
     profileId: ProfileId,
     expectedSlotId: String,
     replicatedRow: AtomicReference<JsonObject?>,

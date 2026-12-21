@@ -351,6 +351,57 @@ class HlsDownloadsTest {
     }
 
     @Test
+    fun aDownloadWaitingForAnUnmeteredNetworkGoesOnWhenTheNetworkChangesWithoutAskingAgain() = runBlocking<Unit> {
+        val metered = MutableStateFlow(true)
+        var asked = 0
+        val engine = HlsDownloads(
+            cache = cache(),
+            scope = scope,
+            io = Dispatchers.IO,
+            streamUrl = { StreamUrl(server.masterUrl(), PACKAGE) },
+            pauseOnMetered = MutableStateFlow(true),
+            isMetered = { asked++ > -1 },
+            http = HlsHttp(server.client),
+            retryDelaysMs = emptyList(),
+            meteredRecheckMs = 10L,
+            meteredUpdates = metered,
+        )
+        engine.enqueue("v1", "Show S1E1")
+        engine.awaitStatus("v1", DownloadStatus.WAITING_FOR_UNMETERED)
+        // Waiting needs neither the CPU kept awake nor a look at the network every few milliseconds.
+        assertFalse(engine.transferring.value, "a download waiting for Wi-Fi counts as fetching")
+        kotlinx.coroutines.delay(100)
+        assertEquals(1, asked, "the network was polled although its changes are reported")
+        assertEquals(0, server.requestsOf("master.m3u8"))
+
+        metered.value = false
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        // Derived from the states, it follows them a moment later.
+        withTimeout(10_000) { engine.transferring.first { !it } }
+        assertNotNull(engine.localPlaylist("v1"))
+    }
+
+    @Test
+    fun turningOffPauseOnMeteredLetsAWaitingDownloadGoOnAtOnce() = runBlocking<Unit> {
+        val pause = MutableStateFlow(true)
+        val engine = HlsDownloads(
+            cache = cache(),
+            scope = scope,
+            io = Dispatchers.IO,
+            streamUrl = { StreamUrl(server.masterUrl(), PACKAGE) },
+            pauseOnMetered = pause,
+            isMetered = { true },
+            http = HlsHttp(server.client),
+            retryDelaysMs = emptyList(),
+            meteredUpdates = MutableStateFlow(true),
+        )
+        engine.enqueue("v1", "Show S1E1")
+        engine.awaitStatus("v1", DownloadStatus.WAITING_FOR_UNMETERED)
+        pause.value = false
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+    }
+
+    @Test
     fun aQueuedDownloadComesBackAfterARestartWithItsLabelAndPlace() = runBlocking<Unit> {
         // Waiting for an unmetered network, nothing of it is saved yet when the app quits.
         val running = CoroutineScope(SupervisorJob() + Dispatchers.IO)
