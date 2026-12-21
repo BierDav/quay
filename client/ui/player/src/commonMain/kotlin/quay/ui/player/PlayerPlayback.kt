@@ -32,8 +32,11 @@ interface PlayerPlayback {
     val positionMs: Long
     val durationMs: Long
 
-    /** How far the video has loaded ahead, which the seeker shows; null where the player doesn't say. */
-    val bufferedMs: Long? get() = null
+    /**
+     * The parts of the video on hand to play, in order, which the seeker shows: all that is on disk where the video
+     * streams through the stream cache, else what the player has buffered; empty where the player doesn't say.
+     */
+    val loadedMs: List<LongRange> get() = emptyList()
 
     /** The video's width over its height, once the stream says; until then the synced metadata's ([preview]). */
     val aspect: Float? get() = null

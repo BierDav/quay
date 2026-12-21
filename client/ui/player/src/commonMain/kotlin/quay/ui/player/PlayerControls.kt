@@ -244,9 +244,9 @@ private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, s
 
 /**
  * The seeker, for touch and pointer alike: hovering only grows the line and thumb, smoothly. A drag grows them at
- * once, ticks under the finger where the device can, and shows the timestamp it would seek to above the thumb; a
- * fainter line shows how far the video has loaded ([bufferedMs]). A finger seeks only once it moves sideways, or on a
- * tap, never on a swipe up from the bottom edge, which brings back the system bars. On a TV ([tv]) the remote can
+ * once, ticks under the finger where the device can, and shows the timestamp it would seek to above the thumb;
+ * fainter lines show which parts of the video are on hand ([loadedMs]). A finger seeks only once it moves sideways, or
+ * on a tap, never on a swipe up from the bottom edge, which brings back the system bars. On a TV ([tv]) the remote can
  * focus it: left and right move the thumb (see [TvSeeker]), with the time it would seek to above it, and OK seeks
  * there at once, or plays and pauses ([onPress]) when the thumb is on the playhead.
  */
@@ -258,7 +258,7 @@ internal fun PlayerSeeker(
     onSeek: (Long) -> Unit,
     onScrub: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    bufferedMs: Long? = null,
+    loadedMs: List<LongRange> = emptyList(),
     tv: TvSeeker? = null,
     onPress: () -> Unit = {},
 ) {
@@ -275,7 +275,7 @@ internal fun PlayerSeeker(
     val seekable = durationMs > 0
     val position = if (seekable) (thumbMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
     val shown = drag ?: position
-    val buffered = loadedShare(bufferedMs, durationMs)
+    val loaded = loadedShares(loadedMs, durationMs)
     val inset = with(LocalDensity.current) { SeekInset.toPx() }
     val track = SeekTrack(inset, width)
     // 0 for the resting line, 1 for the grown one. Hover eases between them without overshooting, so the thumb
@@ -335,7 +335,7 @@ internal fun PlayerSeeker(
                     }
                 },
         ) {
-            drawSeeker(shown, buffered, growth.value)
+            drawSeeker(shown, loaded, growth.value)
         }
     }
 }
@@ -474,9 +474,17 @@ private fun SeekPreview(durationMs: Long, fraction: Float, x: Float) {
     )
 }
 
-/** How much of a video of [durationMs] has loaded, up to [bufferedMs]; none where the player doesn't say. */
-private fun loadedShare(bufferedMs: Long?, durationMs: Long): Float =
-    if (bufferedMs != null && durationMs > 0) (bufferedMs.toDouble() / durationMs).toFloat() else 0f
+/** The parts [loadedMs] of a video of [durationMs] as shares of it; none until its length is known. */
+private fun loadedShares(loadedMs: List<LongRange>, durationMs: Long): List<ClosedFloatingPointRange<Float>> =
+    if (durationMs <= 0) {
+        emptyList()
+    } else {
+        loadedMs.mapNotNull { range ->
+            val start = (range.first.toDouble() / durationMs).toFloat().coerceIn(0f, 1f)
+            val end = (range.last.toDouble() / durationMs).toFloat().coerceIn(0f, 1f)
+            (start..end).takeIf { end > start }
+        }
+    }
 
 /**
  * A light tick each fiftieth of the video a drag passes, at most every [MIN_MS], so the finger feels where it goes.
@@ -502,18 +510,21 @@ private class SeekTicks(private val haptics: HapticFeedback) {
 }
 
 /**
- * Draws the line, what has loaded of it ([buffered]) and the thumb, [growth] of the way from their resting size to
+ * Draws the line, the parts of it on hand ([loaded]) and the thumb, [growth] of the way from their resting size to
  * their hovered or dragged size.
  */
-private fun DrawScope.drawSeeker(fraction: Float, buffered: Float, growth: Float) {
+private fun DrawScope.drawSeeker(fraction: Float, loaded: List<ClosedFloatingPointRange<Float>>, growth: Float) {
     val inset = SeekInset.toPx()
     val left = Offset(inset, center.y)
     val right = Offset(size.width - inset, center.y)
-    val thumb = Offset(left.x + (right.x - left.x) * fraction, center.y)
-    val loaded = Offset(left.x + (right.x - left.x) * buffered.coerceIn(fraction, 1f), center.y)
+    fun at(share: Float) = Offset(left.x + (right.x - left.x) * share, center.y)
+    val thumb = at(fraction)
     val trackWidth = lerp(SeekLineHeight.toPx(), 6.dp.toPx(), growth)
     drawLine(playerInk.copy(alpha = .28f), left, right, trackWidth, StrokeCap.Round)
-    if (loaded.x > thumb.x) drawLine(playerInk.copy(alpha = .5f), thumb, loaded, trackWidth, StrokeCap.Round)
+    // What has played draws over them, so they show where they reach past it.
+    for (part in loaded) {
+        drawLine(playerInk.copy(alpha = .5f), at(part.start), at(part.endInclusive), trackWidth, StrokeCap.Round)
+    }
     if (thumb.x > left.x) drawLine(playerInk, left, thumb, trackWidth, StrokeCap.Round)
     drawCircle(playerInk, lerp(7.dp.toPx(), inset, growth), thumb)
 }
