@@ -185,7 +185,6 @@ class PhonePlaybackActivity : ComponentActivity() {
                         pip = pip || pipTransition,
                         canUsePip = supportsPip,
                         close = ::finish,
-                        onBack = { if (!enterPip()) finish() },
                         enterPip = { enterPip() },
                         onVideoView = ::setVideoView,
                         keys = playerKeys,

@@ -85,7 +85,7 @@ fun PlayerScreen(
             extras = hostExtras,
             insets = insets,
             processingStatus = { if (!request.trailer) PlayerProcessingStatus(request.videoId, processing) },
-            onBack = { if (!hostExtras.enterPictureInPicture()) close() },
+            onBack = { if (!hostExtras.dockOnBack()) close() },
         ) { frame, videoModifier ->
             Box(videoModifier) {
                 PlayerVideoSurface(playback.player, frame.zoom.contentScale, Modifier.fillMaxSize())
