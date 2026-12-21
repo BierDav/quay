@@ -106,8 +106,14 @@ func darkLine(pix []byte, start, step, n int) bool {
 // rectangle, or nil when the video has no bars to crop. Bars come in pairs: an
 // axis is cropped only when both of its edges have a bar.
 func decideCrop(width, height int, frames []barEdges) *model.VideoCrop {
+	return consensusBars(width, height, frames).crop(width, height)
+}
+
+// Keep the measured edges until the live sample has been checked for
+// wider pictures. Chroma alignment can move an odd edge by one pixel.
+func consensusBars(width, height int, frames []barEdges) barEdges {
 	if len(frames) < cropMinFrames || width <= 0 || height <= 0 {
-		return nil
+		return barEdges{}
 	}
 	top := edgeBar(frames, height, func(e barEdges) int { return e.top })
 	bottom := edgeBar(frames, height, func(e barEdges) int { return e.bottom })
@@ -119,12 +125,16 @@ func decideCrop(width, height int, frames []barEdges) *model.VideoCrop {
 	if left == 0 || right == 0 {
 		left, right = 0, 0
 	}
-	if top+bottom+left+right == 0 {
+	return barEdges{top: top, bottom: bottom, left: left, right: right}
+}
+
+func (e barEdges) crop(width, height int) *model.VideoCrop {
+	if e == (barEdges{}) {
 		return nil
 	}
 	// Even edges keep the crop on whole chroma samples, and rounding inwards
 	// leaves out the half-dark line an encoder blends at a bar's edge.
-	top, bottom, left, right = evenUp(top), evenUp(bottom), evenUp(left), evenUp(right)
+	top, bottom, left, right := evenUp(e.top), evenUp(e.bottom), evenUp(e.left), evenUp(e.right)
 	return &model.VideoCrop{X: left, Y: top, Width: width - left - right, Height: height - top - bottom}
 }
 
@@ -250,17 +260,18 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 	if err != nil || len(frames) < cropMinFrames {
 		return nil, false
 	}
-	crop := decideCrop(width, height, frames)
-	if crop == nil {
-		return nil, true
-	}
+	return decideHeadCrop(width, height, frames)
+}
+
+func decideHeadCrop(width, height int, frames []barEdges) (*model.VideoCrop, bool) {
+	bars := consensusBars(width, height, frames)
 	// Even one wider picture can mean the opening has a different shape.
 	for _, e := range frames {
-		if e.left < crop.X || e.right < width-crop.X-crop.Width || e.top < crop.Y || e.bottom < height-crop.Y-crop.Height {
+		if e.left < bars.left || e.right < bars.right || e.top < bars.top || e.bottom < bars.bottom {
 			return nil, false
 		}
 	}
-	return crop, true
+	return bars.crop(width, height), true
 }
 
 // A published package cannot change shape. Leave missed bars and uncertain

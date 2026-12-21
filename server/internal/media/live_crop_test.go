@@ -89,6 +89,8 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 	const opening = full + ",drawbox=y=0:h=24:w=iw:color=black:t=fill:enable='lt(t,18)',drawbox=y=156:h=24:w=iw:color=black:t=fill:enable='lt(t,18)'"
 	const lateBars = full + ",drawbox=y=0:h=24:w=iw:color=black:t=fill:enable='gte(t,24)',drawbox=y=156:h=24:w=iw:color=black:t=fill:enable='gte(t,24)'"
 	const boxed = "testsrc2=size=320x132:rate=8,pad=320:180:0:24:black"
+	// Draw the bars directly so the pad filter cannot align them to even rows.
+	const odd = full + ",drawbox=y=0:h=23:w=iw:color=black:t=fill,drawbox=y=157:h=23:w=iw:color=black:t=fill"
 	for _, tc := range []struct {
 		name, picture string
 		fragmented    bool
@@ -96,6 +98,8 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 	}{
 		{"worker", boxed, false, 132},
 		{"fragments", boxed, true, 132},
+		{"odd worker", odd, false, 132},
+		{"odd fragments", odd, true, 132},
 		{"opening", opening, false, 180},
 		{"fragment opening", opening, true, 180},
 		{"missed bars", lateBars, true, 180},
