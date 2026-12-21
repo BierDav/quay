@@ -1163,7 +1163,7 @@ private fun Timeline(
                 if (!active) hud.reveal()
             },
             modifier = Modifier.padding(start = SeekerInset, end = SeekerInset, bottom = SeekerInset),
-            bufferedMs = playback.bufferedMs,
+            loadedMs = playback.loadedMs,
             tv = hud.seeker.takeIf { tv },
             onPress = {
                 playback.togglePlay()
