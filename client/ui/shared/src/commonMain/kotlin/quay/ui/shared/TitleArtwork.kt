@@ -5,7 +5,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import coil3.compose.AsyncImage
 import quay.data.model.TitleSummary
 
 fun tmdbArtworkUrl(path: String?, size: String): String? {
@@ -27,7 +26,7 @@ fun titleArtworkUrl(title: TitleSummary): String? =
 
 @Composable
 fun TitleArtwork(title: TitleSummary, modifier: Modifier = Modifier) {
-    AsyncImage(
+    ArtworkImage(
         model = titleArtworkUrl(title),
         contentDescription = null,
         contentScale = ContentScale.Crop,

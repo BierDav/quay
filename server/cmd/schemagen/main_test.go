@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -189,5 +191,34 @@ func TestSyncConfigExcludesLiveProcessing(t *testing.T) {
 		if column == "uploaded_by" || column == "file_name" || column == "error" || strings.HasPrefix(column, "s3_") {
 			t.Fatalf("videos sync the upload detail %s", column)
 		}
+	}
+}
+
+func TestLibraryImagePlaceholders(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../sync/sync-config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, err := parseSyncConfigYAML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]struct{ stream, filter string }{
+		"image_placeholders":         {"library", "in_library = true AND blurhash IS NOT NULL"},
+		"profile_image_placeholders": {"profile", "profile_id = auth.user_id() AND blurhash IS NOT NULL"},
+	}
+	for _, spec := range specs {
+		want, ok := expected[spec.Name]
+		if !ok {
+			continue
+		}
+		if spec.Stream != want.stream || !slices.Equal(spec.Columns, []string{"id", "path", "blurhash"}) || spec.WhereClause != want.filter {
+			t.Fatalf("unexpected artwork sync scope or columns: %+v", spec)
+		}
+		delete(expected, spec.Name)
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing artwork stream queries: %v", expected)
 	}
 }

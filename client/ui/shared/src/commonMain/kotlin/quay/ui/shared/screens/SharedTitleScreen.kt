@@ -89,7 +89,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
-import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -159,6 +158,7 @@ import quay.ui.resources.title_watch_now
 import quay.ui.resources.title_watched
 import quay.ui.resources.title_watchlist
 import quay.ui.resources.title_watchlisted
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -1130,7 +1130,7 @@ internal fun EpisodeCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                AsyncImage(
+                ArtworkImage(
                     model = tmdbArtworkUrl(episode.still, "w300"),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,

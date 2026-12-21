@@ -30,10 +30,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleSummary
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
 import quay.ui.shared.titleArtworkUrl
@@ -129,7 +129,7 @@ private fun LandscapeCatalogCard(item: CatalogItemDTO, onClick: () -> Unit, modi
     val motion = rememberCardMotion()
     MediaCard(motion, onClick, catalogCardMenu(item, poster = false), modifier) {
         CardArtwork(motion = motion, cornerRadius = 18.dp, modifier = Modifier.aspectRatio(16f / 9f)) {
-            AsyncImage(
+            ArtworkImage(
                 model = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -214,7 +214,7 @@ private fun Top10Card(rank: Int, item: CatalogItemDTO, posterWidth: Dp, onClick:
                     cornerRadius = 18.dp,
                     modifier = Modifier.align(Alignment.TopEnd).width(posterWidth).height(posterHeight),
                 ) {
-                    AsyncImage(
+                    ArtworkImage(
                         model = tmdbArtworkUrl(item.poster, "w342") ?: tmdbArtworkUrl(item.backdrop, "w500"),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
@@ -293,7 +293,7 @@ private fun SpotlightCard(item: CatalogItemDTO, onClick: () -> Unit, modifier: M
     MediaCard(motion, onClick, catalogCardMenu(item, poster = false), modifier) {
         CardArtwork(motion = motion, cornerRadius = 22.dp, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                AsyncImage(
+                ArtworkImage(
                     model = tmdbArtworkUrl(item.backdrop, "w780") ?: tmdbArtworkUrl(item.poster, "w500"),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,

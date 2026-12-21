@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -62,7 +63,6 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.savedstate.serialization.SavedStateConfiguration
-import coil3.compose.SubcomposeAsyncImage
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
@@ -275,6 +275,7 @@ private fun QuayAppContent(
         )
     }
     CompositionLocalProvider(
+        LocalArtwork provides rememberArtwork(session.store),
         LocalTitleThemes provides titleThemes,
         LocalLibraryConnect provides connect.host?.connect,
     ) {
@@ -527,13 +528,12 @@ private fun AccountNavigationIcon(avatarUrl: String?) {
     if (avatarUrl == null) {
         Icon(Icons.Rounded.AccountCircle, contentDescription = null)
     } else {
-        SubcomposeAsyncImage(
+        ArtworkImage(
             model = avatarUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(24.dp).clip(CircleShape),
-            loading = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
-            error = { Icon(Icons.Rounded.AccountCircle, contentDescription = null) },
+            fallback = rememberVectorPainter(Icons.Rounded.AccountCircle),
         )
     }
 }

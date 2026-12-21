@@ -47,6 +47,20 @@ type Episode struct {
 	UpdatedAt      time.Time
 }
 
+type ImagePlaceholder struct {
+	ID        uuid.UUID
+	Path      string
+	InLibrary bool
+	Blurhash  *string
+	RetryAt   time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type LibraryImagePath struct {
+	Path string
+}
+
 type Marker struct {
 	ID      uuid.UUID
 	VideoID uuid.UUID
@@ -115,6 +129,16 @@ type Profile struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	AvatarUrl   *string
+}
+
+type ProfileImagePlaceholder struct {
+	ID        uuid.UUID
+	ProfileID uuid.UUID
+	RetryAt   time.Time
+	Path      string
+	Blurhash  *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type Progress struct {
