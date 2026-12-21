@@ -159,8 +159,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`). Each
   unfinished upload reserves its declared size for the package. Ordinary
   uploads reserve the same amount again for the source stored in S3.
-  Live fragment uploads package each batch directly, so they only reserve
-  space for the package. Ready videos count at their actual package size.
+  Fragmented uploads reserve up to 128 MiB extra for the opening batches,
+  capped at the declared upload size. Ready videos count at their actual
+  package size.
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
 - **Packaging while it uploads:** besides the queue, every worker packages
@@ -211,20 +212,26 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   and some minutes of CPU per film.
 - **Black bars:** Quay looks for black bars burned into the picture, such
   as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
-  The worker samples keyframes from the first three minutes, skipping the
-  first ten seconds and spacing samples at least two seconds apart. It
-  needs six pictures with visible content. The sample gets eight seconds
-  of wall time, including any wait for more upload data.
+  Before publishing, Quay samples keyframes from the first 75 seconds,
+  skipping the first ten seconds and spacing samples at least three seconds
+  apart. It needs six pictures with visible content. Shorter uploads use
+  the pictures available when they finish. An opening that fills the whole
+  sample can still have a different shape from the rest of the film.
+  - The worker reports `analyzing` while the opening arrives. It allows
+    three minutes overall and waits up to 35 seconds for each missing chunk.
+    If either limit expires, packaging continues with the full picture.
   - For `fmp4-fragments-v1` uploads the first PATCH contains only the MP4
-    initialization. The first media PATCH usually contains just four
-    keyframes. Quay decodes that batch and samples one picture per second
-    after the first four seconds. It needs at least 17 non-black pictures
-    with identical bar edges, including one at or beyond 20 seconds.
-    Playback can start after that PATCH
-    without storing batches for a later encode. An opening that lasts the
-    entire batch can still have a different shape from the rest of the
-    film. The checkpoint keeps the decision, including a decision to leave
-    the picture intact, for every subsequent PATCH.
+    initialization. Quay saves the opening media batches under the upload's
+    chunk prefix and commits their offsets without advertising playback.
+    With 14-second batches the sixth media PATCH brings the opening to 84
+    seconds. Quay samples the first 75 seconds and packages all 84 seconds
+    together. The sample gets up to 15 seconds of the two-minute PATCH
+    budget. The checkpoint keeps the crop for every subsequent batch.
+    Quay holds at most 32 batches or 128 MiB. If another batch would exceed
+    either limit before the sample is complete, playback starts with the
+    full picture. Successful publication schedules cleanup of the held
+    batches in the same transaction. Failed requests can replay them, and
+    abandoned uploads use the usual chunk cleanup.
   - Quay decodes each sample to grey and measures the dark band at each
     edge. An edge is a bar when 90 % of frames are dark at least that far
     and half end their dark band on that line. Only pairs of bars are cut.

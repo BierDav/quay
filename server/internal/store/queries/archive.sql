@@ -1,10 +1,11 @@
 -- name: HotMediaBytes :one
 -- Count cached and restoring packages, plus package room for unfinished
--- uploads. Only ordinary uploads also stage the source in S3.
+-- uploads. Fragmented uploads stage at most 128 MiB of the source.
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
                          THEN v.package_bytes + COALESCE(f.size_bytes, 0)
                          WHEN v.state IN ('uploading','queued','packaging') THEN
-                              v.size_bytes * CASE WHEN fu.video_id IS NULL THEN 2 ELSE 1 END
+                              v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
+                                                  ELSE LEAST(v.size_bytes, 134217728) END
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
 LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id

@@ -65,7 +65,7 @@ type Service struct {
 	// would upload a pack twice, restore a package twice, evict one the other
 	// is restoring, or delete files a restore just wrote back.
 	PackageOnly bool
-	// FragmentScratch holds only the HLS output of the current fragment batch.
+	// FragmentScratch holds the staged opening and the current HLS output.
 	FragmentScratch string
 
 	// chunkBytes replaces ChunkSize in tests, so a live package can be made
@@ -206,11 +206,12 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 			if budgetErr != nil {
 				return budgetErr
 			}
-			// Only ordinary uploads stage the source in S3 alongside the package.
-			need := in.Size
-			if !in.Fragmented {
-				need += in.Size
+			// Reserve the opening alongside the package until it can be published.
+			staged := in.Size
+			if in.Fragmented {
+				staged = min(staged, maxFragmentHeadBytes)
 			}
+			need := in.Size + staged
 			if need > s.Limit-reserved {
 				return ErrStorageLimit
 			}

@@ -437,7 +437,13 @@ func (s *Service) packageVideo(
 	}
 	// Both seekable uploads and growing sources can publish EVENT playlists.
 	// The input mode still determines how FFmpeg reads and verifies the source.
-	crop, confident := headCrop(ctx, source.input, nil, probe)
+	progress.Stage(ctx, stageAnalyzing, false)
+	sampleInput := source.input
+	if job.State == model.VideoStateUploading {
+		// Stop analyzing on an idle upload without shortening the remux wait.
+		sampleInput = liveInput(source.chunks.url + "?sample")
+	}
+	crop, confident := headCrop(ctx, sampleInput, nil, probe)
 	out.Crop = crop
 	if job.State == model.VideoStateUploading {
 		// Only the packaging read can prove that ffmpeg consumed the upload.
