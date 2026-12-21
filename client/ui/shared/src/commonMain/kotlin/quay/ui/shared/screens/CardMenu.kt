@@ -93,6 +93,7 @@ internal data class CardMenuHeader(
     val subtitle: String? = null,
     val artworkUrl: String? = null,
     val artworkAspectRatio: Float = 16f / 9f,
+    val placeholder: Boolean = false,
 )
 
 /** A card's secondary actions and what heads them. */
@@ -317,7 +318,8 @@ private fun CardMenuSheetHeader(header: CardMenuHeader) {
             modifier = Modifier.width(if (header.artworkAspectRatio < 1f) 56.dp else 128.dp)
                 .aspectRatio(header.artworkAspectRatio)
                 .clip(shape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .episodePlaceholder(header.placeholder),
         )
         Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(

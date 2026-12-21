@@ -33,7 +33,9 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -54,12 +56,15 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
+import quay.data.db.SelectShowEpisodes
 import quay.data.model.LocalizedText
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.ui.shared.ArtworkPreviews
 import quay.ui.shared.LocalArtwork
+import quay.ui.shared.titleArtworkUrl
+import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
 import java.io.File
 import kotlin.math.abs
@@ -70,6 +75,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import androidx.compose.foundation.layout.Row as EpisodeRow
 import coil3.Image as CoilImage
 import org.jetbrains.skia.Rect as SkiaRect
 
@@ -101,6 +107,87 @@ class MediaCardRenderTest {
 
     @AfterTest
     fun resetArtwork() = SingletonImageLoader.reset()
+
+    @Test
+    fun announcedEpisodesShowTheDateAndBlurTheShowsArtwork() {
+        for (tv in listOf(false, true)) {
+            runDesktopComposeUiTest(492, 210, testTimeout = 3.minutes) {
+                val played = mutableListOf<String>()
+                val normal = SelectShowEpisodes(
+                    id = "episode-4",
+                    season_number = 3,
+                    episode_number = 4,
+                    name = LocalizedText(en = "Episode 4"),
+                    still = "/frame.jpg",
+                    air_date = "2020-12-16",
+                    runtime_minutes = 48,
+                    video_id = "video-4",
+                    live = false,
+                )
+                val upcoming = normal.copy(
+                    id = "episode-5",
+                    episode_number = 5,
+                    name = LocalizedText(en = "A Village for Lydia"),
+                    still = null,
+                    air_date = "2099-12-23",
+                    video_id = null,
+                )
+                setContent {
+                    CompositionLocalProvider(LocalTvMode provides tv, LocalDensity provides Density(1f)) {
+                        QuayTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                EpisodeRow(
+                                    Modifier.padding(20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    for (episode in listOf(normal, upcoming)) {
+                                        EpisodeCard(
+                                            titleId = "show",
+                                            episode = episode,
+                                            epProgress = null,
+                                            epDownload = null,
+                                            language = "en",
+                                            onDownload = null,
+                                            play = { video, _, _, _ -> played += video },
+                                            showArtwork = titleArtworkUrl(sampleEntry(0).title),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                onNodeWithText("Coming Dec 23", useUnmergedTree = true).assertExists()
+                onNodeWithText("Unavailable", useUnmergedTree = true).assertDoesNotExist()
+                // The same bands are sharp on the still and softened on the fallback. Wait for both Coil requests.
+                waitUntil(timeoutMillis = 10_000) {
+                    val pixels = onRoot().captureToImage().toPixelMap()
+                    val fallbackRed = (272 until 442).maxOf { x -> pixels[x, 70].red }
+                    pixels.edgeContrast(40) > 0.34f && fallbackRed > (if (tv) 0.34f else 0.21f)
+                }
+                val frame = onRoot().captureToImage()
+                val mode = if (tv) "tv" else "desktop"
+                val png = Image.makeFromBitmap(frame.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
+                File(screenshots, "episode-release-$mode.png").writeBytes(requireNotNull(png).bytes)
+                val pixels = frame.toPixelMap()
+                val ratio = pixels.edgeContrast(272) / pixels.edgeContrast(40)
+                if (tv) {
+                    assertTrue(ratio in 0.4f..0.85f, "TV should only dim the image, got $ratio")
+                } else {
+                    assertTrue(ratio < 0.3f, "Expected blurred edges, got $ratio")
+                }
+                onNodeWithText("A Village for Lydia", useUnmergedTree = true).performClick()
+                onNodeWithText("Episode 4", useUnmergedTree = true).performClick()
+                waitForIdle()
+                assertEquals(listOf("video-4"), played)
+            }
+        }
+    }
+
+    /** The strongest change in red across a stripe, away from the rounded corners and the badge. */
+    private fun PixelMap.edgeContrast(start: Int): Float = (start until start + 170).maxOf { x ->
+        abs(this[x, 70].red - this[x + 2, 70].red)
+    }
 
     @Test
     fun loadingCardsShowDistinctBlurHashes() {
