@@ -232,7 +232,22 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 			names[name] = stored
 			checkpoint.Bytes += size
 		}
-		next, err := previous.appendBatch(current.text, names, reuseInit)
+		// Measured in the batch's own timeline, like tracks: the files as FFmpeg wrote them.
+		measure := func(name string) (float64, error) {
+			if name != files[len(files)-1] {
+				return 0, errors.New("only a batch's last segment can lack a length")
+			}
+			init, readErr := root.ReadFile(files[0])
+			if readErr != nil {
+				return 0, readErr
+			}
+			segment, readErr := root.ReadFile(name)
+			if readErr != nil {
+				return 0, readErr
+			}
+			return trailingFragmentSeconds(init, segment, tracks)
+		}
+		next, err := previous.appendBatch(current.text, names, reuseInit, measure)
 		if err != nil {
 			return out, err
 		}
