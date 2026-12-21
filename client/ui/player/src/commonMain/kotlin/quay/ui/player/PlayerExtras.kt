@@ -21,8 +21,11 @@ interface PlayerExtras {
      */
     val away: Boolean get() = false
 
-    /** Floats the local video when Back leaves the player. Returns whether playback continues in PiP. */
-    fun enterPictureInPicture(): Boolean = false
+    /**
+     * Docks the video in a corner of a TV's pages when Back leaves the player, so it plays on there. Returns whether
+     * it did; otherwise Back closes the player, as it does everywhere but on a TV.
+     */
+    fun dockOnBack(): Boolean = false
 
     /**
      * Whether the window shows the video alone, with nothing of the HUD over it: Android's picture in picture, which
