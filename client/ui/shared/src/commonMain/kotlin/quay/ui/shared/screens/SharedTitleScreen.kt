@@ -172,6 +172,7 @@ import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvInitialFocus
 import quay.ui.shared.tv.tvSnapScroll
@@ -1288,7 +1289,7 @@ private fun TitleStickyHeader(
 /** The sticky header's title: the logo, fitted to the bar, or the name when there is no logo or it fails. */
 @Composable
 private fun StickyHeaderTitle(name: String, logoPath: String?, modifier: Modifier = Modifier) {
-    val logoUrl = tmdbArtworkUrl(logoPath, "w300")
+    val logoUrl = tmdbLogoUrl(logoPath)
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     if (logoUrl != null && !logoFailed) {
         TitleLogoImage(
