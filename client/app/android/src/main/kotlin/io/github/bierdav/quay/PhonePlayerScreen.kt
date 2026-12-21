@@ -61,6 +61,7 @@ import quay.ui.player.PlayerVideoFrame
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
 import quay.ui.player.VideoZoom
+import quay.ui.player.playerInsets
 import quay.ui.player.rememberPlayerHud
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
@@ -136,7 +137,12 @@ internal fun PhonePlayerScreen(
                 val slot = playback.slot
                 if (!slot.trailer) PlayerProcessingStatus(slot.videoId, host?.connect?.processing)
             },
-            insets = WindowInsets.safeDrawing,
+            // A phone's bars hide while the video plays, but the system still takes a swipe up from the bottom edge.
+            insets = if (tv) {
+                WindowInsets.safeDrawing
+            } else {
+                playerInsets(WindowInsets.safeDrawing, WindowInsets.mandatorySystemGestures)
+            },
             gestureModifier = if (tv) {
                 Modifier
             } else {

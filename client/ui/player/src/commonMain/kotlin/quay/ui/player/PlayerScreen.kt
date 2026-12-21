@@ -2,6 +2,7 @@ package quay.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,7 +43,8 @@ import quay.ui.shared.rememberOutroStartMs
  * on the player this session loaded for it ahead of the credits, so it starts at once. Without [playNext] the
  * player offers none.
  *
- * [newPlayer] makes the Nucleus player each session plays on; headless tests pass a fake one.
+ * [newPlayer] makes the Nucleus player each session plays on; headless tests pass a fake one. The HUD keeps clear of
+ * [insets].
  */
 @Composable
 fun PlayerScreen(
@@ -57,6 +59,7 @@ fun PlayerScreen(
     processing: StateFlow<List<ConnectVideoProcessing>>? = null,
     newPlayer: () -> VideoPlayerState = { createVideoPlayerState() },
     extras: @Composable (PlayerSession) -> PlayerExtras = { PlayerExtras.None },
+    insets: WindowInsets = WindowInsets(0),
 ) {
     val scope = rememberCoroutineScope()
     val playback = remember(request) { PlayerSession(request, store, backend, hostScope, scope, newPlayer) }
@@ -78,6 +81,7 @@ fun PlayerScreen(
         modifier,
         next = next,
         extras = hostExtras,
+        insets = insets,
         processingStatus = { if (!request.trailer) PlayerProcessingStatus(request.videoId, processing) },
         onBack = { if (!hostExtras.enterPictureInPicture()) close() },
     ) { frame, videoModifier ->

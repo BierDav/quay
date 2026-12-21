@@ -73,6 +73,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -244,7 +245,8 @@ private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, s
 /**
  * The seeker, for touch and pointer alike: hovering only grows the line and thumb, smoothly. A drag grows them at
  * once, ticks under the finger where the device can, and shows the timestamp it would seek to above the thumb; a
- * fainter line shows how far the video has loaded ([bufferedMs]). On a TV ([tv]) the remote can
+ * fainter line shows how far the video has loaded ([bufferedMs]). A finger seeks only once it moves sideways, or on a
+ * tap, never on a swipe up from the bottom edge, which brings back the system bars. On a TV ([tv]) the remote can
  * focus it: left and right move the thumb (see [TvSeeker]), with the time it would seek to above it, and OK seeks
  * there at once, or plays and pauses ([onPress]) when the thumb is on the playhead.
  */
@@ -317,19 +319,19 @@ internal fun PlayerSeeker(
                     // Until the video knows its length, a seek would land at its start, over where it resumes.
                     if (!seekable) return@pointerInput
                     awaitEachGesture {
-                        val down = awaitFirstDown()
-                        scrubbing.value(true)
                         val ticks = SeekTicks(haptics)
-                        try {
-                            val value = trackDrag(down, track) {
+                        seekGesture(
+                            track,
+                            onStart = { scrubbing.value(true) },
+                            onDrag = {
                                 drag = it
                                 ticks.update(it)
-                            }
-                            seek.value((durationMs * value.toDouble()).toLong())
-                        } finally {
-                            drag = null
-                            scrubbing.value(false)
-                        }
+                            },
+                            onEnd = {
+                                drag = null
+                                scrubbing.value(false)
+                            },
+                        ) { seek.value((durationMs * it.toDouble()).toLong()) }
                     }
                 },
         ) {
@@ -396,24 +398,65 @@ private class SeekTrack(private val inset: Float, private val width: Int) {
     fun xAt(fraction: Float): Float = inset + fraction * span
 }
 
-/** Follows the pointer from press to release and returns the fraction it let go at. */
+/**
+ * One press on the seeker: once it starts seeking ([awaitSeekStart]), the thumb follows it ([onDrag]) between [onStart]
+ * and [onEnd], and [onSeek] gets the fraction it let go at.
+ */
+private suspend fun AwaitPointerEventScope.seekGesture(
+    track: SeekTrack,
+    onStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onEnd: () -> Unit,
+    onSeek: (Float) -> Unit,
+) {
+    val start = awaitSeekStart(awaitFirstDown()) ?: return
+    onStart()
+    try {
+        trackDrag(start, track, onDrag)?.let(onSeek)
+    } finally {
+        onEnd()
+    }
+}
+
+/**
+ * Where a press on the seeker ([down]) starts seeking from, or null for none. A mouse seeks from the press on. A finger
+ * seeks once it has moved past the touch slop more sideways than up or down, or lifts before that (a tap), from the
+ * change it did so with. Moving mostly up or down instead, or someone else taking the touch (the system's own
+ * gestures, say), leaves the touch alone: a swipe up from the bottom edge is bringing back the system bars.
+ */
+private suspend fun AwaitPointerEventScope.awaitSeekStart(down: PointerInputChange): PointerInputChange? {
+    if (down.type == PointerType.Mouse) return down
+    val slop = viewConfiguration.touchSlop
+    while (true) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+        // A cancelled touch ends as an up that something else has already consumed.
+        if (change == null || change.isConsumed) return null
+        val moved = change.position - down.position
+        if (moved.getDistance() > slop) return change.takeIf { abs(moved.x) > abs(moved.y) }
+        if (!change.pressed) return change
+    }
+}
+
+/**
+ * Follows the pointer from where it seeks from ([start]) to its release and returns the fraction it let go at, or null
+ * when the touch is cancelled instead.
+ */
 private suspend fun AwaitPointerEventScope.trackDrag(
-    down: PointerInputChange,
+    start: PointerInputChange,
     track: SeekTrack,
     onDrag: (Float) -> Unit,
-): Float {
-    down.consume()
-    var value = track.fractionAt(down.position.x)
+): Float? {
+    start.consume()
+    var value = track.fractionAt(start.position.x)
     onDrag(value)
-    var pressed = true
+    var pressed = start.pressed
     while (pressed) {
-        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-        if (change != null) {
-            value = track.fractionAt(change.position.x)
-            onDrag(value)
-            change.consume()
-        }
-        pressed = change?.pressed == true
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id }
+        if (change == null || change.isConsumed) return null
+        value = track.fractionAt(change.position.x)
+        onDrag(value)
+        change.consume()
+        pressed = change.pressed
     }
     return value
 }
