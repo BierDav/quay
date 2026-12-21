@@ -160,6 +160,46 @@ class QuayRailTest {
     }
 
     @Test
+    fun `the scrim blurs only what lies under the rail or the bar, never the page's content beside them`() {
+        // The same busy page with the live blur and with a TV's tint alone: wherever the two differ, the scrim blurred.
+        fun blurredTo(bar: Boolean): Dp {
+            val width = if (bar) 412 else 1280
+            val height = if (bar) 915 else 800
+            val shots = listOf(false, true).map { tv ->
+                var pixels: PixelMap? = null
+                renderRail(
+                    "scrim-blur-${if (bar) "bar" else "rail"}-tv-$tv",
+                    width,
+                    height,
+                    Page.Busy,
+                    bar = bar,
+                    withItems = false,
+                    tv = tv,
+                ) { pixels = onRoot().captureToImage().toPixelMap() }
+                requireNotNull(pixels)
+            }
+            // Along a line across the scrim, from the window's edge inwards: the last pixel the blur changed. (Near the
+            // edge the tint is too dark for the blur to show.)
+            val steps = (if (bar) height else width) * SCALE
+            val blurred = (0 until steps).filter { i ->
+                val (x, y) = if (bar) (width / 2) * SCALE to (steps - 1 - i) else i to (height / 3) * SCALE
+                val a = shots[0][x, y]
+                val b = shots[1][x, y]
+                abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue) > 0.01f
+            }
+            return (blurred.last() / SCALE).dp
+        }
+        val rail = blurredTo(bar = false)
+        println("the blur ends $rail from the rail's edge")
+        assertTrue(rail > QuayRail.Width / 2, "the page under the rail is blurred, up to $rail")
+        assertTrue(rail < QuayRail.Width, "no blur past the rail's end: $rail")
+        val bar = blurredTo(bar = true)
+        println("the blur ends $bar above the bar's bottom")
+        assertTrue(bar > 40.dp, "the page under the bar is blurred, up to $bar above the bottom")
+        assertTrue(bar < 80.dp, "no blur above the bar's top: $bar above the bottom")
+    }
+
+    @Test
     fun `icons and labels keep their contrast over white and busy bright pages`() =
         assertItemContrast("rail", 1280, 800, bar = false)
 
