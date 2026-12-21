@@ -55,6 +55,14 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     /** The signed-in profile's Connect, or null while signed out. */
     val host: StateFlow<ConnectHost?> = hostState.asStateFlow()
 
+    private val inUseState = MutableStateFlow(isTv)
+
+    /**
+     * Whether Quay is in use: on a phone, while one of its activities is in front or a player is open (also playing
+     * in the background); a TV, which stays a Connect target in the background, always is.
+     */
+    val inUse: StateFlow<Boolean> = inUseState.asStateFlow()
+
     private var store: ProfileSyncStore? = null
     private var started = 0
     private var playing: PhonePlayback? = null
@@ -174,6 +182,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         playing = playback
         closePlayer = close
         updateOnline()
+        updateInUse()
     }
 
     fun unbind(playback: PhonePlayback) {
@@ -182,6 +191,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         closePlayer = {}
         if (ofOpenProfile(playback)) hostState.value?.connect?.report(null)
         updateOnline()
+        updateInUse()
     }
 
     /** Reports what [playback] plays; called on its player's events and every second. */
@@ -268,11 +278,17 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         started++
         updatePresence()
         updateOnline()
+        updateInUse()
     }
 
     override fun onActivityStopped(activity: Activity) {
         started = (started - 1).coerceAtLeast(0)
         updateOnline()
+        updateInUse()
+    }
+
+    private fun updateInUse() {
+        inUseState.value = isTv || started > 0 || playing != null
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

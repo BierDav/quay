@@ -3,10 +3,14 @@ package io.github.bierdav.quay
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.util.Log
 import com.powersync.DatabaseDriverFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
@@ -15,6 +19,7 @@ import quay.ui.i18n.SharedPreferencesLanguageStore
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.uiStateKey
+import kotlin.time.Duration.Companion.seconds
 
 class QuayApplication : Application() {
     internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,6 +70,35 @@ class QuayApplication : Application() {
             PhoneDownloads.engine.resumeInterrupted()
         }
         connect.init()
+        syncWhileInUse()
+    }
+
+    /**
+     * Keeps the profile's sync stream open only while Quay is in use, and for [SYNC_PAUSE_AFTER] after, so what was
+     * just written uploads. A download running in the background keeps Quay alive, and with it a stream that would
+     * otherwise fetch and apply everything other devices and the server change, for hours, on battery and mobile
+     * data. The app catches up once it is used again; writes made meanwhile stay queued until then.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever stops one switch, the next one is tried all the same.
+    private fun syncWhileInUse() = appScope.launch {
+        var first = true
+        connect.inUse.collectLatest { inUse ->
+            // Started in the background (a resumed download, a media button), it doesn't connect at all.
+            if (!inUse && !first) delay(SYNC_PAUSE_AFTER)
+            first = false
+            try {
+                profileHost.setSyncPaused(!inUse)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // The profile closed meanwhile; the next one connects as this says.
+                Log.w("QuaySync", "Could not pause or resume sync", failure)
+            }
+        }
+    }
+
+    private companion object {
+        val SYNC_PAUSE_AFTER = 60.seconds
     }
 }
 
