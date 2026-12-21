@@ -9,17 +9,19 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store"
 )
 
-// Make six-second fragments so the first media PATCH can carry four GOPs,
+// Make 3.5-second fragments so four GOPs form a 14-second Ferry PATCH,
 // and the worker can start with the last few fragments still outstanding.
 func liveCropFixture(t *testing.T, picture string) ([]byte, []int) {
 	t.Helper()
 	//nolint:gosec // Synthetic picture generated entirely by this test.
 	cmd := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", picture,
-		"-t", "288", "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-sc_threshold", "0",
+		"-t", "336", "-c:v", "libx264", "-preset", "ultrafast", "-g", "28", "-sc_threshold", "0",
 		"-movflags", "+empty_moov+default_base_moof+frag_keyframe+skip_trailer", "-f", "mp4", "pipe:1")
 	data, err := cmd.Output()
 	if err != nil {
@@ -36,7 +38,7 @@ func liveCropFixture(t *testing.T, picture string) ([]byte, []int) {
 		}
 		remaining = rest
 	}
-	if len(offsets) != 48 {
+	if len(offsets) != 96 {
 		t.Fatalf("got %d fragments", len(offsets))
 	}
 	return data, append(offsets, len(data))
@@ -114,14 +116,40 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 			}
 			if tc.fragmented {
 				send(0, offsets[0])
-				send(offsets[0], offsets[4])
+				for i := 0; i < 24; i += 4 {
+					send(offsets[i], offsets[i+4])
+					if i < 20 {
+						if got := f.video(t, video.ID).ReceivedBytes; got != int64(offsets[i+4]) {
+							t.Fatalf("held offset %d, want %d", got, offsets[i+4])
+						}
+						if _, playErr := f.service.Playback(f.ctx, video.ID, f.profile, f.token); !store.IsNotFound(playErr) {
+							t.Fatalf("playback before crop decision: %v", playErr)
+						}
+						if !f.storage.has(offsetChunkKey(video.ID, int64(offsets[i]))) {
+							t.Fatal("held batch missing")
+						}
+					}
+				}
+				f.service.cleanMedia(f.ctx, f.logger)
+				if held, listErr := f.storage.List(f.ctx, chunkPrefix(video.ID)); listErr != nil || len(held) != 0 {
+					t.Fatalf("held chunks after publication: %v, %v", held, listErr)
+				}
 			} else {
-				f.service.chunkBytes = int64(offsets[34])
-				send(0, offsets[34])
+				f.service.chunkBytes = int64(len(data))
+				send(0, offsets[4])
 				ctx, stop := context.WithCancel(f.ctx)
 				done := make(chan struct{})
 				go func() { defer close(done); f.service.runPackaging(ctx, f.scratch, f.logger) }()
 				defer func() { stop(); <-done }()
+				f.waitFor(t, "worker claim", func() bool { return f.video(t, video.ID).PackagingID != nil })
+				// Keep the upload open past the former eight-second sample deadline.
+				// Even the last chunk here ends well before three minutes of video.
+				for i := 4; i < 32; i += 4 {
+					if tc.name == "worker" {
+						time.Sleep(1600 * time.Millisecond)
+					}
+					send(offsets[i], offsets[i+4])
+				}
 				f.waitFor(t, "both live renditions", func() bool {
 					v := f.video(t, video.ID)
 					return v.PackagingID != nil && hasBothVideoPlaylists([]byte(f.storage.text(videoPrefix(video.ID)+"/"+v.PackagingID.String()+"/master.m3u8")))
@@ -136,16 +164,20 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 				t.Fatal("main video was re-encoded")
 			}
 			if tc.fragmented {
-				for i := 4; i < len(offsets)-1; i += 4 {
+				_, seconds := playlistFiles(f.streamText(t, playback, "main.m3u8"))
+				if seconds < 83.9 || seconds > 84.1 {
+					t.Fatalf("first publication covers %.3f seconds, want 84", seconds)
+				}
+				for i := 24; i < len(offsets)-1; i += 4 {
 					send(offsets[i], offsets[i+4])
 				}
 				checkLivePicture(t, f, playback, tc.height)
 			} else {
-				send(offsets[34], len(data))
+				send(offsets[32], len(data))
 			}
 			f.waitFor(t, "ready video", func() bool { return f.video(t, video.ID).State == model.VideoStateReady })
 			ready := f.video(t, video.ID)
-			// The four full-frame keyframes fall outside the middle sample in the late-bars
+			// The full-frame opening falls outside the middle sample in the late-bars
 			// fixture. The full check must leave this package eligible for trim-bars.
 			wantChecked := tc.picture != lateBars
 			if (ready.CropCheckedAt != nil) != wantChecked || ready.Video == nil || ready.Video.Height != tc.height {
@@ -170,18 +202,81 @@ func TestHeadCropRejectsIncompleteOpening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An 18-second first PATCH can consist entirely of a short opening.
-	if crop, ok := headCrop(t.Context(), fragmentedInput, bytes.NewReader(data[:offsets[3]]), probe); ok || crop != nil {
+	// A short PATCH can consist entirely of an opening.
+	if crop, ok := headCrop(t.Context(), fragmentedInput, bytes.NewReader(data[:offsets[5]]), probe); ok || crop != nil {
 		t.Fatalf("accepted short opening: %+v, confident %v", crop, ok)
 	}
 	// A broken worker read can return enough keyframes to meet the count
-	// threshold and still end well before the requested three minutes.
+	// threshold and still end before the requested 75 seconds.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		_, _ = w.Write(data[:offsets[12]])
+		_, _ = w.Write(data[:offsets[18]])
 	}))
 	defer server.Close()
 	if crop, ok := headCrop(t.Context(), liveInput(server.URL), nil, probe); ok || crop != nil {
 		t.Fatalf("accepted truncated source: %+v, confident %v", crop, ok)
+	}
+}
+
+func TestHeldFragmentOpening(t *testing.T) {
+	t.Parallel()
+	needTools(t)
+	data, offsets := liveCropFixture(t, "testsrc2=size=320x132:rate=8,pad=320:180:0:24:black")
+	// Three 14-second batches finish before the normal sampling window.
+	data = data[:offsets[12]]
+	for _, name := range []string{"abandoned", "short upload with retry"} {
+		t.Run(name, func(t *testing.T) {
+			f := newLiveFixture(t)
+			video, err := f.service.Create(f.ctx, UploadRequest{TitleID: f.title, ProfileID: f.profile, FileName: "short.mp4", Size: int64(len(data)), Fragmented: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			send := func(from, to int) error {
+				_, appendErr := f.service.Append(f.ctx, video.ID, f.profile, int64(from), int64(to-from), bytes.NewReader(data[from:to]))
+				return appendErr
+			}
+			for _, bounds := range [][2]int{{0, offsets[0]}, {offsets[0], offsets[4]}, {offsets[4], offsets[8]}} {
+				if err := send(bounds[0], bounds[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := offsetChunkKey(video.ID, int64(offsets[0]))
+			second := offsetChunkKey(video.ID, int64(offsets[4]))
+			if !f.storage.has(first) || !f.storage.has(second) {
+				t.Fatal("opening was not staged")
+			}
+			if name == "abandoned" {
+				if _, err := f.db.Pool().Exec(f.ctx, "UPDATE videos SET updated_at=now()-interval '25 hours' WHERE id=$1", video.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Losing a held object must leave the offset and earlier batches intact.
+				if err := f.storage.Remove(f.ctx, second, false); err != nil {
+					t.Fatal(err)
+				}
+				if err := send(offsets[8], len(data)); err == nil {
+					t.Fatal("published an incomplete opening")
+				}
+				f.service.cleanMedia(f.ctx, f.logger)
+				if !f.storage.has(first) || f.video(t, video.ID).ReceivedBytes != int64(offsets[8]) {
+					t.Fatal("failed publication lost the committed opening")
+				}
+				batch := data[offsets[4]:offsets[8]]
+				if err := f.storage.Put(f.ctx, second, bytes.NewReader(batch), int64(len(batch)), "application/octet-stream"); err != nil {
+					t.Fatal(err)
+				}
+				if err := send(offsets[8], len(data)); err != nil {
+					t.Fatal(err)
+				}
+				ready := f.video(t, video.ID)
+				if ready.State != model.VideoStateReady || ready.Crop == nil || ready.Crop.Height != 132 || ready.DurationSeconds == nil || *ready.DurationSeconds < 41.9 || *ready.DurationSeconds > 42.1 {
+					t.Fatalf("short package state %s crop %+v duration %v", ready.State, ready.Crop, ready.DurationSeconds)
+				}
+			}
+			f.service.cleanMedia(f.ctx, f.logger)
+			if f.storage.has(first) || f.storage.has(second) {
+				t.Fatal("held opening survived cleanup")
+			}
+		})
 	}
 }

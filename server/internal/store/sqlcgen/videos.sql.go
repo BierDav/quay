@@ -1112,7 +1112,8 @@ func (q *Queries) RequeueInterruptedPackage(ctx context.Context, arg RequeueInte
 const reservedMediaBytes = `-- name: ReservedMediaBytes :one
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.package_bytes
                          WHEN v.state IN ('uploading','queued','packaging') THEN
-                              v.size_bytes * CASE WHEN fu.video_id IS NULL THEN 2 ELSE 1 END
+                              v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
+                                                  ELSE LEAST(v.size_bytes, 134217728) END
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
 LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id

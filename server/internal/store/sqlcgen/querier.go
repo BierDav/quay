@@ -86,7 +86,7 @@ type Querier interface {
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
 	// Count cached and restoring packages, plus package room for unfinished
-	// uploads. Only ordinary uploads also stage the source in S3.
+	// uploads. Fragmented uploads stage at most 128 MiB of the source.
 	HotMediaBytes(ctx context.Context) (int64, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)

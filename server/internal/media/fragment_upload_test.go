@@ -20,8 +20,9 @@ import (
 func TestFragmentUploadStorageBudget(t *testing.T) {
 	f := newUploadFixture(t)
 	q := f.db.Queries()
-	f.service.Limit = 1000
-	in := UploadRequest{TitleID: f.title, ProfileID: f.profile, FileName: "source.mp4", Size: 1000}
+	const reservation = 2*maxFragmentHeadBytes + 1000
+	f.service.Limit = reservation
+	in := UploadRequest{TitleID: f.title, ProfileID: f.profile, FileName: "source.mp4", Size: maxFragmentHeadBytes + 1000}
 	if _, err := f.service.Create(f.ctx, in); !errors.Is(err, ErrStorageLimit) {
 		t.Fatalf("ordinary upload without space for its source: %v", err)
 	}
@@ -42,7 +43,7 @@ func TestFragmentUploadStorageBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.TitleID, in.Fragmented, in.Size = second.ID, false, 500
-	f.service.Limit = 1999
+	f.service.Limit = reservation + 999
 	if _, err := f.service.Create(f.ctx, in); !errors.Is(err, ErrStorageLimit) {
 		t.Fatalf("mixed uploads one byte over budget: %v", err)
 	}
@@ -50,11 +51,11 @@ func TestFragmentUploadStorageBudget(t *testing.T) {
 	if _, err := f.service.Create(f.ctx, in); err != nil {
 		t.Fatalf("mixed uploads fit exactly: %v", err)
 	}
-	if got, err := q.ReservedMediaBytes(f.ctx); err != nil || got != 2000 {
-		t.Fatalf("reserved bytes = %d, %v, want 2000", got, err)
+	if got, err := q.ReservedMediaBytes(f.ctx); err != nil || got != reservation+1000 {
+		t.Fatalf("reserved bytes = %d, %v, want %d", got, err, reservation+1000)
 	}
-	if got, err := q.HotMediaBytes(f.ctx); err != nil || got != 2000 {
-		t.Fatalf("hot bytes = %d, %v, want 2000", got, err)
+	if got, err := q.HotMediaBytes(f.ctx); err != nil || got != reservation+1000 {
+		t.Fatalf("hot bytes = %d, %v, want %d", got, err, reservation+1000)
 	}
 }
 
@@ -70,7 +71,7 @@ func TestFragmentUploadRetriesAfterFFmpegIsKilled(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), real, "-v", "error",
 		"-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-		"-t", "18", "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-g", "150", "-sc_threshold", "0",
+		"-t", "90", "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-g", "150", "-sc_threshold", "0",
 		"-flags", "+cgop", "-c:a", "aac", "-movflags", "+empty_moov+default_base_moof+frag_keyframe+skip_trailer", source)
 	if output, runErr := cmd.CombinedOutput(); runErr != nil {
 		t.Fatalf("make fragmented fixture: %v: %s", runErr, output)
@@ -91,10 +92,12 @@ func TestFragmentUploadRetriesAfterFFmpegIsKilled(t *testing.T) {
 		}
 		remaining = rest
 	}
-	if len(boundaries) != 3 {
+	if len(boundaries) != 15 {
 		t.Fatalf("fragment boundaries = %v", boundaries)
 	}
-	boundaries = append(boundaries, len(data))
+	// The first 78 seconds establish the crop. Keep two more PATCHes to
+	// exercise a failed encode and retry after the first publication.
+	boundaries = []int{boundaries[0], boundaries[13], boundaries[14], len(data)}
 
 	// Run the real FFmpeg, with a one-shot SIGKILL on the selected request.
 	marker := filepath.Join(dir, "kill-next-ffmpeg")
@@ -174,7 +177,7 @@ exec "$QUAY_TEST_REAL_FFMPEG" "$@"
 	}
 	playlist := f.streamText(t, playback, "main.m3u8")
 	_, duration := playlistFiles(playlist)
-	if duration < 17.9 || duration > 18.1 || strings.Contains(playlist, "#EXT-X-DISCONTINUITY") || strings.Count(playlist, "#EXT-X-MAP:") != 1 || !strings.Contains(playlist, "#EXT-X-ENDLIST") {
+	if duration < 89.9 || duration > 90.1 || strings.Contains(playlist, "#EXT-X-DISCONTINUITY") || strings.Count(playlist, "#EXT-X-MAP:") != 1 || !strings.Contains(playlist, "#EXT-X-ENDLIST") {
 		t.Fatalf("unexpected resumed timeline (%fs):\n%s", duration, playlist)
 	}
 	// Materialize the final package and let FFmpeg read the same playlists as

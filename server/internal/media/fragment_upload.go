@@ -27,6 +27,9 @@ const fragmentBatchTimeout = 2 * time.Minute
 var fragmentedInput = []string{"-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0"}
 
 type fragmentCheckpoint struct {
+	HeldOffsets   []int64
+	HeadSeconds   float64
+	CompleteHead  bool
 	Crop          *model.VideoCrop
 	CropConfident bool
 	DolbyVision   bool
@@ -90,11 +93,18 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 				return decodeErr
 			}
 		}
-		out, err := s.packageFragments(ctx, video.ID, offset, upload.Initialization, batch, &checkpoint)
+		end := offset + length
+		var out sqlcgen.FinishPackagedVideoParams
+		if checkpoint.Media == nil {
+			out, err = s.fragmentHead(ctx, q, video, upload.Initialization, batch, &checkpoint)
+		} else {
+			out, err = s.packageFragments(ctx, video.ID, offset, func() io.Reader {
+				return io.MultiReader(bytes.NewReader(upload.Initialization), bytes.NewReader(batch))
+			}, &checkpoint)
+		}
 		if err != nil {
 			return err
 		}
-		end := offset + length
 		if end == video.SizeBytes {
 			if finishErr := s.finishFragmentPackage(ctx, q, video, out, checkpoint); finishErr != nil {
 				return finishErr
@@ -110,7 +120,7 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 			return saveErr
 		}
 		video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: video.ID, ReceivedBytes: end})
-		if err != nil {
+		if err != nil || checkpoint.Media == nil {
 			return err
 		}
 		playable := checkpoint.Media["main.m3u8"].Seconds
@@ -119,9 +129,8 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 	return video, err
 }
 
-func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int64, init, batch []byte, checkpoint *fragmentCheckpoint) (sqlcgen.FinishPackagedVideoParams, error) {
+func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int64, source func() io.Reader, checkpoint *fragmentCheckpoint) (sqlcgen.FinishPackagedVideoParams, error) {
 	var out sqlcgen.FinishPackagedVideoParams
-	source := func() io.Reader { return io.MultiReader(bytes.NewReader(init), bytes.NewReader(batch)) }
 	probe, err := probeMedia(ctx, fragmentedInput, source())
 	if err != nil {
 		return out, err
@@ -141,8 +150,10 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	probe.Format.Duration = ""
 	// An existing playlist fixes the dimensions, including checkpoints from
 	// before crop detection. A nil crop is a decision too.
-	if checkpoint.Media == nil {
-		checkpoint.Crop, checkpoint.CropConfident = headCrop(ctx, fragmentedInput, source(), probe)
+	if checkpoint.Media == nil && (checkpoint.HeadSeconds >= cropHeadSeconds || checkpoint.CompleteHead) {
+		sampleCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		checkpoint.Crop, checkpoint.CropConfident = headCrop(sampleCtx, fragmentedInput, source(), probe)
+		cancel()
 		checkpoint.DolbyVision = dolbyVision(probe)
 	}
 	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, checkpoint.Crop, nil, nil); remuxErr != nil {

@@ -215,9 +215,12 @@ func packageBars(ctx context.Context, open packageOpener, width, height int) ([]
 	return frames, nil
 }
 
-// headCrop samples keyframes from the first three minutes, skipping opening
-// logos. A fragment PATCH only has a few keyframes, so decode the batch and
-// select one real picture per second. Discard incomplete timed-out samples.
+// Both upload paths collect about a minute of picture after opening logos.
+// FFmpeg stops at the end of a shorter upload. A stalled growing source has
+// its own shorter read timeout, independent of the packaging reader.
+const cropHeadSeconds = 75
+
+// headCrop measures keyframes before any segment can be published.
 func headCrop(ctx context.Context, input []string, source io.Reader, probe probeResult) (*model.VideoCrop, bool) {
 	if dolbyVision(probe) {
 		return nil, true
@@ -239,20 +242,12 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 	if width <= 0 || height <= 0 || width > 8192 || height > 8192 {
 		return nil, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	args := []string{"-xerror", "-skip_frame", "nokey", "-t", "180"}
-	filter := "select='gte(t,10)*(isnan(prev_selected_t)+gte(t-prev_selected_t,2))',"
-	minimum := cropMinFrames
-	if source != nil {
-		args = []string{"-xerror"}
-		filter = "select='gte(t,4)*(isnan(prev_selected_t)+gte(t-prev_selected_t,1))',"
-		// At one picture per second starting at four seconds, the
-		// seventeenth visible picture cannot precede the 20-second mark.
-		minimum = 17
-	}
+	args := []string{"-xerror", "-skip_frame", "nokey", "-t", fmt.Sprint(cropHeadSeconds)}
+	filter := "select='gte(t,10)*(isnan(prev_selected_t)+gte(t-prev_selected_t,3))',"
 	frames, err := readBars(ctx, append(args, input...), source, width, height, filter)
-	if err != nil || len(frames) < minimum {
+	if err != nil || len(frames) < cropMinFrames {
 		return nil, false
 	}
 	crop := decideCrop(width, height, frames)
@@ -260,13 +255,8 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 		return nil, true
 	}
 	// Even one wider picture can mean the opening has a different shape.
-	// For a short PATCH require every measured bar to end on the same line.
 	for _, e := range frames {
 		if e.left < crop.X || e.right < width-crop.X-crop.Width || e.top < crop.Y || e.bottom < height-crop.Y-crop.Height {
-			return nil, false
-		}
-		if source != nil && ((crop.Y > 0 && (e.top != crop.Y || e.bottom != height-crop.Y-crop.Height)) ||
-			(crop.X > 0 && (e.left != crop.X || e.right != width-crop.X-crop.Width))) {
 			return nil, false
 		}
 	}
