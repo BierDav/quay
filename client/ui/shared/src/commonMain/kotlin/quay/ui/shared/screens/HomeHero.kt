@@ -50,8 +50,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
@@ -78,6 +84,9 @@ import quay.ui.resources.hero_next
 import quay.ui.resources.hero_previous
 import quay.ui.shared.LocalPageSettled
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.connect.SCROLL_IDLE_MS
+import quay.ui.shared.connect.scrolled
+import quay.ui.shared.connect.wheelStep
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.tmdbArtworkUrl
@@ -184,7 +193,7 @@ private fun FinishSlideWhenHidden(pagerState: PagerState, visible: Boolean, menu
 
 @Suppress("LongMethod")
 @Composable
-private fun HeroPager(
+internal fun HeroPager(
     items: List<HeroItemDTO>,
     pagerState: PagerState,
     heroVisible: Boolean,
@@ -227,6 +236,8 @@ private fun HeroPager(
     }
 
     FinishSlideWhenHidden(pagerState, visible, menus.page)
+    val turn by rememberUpdatedState { pages: Int -> goTo(pagerState.currentPage + pages) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     // Gently cycle featured titles while idle and visible; pause when dragging or scrolled away.
     LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, autoTurning, items) {
@@ -239,7 +250,8 @@ private fun HeroPager(
 
     Box(
         modifier = modifier.fillMaxWidth().height(height).clipToBounds().testTag(HOME_HERO_TAG)
-            .onFocusChanged { focusInside = it.hasFocus },
+            .onFocusChanged { focusInside = it.hasFocus }
+            .then(if (count > 1) Modifier.wheelTurns(pagerState, rtl) { turn(it) } else Modifier),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -275,6 +287,85 @@ private fun HeroPager(
         }
     }
 }
+
+/**
+ * Turns the hero one page for each sideways turn of a mouse wheel's notch or swipe of a touchpad, by [turn]ing one
+ * page forward (1) or back (-1), as the arrows do. Compose would scroll the pager by the wheel's delta and snap it,
+ * so a notch nudged it and sprang back, and a swipe ran on over several pages. A gesture is a touchpad's pan, from
+ * its fingers touching to their lifting, or the wheel events that follow each other within [SCROLL_IDLE_MS], a
+ * touchpad's momentum included; it turns a page once it has moved [WheelTurn] sideways, and no more. One that starts
+ * while the pager is still moving turns none, so the notches of a spun wheel never pile up into a run of pages. Up
+ * and down it leaves to the page around, which scrolls on over the hero.
+ */
+private fun Modifier.wheelTurns(pagerState: PagerState, rtl: Boolean, turn: (Int) -> Unit): Modifier =
+    pointerInput(pagerState, rtl) {
+        val gesture = WheelGesture(step = wheelStep.toPx(), threshold = WheelTurn.toPx())
+        awaitPointerEventScope {
+            while (true) {
+                val pages = gesture.take(awaitPointerEvent(PointerEventPass.Initial), pagerState.isScrollInProgress)
+                // Dragged left, the next page comes in: from the right, or from the left right to left.
+                if (pages != 0) turn(if (rtl) -pages else pages)
+            }
+        }
+    }
+
+/** The sideways wheel or touchpad gesture running over the hero, if any; see [wheelTurns]. */
+private class WheelGesture(private val step: Float, private val threshold: Float) {
+    private var last = Long.MIN_VALUE / 2
+    private var moved = Offset.Zero
+    private var spent = false
+
+    /** Whether a touchpad's fingers are down: its pan runs on through any pause, until they lift. */
+    private var panning = false
+
+    /** Whether the gesture runs sideways, so its events are the hero's alone. */
+    private var taken = false
+
+    /**
+     * Takes [event] into the gesture, consuming it while the gesture runs sideways, and returns the pages to turn:
+     * 1 once it has dragged the content [threshold] to the left, -1 to the right, otherwise 0. A gesture that
+     * starts while the pager is [moving] turns none.
+     */
+    fun take(event: PointerEvent, moving: Boolean): Int {
+        if (event.type == PointerEventType.PanEnd) return end(event)
+        // As a finger would drag the content: a wheel turned right drags it left.
+        val delta = event.takeIf { e -> e.changes.none { it.isConsumed } }?.scrolled(step) ?: return 0
+        val time = event.changes.firstOrNull()?.uptimeMillis ?: 0L
+        if (event.type == PointerEventType.PanStart || (!panning && time - last > SCROLL_IDLE_MS)) {
+            moved = Offset.Zero
+            spent = moving
+            taken = false
+        }
+        panning = event.type != PointerEventType.Scroll
+        last = time
+        moved += delta
+        if (abs(moved.x) <= abs(moved.y)) return 0
+        taken = true
+        event.changes.forEach { it.consume() }
+        val turns = !spent && abs(moved.x) >= threshold
+        if (turns) spent = true
+        return when {
+            !turns -> 0
+            moved.x < 0f -> 1
+            else -> -1
+        }
+    }
+
+    /**
+     * Ends a touchpad's pan as its fingers lift. A sideways one keeps the lifting from the pager too, which would
+     * otherwise end a scroll of its own there and stop the page turning halfway.
+     */
+    private fun end(event: PointerEvent): Int {
+        if (taken) event.changes.forEach { it.consume() }
+        panning = false
+        taken = false
+        last = Long.MIN_VALUE / 2
+        return 0
+    }
+}
+
+/** How far a wheel or touchpad must move the hero sideways to turn a page: a notch on any platform's wheel. */
+private val WheelTurn = 3.dp
 
 /**
  * Keeps a pager page fixed in the viewport: the pager still tracks the gesture, but the page cancels its own
