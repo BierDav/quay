@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.download.DownloadOrder
@@ -84,6 +83,7 @@ import quay.ui.resources.downloads_total
 import quay.ui.resources.downloads_total_remaining
 import quay.ui.resources.downloads_untitled
 import quay.ui.resources.nav_downloads
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
@@ -507,7 +507,7 @@ private fun Artwork(url: String?, description: String, width: Dp, showPlay: Bool
         contentAlignment = Alignment.Center,
     ) {
         if (url != null) {
-            AsyncImage(
+            ArtworkImage(
                 model = url,
                 contentDescription = description,
                 contentScale = ContentScale.Crop,

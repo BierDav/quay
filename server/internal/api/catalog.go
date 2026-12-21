@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -107,6 +109,7 @@ func registerCatalogRoutes(api huma.API, deps Dependencies) {
 		}
 		out := &catalogItemsOutput{}
 		out.Body.Items = mapCatalogItems(items)
+		rememberArtwork(ctx, deps, out.Body.Items)
 		return out, nil
 	})
 
@@ -127,6 +130,7 @@ func registerCatalogRoutes(api huma.API, deps Dependencies) {
 		}
 		out := &catalogItemsOutput{}
 		out.Body.Items = mapCatalogItems(items)
+		rememberArtwork(ctx, deps, out.Body.Items)
 		return out, nil
 	})
 
@@ -158,6 +162,7 @@ func registerCatalogRoutes(api huma.API, deps Dependencies) {
 		}
 		out := &catalogItemsOutput{}
 		out.Body.Items = mapCatalogItems(items)
+		rememberArtwork(ctx, deps, out.Body.Items)
 		return out, nil
 	})
 
@@ -300,4 +305,34 @@ func mapCatalogItems(raw []tmdb.CatalogItem) []CatalogItemDTO {
 		})
 	}
 	return items
+}
+
+// Only keep paths from the authenticated profile's results. Neither a slow
+// database nor the image CDN should hold up a catalog response.
+func rememberArtwork(ctx context.Context, deps Dependencies, items []CatalogItemDTO) {
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || deps.Store == nil {
+		return
+	}
+	paths := make([]string, 0, len(items)*2)
+	for _, item := range items {
+		if item.Poster != nil {
+			paths = append(paths, *item.Poster)
+		}
+		if item.Backdrop != nil {
+			paths = append(paths, *item.Backdrop)
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	go func() {
+		job, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := deps.Store.Queries().RememberCatalogImages(job, sqlcgen.RememberCatalogImagesParams{
+			ProfileID: principal.ProfileID, Paths: paths,
+		}); err != nil {
+			slog.Warn("queue catalog artwork", "error", err)
+		}
+	}()
 }

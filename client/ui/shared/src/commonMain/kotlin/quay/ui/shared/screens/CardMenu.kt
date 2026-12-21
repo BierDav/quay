@@ -69,8 +69,8 @@ import androidx.compose.ui.unit.round
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.tv.tvRememberFocus
 import kotlin.math.roundToInt
 
@@ -310,7 +310,7 @@ private fun CardMenuSheetHeader(header: CardMenuHeader) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         val shape = RoundedCornerShape(12.dp)
-        AsyncImage(
+        ArtworkImage(
             model = header.artworkUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,

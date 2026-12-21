@@ -102,8 +102,8 @@ internal/store/      pgxpool.Pool, InTx transaction boundary, advisory locks, LI
 
 | Stream | Scope | Tables |
 | --- | --- | --- |
-| `library` | Shared global bucket | `titles`, `seasons`, `episodes`, `videos` (`WHERE state = 'ready'`, excluding `uploaded_by`), `markers`, `people`, `credits` |
-| `profile` | Per-user bucket (`auth.user_id()`) | `profiles` (`id = auth.user_id()`, excluding `oidc_subject`), `progress` (`profile_id = auth.user_id()`), `tokens` (safe metadata columns only, excluding `hash`) |
+| `library` | Shared global bucket | `titles`, `seasons`, `episodes`, `videos` (`WHERE state = 'ready'`, excluding `uploaded_by`), `markers`, `people`, `credits`, `image_placeholders` (completed library artwork) |
+| `profile` | Per-user bucket (`auth.user_id()`) | `profiles` (`id = auth.user_id()`, excluding `oidc_subject`), `progress` (`profile_id = auth.user_id()`), `tokens` (safe metadata columns only, excluding `hash`), `profile_image_placeholders` (completed discovery and avatar previews for this profile) |
 
 Quay Connect carries device presence and in-progress uploads over a separate
 WebSocket. The client keeps these snapshots in memory and clears them when
