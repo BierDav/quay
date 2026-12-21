@@ -38,6 +38,25 @@ type fragmentCheckpoint struct {
 	Bytes         int64
 }
 
+// An existing playlist fixes the dimensions, including checkpoints from
+// before crop detection. A nil crop is a decision too.
+func (cp *fragmentCheckpoint) decideCrop(ctx context.Context, probe probeResult, source func() io.Reader) {
+	if cp.Media != nil {
+		return
+	}
+	// Dolby Vision always keeps its bars, regardless of the encode budget.
+	if dolbyVision(probe) {
+		cp.DolbyVision, cp.CropConfident = true, true
+		return
+	}
+	if (cp.HeadSeconds < fragmentHeadSeconds && !cp.CompleteHead) || !canCropFragmentHead(probe, cp.HeadSeconds) {
+		return
+	}
+	sampleCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cp.Crop, cp.CropConfident = headCrop(sampleCtx, fragmentedInput, source(), probe)
+}
+
 func fragmentPrefix(id uuid.UUID) string { return videoPrefix(id) + "/fragments" }
 
 // appendFragments commits the tus offset and visible playlists together after
@@ -148,15 +167,7 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	// A partial probe reports the end timestamp of this batch, not the
 	// duration of the entire upload. The final package uses its playlist.
 	probe.Format.Duration = ""
-	// An existing playlist fixes the dimensions, including checkpoints from
-	// before crop detection. A nil crop is a decision too.
-	if checkpoint.Media == nil && (checkpoint.HeadSeconds >= fragmentHeadSeconds || checkpoint.CompleteHead) &&
-		canCropFragmentHead(probe, checkpoint.HeadSeconds) {
-		sampleCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		checkpoint.Crop, checkpoint.CropConfident = headCrop(sampleCtx, fragmentedInput, source(), probe)
-		cancel()
-		checkpoint.DolbyVision = dolbyVision(probe)
-	}
+	checkpoint.decideCrop(ctx, probe, source)
 	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
 		return out, remuxErr
 	}
