@@ -439,6 +439,40 @@ class StreamCache(
     }
 }
 
+/** How far apart two segments may end and start and still join into one span, for rounding in their times. */
+private const val SPAN_JOIN_SECONDS = 0.05
+
+/** The spans of the timeline that [segments], in order of their start, cover. */
+private fun spans(segments: List<CachedSegment>): List<ClosedFloatingPointRange<Double>> {
+    val joined = mutableListOf<ClosedFloatingPointRange<Double>>()
+    for (segment in segments) {
+        val last = joined.lastOrNull()
+        if (last != null && segment.start <= last.endInclusive + SPAN_JOIN_SECONDS) {
+            joined[joined.lastIndex] = last.start..maxOf(last.endInclusive, segment.end)
+        } else {
+            joined += segment.start..segment.end
+        }
+    }
+    return joined
+}
+
+/** Where both [a] and [b], each in order and apart, cover the timeline. */
+private fun overlap(
+    a: List<ClosedFloatingPointRange<Double>>,
+    b: List<ClosedFloatingPointRange<Double>>,
+): List<ClosedFloatingPointRange<Double>> {
+    val both = mutableListOf<ClosedFloatingPointRange<Double>>()
+    var i = 0
+    var j = 0
+    while (i < a.size && j < b.size) {
+        val start = maxOf(a[i].start, b[j].start)
+        val end = minOf(a[i].endInclusive, b[j].endInclusive)
+        if (start < end) both += start..end
+        if (a[i].endInclusive < b[j].endInclusive) i++ else j++
+    }
+    return both
+}
+
 /** A segment of a playing video, by its file name and where it sits on the timeline. */
 internal data class CachedSegment(
     val videoId: String,
@@ -528,6 +562,13 @@ class StreamSession internal constructor(
     /** The playlists of the package's variants that hold only the picture, their sound in a playlist of its own. */
     @Volatile private var videoPlaylists: Set<String> = emptySet()
 
+    /**
+     * The package's media playlists by the kind of track they carry: its variants (the picture, or picture and sound
+     * in one), then its audio renditions. The player plays one of each kind at a time, so a moment of the video is on
+     * disk once one playlist of every kind has it.
+     */
+    @Volatile private var trackKinds: List<Set<String>> = emptyList()
+
     /** Whether the player shows the picture, so the video is fetched ahead too; see [fetchVideo]. */
     @Volatile private var videoWanted = true
     private val reloadLock = Mutex()
@@ -590,6 +631,25 @@ class StreamSession internal constructor(
         if (videoWanted == wanted) return
         videoWanted = wanted
         wake()
+    }
+
+    /**
+     * The parts of the video's timeline on disk, in seconds and in order: where every kind of track the player plays
+     * has a cached segment of a playlist it asked for, the picture only while it shows. Of a kind it asked for none
+     * of yet, such as right after it opened, any playlist counts. Subtitles do not count.
+     */
+    suspend fun cachedSeconds(): List<ClosedFloatingPointRange<Double>> {
+        val cached = cache.sizes(videoId)
+        val wanted = requested.value
+        val playing = videoWanted
+        val kinds = trackKinds.map { kind ->
+            val playable = kind.filter { playing || it !in videoPlaylists }
+            playable.filter { it in wanted }.ifEmpty { playable }
+        }.filter { it.isNotEmpty() }
+        if (kinds.isEmpty()) return emptyList()
+        val timeline = segments
+        return kinds.map { kind -> spans(timeline.filter { it.playlist in kind && it.name in cached }) }
+            .reduce(::overlap)
     }
 
     /** Tells the cache where the playhead is now. */
@@ -666,7 +726,13 @@ class StreamSession internal constructor(
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
             if (!refs.all(::isSafeFileName)) return false
             videoPlaylists = master.variants.filter { it.audioGroup != null }.map { it.uri }.toSet()
+            trackKinds = listOf(
+                master.variants.map { it.uri }.toSet(),
+                master.renditions.filter { it.type == "AUDIO" }.map { it.uri }.toSet(),
+            )
             for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
+        } else {
+            trackKinds = listOf(setOf(entryName))
         }
         if (changedSinceCached(playlists)) cache.reset(videoId)
         if (packageId != null) cache.setPackage(videoId, packageId)

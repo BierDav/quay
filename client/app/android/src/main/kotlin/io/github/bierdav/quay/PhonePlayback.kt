@@ -193,8 +193,17 @@ internal class PhonePlayback(
         private set
     override var durationMs by mutableLongStateOf(0L)
         private set
-    override var bufferedMs by mutableStateOf<Long?>(null)
+    override var loadedMs by mutableStateOf<List<LongRange>>(emptyList())
         private set
+
+    /**
+     * What the stream cache holds of the video, as [loadedMs] shows it; null until a [cacheSession] said. It stays
+     * while playback opens the video again, as what is on disk stays too.
+     */
+    private var cachedMs: List<LongRange>? = null
+
+    /** Whether the video plays from a finished download, all of it on disk. */
+    private var downloaded = false
 
     /** The video's size, for the screen's zoom and the ambient glow. */
     var videoSize by mutableStateOf(player.videoSize)
@@ -301,6 +310,17 @@ internal class PhonePlayback(
         }
         scope.launch {
             while (isActive) {
+                val session = cacheSession
+                val cached = session?.let { withContext(Dispatchers.IO) { it.cachedSeconds() } }
+                // A session replaced meanwhile says nothing of the video that plays now.
+                if (session != null && session === cacheSession) {
+                    cachedMs = cached?.map { (it.start * 1_000).toLong()..(it.endInclusive * 1_000).toLong() }
+                }
+                delay(CACHED_SAMPLE_MS)
+            }
+        }
+        scope.launch {
+            while (isActive) {
                 sample()
                 delay(SAMPLE_MS)
             }
@@ -315,7 +335,16 @@ internal class PhonePlayback(
         // While it fails, where it stopped (or was seeked to since), not wherever the idle player stands.
         val failedAt = recovery.resumeMs?.takeIf { recovery.failing }
         positionMs = (failedAt ?: player.currentPosition).coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
-        bufferedMs = player.bufferedPosition.takeIf { duration > 0 && failedAt == null }
+        // All that is on disk, so it neither shrinks to the playhead on a seek nor waits for the player to buffer;
+        // a Cast device buffers on its own.
+        val cached = cachedMs?.takeIf { !isCasting }
+        loadedMs = when {
+            duration <= 0 -> emptyList()
+            downloaded && !isCasting -> listOf(0L..duration)
+            cached != null -> cached
+            failedAt == null -> listOf(positionMs..player.bufferedPosition)
+            else -> emptyList()
+        }
     }
 
     override fun load() {
@@ -347,6 +376,9 @@ internal class PhonePlayback(
                 val source = openSource(slot)
                 streamHold = source.hold
                 cacheSession = source.cache
+                // Played straight from the server now, so what the player buffers is what is on hand.
+                if (source.cache == null) cachedMs = null
+                downloaded = source.downloaded
                 castable = source.castable
                 livePlayer.fullDurationMs = source.liveDurationMs
                 val saved = savedProgress(slot)
@@ -396,6 +428,7 @@ internal class PhonePlayback(
     private fun takeOver(ready: PhonePreload) {
         streamHold = ready.source.hold
         cacheSession = ready.source.cache
+        downloaded = ready.source.downloaded
         castable = ready.source.castable
         livePlayer.fullDurationMs = ready.source.liveDurationMs
         watched = ready.watched
@@ -416,6 +449,7 @@ internal class PhonePlayback(
         streamHold = null
         cacheSession?.close()
         cacheSession = null
+        downloaded = false
     }
 
     /**
@@ -474,7 +508,13 @@ internal class PhonePlayback(
         }
         val localUri = PhoneDownloads.localPlaylistUri(slot.videoId)
         if (localUri != null) {
-            return Source(localUri, MimeTypes.APPLICATION_M3U8, serverPosition = null, castable = false)
+            return Source(
+                localUri,
+                MimeTypes.APPLICATION_M3U8,
+                serverPosition = null,
+                castable = false,
+                downloaded = true,
+            )
         }
         val hold = PhoneDownloads.gate.holdForStream()
         var session: StreamSession? = null
@@ -847,12 +887,16 @@ internal class PhonePlayback(
 
         /** How often the screen learns where playback stands. */
         const val SAMPLE_MS = 100L
+
+        /** How often the seeker learns what the stream cache holds of the video. */
+        const val CACHED_SAMPLE_MS = 1_000L
     }
 }
 
 /**
  * Where a video plays from, and what it holds open for it ([hold], [cache]) until [release]. [liveDurationMs] is
- * set for a video whose package is still being made: how long the whole video is (0 when unknown).
+ * set for a video whose package is still being made: how long the whole video is (0 when unknown). A [downloaded]
+ * video plays from a finished download.
  */
 internal class Source(
     val uri: Uri,
@@ -862,6 +906,7 @@ internal class Source(
     val hold: StreamHold? = null,
     val cache: StreamSession? = null,
     val liveDurationMs: Long? = null,
+    val downloaded: Boolean = false,
 ) {
     fun release() {
         cache?.close()
