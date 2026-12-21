@@ -14,6 +14,9 @@ import (
 type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
+	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
+	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
+	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
 	// Oldest first, except that a film, or an episode of a season, with nothing
 	// ready yet goes ahead: the first episode of a new season is playable while
@@ -41,6 +44,7 @@ type Querier interface {
 	DenyPairing(ctx context.Context, userCode string) (int64, error)
 	// What FindEvictionCandidate could free with the same arguments.
 	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
+	ExpireCatalogImages(ctx context.Context) error
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored
@@ -144,8 +148,12 @@ type Querier interface {
 	PairingMisses(ctx context.Context, profileID uuid.UUID) (int32, error)
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
+	PublishCatalogImages(ctx context.Context) error
+	QueueAvatars(ctx context.Context, origin string) error
+	QueueCatalogImages(ctx context.Context) error
 	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
+	QueueLibraryImages(ctx context.Context) error
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
 	RecordFragmentReadiness(ctx context.Context, arg RecordFragmentReadinessParams) error
 	// Records the first playable publication. Later extent changes travel as notifications.
@@ -159,12 +167,15 @@ type Querier interface {
 	// Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
 	// the upload is complete (requeued at once when it already is), NULL lets another worker try again.
 	ReleaseLivePackaging(ctx context.Context, arg ReleaseLivePackagingParams) (int64, error)
+	RememberCatalogImages(ctx context.Context, arg RememberCatalogImagesParams) error
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
 	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error
 	RemoveFallback(ctx context.Context, videoID uuid.UUID) error
 	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
+	RemoveOldAvatars(ctx context.Context) error
+	RemoveUnusedImages(ctx context.Context) error
 	// Swaps in a package made again from the current one (with its bars cut out).
 	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
@@ -173,8 +184,10 @@ type Querier interface {
 	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	SaveAvatar(ctx context.Context, arg SaveAvatarParams) error
 	SaveFragmentCheckpoint(ctx context.Context, arg SaveFragmentCheckpointParams) error
 	SaveFragmentInitialization(ctx context.Context, arg SaveFragmentInitializationParams) error
+	SaveImagePlaceholder(ctx context.Context, arg SaveImagePlaceholderParams) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
 	SaveUploadChunk(ctx context.Context, arg SaveUploadChunkParams) error
 	SaveUploadMetadata(ctx context.Context, arg SaveUploadMetadataParams) error
@@ -186,6 +199,7 @@ type Querier interface {
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
+	UnpublishRemovedImages(ctx context.Context) error
 	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
 	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
 	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error

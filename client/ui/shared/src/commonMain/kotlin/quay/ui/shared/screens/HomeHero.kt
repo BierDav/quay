@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import quay.api.generated.models.HeroItemDTO
@@ -82,6 +81,7 @@ import quay.ui.resources.hero_explore
 import quay.ui.resources.hero_more
 import quay.ui.resources.hero_next
 import quay.ui.resources.hero_previous
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.LocalPageSettled
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.connect.SCROLL_IDLE_MS
@@ -592,7 +592,7 @@ private fun HeroBackdrop(backdropPath: String?, animateMotion: Boolean, modifier
         animationSpec = tween(durationMillis = 10_000, easing = LinearEasing),
         label = "hero-scale",
     )
-    AsyncImage(
+    ArtworkImage(
         model = tmdbArtworkUrl(backdropPath, "w1280"),
         contentDescription = null,
         contentScale = ContentScale.Crop,

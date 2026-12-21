@@ -19,6 +19,7 @@ import coil3.size.Size
 import kotlinx.coroutines.withContext
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.IoDispatcher
+import quay.ui.shared.rememberArtworkPreview
 import quay.ui.shared.tmdbArtworkUrl
 
 /** The show's rectangular cover for [videoId]: the title's backdrop, else the episode's still, from the library. */
@@ -64,5 +65,5 @@ internal fun rememberConnectLook(model: Any?): ConnectLook {
         sheet = animateColorAsState(target.sheet, spec, label = "sheet").value,
         accent = animateColorAsState(target.accent, spec, label = "accent").value,
     )
-    return ConnectLook(loaded, tint)
+    return ConnectLook(loaded ?: rememberArtworkPreview(model as? String), tint)
 }

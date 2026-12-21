@@ -17,6 +17,7 @@ import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
@@ -182,7 +183,9 @@ private fun QuayTvContent(
         // Saved pages and choices belong to one server's profile: another profile signed in after Android recreated
         // the activity starts clean instead of taking over the one before.
         is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
-            TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
+            ProvideArtwork(auth.session.store) {
+                TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
+            }
         }
     }
 }

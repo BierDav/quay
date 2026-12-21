@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/PuerkitoBio/goquery v1.12.0
+	github.com/buckket/go-blurhash v1.1.0
 	github.com/coder/websocket v1.8.15
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/danielgtaylor/huma/v2 v2.41.0

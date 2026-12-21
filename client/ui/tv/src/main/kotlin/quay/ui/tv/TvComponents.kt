@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.restore.PageMemory
 import quay.ui.shared.tv.tvShowWhole
 
@@ -241,7 +241,7 @@ internal fun TvImage(
     if (url == null) {
         Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant))
     } else {
-        AsyncImage(
+        ArtworkImage(
             model = url,
             contentDescription = null,
             contentScale = contentScale,
