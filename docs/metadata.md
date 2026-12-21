@@ -33,10 +33,16 @@ it has no public API, so these were compared (December 2026):
   refetches every title older than 30 days. No row is ever older than the
   limit, and new episodes of running shows appear as empty slots by
   themselves.
-- **Images** are not copied. The API returns TMDB image paths, and the
-  clients load them from TMDB's image CDN in the size they need. Posters are
-  public artwork, so this reveals nothing about the library beyond the
-  client's IP address to TMDB.
+- **Images** load directly from TMDB’s CDN at the size each client needs.
+  The worker fetches a small thumbnail for each distinct artwork path and
+  keeps a 28-character BlurHash. PowerSync delivers completed library previews
+  to everyone. Search and recommendation previews go only to the profile
+  that received the results and expire after seven days without a new lookup.
+  The server also generates private previews for profile photos on the HTTPS
+  origin of the configured OIDC issuer. It declines redirects and other hosts.
+  Clients start loading the full image immediately, even when a preview has
+  yet to arrive. Transparent wordmarks keep their existing treatment because
+  BlurHash cannot represent transparency.
 - **Attribution:** every client shows TMDB's logo and the notice "This
   product uses the TMDB API but is not endorsed or certified by TMDB" in its
   About screen.

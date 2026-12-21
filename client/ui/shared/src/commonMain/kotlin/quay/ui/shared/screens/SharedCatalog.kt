@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
-import coil3.compose.AsyncImage
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.ImportTMDBInputBody
@@ -43,6 +42,7 @@ import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.catalog_see_all
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
@@ -182,7 +182,7 @@ internal fun CatalogPosterCard(item: CatalogItemDTO, onClick: () -> Unit, modifi
     MediaCard(motion, onClick, catalogCardMenu(item, poster = true), modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-                AsyncImage(
+                ArtworkImage(
                     model = tmdbArtworkUrl(item.poster, "w342") ?: tmdbArtworkUrl(item.backdrop, "w500"),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,

@@ -65,6 +65,7 @@ import quay.ui.player.playerInsets
 import quay.ui.player.rememberPlayerHud
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.rememberNextEpisode
 import quay.ui.shared.rememberOutroStartMs
 import quay.ui.shared.tv.LocalTvRemote
@@ -113,54 +114,56 @@ internal fun PhonePlayerScreen(
     // Edge swipes start no brightness or volume change where the system takes them, nor under a cutout.
     val gestureInsets = WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures).asPaddingValues()
     val screen = @Composable {
-        PlayerScaffold(
-            playback = playback,
-            hud = hud,
-            window = PhonePlayerWindow,
-            close = close,
-            onBack = onBack,
-            modifier = modifier.playerPinch(
-                enabled = !pip && !tv && !hud.panelOpen,
-                selectedZoom = hud.zoom,
-                modeScales = modeScales,
-                onPreview = video.zoom::preview,
-                onRelease = { mode ->
-                    video.zoom.release()
-                    mode?.let(hud::zoomTo)
+        ProvideArtwork(playback.store) {
+            PlayerScaffold(
+                playback = playback,
+                hud = hud,
+                window = PhonePlayerWindow,
+                close = close,
+                onBack = onBack,
+                modifier = modifier.playerPinch(
+                    enabled = !pip && !tv && !hud.panelOpen,
+                    selectedZoom = hud.zoom,
+                    modeScales = modeScales,
+                    onPreview = video.zoom::preview,
+                    onRelease = { mode ->
+                        video.zoom.release()
+                        mode?.let(hud::zoomTo)
+                    },
+                ),
+                next = next,
+                extras = extras,
+                processingStatus = {
+                    val app = activity.application as QuayApplication
+                    val host by app.connect.host.collectAsStateWithLifecycle()
+                    val slot = playback.slot
+                    if (!slot.trailer) PlayerProcessingStatus(slot.videoId, host?.connect?.processing)
                 },
-            ),
-            next = next,
-            extras = extras,
-            processingStatus = {
-                val app = activity.application as QuayApplication
-                val host by app.connect.host.collectAsStateWithLifecycle()
-                val slot = playback.slot
-                if (!slot.trailer) PlayerProcessingStatus(slot.videoId, host?.connect?.processing)
-            },
-            // A phone's bars hide while the video plays, but the system still takes a swipe up from the bottom edge.
-            insets = if (tv) {
-                WindowInsets.safeDrawing
-            } else {
-                playerInsets(WindowInsets.safeDrawing, WindowInsets.mandatorySystemGestures)
-            },
-            gestureModifier = if (tv) {
-                Modifier
-            } else {
-                Modifier.padding(gestureInsets).levelGestures(levels) {
-                    level = it
-                }
-            },
-            videoActions = if (tv) emptyList() else remember(levels) { levelActions(levels) },
-            overlay = {
-                PlayerLevelHud(
-                    level,
-                    onChange = { target, value -> level = levels.set(target, value) },
-                    onRelease = { level = null },
-                    modifier = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues()),
-                )
-            },
-        ) { frame, videoModifier ->
-            PhoneVideo(playback, frame, video, pip, displayInsets, onVideoView, videoModifier)
+                // Even with the phone's bars hidden, the system takes a swipe up from the bottom edge.
+                insets = if (tv) {
+                    WindowInsets.safeDrawing
+                } else {
+                    playerInsets(WindowInsets.safeDrawing, WindowInsets.mandatorySystemGestures)
+                },
+                gestureModifier = if (tv) {
+                    Modifier
+                } else {
+                    Modifier.padding(gestureInsets).levelGestures(levels) {
+                        level = it
+                    }
+                },
+                videoActions = if (tv) emptyList() else remember(levels) { levelActions(levels) },
+                overlay = {
+                    PlayerLevelHud(
+                        level,
+                        onChange = { target, value -> level = levels.set(target, value) },
+                        onRelease = { level = null },
+                        modifier = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues()),
+                    )
+                },
+            ) { frame, videoModifier ->
+                PhoneVideo(playback, frame, video, pip, displayInsets, onVideoView, videoModifier)
+            }
         }
     }
     if (tv) {

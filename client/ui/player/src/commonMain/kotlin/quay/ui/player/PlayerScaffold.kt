@@ -140,13 +140,13 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.NextEpisodeButtons
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.tv.LocalTvMode
@@ -434,7 +434,7 @@ private fun PlayerCover(coverUrl: String?, elsewhere: Boolean, showsVideo: Boole
         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
         exit = fadeOut(MaterialTheme.motionScheme.slowEffectsSpec()),
     ) {
-        AsyncImage(
+        ArtworkImage(
             coverUrl,
             contentDescription = null,
             Modifier.fillMaxSize().background(Color.Black),

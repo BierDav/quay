@@ -22,12 +22,14 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/BierDav/quay/server/internal/api"
+	"github.com/BierDav/quay/server/internal/artwork"
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/catalog"
 	"github.com/BierDav/quay/server/internal/config"
@@ -105,6 +107,10 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		avatarCtx, stopAvatars := context.WithCancel(ctx)
+		var avatars sync.WaitGroup
+		avatars.Go(func() { artwork.RunAvatars(avatarCtx, s, cfg.OIDCIssuer, logger) })
+		defer func() { stopAvatars(); avatars.Wait() }()
 	}
 
 	var stoSync *watchsync.Service
@@ -257,15 +263,13 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
 	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
-	skipDone := make(chan struct{})
-	go func() {
-		defer close(skipDone)
-		if !packageOnly {
-			skipdb.Run(ctx, s, logger)
-		}
-	}()
+	var background sync.WaitGroup
+	if !packageOnly {
+		background.Go(func() { skipdb.Run(ctx, s, logger) })
+		background.Go(func() { artwork.Run(ctx, s, logger) })
+	}
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
-	<-skipDone
+	background.Wait()
 	return nil
 }
 

@@ -107,11 +107,15 @@ func registerHomeRoutes(api huma.API, deps Dependencies) {
 		}
 		out := &homeFeedOutput{}
 		out.Body.Rows = make([]HomeRowDTO, 0, len(rows))
+		var artwork []CatalogItemDTO
 		for _, r := range rows {
+			items := mapCatalogItems(r.Items)
 			out.Body.Rows = append(out.Body.Rows, HomeRowDTO{
-				Title: r.Title, Style: string(r.Style), Source: r.Source, Items: mapCatalogItems(r.Items),
+				Title: r.Title, Style: string(r.Style), Source: r.Source, Items: items,
 			})
+			artwork = append(artwork, items...)
 		}
+		rememberArtwork(ctx, deps, artwork)
 		if more {
 			next := input.Page + 1
 			out.Body.NextPage = &next
@@ -137,9 +141,13 @@ func registerHomeRoutes(api huma.API, deps Dependencies) {
 		}
 		out := &homeHeroOutput{}
 		out.Body.Items = make([]HeroItemDTO, 0, len(items))
+		artwork := make([]CatalogItemDTO, 0, len(items))
 		for _, it := range items {
-			out.Body.Items = append(out.Body.Items, mapHeroItem(it))
+			hero := mapHeroItem(it)
+			out.Body.Items = append(out.Body.Items, hero)
+			artwork = append(artwork, hero.CatalogItemDTO)
 		}
+		rememberArtwork(ctx, deps, artwork)
 		return out, nil
 	})
 
@@ -165,6 +173,7 @@ func registerHomeRoutes(api huma.API, deps Dependencies) {
 		}
 		out := &catalogSourceOutput{}
 		out.Body.Items = mapCatalogItems(page.Results)
+		rememberArtwork(ctx, deps, out.Body.Items)
 		out.Body.Page = max(page.Page, input.Page)
 		out.Body.TotalPages = page.TotalPages
 		return out, nil

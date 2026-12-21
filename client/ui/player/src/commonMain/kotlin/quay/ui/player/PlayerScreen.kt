@@ -27,6 +27,7 @@ import quay.data.sync.ProfileSyncStore
 import quay.player.PlaybackPhase
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.rememberNextEpisode
 import quay.ui.shared.rememberOutroStartMs
 
@@ -73,21 +74,23 @@ fun PlayerScreen(
     // Away, the session plays on with nothing of the player in the window: the app underneath has it, its back and its
     // keys, and the window its own shape again.
     if (hostExtras.away) return
-    PlayerScaffold(
-        playback,
-        hud,
-        window,
-        close,
-        modifier,
-        next = next,
-        extras = hostExtras,
-        insets = insets,
-        processingStatus = { if (!request.trailer) PlayerProcessingStatus(request.videoId, processing) },
-        onBack = { if (!hostExtras.enterPictureInPicture()) close() },
-    ) { frame, videoModifier ->
-        Box(videoModifier) {
-            PlayerVideoSurface(playback.player, frame.zoom.contentScale, Modifier.fillMaxSize())
-            PlayerSubtitles(playback, frame.subtitleBottom, Modifier.matchParentSize())
+    ProvideArtwork(store) {
+        PlayerScaffold(
+            playback,
+            hud,
+            window,
+            close,
+            modifier,
+            next = next,
+            extras = hostExtras,
+            insets = insets,
+            processingStatus = { if (!request.trailer) PlayerProcessingStatus(request.videoId, processing) },
+            onBack = { if (!hostExtras.enterPictureInPicture()) close() },
+        ) { frame, videoModifier ->
+            Box(videoModifier) {
+                PlayerVideoSurface(playback.player, frame.zoom.contentScale, Modifier.fillMaxSize())
+                PlayerSubtitles(playback, frame.subtitleBottom, Modifier.matchParentSize())
+            }
         }
     }
 }
