@@ -218,8 +218,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   - For `fmp4-fragments-v1` uploads the first PATCH contains only the MP4
     initialization. The first media PATCH usually contains just four
     keyframes. Quay decodes that batch and samples one picture per second
-    after the first four seconds. It needs at least twelve non-black
-    pictures with identical bar edges. Playback can start after that PATCH
+    after the first four seconds. It needs at least 17 non-black pictures
+    with identical bar edges, including one at or beyond 20 seconds.
+    Playback can start after that PATCH
     without storing batches for a later encode. An opening that lasts the
     entire batch can still have a different shape from the rest of the
     film. The checkpoint keeps the decision, including a decision to leave
@@ -231,13 +232,14 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
     proposed crop. Quay encodes the cropped picture from the first segment
     in both renditions (`libx264 -crf 18` for the main rendition, or
     `libx265 -crf 20` for HEVC, retaining 10-bit video). Dolby Vision
-    keeps its bars.
+    keeps its bars. Live detection also skips videos with a display matrix
+    because rotation can change the coordinates of the crop.
   - Once the package is complete Quay checks keyframes from up to 40
     segments spread over the middle 80 % of the video, sampling shorter
     videos whole. A seekable upload with nothing published can still be
     packaged again. Published segments stay in place for existing players.
     `videos.crop` keeps the rectangle applied to the original picture.
-    A timed-out or insufficient live sample, a failed final check or
+    A timed-out or insufficient live sample, an inconclusive final check or
     remaining removable bars leave `crop_checked_at` empty for
     `quay trim-bars [-dry-run] [-video id] [-limit n] [-recheck]`.
     That command checks stored packages and swaps in a cropped replacement

@@ -17,8 +17,8 @@ import (
 
 // Black bars burned into a video (letterbox above and below, pillarbox at the
 // sides) are checked before publication and again across the finished package.
-// The keyframes of segments spread over the
-// middle of the video are decoded to grey, and in each frame every edge's band
+// Keyframes spread over the middle of the video are decoded to grey,
+// and in each frame every edge's band
 // of dark lines is measured. An edge is a bar only when nearly every frame is
 // dark at least that far in and most frames end their dark band right there:
 // a bar ends on the same line in every scene, while dark scenes end their dark
@@ -165,6 +165,14 @@ type packageOpener func(ctx context.Context, name string) (io.ReadCloser, error)
 // height pixels. It reads the package's video playlist (main.m3u8), its init
 // segment and a sample of its media segments.
 func detectCrop(ctx context.Context, open packageOpener, width, height int) (*model.VideoCrop, error) {
+	frames, err := packageBars(ctx, open, width, height)
+	if err != nil {
+		return nil, err
+	}
+	return decideCrop(width, height, frames), nil
+}
+
+func packageBars(ctx context.Context, open packageOpener, width, height int) ([]barEdges, error) {
 	if width <= 0 || height <= 0 {
 		return nil, errors.New("video size unknown")
 	}
@@ -204,7 +212,7 @@ func detectCrop(ctx context.Context, open packageOpener, width, height int) (*mo
 		}
 		frames = append(frames, batch...)
 	}
-	return decideCrop(width, height, frames), nil
+	return frames, nil
 }
 
 // headCrop samples keyframes from the first three minutes, skipping opening
@@ -217,6 +225,13 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 	var width, height int
 	for _, stream := range probe.Streams {
 		if stream.Type == "video" && stream.Disposition.AttachedPic == 0 {
+			// FFmpeg applies display transforms before the encoder's crop
+			// filter. The measurements here use the original pixel coordinates.
+			for _, side := range stream.SideData {
+				if side.Type == "Display Matrix" {
+					return nil, false
+				}
+			}
 			width, height = stream.Width, stream.Height
 			break
 		}
@@ -226,13 +241,15 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	args := []string{"-skip_frame", "nokey", "-t", "180"}
+	args := []string{"-xerror", "-skip_frame", "nokey", "-t", "180"}
 	filter := "select='gte(t,10)*(isnan(prev_selected_t)+gte(t-prev_selected_t,2))',"
 	minimum := cropMinFrames
 	if source != nil {
-		args = nil
+		args = []string{"-xerror"}
 		filter = "select='gte(t,4)*(isnan(prev_selected_t)+gte(t-prev_selected_t,1))',"
-		minimum = 12
+		// At one picture per second starting at four seconds, the
+		// seventeenth visible picture cannot precede the 20-second mark.
+		minimum = 17
 	}
 	frames, err := readBars(ctx, append(args, input...), source, width, height, filter)
 	if err != nil || len(frames) < minimum {
@@ -259,8 +276,11 @@ func headCrop(ctx context.Context, input []string, source io.Reader, probe probe
 // A published package cannot change shape. Leave missed bars and uncertain
 // decisions for trim-bars, which can later replace the whole package.
 func checkLiveCrop(ctx context.Context, open packageOpener, video *model.VideoInfo, confident, keepBars bool) *time.Time {
-	remaining, err := detectCrop(ctx, open, video.Width, video.Height)
-	if err != nil || !confident || (remaining != nil && !keepBars) {
+	frames, err := packageBars(ctx, open, video.Width, video.Height)
+	if err != nil || !confident || len(frames) < cropMinFrames {
+		return nil
+	}
+	if !keepBars && decideCrop(video.Width, video.Height, frames) != nil {
 		return nil
 	}
 	checked := time.Now()

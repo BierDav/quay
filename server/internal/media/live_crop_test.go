@@ -3,7 +3,10 @@ package media
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -156,5 +159,29 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 				t.Fatalf("unexpected crop %+v", ready.Crop)
 			}
 		})
+	}
+}
+
+func TestHeadCropRejectsIncompleteOpening(t *testing.T) {
+	t.Parallel()
+	needTools(t)
+	data, offsets := liveCropFixture(t, "testsrc2=size=320x132:rate=8,pad=320:180:0:24:black")
+	probe, err := probeMedia(t.Context(), fragmentedInput, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An 18-second first PATCH can consist entirely of a short opening.
+	if crop, ok := headCrop(t.Context(), fragmentedInput, bytes.NewReader(data[:offsets[3]]), probe); ok || crop != nil {
+		t.Fatalf("accepted short opening: %+v, confident %v", crop, ok)
+	}
+	// A broken worker read can return enough keyframes to meet the count
+	// threshold and still end well before the requested three minutes.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		_, _ = w.Write(data[:offsets[12]])
+	}))
+	defer server.Close()
+	if crop, ok := headCrop(t.Context(), liveInput(server.URL), nil, probe); ok || crop != nil {
+		t.Fatalf("accepted truncated source: %+v, confident %v", crop, ok)
 	}
 }
