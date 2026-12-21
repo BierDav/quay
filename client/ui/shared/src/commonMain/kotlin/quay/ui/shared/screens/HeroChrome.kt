@@ -51,7 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.tvRememberFocus
 
 /** How a full-bleed title hero darkens its artwork so text on it stays readable. */
@@ -156,7 +156,7 @@ internal fun TitleLogo(
     centered: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val logoUrl = tmdbArtworkUrl(logoPath, "w500")
+    val logoUrl = tmdbLogoUrl(logoPath)
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     if (logoUrl != null && !logoFailed) {
         TitleLogoImage(
