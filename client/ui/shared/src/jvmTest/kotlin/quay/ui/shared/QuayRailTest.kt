@@ -60,6 +60,7 @@ import quay.ui.resources.nav_home
 import quay.ui.resources.nav_search
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
+import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
 import java.io.File
 import kotlin.math.abs
@@ -124,12 +125,37 @@ class QuayRailTest {
             val firstCard = bounds(CARD_TAG)
             assertEquals(QuayRail.Width + 20.dp, firstCard.left, "the first card starts clear of the rail")
             assertPageUnderScrim(pixelAt(4.dp, 300.dp))
-            // Where a page puts its start-edge controls (a title's back button, 16dp past the rail), the scrim is
-            // gone: the white page shows untouched.
-            assertEquals(Color.White, pixelAt(QuayRail.Width + 16.dp, 300.dp), "no scrim over the page's gutter")
+            // One gradient from the window's edge: darkest there, lighter under the labels, and only a trace left
+            // where a page puts its start-edge controls (a title's back button, 16dp past the rail).
+            val edge = pixelAt(1.dp, 300.dp).luminance()
+            val labels = pixelAt(QuayRail.Width - 16.dp, 300.dp).luminance()
+            val railEnd = pixelAt(QuayRail.Width, 300.dp).luminance()
+            val gutter = pixelAt(QuayRail.Width + 16.dp, 300.dp).luminance()
+            println("scrim over white: edge $edge, labels $labels, rail's end $railEnd, gutter $gutter")
+            assertTrue(edge < labels && labels < railEnd && railEnd < gutter, "the scrim eases out all the way")
+            assertTrue(gutter > 0.5f, "only a trace of scrim over the page's gutter: $gutter")
+            // Past its reach the white page shows untouched.
+            assertEquals(Color.White, pixelAt(QuayRail.Width + QuayRail.ScrimReach + 1.dp, 300.dp), "no scrim")
         }
         renderRail("rail-bleed-row-scrolled", 1280, 800, page = Page.Busy, rowScroll = 260) {
             assertTrue(bounds(CARD_TAG).left < QuayRail.Width, "a scrolled row runs under the rail")
+        }
+    }
+
+    @Test
+    fun `a TV's tint-only scrim follows the blurred scrim's gradient`() {
+        val at = listOf(1.dp, 24.dp, 48.dp, 76.dp, QuayRail.Width, QuayRail.Width + 16.dp)
+        val blurred = mutableListOf<Float>()
+        val tinted = mutableListOf<Float>()
+        renderRail("rail-scrim-white", 1280, 800, page = Page.White, withItems = false) {
+            at.forEach { blurred += pixelAt(it, 300.dp).luminance() }
+        }
+        renderRail("rail-scrim-white-tv", 1280, 800, page = Page.White, withItems = false, tv = true) {
+            at.forEach { tinted += pixelAt(it, 300.dp).luminance() }
+        }
+        println("scrim over white at $at: blurred $blurred, TV $tinted")
+        for (i in at.indices) {
+            assertTrue(abs(blurred[i] - tinted[i]) < 0.03f, "at ${at[i]}: blurred ${blurred[i]}, TV ${tinted[i]}")
         }
     }
 
@@ -311,7 +337,7 @@ class QuayRailTest {
 
     /**
      * Renders [RailShell], or [BarShell] when [bar], at 2x over a full-window [page] with a row of cards that uses
-     * the page's gutters.
+     * the page's gutters; as a TV shows it when [tv].
      */
     private fun renderRail(
         name: String,
@@ -322,12 +348,13 @@ class QuayRailTest {
         withItems: Boolean = true,
         rowScroll: Int = 0,
         bar: Boolean = false,
+        tv: Boolean = false,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 2.minutes) {
         val image = if (page == Page.White) whiteImage() else busyImage()
         val row = LazyListState(firstVisibleItemScrollOffset = rowScroll * SCALE)
         setContent {
-            CompositionLocalProvider(LocalDensity provides Density(SCALE.toFloat())) {
+            CompositionLocalProvider(LocalDensity provides Density(SCALE.toFloat()), LocalTvMode provides tv) {
                 QuayTheme {
                     Surface {
                         val items = if (withItems) testItems() else emptyList()

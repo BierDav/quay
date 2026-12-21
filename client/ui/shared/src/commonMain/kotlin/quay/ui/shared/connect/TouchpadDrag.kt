@@ -185,7 +185,7 @@ private fun PointerEventType.isScroll() =
  * How far this touchpad or wheel event moves the content, as a finger dragging it would; null for other events. As
  * Compose's own scrolling does, a wheel's delta is turned around, and so is a touchpad pan's.
  */
-private fun PointerEvent.scrolled(step: Float): Offset? {
+internal fun PointerEvent.scrolled(step: Float): Offset? {
     if (!type.isScroll()) return null
     return changes.fold(Offset.Zero) { sum, change ->
         sum - if (type == PointerEventType.Scroll) change.scrollDelta * step else change.panOffset
@@ -193,4 +193,4 @@ private fun PointerEvent.scrolled(step: Float): Offset? {
 }
 
 /** A touchpad or wheel drag ends once its events stop for this long. */
-private const val SCROLL_IDLE_MS = 90L
+internal const val SCROLL_IDLE_MS = 90L
