@@ -2,7 +2,10 @@ name: Tizen .NET (DotKt)
 
 # Quay's shared code compiled to .NET by DotKt for Samsung TVs (client/app/tizen, docs/tizen-dotnet.md):
 # - data-layer tests the SQLDelight port, its driver and the PowerSync façade on the .NET runtime and compiled ahead of
-#   time by NativeAOT. It must pass, except on x64 with a JIT.
+#   time by NativeAOT.
+# - api runs core/api and core/data against a fake server on the same machine and compares what they exchange with
+#   api/openapi.yaml.
+# Both must pass. Tests that a DotKt bug breaks are marked with its name, and fail once they pass (clrLib/tests/Harness.kt).
 # - compile builds Quay's own modules against the CLR ports the BierDav forks have published so far, and reports what is
 #   still missing. It is expected to fail until every port exists, so its result is a report in the job summary.
 
@@ -36,8 +39,6 @@ jobs:
     name: Data layer (${{ matrix.rid }}, ${{ matrix.mode }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    # DotKt's output can't make some calls on x64 with a JIT (docs/clr-notes.md). The TV app has no JIT.
-    continue-on-error: ${{ matrix.known-failure || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +47,7 @@ jobs:
           - { os: macos-latest, rid: osx-arm64, mode: NativeAOT }
           - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
           - { os: macos-latest, rid: osx-arm64, mode: runtime }
-          - { os: ubuntu-latest, rid: linux-x64, mode: runtime, known-failure: true }
+          - { os: ubuntu-latest, rid: linux-x64, mode: runtime }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -84,6 +85,56 @@ jobs:
           ls -l artifacts/aot
           artifacts/aot/DataTestsAot
 
+  api:
+    name: API and data (${{ matrix.rid }}, ${{ matrix.mode }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, mode: NativeAOT }
+          - { os: macos-latest, rid: osx-arm64, mode: NativeAOT }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
+          - { os: ubuntu-latest, rid: linux-x64, mode: runtime }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj') }}
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py
+      - name: Generate sources
+        run: eng/generate-sources.sh data
+      - name: Compile for the .NET runtime
+        if: matrix.mode == 'runtime'
+        run: dotnet build tests/Api $BUILD -o artifacts/api
+      - name: Compile with NativeAOT
+        if: matrix.mode == 'NativeAOT'
+        run: dotnet publish tests/Api/Aot $BUILD -r ${{ matrix.rid }} -o artifacts/api
+      - name: Test
+        timeout-minutes: 5
+        run: ${{ matrix.mode == 'NativeAOT' && 'artifacts/api/ApiTestsAot' || 'dotnet artifacts/api/ApiTests.dll' }}
+      - name: Compare the requests and answers with api/openapi.yaml
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install -q pyyaml jsonschema
+          "$RUNNER_TEMP/python/bin/python" eng/check-contract.py artifacts/api/requests.jsonl
+
   compile:
     name: Compile Quay (${{ matrix.modules }})
     runs-on: ubuntu-latest
@@ -91,8 +142,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # data: core/api and core/data only.
-        modules: [data, all]
+        # data: core/api and core/data only. core: core/player and core/ui as well.
+        modules: [data, core, all]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

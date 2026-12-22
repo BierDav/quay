@@ -33,6 +33,19 @@ These are findings from building Quay's shared code with DotKt in `.github/workf
   not) stops the build with "SAM conversion has no projected CLR delegate target or operand" when the interface is in
   another assembly. In the same assembly it throws `InvalidCastException` at run time. A lambda works:
   `flow.collect { keeper.update(it) }`.
+- **`a.map { … }.containsAll(b.map { … })`** stops the build: ilemit says "unscoped CIR type 'System.Type' names no TypeDef". With
+  the argument in a `val` first it works.
+- **`mutex.withLock { map[key]?.get(name) }`** where the result is a nullable number: `InvalidProgramException` on x64, and
+  NativeAOT's compiler crashes ("Code generation failed"). `withLock { val size: Long? = …; size }` works, and so does an inline
+  function of one's own.
+- **`map == otherMap` in a NativeAOT program** ends it with SIGTRAP: DotKt's equality reads the size of the other map through
+  reflection, and the compiled `KotlinMapStorage.Count` traps. Any two maps do it, also inside a data class or a
+  `MutableStateFlow`. Lists and sets work. Rooting `DotKt.Stdlib` and the rd.xml of `AotRoots` do not help. The same
+  program works on the .NET runtime.
+- **To find all invalid code at once,** call `RuntimeHelpers.PrepareMethod` on every method of an assembly. A test only finds
+  what it calls, and NativeAOT's compiler stops at the first crash. "Could not load TypeSpec" on x64 is the bug above.
+- **Common code can't see what `clrMain` declares.** A stand-in for a missing library has to be compiled as `DotKtCommon` too.
+- **.NET exceptions have `.Message`.** `.message` on a `System.IO.IOException` crashes bir2cir ("carries no selected native method").
 - **SQLitePCLRaw's `linux-arm` library is hard-float.** Tizen needs `linux-armel`, which the same package has.
 
 ## DotKt 0.9.37 (the first scaffold)
@@ -49,7 +62,6 @@ These are findings from building Quay's shared code with DotKt in `.github/workf
   harmless once the port is referenced.
 - **Resolves in the 0.9.37 stdlib** (no errors over Quay's code): `kotlin.time.{Instant, Clock, Duration,
   TimeSource}`, `kotlin.uuid.Uuid`, `kotlin.concurrent.Volatile`, `kotlin.jvm.JvmInline`, `KClass.simpleName`.
-- **Not in the stdlib:** `kotlinx.io` (`SystemFileSystem`, `Path`). It comes with the ktor port.
 - **The stock compiler plugins load in kotc 2.4.21:** Compose and kotlinx-serialization, used as
   `kotlin-*-compiler-plugin-embeddable-2.4.21.jar` through `DotKtCompilerPlugin`. Packages bring them along now.
 - **`dll2klib`** projects all 169 BCL reference assemblies of net10.0 in about 3 s on a GitHub runner.

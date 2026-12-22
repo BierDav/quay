@@ -39,14 +39,11 @@
     <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Ui" />
     <QuayClrPackage Include="DotKtX.AndroidX.NavigationEvent.Compose" />
     <QuayClrPackage Include="DotKtX.JetBrains.Skiko" />
-    <!-- BierDav/ktor (clr/dotkt). The WebSockets client plugin is part of Client.Core. -->
+    <!-- BierDav/ktor (clr/dotkt). Client has the engine and the WebSockets plugin. -->
     <QuayClrPackage Include="DotKtX.Kotlinx.Io.Bytestring" Data="true" />
     <QuayClrPackage Include="DotKtX.Kotlinx.Io" Data="true" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Utils.Io" Data="true" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Core" Data="true" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.ContentNegotiation" Data="true" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Auth" Data="true" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Logging" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Plugins.Contentnegotiation" Data="true" />
     <QuayClrPackage Include="DotKtX.Io.Ktor.Serialization.Kotlinx.Json" Data="true" />
     <!-- BierDav/koin (clr/dotkt) -->
     <QuayClrPackage Include="DotKtX.Koin.Core" Data="true" />
@@ -60,7 +57,7 @@
     <QuayClrPackage Include="DotKtX.Coil3.Compose" />
     <QuayClrPackage Include="DotKtX.Coil3.Network.Ktor3" />
     <QuayClrPackage Include="DotKtX.Coil3.Svg" />
-    <!-- BierDav/kotlinx-datetime and BierDav/MaterialKolor (clr/dotkt); nobody has started on Haze or Nucleus -->
+    <!-- BierDav/kotlinx-datetime and BierDav/MaterialKolor (clr/dotkt); nobody has started on Haze. Nucleus is on BierDav/dotktx.compose.tizen (clr/player) -->
     <QuayClrPackage Include="DotKtX.Kotlinx.DateTime" />
     <QuayClrPackage Include="DotKtX.MaterialKolor.Utilities" />
     <QuayClrPackage Include="DotKtX.ChrisBanes.Haze" />

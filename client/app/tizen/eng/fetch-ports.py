@@ -8,6 +8,8 @@ the newest of each. Prints a Markdown table of what it found.
 import json
 import re
 import subprocess
+import sys
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +23,14 @@ SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"
 
 
 def gh(*args):
-    return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
+    for wait in (5, 20, None):
+        result = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout
+        print(f"gh {' '.join(args)}: {result.stderr.strip()}", file=sys.stderr)
+        if wait:
+            time.sleep(wait)
+    sys.exit("GitHub did not deliver the ports")
 
 
 def assets(repo):

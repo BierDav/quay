@@ -1,0 +1,25 @@
+<Project Sdk="DotKt.Sdk">
+  <!--
+    core/api and core/data, as the TV app compiles them, against a fake server on 127.0.0.1. Afterwards
+    eng/check-contract.py compares the server's answers and the requests it got with api/openapi.yaml.
+      cd tests/Api; dotnet run -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true
+    Aot/ compiles them ahead of time.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ApiTests</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <KotlinCompile Remove="Aot/**;FakeServer/**" />
+    <KotlinCompile Include="../../clrLib/tests/Harness.kt" />
+    <Content Include="responses/*" LinkBase="responses" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Quay.Tizen.ktproj" />
+    <ProjectReference Include="FakeServer/FakeServer.csproj" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The API tests compiled ahead of time; ../../../clrLib/tests/Aot explains the choices. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ApiTests.ktproj" />
+  </ItemGroup>
+  <!-- Every Kotlin assembly, whatever the ports' packages bring along. -->
+  <Target Name="RootKotlin" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="PrepareForILLink">
+    <ItemGroup>
+      <_KotlinAssembly Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.dll'" />
+      <TrimmerRootAssembly Include="@(_KotlinAssembly->'%(Filename)')" Condition="$([System.String]::Copy('%(Filename)').StartsWith('DotKt')) or $([System.String]::Copy('%(Filename)').StartsWith('Quay.'))" />
+      <TrimmerRootAssembly Include="ApiTests" />
+    </ItemGroup>
+  </Target>
+</Project>

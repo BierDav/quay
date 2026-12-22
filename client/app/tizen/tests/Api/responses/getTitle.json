@@ -1,0 +1,36 @@
+{
+  "id": "01950000-0000-7000-8000-000000000101",
+  "kind": "movie",
+  "tmdbId": 603,
+  "imdbId": "tt0133093",
+  "name": {
+    "de": "Matrix",
+    "en": "The Matrix"
+  },
+  "originalTitle": "The Matrix",
+  "overview": {
+    "de": "Überblick",
+    "en": "Overview"
+  },
+  "tagline": {
+    "en": "Free your mind"
+  },
+  "genres": [
+    {
+      "de": "Action",
+      "en": "Action"
+    }
+  ],
+  "images": {
+    "backdrop": "https://image.example.test/b.jpg",
+    "poster": {
+      "de": "https://image.example.test/p-de.jpg"
+    },
+    "logo": {}
+  },
+  "availableCount": 1,
+  "slotCount": 1,
+  "runtimeMinutes": 136,
+  "year": 1999,
+  "status": "Released"
+}

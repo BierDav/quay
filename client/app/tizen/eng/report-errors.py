@@ -16,6 +16,8 @@ LIBRARIES = [
     ("com.materialkolor", "MaterialKolor"), ("androidx.lifecycle", "androidx.lifecycle"),
     ("androidx.navigation3", "androidx.navigation3"), ("androidx.navigationevent", "androidx.navigationevent"),
     ("androidx.savedstate", "androidx.savedstate"), ("androidx.compose.runtime", "Compose runtime"),
+    ("androidx.compose.material3", "Compose Material 3"), ("androidx.compose.material.icons", "Compose Material icons"),
+    ("androidx.compose.foundation", "Compose Foundation"), ("androidx.compose.animation", "Compose animation"),
     ("androidx.compose", "Compose UI"), ("org.jetbrains.compose.resources", "Compose resources"),
     ("kotlin.", "DotKt standard library"),
 ]
