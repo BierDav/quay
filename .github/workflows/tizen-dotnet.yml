@@ -112,6 +112,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD: -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true
+      # MSBuild reads it from here, and a test compares it with what the app has. Not a real server.
+      quayServerUrl: https://quay.example.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -154,7 +156,9 @@ jobs:
           "$RUNNER_TEMP/python/bin/python" eng/check-contract.py artifacts/api/requests.jsonl
 
   compile:
-    name: Compile Quay (${{ matrix.modules }})
+    # All six modules may fail to compile without failing the job, so that DotKt's bugs don't block a pull request. The name
+    # says so: a green check doesn't mean that they compiled.
+    name: Compile Quay (${{ matrix.modules == 'all' && 'all; may fail, see the summary' || matrix.modules }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -201,13 +205,16 @@ jobs:
         run: |
           {
             echo "## Quay on .NET (${{ matrix.modules }})"
-            eng/report-errors.py build.log
+            eng/report-errors.py build.log ${{ matrix.modules }}
             echo; echo "### Known DotKt bugs in it"; echo '```'
             eng/find-dotkt-bugs.py artifacts/obj/Quay.Tizen | sed "s#$GITHUB_WORKSPACE/client/##" || true
             echo '```'
-            echo; echo "### Compiled code that ILVerify rejects"; echo '```'
-            eng/check-il.py artifacts/bin/Quay.Tizen/Debug/net10.0/Quay.Tizen.dll || true
-            echo '```'
+            DLL=artifacts/bin/Quay.Tizen/Debug/net10.0/Quay.Tizen.dll
+            if [ -e $DLL ]; then
+              echo; echo "### Compiled code that ILVerify rejects"; echo '```'
+              eng/check-il.py $DLL || true
+              echo '```'
+            fi
             echo; echo "### Ports"; cat artifacts-ports.md
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
