@@ -2,7 +2,10 @@
   <!--
     Compiles the commonMain of Kotlin libraries that have no CLR port, straight from the -sources.jar their authors
     publish to Maven Central, unchanged. A project lists the jars it wants as QuayMavenSources items (Include = artifact
-    name, Url, Version, Sha256) and adds its CLR actuals as ordinary .kt files.
+    name, Url, Version, Sha256) and adds its CLR actuals as ordinary .kt files. A jar's own actuals for platforms like this one
+    are compiled as well when Actuals names their source set. QuayMavenExclude leaves files out. DotKt only knows common code and the
+    platform's, not source sets between them: QuayMavenCommon names files with an expect outside commonMain, and QuayMavenPlatform
+    files in commonMain that use what is not in commonMain. A jar's Patch is applied to its sources, for a bug of DotKt.
   -->
   <PropertyGroup>
     <QuayMavenSourcesDir>$(MSBuildThisFileDirectory)../artifacts/maven-sources/</QuayMavenSourcesDir>
@@ -10,7 +13,7 @@
 
   <!-- Batched per jar. A jar is kept by its checksum (CI caches jars/, because Maven Central limits how often it can be
        asked). The stamp is written last, so a jar that fails its checksum is never compiled. -->
-  <Target Name="QuayFetchMavenSources" Inputs="$(MSBuildProjectFullPath)"
+  <Target Name="QuayFetchMavenSources" Inputs="$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath);%(QuayMavenSources.Patch)"
           Outputs="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/.verified">
     <PropertyGroup>
       <_QuayJarDir>$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/</_QuayJarDir>
@@ -23,6 +26,7 @@
     <Move Condition="!Exists('$(_QuayJar)')" SourceFiles="$(_QuayJarDir)sources.zip" DestinationFiles="$(_QuayJar)" />
     <VerifyFileHash File="$(_QuayJar)" Algorithm="SHA256" Hash="%(QuayMavenSources.Sha256)" />
     <Unzip SourceFiles="$(_QuayJar)" DestinationFolder="$(_QuayJarDir)src/" />
+    <Exec Condition="'%(QuayMavenSources.Patch)' != ''" Command="patch -p1 --forward --fuzz=0 -i &quot;%(QuayMavenSources.Patch)&quot;" WorkingDirectory="$(_QuayJarDir)src/" StandardOutputImportance="low" />
     <Touch Files="$(_QuayJarDir).verified" AlwaysCreate="true" />
   </Target>
 
@@ -30,9 +34,13 @@
   <Target Name="QuayAddMavenSources" DependsOnTargets="QuayFetchMavenSources"
           BeforeTargets="DotKtComputeCompileOptions">
     <ItemGroup>
-      <_QuayMavenKt Include="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/src/commonMain/**/*.kt" />
+      <_QuayMavenKt Include="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/src/commonMain/**/*.kt" Exclude="$(QuayMavenExclude)" />
       <DotKtCommon Include="@(_QuayMavenKt)" />
       <KotlinCompile Include="@(_QuayMavenKt)" />
+      <KotlinCompile Condition="'%(QuayMavenSources.Actuals)' != ''" Exclude="$(QuayMavenExclude)"
+                     Include="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/src/%(QuayMavenSources.Actuals)/**/*.kt" />
+      <DotKtCommon Include="$(QuayMavenCommon)" />
+      <DotKtCommon Remove="$(QuayMavenPlatform)" />
     </ItemGroup>
   </Target>
 </Project>

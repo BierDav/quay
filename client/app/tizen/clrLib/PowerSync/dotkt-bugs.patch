@@ -1,0 +1,114 @@
+--- a/commonMain/com/powersync/db/Queries.kt
++++ b/commonMain/com/powersync/db/Queries.kt
+@@ -78,7 +78,13 @@
+         sql: String,
+         parameters: List<Any?>? = listOf(),
+         mapper: (SqlCursor) -> RowType,
+-    ): List<RowType> = readLockAsync { connection -> connection.getAllAsync(sql, parameters, mapper) }
++    ): List<RowType> {
++        // Through Any, here and below: DotKt can't compile a suspend call with this type as an argument (see LeaseContext).
++        var rows: Any? = null
++        readLockAsync { connection -> rows = connection.getAllAsync(sql, parameters, mapper) }
++        @Suppress("UNCHECKED_CAST")
++        return rows as List<RowType>
++    }
+ 
+     /**
+      * Executes a read-only (SELECT) query and returns a single optional result.
+@@ -95,7 +101,12 @@
+         sql: String,
+         parameters: List<Any?>? = listOf(),
+         mapper: (SqlCursor) -> RowType,
+-    ): RowType? = readLockAsync { connection -> connection.getOptionalAsync(sql, parameters, mapper) }
++    ): RowType? {
++        var row: Any? = null
++        readLockAsync { connection -> row = connection.getOptionalAsync(sql, parameters, mapper) }
++        @Suppress("UNCHECKED_CAST")
++        return row as RowType?
++    }
+ 
+     /**
+      * Returns a [Flow] that emits whenever the source tables are modified.
+--- a/commonMain/com/powersync/db/internal/ConnectionContext.kt
++++ b/commonMain/com/powersync/db/internal/ConnectionContext.kt
+@@ -55,40 +55,6 @@
+         }
+     }
+ 
+-    override suspend fun <RowType : Any> getOptionalAsync(
+-        sql: String,
+-        parameters: List<Any?>?,
+-        mapper: (SqlCursor) -> RowType,
+-    ): RowType? =
+-        withStatement(sql, parameters) { stmt ->
+-            if (stmt.step()) {
+-                mapper(StatementBasedCursor(stmt))
+-            } else {
+-                null
+-            }
+-        }
+-
+-    override suspend fun <RowType : Any> getAllAsync(
+-        sql: String,
+-        parameters: List<Any?>?,
+-        mapper: (SqlCursor) -> RowType,
+-    ): List<RowType> =
+-        withStatement(sql, parameters) { stmt ->
+-            buildList {
+-                val cursor = StatementBasedCursor(stmt)
+-                while (stmt.step()) {
+-                    add(mapper(cursor))
+-                }
+-            }
+-        }
+-
+-    override suspend fun <RowType : Any> getAsync(
+-        sql: String,
+-        parameters: List<Any?>?,
+-        mapper: (SqlCursor) -> RowType,
+-    ): RowType =
+-        getOptionalAsync(sql, parameters, mapper) ?: throw PowerSyncException("get() called with query that returned no rows", null)
+-
+     private suspend inline fun <T> withStatement(
+         sql: String,
+         parameters: List<Any?>?,
+--- a/commonNonWeb/com/powersync/db/driver/InternalConnectionPool.kt
++++ b/commonNonWeb/com/powersync/db/driver/InternalConnectionPool.kt
+@@ -90,6 +90,8 @@
+             // The write call will dispatch to the provided dispatcher
+             write { writer ->
+                 action(writer, readers)
++                // The result isn't used, and as the type argument of `write` DotKt can't compile it: see LeaseContext.
++                Unit
+             }
+         }
+     }
+--- a/commonNonWeb/com/powersync/db/internal/ConnectionContext.nonWeb.kt
++++ b/commonNonWeb/com/powersync/db/internal/ConnectionContext.nonWeb.kt
+@@ -64,6 +64,26 @@
+ private class LeaseContext(
+     rawConnection: SQLiteConnectionLease,
+ ) : BaseConnectionContextImplementation(rawConnection) {
++    // DotKt can't compile the versions in BaseConnectionContextImplementation: the second body it makes for a generic function that
++    // needs to know whether its type is nullable or boxed isn't treated as suspending. SQLite doesn't suspend here anyway.
++    override suspend fun <RowType : Any> getOptionalAsync(
++        sql: String,
++        parameters: List<Any?>?,
++        mapper: (SqlCursor) -> RowType,
++    ): RowType? = getOptional(sql, parameters, mapper)
++
++    override suspend fun <RowType : Any> getAllAsync(
++        sql: String,
++        parameters: List<Any?>?,
++        mapper: (SqlCursor) -> RowType,
++    ): List<RowType> = getAll(sql, parameters, mapper)
++
++    override suspend fun <RowType : Any> getAsync(
++        sql: String,
++        parameters: List<Any?>?,
++        mapper: (SqlCursor) -> RowType,
++    ): RowType = get(sql, parameters, mapper)
++
+     override fun execute(
+         sql: String,
+         parameters: List<Any?>?,
