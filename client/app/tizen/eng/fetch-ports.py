@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Fills artifacts/feed with the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
+artifacts/missing-packages.props with the packages Quay needs that nobody has published yet.
+
+DotKt has no stable binary interface, so only packages built with the DotKt version in global.json count, and of those
+the newest of each. Prints a Markdown table of what it found.
+"""
+import json
+import re
+import subprocess
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+FEED = HERE / "artifacts" / "feed"
+DOWNLOADS = HERE / "artifacts" / "feed-downloads"
+REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "kotlinx-datetime", "ktor", "koin", "coil", "MaterialKolor"]
+SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
+
+
+def assets(repo):
+    """(release tag, asset name, upload time) of every package in the repository's ci-* releases."""
+    found = []
+    for release in json.loads(gh("api", f"repos/BierDav/{repo}/releases?per_page=100")):
+        if release["tag_name"].startswith("ci-"):
+            found += [(release["tag_name"], a["name"], a["updated_at"]) for a in release["assets"]
+                      if a["name"].endswith(".nupkg")]
+    return sorted(found, key=lambda a: a[2], reverse=True)
+
+
+def built_with(package):
+    """The DotKt version [package] was built with, None for one without Kotlin code, such as a compiler plugin."""
+    with zipfile.ZipFile(package) as z:
+        nuspec = next(n for n in z.namelist() if n.endswith(".nuspec"))
+        match = re.search(r'id="DotKt\.Stdlib" version="\[?([^"\],]+)', z.read(nuspec).decode())
+    return match and match.group(1)
+
+
+def fetch(repo):
+    rows, seen = [], set()
+    for tag, name, _ in assets(repo):
+        package_id = re.match(r"(.+?)\.\d+\.\d+\.\d+", name).group(1)
+        if package_id in seen:
+            continue
+        target = DOWNLOADS / repo / name
+        if not target.exists():
+            gh("release", "download", tag, "-R", f"BierDav/{repo}", "-p", name, "-D", str(target.parent))
+        sdk = built_with(target)
+        if sdk in (None, SDK):
+            seen.add(package_id)
+            (FEED / name).write_bytes(target.read_bytes())
+        rows.append((repo, name, sdk or "none", "yes" if sdk in (None, SDK) else "no"))
+        if sdk not in (None, SDK):
+            # Older builds of the same package were made with an older SDK still.
+            seen.add(package_id)
+    return rows
+
+
+def on_dotkt_feed(package_id):
+    url = f"https://dotkt.utatane.dev/nuget/flat/{package_id.lower()}/index.json"
+    try:
+        # The feed refuses unknown user agents.
+        urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "NuGet Client V3/6.12.0"}), timeout=30)
+        return True
+    except OSError:
+        return False
+
+
+FEED.mkdir(parents=True, exist_ok=True)
+for old in FEED.glob("*.nupkg"):
+    old.unlink()
+with ThreadPoolExecutor(8) as pool:
+    print(f"| Repository | Package | Built with DotKt | Used (needs {SDK}) |\n|---|---|---|---|")
+    for rows in pool.map(fetch, REPOS):
+        for row in rows:
+            print("| " + " | ".join(row) + " |")
+    wanted = re.findall(r'<QuayClrPackage Include="([^"]+)"', (HERE / "Directory.Build.props").read_text())
+    have = {re.match(r"(.+?)\.\d+\.\d+\.\d+", p.name).group(1).lower() for p in FEED.glob("*.nupkg")}
+    rest = [p for p in wanted if p.lower() not in have]
+    missing = [p for p, there in zip(rest, pool.map(on_dotkt_feed, rest)) if not there]
+(HERE / "artifacts" / "missing-packages.props").write_text(
+    "<Project>\n  <ItemGroup>\n" + "".join(f'    <QuayClrPackage Remove="{p}" />\n' for p in missing)
+    + "  </ItemGroup>\n</Project>\n")
+print(f"\n{len(missing)} of {len(wanted)} packages missing: {', '.join(missing) or 'none'}")

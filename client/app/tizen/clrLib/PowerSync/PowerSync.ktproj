@@ -1,0 +1,13 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- The part of PowerSync's Kotlin API that Quay's core/data uses, on .NET, without the sync: see
+       docs/tizen-dotnet.md#powersync-and-sqldelight. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Quay.PowerSync</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sqlite/Sqlite.ktproj" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
+  </ItemGroup>
+</Project>

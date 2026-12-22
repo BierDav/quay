@@ -1,10 +1,9 @@
 <Project>
   <!-- Quay on Samsung TVs through DotKt: see docs/tizen-dotnet.md. Not part of the Gradle build. -->
   <PropertyGroup>
-    <!-- Tizen 9 TVs run TizenFX 12 on .NET 8. DotKt targets net10.0 until the dotkt-net8 workstream lands;
-         CI passes -p:QuayTizenTargetFramework=net10.0 to see how far the Kotlin side compiles meanwhile. -->
-    <QuayTizenTargetFramework Condition="'$(QuayTizenTargetFramework)' == ''">net8.0</QuayTizenTargetFramework>
-    <TargetFramework>$(QuayTizenTargetFramework)</TargetFramework>
+    <!-- DotKt's output needs .NET 10. The TV most likely has .NET 6, so this code is meant to reach it compiled ahead
+         of time into a native library, not as a managed assembly (docs/tizen-dotnet.md#runtime-on-the-tv). -->
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
     <BaseOutputPath>$(MSBuildThisFileDirectory)artifacts/bin/$(MSBuildProjectName)/</BaseOutputPath>
@@ -12,69 +11,64 @@
 
     <!-- client/ -->
     <QuayClientDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))</QuayClientDir>
-    <!-- Sources Gradle generates (OpenAPI client, SQLDelight database, Compose resources); the workflow fills it. -->
-    <QuayGeneratedDir>$(MSBuildThisFileDirectory)artifacts/generated/</QuayGeneratedDir>
-
     <!-- Package ids follow the dotktx.compose convention: "DotKtX." + the PascalCase Kotlin root package.
          Versions float to the newest -bierdav.<run> prerelease in the local feed. -->
     <QuayCiVersion Condition="'$(QuayCiVersion)' == ''">*-*</QuayCiVersion>
-    <DotKtXCoroutinesVersion>[0.9.16,)</DotKtXCoroutinesVersion>
+    <!-- DotKt has no stable binary interface: these are the builds made with the SDK in global.json. -->
+    <DotKtXCoroutinesVersion>[0.9.19]</DotKtXCoroutinesVersion>
+    <DotKtXSerializationVersion>[0.1.0]</DotKtXSerializationVersion>
+    <DotKtXComposeCompilerVersion>[2.4.21]</DotKtXComposeCompilerVersion>
   </PropertyGroup>
 
-  <!-- Every CLR library Quay's shared code needs, by workstream (docs/tizen-dotnet.md#dependency-matrix). -->
+  <!-- Every other CLR library Quay's shared code needs (docs/tizen-dotnet.md#dependency-matrix), from the ci-* releases
+       of the BierDav forks. Those marked Data are all that core/api and core/data need. -->
   <ItemGroup>
-    <!-- compose-runtime-bump (BierDav/dotktx.compose, clr/compose-ui) -->
-    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Runtime" />
+    <!-- BierDav/dotktx.compose (clr/compose-ui): Compose, its resources, lifecycle and navigation -->
     <QuayClrPackage Include="DotKtX.AndroidX.Collection" />
-    <!-- compose-ui, compose-ui-graphics, skiko-kotlin -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Runtime" />
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Ui" />
-    <QuayClrPackage Include="DotKtX.JetBrains.Skiko" />
-    <!-- compose-foundation, compose-foundation-layout -->
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Animation" />
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Foundation" />
-    <!-- compose-material3 -->
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Material3" />
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Material.Icons.Extended" />
-    <!-- compose-adaptive-resources -->
-    <QuayClrPackage Include="DotKtX.JetBrains.Compose.Resources" />
-    <!-- androidx-lifecycle, androidx-navigation -->
+    <QuayClrPackage Include="DotKtX.JetBrains.Compose.Components.Resources" />
     <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.ViewModel.Compose" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.ViewModel.Navigation3" />
     <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.Runtime.Compose" />
+    <QuayClrPackage Include="DotKtX.AndroidX.SavedState" />
     <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Ui" />
     <QuayClrPackage Include="DotKtX.AndroidX.NavigationEvent.Compose" />
-    <!-- kotlinx-serialization, small-libs (datetime, materialkolor, haze) -->
-    <!-- Published (wave 1): BierDav/kotlinx.serialization ci-clr-dotkt, 1.13.0-bierdav.4; plugin 2.4.21-bierdav.4 -->
-    <QuayClrPackage Include="DotKtX.Kotlinx.Serialization.Core" />
-    <QuayClrPackage Include="DotKtX.Kotlinx.Serialization.Json" />
-    <QuayClrPackage Include="DotKtX.Kotlinx.Serialization.Compiler" />
-    <QuayClrPackage Include="DotKtX.KotlinX.DateTime" />
-    <!-- Published (wave 1): BierDav/MaterialKolor ci-clr-dotkt, 6.0.0-bierdav.5 -->
-    <QuayClrPackage Include="DotKtX.MaterialKolor.Utilities" />
-    <QuayClrPackage Include="DotKtX.ChrisBanes.Haze" />
-    <!-- ktor-client, koin, coil -->
-    <!-- Published (wave 1): BierDav/ktor ci-clr-dotkt has only the I/O layer (3.6.2-clr.0.1.0-bierdav.6 /
-         0.9.3-clr.0.1.0-bierdav.6). The client ids follow its "DotKtX.Io.Ktor.*" naming but are not published yet. -->
-    <QuayClrPackage Include="DotKtX.Kotlinx.Io.Bytestring" />
-    <QuayClrPackage Include="DotKtX.Kotlinx.Io" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Utils.Io" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Core" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.ContentNegotiation" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Auth" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Logging" />
-    <QuayClrPackage Include="DotKtX.Io.Ktor.Serialization.Kotlinx.Json" />
-    <QuayClrPackage Include="DotKtX.Koin.Core" />
+    <QuayClrPackage Include="DotKtX.JetBrains.Skiko" />
+    <!-- BierDav/ktor (clr/dotkt). The WebSockets client plugin is part of Client.Core. -->
+    <QuayClrPackage Include="DotKtX.Kotlinx.Io.Bytestring" Data="true" />
+    <QuayClrPackage Include="DotKtX.Kotlinx.Io" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Utils.Io" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Core" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.ContentNegotiation" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Auth" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Client.Logging" Data="true" />
+    <QuayClrPackage Include="DotKtX.Io.Ktor.Serialization.Kotlinx.Json" Data="true" />
+    <!-- BierDav/koin (clr/dotkt) -->
+    <QuayClrPackage Include="DotKtX.Koin.Core" Data="true" />
+    <QuayClrPackage Include="DotKtX.Koin.Compose" />
     <QuayClrPackage Include="DotKtX.Koin.Compose.ViewModel" />
-    <!-- Published (wave 1, compile only): BierDav/coil ci-clr-dotkt, 0.1.0-bierdav.6. Coil3.Compose is not published yet. -->
+    <!-- BierDav/coil (clr/dotkt) -->
     <QuayClrPackage Include="DotKtX.Okio" />
     <QuayClrPackage Include="DotKtX.Coil3" />
     <QuayClrPackage Include="DotKtX.Coil3.Network" />
     <QuayClrPackage Include="DotKtX.Coil3.Singleton" />
     <QuayClrPackage Include="DotKtX.Coil3.Compose" />
-    <!-- Unowned so far (see the doc): SQLDelight runtime, PowerSync façade, Nucleus media-player API. -->
-    <QuayClrPackage Include="DotKtX.App.Cash.SqlDelight.Runtime" Condition="'$(QuayWithData)' == 'true'" />
+    <QuayClrPackage Include="DotKtX.Coil3.Network.Ktor3" />
+    <QuayClrPackage Include="DotKtX.Coil3.Svg" />
+    <!-- BierDav/kotlinx-datetime and BierDav/MaterialKolor (clr/dotkt); nobody has started on Haze or Nucleus -->
+    <QuayClrPackage Include="DotKtX.Kotlinx.DateTime" />
+    <QuayClrPackage Include="DotKtX.MaterialKolor.Utilities" />
+    <QuayClrPackage Include="DotKtX.ChrisBanes.Haze" />
+    <QuayClrPackage Include="DotKtX.Nucleus.MediaPlayer" />
+    <QuayClrPackage Condition="'$(QuayModules)' == 'data'" Remove="@(QuayClrPackage->WithMetadataValue('Data', ''))" />
   </ItemGroup>
 
-  <!-- CI writes the ids missing from every feed here; with -p:QuayOnlyAvailablePackages=true they are dropped, so
+  <!-- eng/fetch-ports.py writes the ids missing from every feed here; with -p:QuayOnlyAvailablePackages=true they are dropped, so
        kotc still runs over Quay's sources and reports how far the compile gets with what exists. -->
   <Import Project="artifacts/missing-packages.props"
           Condition="'$(QuayOnlyAvailablePackages)' == 'true' and Exists('$(MSBuildThisFileDirectory)artifacts/missing-packages.props')" />

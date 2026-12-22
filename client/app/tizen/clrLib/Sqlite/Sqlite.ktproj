@@ -1,0 +1,14 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- Quay's SQLite on .NET: one Microsoft.Data.Sqlite connection per database, and the SQLDelight driver over it. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Quay.Sqlite</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SqlDelight/SqlDelight.ktproj" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <!-- 2.1.x ships libe_sqlite3.so for linux-armel (soft-float ARM), which the TV most likely needs. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
+</Project>

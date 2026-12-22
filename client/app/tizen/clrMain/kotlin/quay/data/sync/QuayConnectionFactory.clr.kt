@@ -2,16 +2,15 @@
 
 package quay.data.sync
 
+import System.IO.Path
 import app.cash.sqldelight.db.SqlDriver
+import com.powersync.LocalPowerSyncDatabase
 import com.powersync.PowerSyncDatabase
 import com.powersync.db.schema.Schema
 import kotlinx.coroutines.CoroutineScope
+import quay.sqlite.SqliteDriver
 
-/**
- * Where the TV keeps its profile databases. Stub: the decision in docs/tizen-dotnet.md is SQLDelight on
- * Microsoft.Data.Sqlite with PowerSync's .NET SDK behind a `com.powersync` façade; until those exist the TV opens
- * no local database.
- */
+/** Where the TV keeps its profile databases. They hold what the TV writes itself; nothing syncs them yet. */
 actual interface QuayConnectionFactory {
     /** The directory under the app's data folder (Tizen `Application.Current.DirectoryInfo.Data`). */
     val dataDirectory: String
@@ -22,13 +21,15 @@ fun QuayConnectionFactory(dataDirectory: String): QuayConnectionFactory = object
     override val dataDirectory: String = dataDirectory
 }
 
+@Suppress("UnusedParameter") // The database starts no coroutines of its own.
 internal actual fun openPowerSyncDatabase(
     factory: QuayConnectionFactory,
     schema: Schema,
     dbFilename: String,
     dbDirectory: String?,
     scope: CoroutineScope,
-): PowerSyncDatabase = TODO("PowerSync on the CLR: docs/tizen-dotnet.md#powersync-and-sqldelight")
+): PowerSyncDatabase = LocalPowerSyncDatabase(Path.Combine(dbDirectory ?: factory.dataDirectory, dbFilename), schema)
 
+@Suppress("UnusedParameter")
 internal actual fun powerSyncSqlDriver(db: PowerSyncDatabase, scope: CoroutineScope): SqlDriver =
-    TODO("SQLDelight driver on Microsoft.Data.Sqlite: docs/tizen-dotnet.md#powersync-and-sqldelight")
+    SqliteDriver((db as LocalPowerSyncDatabase).sqlite)
