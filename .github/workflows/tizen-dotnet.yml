@@ -32,6 +32,7 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  GH_TOKEN: ${{ github.token }}
 
 defaults:
   run:
@@ -112,8 +113,6 @@ jobs:
           - { os: macos-latest, rid: osx-arm64, mode: NativeAOT }
           - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
           - { os: ubuntu-latest, rid: linux-x64, mode: runtime }
-    env:
-      GH_TOKEN: ${{ github.token }}
       BUILD: -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true
       # MSBuild reads it from here, and a test compares it with what the app has. Not a real server.
       quayServerUrl: https://quay.example.com
@@ -171,8 +170,6 @@ jobs:
       matrix:
         # data: core/api and core/data only. core: core/player and core/ui as well.
         modules: [data, core, all]
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -235,8 +232,6 @@ jobs:
     name: Screens and pages (linux-arm64, runtime)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
