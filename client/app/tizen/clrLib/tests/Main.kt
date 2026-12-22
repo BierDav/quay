@@ -34,6 +34,7 @@ internal inline fun assertFails(body: () -> Unit): Throwable {
 fun main() {
     sqlDelightTests()
     powerSyncTests()
+    serializationTests()
     println(if (failures == 0) "All passed" else "$failures failed")
     System.Environment.Exit(if (failures == 0) 0 else 1)
 }
