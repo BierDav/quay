@@ -6,12 +6,15 @@ import app.cash.sqldelight.async.coroutines.awaitCreate
 import app.cash.sqldelight.async.coroutines.awaitQuery
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOneNotNull
+import app.cash.sqldelight.coroutines.mapToOneOrNull
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -216,6 +219,15 @@ internal fun sqlDelightTests() {
         }
     }
 
+    test("Query.asFlow() gives a row that may be missing", DotKtBugs.X64_TYPESPEC) { dir ->
+        withDatabase(dir) { db, driver ->
+            val title = db.titlesQueries.selectById("t1").asFlow().mapToOneOrNull(Dispatchers.Default)
+            assertEquals(null, title.first())
+            insertTitle("t1") { driver.await(null, it, 0) }
+            assertEquals("t1", title.first()?.id)
+            assertEquals("t1", db.titlesQueries.selectById("t1").asFlow().mapToOneNotNull(Dispatchers.Default).first().id)
+        }
+    }
     test("Query.asFlow() emits again after a write, and only then", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, driver ->
             coroutineScope {

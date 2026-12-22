@@ -12,7 +12,7 @@ using static Screen;
 /// <summary>
 /// QuaySceneTest &lt;libtvscene.so&gt; &lt;part&gt; &lt;data folder&gt; &lt;height of the frames&gt; &lt;folder for pictures&gt; [folder of QuayTestServer]
 ///   ask        without a server's address: the app asks for one, and refuses one without HTTPS; Back leaves
-///   sign-in    types the server's address and signs in two profiles with the remote, over HTTPS, and picks one; measures memory; hides
+///   sign-in    types the server's address and signs in two profiles with the remote, over HTTPS, and picks one on the Account page; measures memory; hides
 ///              and shows the app; loses the GL context
 ///   restart    afterwards, without the server: shows the profiles, and opens one
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
@@ -124,20 +124,15 @@ internal static class Program
         See("sign-in-2-signed-in");
         AtRest("signed in", before);
 
-        Press(RemoteKey.Enter);
-        Shows("choosing a profile");
-        Rest();
-        Press(RemoteKey.Right);
+        OpenAccount();
+        See("sign-in-3-account");
+        Press(RemoteKey.Right); // "Add profile", beside the only one
         Press(RemoteKey.Enter);
         Shows("showing a code");
         Answer("approved-bob");
         Shows("signed in");
         Rest();
-        Press(RemoteKey.Enter);
-        Shows("choosing a profile");
-        Rest();
-        See("sign-in-3-profiles");
-        AtRest("with two profiles to choose from", before);
+        AtRest("on Home with two profiles", before);
 
         // ---- the TV's owner goes to another app and comes back, which the host tells on another thread ----
         FromElsewhere(AppEvent.Hidden);
@@ -156,14 +151,26 @@ internal static class Program
         Check("a new GL context is drawn into", Frame());
         Rest();
         See("sign-in-4-new-context");
+        OpenAccount();
+        See("sign-in-5-two-profiles");
         Host.Forget();
-        Press(RemoteKey.Right);
+        Press(RemoteKey.Left);
         Press(RemoteKey.Enter);
         Shows("signed in");
         Rest();
-        See("sign-in-5-picked");
+        See("sign-in-6-picked");
         Press(RemoteKey.Back);
-        Check("Back leaves the app", Host.Exited);
+        Check("Back goes to the rail first", !Host.Exited);
+        Press(RemoteKey.Back);
+        Check("Back leaves the app from there", Host.Exited);
+    }
+
+    /// <summary>From Home, where the remote is on "Start watching": Account is beside it in the rail. The open profile has the focus.</summary>
+    private static void OpenAccount()
+    {
+        Press(RemoteKey.Left);
+        Press(RemoteKey.Enter);
+        Rest();
     }
 
     private static void Restart()

@@ -1,7 +1,7 @@
 <Project Sdk="DotKt.Sdk">
   <!--
-    The TV app's screens before a page opens: signing in, typing the server's address, picking a profile. Drawn into pictures,
-    operated with the remote's keys, against the fake server of ../Api. Aot/ compiles it ahead of time.
+    The TV app's screens: signing in, typing the server's address, picking a profile, and all pages. Drawn into pictures, operated
+    with the remote's keys, against the fake server of ../Api. Aot/ compiles it ahead of time.
     Needs libskiko (ci-clr-native-desktop of BierDav/skiko) next to the program:
       Screens <folder for the pictures>
   -->

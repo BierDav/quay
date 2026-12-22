@@ -15,6 +15,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -107,6 +109,8 @@ private fun PlayerMissing(platform: TizenPlatformBridge) {
     val title = request?.title ?: return
     val back = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(back, isBackEnabled = true, onBackCompleted = platform::closePlayer)
+    val button = remember { FocusRequester() }
+    LaunchedEffect(request) { button.requestFocus() }
     Surface(Modifier.fillMaxSize()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -118,7 +122,7 @@ private fun PlayerMissing(platform: TizenPlatformBridge) {
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(onClick = platform::closePlayer) { Text("Back") }
+            Button(onClick = platform::closePlayer, modifier = Modifier.focusRequester(button)) { Text("Back") }
         }
     }
 }

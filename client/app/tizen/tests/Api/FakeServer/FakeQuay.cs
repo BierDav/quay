@@ -29,7 +29,10 @@ public sealed class FakeQuay : IDisposable
         ("GET", "/v1/titles", "listTitles", false),
         ("GET", "/v1/titles/{titleId}", "getTitle", false),
         ("GET", "/v1/catalog/titles/{titleId}/ratings", "getTitleRatings", false),
+        ("GET", "/v1/catalog/titles/{titleId}/recommendations", "listTitleRecommendations", false),
         ("GET", "/v1/catalog/search", "searchCatalog", false),
+        ("GET", "/v1/catalog/trending", "listTrendingCatalog", false),
+        ("GET", "/v1/catalog/list", "listCatalogSource", false),
         ("GET", "/v1/progress", "listProgress", false),
         ("PUT", "/v1/progress", "putProgress", false),
         ("POST", "/v1/sync/upload", "uploadSyncTransaction", false),
@@ -77,6 +80,9 @@ public sealed class FakeQuay : IDisposable
     /// <summary>What a poll says when no <see cref="AnswerNextPoll"/> waits, instead of approving the second one.</summary>
     public string OtherPolls { get; set; }
 
+    /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
+    public byte[] Picture { get; set; }
+
     /// <summary>Closes every open Connect socket as the server does when it shuts down.</summary>
     public void CloseSockets()
     {
@@ -120,6 +126,7 @@ public sealed class FakeQuay : IDisposable
     {
         var path = context.Request.Url!.AbsolutePath;
         if (path == "/v1/connect/socket") { await Socket(context); return; }
+        if (Picture != null && path.StartsWith("/images/")) { await Reply(context, 200, Picture, "image/png"); return; }
 
         var route = Routes.FirstOrDefault(r => r.Method == context.Request.HttpMethod && Matches(r.Path, path));
         var token = context.Request.Headers["Authorization"];
@@ -162,6 +169,15 @@ public sealed class FakeQuay : IDisposable
             case "getTitle" when !path.EndsWith("000000000101"):
                 await Problem(context, 404);
                 break;
+            case "listTitleRecommendations":
+            case "listTrendingCatalog":
+                await Reply(context, 200, Response("searchCatalog")); // the same schema
+                break;
+            case "listCatalogSource":
+                var page = JsonNode.Parse(Response("searchCatalog"))!;
+                (page["page"], page["totalPages"]) = (1, 1);
+                await Reply(context, 200, page.ToJsonString());
+                break;
             default:
                 await Reply(context, 200, Response(route.Operation));
                 break;
@@ -196,7 +212,11 @@ public sealed class FakeQuay : IDisposable
         sockets.TryRemove(socket, out _);
     }
 
-    string Response(string name) => File.ReadAllText(Path.Combine(responses, name + ".json"));
+    string Response(string name)
+    {
+        var response = File.ReadAllText(Path.Combine(responses, name + ".json"));
+        return Picture == null ? response : response.Replace("https://image.example.test/", "/");
+    }
 
     string NewSession(string response)
     {
@@ -232,12 +252,14 @@ public sealed class FakeQuay : IDisposable
         new JsonObject { ["title"] = ((HttpStatusCode)status).ToString(), ["status"] = status, ["detail"] = "From the fake server" }.ToJsonString(),
         "application/problem+json");
 
-    static async Task Reply(HttpListenerContext context, int status, string json, string type = "application/json")
+    static Task Reply(HttpListenerContext context, int status, string json, string type = "application/json") =>
+        Reply(context, status, json == null ? null : Encoding.UTF8.GetBytes(json), type);
+
+    static async Task Reply(HttpListenerContext context, int status, byte[] bytes, string type)
     {
         context.Response.StatusCode = status;
-        if (json != null)
+        if (bytes != null)
         {
-            var bytes = Encoding.UTF8.GetBytes(json);
             context.Response.ContentType = type;
             context.Response.ContentLength64 = bytes.Length;
             await context.Response.OutputStream.WriteAsync(bytes);

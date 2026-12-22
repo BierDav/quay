@@ -3,6 +3,7 @@ package quay.sqlite
 import Microsoft.Data.Sqlite.SqliteConnection
 import Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
 import SQLitePCL.Batteries_V2
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
@@ -38,7 +39,9 @@ class SqliteDatabase(private val path: String, private val onOpen: (SqliteSessio
         if (held != null && held.database === this && held.active) return block(held.session)
         return withContext(Dispatchers.Default) {
             mutex.withLock {
-                check(!closed) { "The database is closed" }
+                // As ActiveProfileHost does: a page may still ask in the moment its profile closes, which ends its work and
+                // must not end the app.
+                if (closed) throw CancellationException("The database is closed")
                 val lease = Lease(this@SqliteDatabase, (opened ?: open().also { opened = it }).session)
                 try {
                     withContext(lease) { block(lease.session) }

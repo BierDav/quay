@@ -11,10 +11,19 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
+import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.ImageResult
+import coil3.svg.SvgDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.NativeReleaseQueue
 import quay.data.di.ActiveProfileHost
@@ -31,6 +40,7 @@ import quay.tizen.auth.TizenAuthState
 private const val WIDTH = 1920
 private const val HEIGHT = 1080
 private const val FRAME_MS = 16
+private val RAIL = listOf("Home", "Search", "Account")
 private const val PATIENCE_MS = 10_000
 
 /** What was posted to the thread that draws. */
@@ -92,6 +102,7 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     private val surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)
     private var time = 0L
     var left = false
+
     val opened = ArrayList<String>()
     val auth = TizenAuth(profiles, QuayConnectionFactory(dir), ProfileStore(dir), ServerAddress(dir, builtIn), "Wohnzimmer")
     private val tizen = QuayTizenRemote({ left = true }, { opened.add(it) })
@@ -131,12 +142,13 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
         return texts
     }
 
-    /** The texts of the element the remote is on. */
+    /** The texts of the element the remote is on, and the names of its icons. */
     fun focused(): String {
         val node = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true } ?: return "nothing"
         val texts = ArrayList<String>()
         fun add(part: SemanticsNode) {
             for (text in part.config.getOrNull(SemanticsProperties.Text) ?: emptyList()) texts.add(text.text)
+            for (icon in part.config.getOrNull(SemanticsProperties.ContentDescription) ?: emptyList()) texts.add(icon)
             val typed = part.config.getOrNull(SemanticsProperties.EditableText)
             if (typed != null) texts.add("[" + typed.text + "]")
             for (child in part.children) add(child)
@@ -164,8 +176,32 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
 
     /** Presses [keys] in turn until the remote is on the element with [text]: where it starts depends on how fast the code came. */
     fun goTo(text: String, keys: List<Key>) {
-        for (i in 0..11) if (text !in focused()) press(keys[i % keys.size])
-        check(text in focused()) { "The remote doesn't reach \"$text\", it is on ${focused()}" }
+        val way = ArrayList<String>()
+        way.add(focused())
+        for (i in 0..17) {
+            if (text in way.last()) return
+            press(keys[i % keys.size])
+            way.add(focused())
+        }
+        check(text in way.last()) { "The remote doesn't reach \"$text\". It went: $way" }
+    }
+
+    /**
+     * Opens a page from the rail, whatever has the focus. It comes from another page: opening the one that shows leaves the focus
+     * on the rail, and from there Right doesn't lead into Home, because its first picture runs under the rail (on the JVM too).
+     */
+    fun open(page: String) {
+        press(if (page == "Account") "Home" else "Account")
+        press(page)
+    }
+
+    private fun press(page: String) {
+        // In the search field, Left only moves the cursor.
+        for (i in 0..11) if (focused() !in RAIL) press(if (focused().startsWith("[")) Key.DirectionDown else Key.DirectionLeft)
+        for (i in RAIL) press(Key.DirectionUp)
+        goTo(page, listOf(Key.DirectionDown))
+        press(Key.Enter)
+        frames(40) // until the page has taken the focus
     }
 
     fun type(text: String) {
@@ -182,7 +218,7 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     }
 
     fun picture(name: String) {
-        frames(40)
+        frames(80) // the focus ring looks twice a second where to go
         val png = checkNotNull(surface.makeImageSnapshot().encodeToData()).bytes
         File.WriteAllBytes(Path.Combine(pictures, "$name.png"), UByteArray(png.size) { png[it].toUByte() })
         println("      $name: ${texts()}, focus on ${focused()}")
@@ -221,47 +257,165 @@ private fun withTv(builtIn: String, dir: String, pictures: String, body: (Tv) ->
 private fun expect(expected: Any?, actual: Any?, what: String) =
     check(expected == actual) { "$what: expected $expected, was $actual" }
 
-/** Every page of Quay, one after the other in the same run, each reached with the remote. */
+/** A page of Quay, reached with the remote from the rail. When something is missing, the picture shows what was there. */
+private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen(name) {
+    try {
+        if (rail != null) tv.open(rail)
+        body()
+    } catch (
+        @Suppress("TooGenericExceptionCaught") e: Throwable,
+    ) {
+        tv.picture("failed-" + name.replace(" ", "-"))
+        throw e
+    }
+}
+
+/** Quay's pages, one after the other in the same run. */
+@Suppress("LongMethod") // One page after the other.
 private fun pages(tv: Tv) {
-    screen("Home opens for the profile") {
+    val down = listOf(Key.DirectionDown)
+    page(tv, "Home opens for the profile", null) {
         tv.waitForText("Bob")
         tv.goTo("Bob", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
-        tv.waitForText("Matrix")
-        tv.waitForText("Im Trend")
+        tv.waitForText("Start watching")
         tv.picture("8-home")
     }
-    screen("a title opens from Home, and Back returns") {
+    page(tv, "Home shows the library and the feed", "Home") {
+        fillLibrary(tv)
+        tv.goTo("Harbour", down)
+        tv.picture("9-home-library")
+        tv.goTo("Film", down)
+        tv.waitForText("Im Trend")
+        tv.picture("10-home-feed")
+    }
+    page(tv, "a film opens from Home, its video too, and Back returns", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
-        tv.waitForText("Overview")
-        tv.picture("9-title")
+        tv.waitForText("A hacker learns the truth.")
+        tv.waitFor("focus on Watch now") { "Watch now" in tv.focused() }
+        tv.picture("11-film")
+        tv.press(Key.Enter)
+        tv.waitForText("It can't play films and series yet.")
+        tv.picture("12-player-missing")
+        expect("Back", tv.focused(), "the player has the focus")
         tv.back()
-        tv.waitForText("Im Trend")
+        tv.waitForText("A hacker learns the truth.")
+        // Not "Watch now", where it was: Quay's own code puts it on the rail when the player closes over a page (on the JVM too).
+        expect("Home", tv.focused(), "the app has the focus again")
+        tv.back()
+        tv.waitForText("Start watching")
         expect(false, tv.left, "left the app")
     }
-    screen("Search opens and finds something") {
-        tv.goTo("Search", listOf(Key.DirectionLeft, Key.DirectionDown))
+    page(tv, "a series opens with its episodes", "Home") {
+        tv.goTo("Harbour", down)
         tv.press(Key.Enter)
-        tv.waitForText("Search movies and shows")
-        tv.picture("10-search")
+        tv.waitForText("Low tide")
+        tv.picture("13-series")
+        tv.goTo("High tide", down)
+        tv.goTo("Low tide", listOf(Key.DirectionRight))
+        tv.picture("14-episodes")
+        tv.back()
+    }
+    page(tv, "Search finds something", "Search") {
+        tv.waitForText("Trending now")
+        tv.picture("15-search")
         tv.goTo("[]", listOf(Key.DirectionRight, Key.DirectionUp))
         tv.type("matrix")
         tv.waitForText("Results")
-        tv.picture("11-results")
+        tv.picture("16-results")
     }
-    screen("Account opens") {
-        tv.goTo("Account", listOf(Key.DirectionLeft, Key.DirectionDown))
-        tv.press(Key.Enter)
+    page(tv, "Account and Settings open", "Account") {
         tv.waitForText("Alice Ö.")
-        tv.picture("12-account")
-    }
-    screen("Settings open") {
-        tv.goTo("Settings", listOf(Key.DirectionRight, Key.DirectionDown))
+        tv.picture("17-account")
+        tv.goTo("Settings", listOf(Key.DirectionRight, Key.DirectionUp))
         tv.press(Key.Enter)
-        tv.waitForText("Settings")
-        tv.picture("13-settings")
+        tv.waitForText("The profile with the star opens")
+        tv.picture("18-settings")
+        tv.back()
+        tv.waitForText("Who’s watching?")
     }
+    page(tv, "a row of the feed opens as a page", "Home") {
+        tv.goTo("Im Trend", down)
+        tv.press(Key.Enter)
+        tv.waitFor("focus on Back") { tv.focused() == "Back" }
+        tv.picture("19-category")
+        tv.back()
+        tv.goTo("Im Trend", down)
+    }
+}
+
+/** What the sync would bring, which the TV build doesn't have yet: a film, and a series that Bob is watching. */
+private fun fillLibrary(tv: Tv) = runBlocking {
+    val store = (tv.auth.state.value as TizenAuthState.SignedIn).store
+    val time = "'2026-12-13T04:00:00Z'"
+    suspend fun insert(table: String, columns: String, values: String) =
+        store.powerSync.execute("INSERT INTO $table($columns, created_at, updated_at) VALUES ($values, $time, $time)")
+    for ((id, kind, texts) in listOf(
+        Triple("01950000-0000-7000-8000-000000000101", "movie", "'The Matrix', '{\"en\":\"The Matrix\"}', '{\"en\":\"A hacker learns the truth.\"}'"),
+        Triple("01950000-0000-7000-8000-000000000102", "show", "'Harbour', '{\"en\":\"Harbour\"}', '{\"en\":\"A town by the sea.\"}'"),
+    )) {
+        val image = "/$kind.png"
+        store.powerSync.execute(
+            "INSERT INTO titles(id, kind, tmdb_id, original_title, name, overview, original_language, tagline, genres, year, " +
+                "runtime_minutes, poster, backdrop, logo, fetched_at, added_at, updated_at) VALUES ('$id', '$kind', " +
+                "${if (kind == "movie") 603 else 1399}, $texts, 'en', '{}', '[{\"en\":\"Drama\"}]', 2026, 136, " +
+                "'{\"en\":\"$image\"}', '$image', '{}', $time, $time, $time)",
+        )
+    }
+    val video = "id, title_id, episode_id, state, size_bytes, audio, subtitles"
+    insert("videos", video, "'01950000-0000-7000-8000-000000000201', '01950000-0000-7000-8000-000000000101', NULL, 'ready', 1, '[]', '[]'")
+    insert("seasons", "id, title_id, number, name, overview", "'s1', '01950000-0000-7000-8000-000000000102', 1, '{\"en\":\"Season 1\"}', '{}'")
+    for ((number, name) in listOf(1 to "High tide", 2 to "Low tide", 3 to "Ebb")) {
+        insert(
+            "episodes",
+            "id, season_id, title_id, number, name, overview, runtime_minutes",
+            "'e$number', 's1', '01950000-0000-7000-8000-000000000102', $number, '{\"en\":\"$name\"}', '{}', 45",
+        )
+        insert("videos", video, "'v$number', '01950000-0000-7000-8000-000000000102', 'e$number', 'ready', 1, '[]', '[]'")
+    }
+    insert(
+        "progress",
+        "id, profile_id, title_id, episode_id, position_seconds, duration_seconds, watched",
+        "'p1', '${store.profileId.value}', '01950000-0000-7000-8000-000000000102', 'e2', 900, 2700, 0",
+    )
+}
+
+/** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */
+private fun artworkFrom(server: String) {
+    val redirect = object : Interceptor {
+        override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+            val url = chain.request.data.toString()
+            if (!url.startsWith("https://image.tmdb.org/")) return chain.proceed()
+            val request = chain.request.newBuilder().data(server + "/" + url.substringAfterLast('/')).build()
+            return chain.withRequest(request).proceed()
+        }
+    }
+    val loader = ImageLoader.Builder(coil3.PlatformContext.INSTANCE).components {
+        // First: the loader's own last step doesn't go on to what is added after it.
+        add(redirect)
+        add(KtorNetworkFetcherFactory())
+        add(SvgDecoder.Factory())
+    }
+    SingletonImageLoader.setUnsafe(loader.build())
+}
+
+/** Red, green and blue from left to right, darker towards the bottom: shows a swapped colour or a stretched picture. */
+private fun testPicture(): UByteArray {
+    val surface = Surface.makeRasterN32Premul(600, 900)
+    val paint = Paint()
+    for ((column, color) in listOf(0xE05040, 0x40A060, 0x4060D0).withIndex()) {
+        for (row in 0..8) {
+            val light = 100 - row * 8
+            val part = { shift: Int -> ((color shr shift) and 0xFF) * light / 100 }
+            paint.color = (0xFF shl 24) or (part(16) shl 16) or (part(8) shl 8) or part(0)
+            surface.canvas.drawRect(Rect.makeXYWH(column * 200f, row * 100f, 200f, 100f), paint)
+        }
+    }
+    paint.color = -1
+    surface.canvas.drawCircle(300f, 450f, 150f, paint)
+    val png = checkNotNull(surface.makeImageSnapshot().encodeToData()).bytes
+    return UByteArray(png.size) { png[it].toUByte() }
 }
 
 fun main(args: Array<String>) {
@@ -337,6 +491,8 @@ fun main(args: Array<String>) {
             tv.waitFor("Bob's profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
         }
     }
+    server.Picture = testPicture()
+    artworkFrom(server.Url + "/images")
     withTv(server.Url, data, pictures) { tv -> pages(tv) }
     server.Dispose()
     println(if (failed == 0) "All passed" else "$failed failed")
