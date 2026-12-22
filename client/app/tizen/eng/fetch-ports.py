@@ -37,13 +37,30 @@ def gh(*args):
 
 
 def assets(repo):
-    """(release tag, asset name, upload time) of every package in the repository's ci-* releases."""
+    """(download address, asset name, upload time) of every package in the repository's ci-* releases."""
     found = []
     for release in json.loads(gh("api", f"repos/BierDav/{repo}/releases?per_page=100")):
         if release["tag_name"].startswith("ci-"):
-            found += [(release["tag_name"], a["name"], a["updated_at"]) for a in release["assets"]
+            found += [(a["browser_download_url"], a["name"], a["updated_at"]) for a in release["assets"]
                       if a["name"].endswith(".nupkg")]
     return sorted(found, key=lambda a: a[2], reverse=True)
+
+
+def download(url, target):
+    """Not through gh: a hundred packages in every CI job used up the hourly limit of GitHub's API."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    for wait in (5, 20, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                part.write_bytes(response.read())
+            part.replace(target)
+            return
+        except OSError as e:
+            print(f"{url}: {e}", file=sys.stderr)
+            if wait:
+                time.sleep(wait)
+    sys.exit("GitHub did not deliver the ports")
 
 
 def built_with(package):
@@ -56,13 +73,13 @@ def built_with(package):
 
 def fetch(repo):
     rows, seen = [], set()
-    for tag, name, _ in assets(repo):
+    for url, name, _ in assets(repo):
         package_id = re.match(r"(.+?)\.\d+\.\d+\.\d+", name).group(1)
         if package_id in seen:
             continue
         target = DOWNLOADS / repo / name
         if not target.exists():
-            gh("release", "download", tag, "-R", f"BierDav/{repo}", "-p", name, "-D", str(target.parent))
+            download(url, target)
         sdk = built_with(target)
         if sdk in (None, SDK):
             seen.add(package_id)

@@ -77,7 +77,7 @@ fun tizenAuthTests() {
         }
     }
 
-    test("TV: signs in by phone, and is still signed in after a restart without the server", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("TV: signs in by phone, and is still signed in after a restart without the server") { dir ->
         withQuay { quay ->
             withTv(quay.server, dir) { tv ->
                 tv.auth.start()
@@ -101,7 +101,7 @@ fun tizenAuthTests() {
         }
     }
 
-    test("TV: several profiles, each with its own session", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("TV: several profiles, each with its own session") { dir ->
         withQuay { quay ->
             withTv(quay.server, dir) { tv ->
                 tv.auth.start()
@@ -131,7 +131,7 @@ fun tizenAuthTests() {
         }
     }
 
-    test("TV: signing out needs the server, unless the session has ended", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("TV: signing out needs the server, unless the session has ended") { dir ->
         withQuay { quay ->
             withTv(quay.server, dir) { tv ->
                 tv.auth.start()
