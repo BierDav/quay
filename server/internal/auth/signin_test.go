@@ -83,6 +83,20 @@ func TestPhoneSignInExchangesOnlyOneCodeAndRevokesSession(t *testing.T) {
 		*profile.AvatarURL != testAvatarURL {
 		t.Fatalf("authenticated profile is missing its OIDC avatar: %v", err)
 	}
+	if profile.AvatarBlurHash != nil {
+		t.Fatalf("unexpected avatar preview before one was computed: %s", *profile.AvatarBlurHash)
+	}
+	const hash = "L6Pj0^jE.AyE_3t7t7R**0o#DgR4"
+	if _, err := s.Pool().Exec(t.Context(),
+		"INSERT INTO profile_image_placeholders (profile_id, path, blurhash) VALUES ($1, $2, $3), ($1, 'https://identity.example.test/old.png', 'old')",
+		session.Profile.ID, testAvatarURL, hash); err != nil {
+		t.Fatal(err)
+	}
+	me = request(t, router, http.MethodGet, "/v1/me", session.Token, "", http.StatusOK)
+	if err := json.Unmarshal(me.Body.Bytes(), &profile); err != nil || profile.AvatarBlurHash == nil ||
+		*profile.AvatarBlurHash != hash {
+		t.Fatalf("authenticated profile is missing its avatar preview: %v", err)
+	}
 	verifySyncJWT(t, router, session)
 	request(t, router, http.MethodDelete, "/v1/auth/session", session.Token, "", http.StatusNoContent)
 	request(t, router, http.MethodGet, "/v1/me", session.Token, "", http.StatusUnauthorized)

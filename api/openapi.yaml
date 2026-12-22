@@ -1021,6 +1021,9 @@ components:
           format: uri
           readOnly: true
           type: string
+        avatarBlurHash:
+          description: BlurHash of the profile photo, once the server has computed it.
+          type: string
         avatarUrl:
           description: HTTPS profile photo URL from the OIDC provider.
           type: string

@@ -64,6 +64,7 @@ class QuayApplication : Application() {
         PhoneDownloads.init(this)
         phoneAuth = PhoneAuth(this, profileHost, DatabaseDriverFactory(applicationContext))
         appScope.launch { phoneAuth.start() }
+        appScope.launch { phoneAuth.keepAvatars() }
         // Downloads the app was quit in the middle of carry on once a profile is open to fetch them as.
         appScope.launch {
             phoneAuth.state.first { it is PhoneAuthState.SignedIn }

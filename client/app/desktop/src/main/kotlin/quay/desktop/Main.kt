@@ -122,6 +122,7 @@ fun main(args: Array<String>) {
             runCatching { applyDevDockIcon() }
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
+        LaunchedEffect(desktopAuth) { desktopAuth.keepAvatars() }
         LaunchedEffect(Unit) { DesktopDownloads.running.collect(MacBackground::setDownloading) }
 
         val languageSettings = remember {
@@ -337,7 +338,7 @@ private fun DesktopSignIn(auth: DesktopAuthState, desktopAuth: DesktopAuth, scop
             profiles = auth.profiles,
             error = auth.error,
             onPick = { profile -> scope.launch { desktopAuth.choose(profile) } },
-            onAdd = desktopAuth::addProfile,
+            onAdd = { scope.launch { desktopAuth.addProfile() } },
         )
 
         is DesktopAuthState.SignedOut -> SharedSignInScreen(
