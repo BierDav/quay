@@ -30,7 +30,7 @@ class DesktopBackInputTest {
     @Test
     fun `edge swipe follows the fingers one to one and goes back past the commit point`() = runTest {
         var captures = 0
-        val input = input(onCapture = { captures++ })
+        val input = input(onLetGo = { captures++ })
         val back = RecordingBackHandler(input)
 
         assertEquals(0, input.onScroll(1, 120f, 15f, 2f))
@@ -45,6 +45,17 @@ class DesktopBackInputTest {
         assertEquals(1, input.onScroll(2, 120f, 0f, 0f))
         assertEquals(1, back.completed)
         assertEquals(1, captures)
+    }
+
+    @Test
+    fun `fingers that come down without scrolling hold the content until they leave`() = runTest {
+        val calls = mutableListOf<String>()
+        val input = input(onTouch = { calls += "touch" }, onLetGo = { calls += "let go" })
+
+        assertEquals(0, input.onScroll(5, 0f, 0f, 0f))
+        assertEquals(listOf("touch"), calls)
+        assertEquals(0, input.onScroll(3, 0f, 0f, 0f))
+        assertEquals(listOf("touch", "let go"), calls)
     }
 
     @Test
@@ -151,14 +162,18 @@ class DesktopBackInputTest {
         assertEquals(1, handler.forwardCompleted)
     }
 
-    private fun TestScope.input(canGoForward: Boolean = false, onCapture: () -> Unit = {}): DesktopBackInput =
-        DesktopBackInput(
-            edgeWidth = 128f,
-            normalizeDistance = { it / 1_000f },
-            onCapture = onCapture,
-            clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
-            canGoForward = { canGoForward },
-        )
+    private fun TestScope.input(
+        canGoForward: Boolean = false,
+        onTouch: () -> Unit = {},
+        onLetGo: () -> Unit = {},
+    ): DesktopBackInput = DesktopBackInput(
+        edgeWidth = 128f,
+        normalizeDistance = { it / 1_000f },
+        onTouch = onTouch,
+        onLetGo = onLetGo,
+        clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
+        canGoForward = { canGoForward },
+    )
 
     private class RecordingBackHandler(input: DesktopBackInput) :
         NavigationEventHandler<NavigationEventInfo>(
