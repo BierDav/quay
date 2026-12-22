@@ -42,4 +42,19 @@ class SavedProfilesTest {
         assertEquals(SavedProfiles(), SavedProfiles.decode(null))
         assertEquals(SavedProfiles(), SavedProfiles.decode("{not json"))
     }
+
+    @Test
+    fun `a photo is kept with its own session only, and profiles from before photos still read`() {
+        val before = """{"profiles":[
+            {"server":"https://quay.example","profileId":"p-1","name":"Alex","token":"token-1"}
+        ]}"""
+        val profiles = SavedProfiles.decode(before)
+        assertEquals(listOf(alex), profiles.profiles)
+        val photo = SavedAvatar("https://id.example/alex.png", "hash")
+        val kept = profiles.signedIn(sam).withAvatar(alex, photo)
+        assertEquals(listOf(alex.copy(avatar = photo), sam), kept.profiles)
+        assertEquals(kept, SavedProfiles.decode(kept.encode()))
+        // An answer to a session that was replaced meanwhile is dropped.
+        assertEquals(kept, kept.withAvatar(sam.copy(token = "old"), photo))
+    }
 }

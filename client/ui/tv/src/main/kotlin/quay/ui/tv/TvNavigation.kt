@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -64,8 +65,10 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.navigation.QuayRoute
+import quay.ui.shared.rememberAccountAvatar
 import quay.ui.shared.restore.KeepPagesSaved
 import quay.ui.shared.restore.LocalPageMemory
 import quay.ui.shared.restore.PageMemoryOf
@@ -180,6 +183,8 @@ internal fun TvSignedInApp(
         }
     }
 
+    // Above the title pages, which take the sidebar's place, so coming back from one still has it.
+    val avatarUrl = rememberAccountAvatar(session.store.profileId, session.platform)
     val top = titles.lastOrNull()
     if (top != null) {
         holder.SaveableStateProvider("title-${top.id}") {
@@ -189,6 +194,7 @@ internal fun TvSignedInApp(
     }
     TvSidebar(
         selected = tab,
+        avatarUrl = avatarUrl,
         dock = dock,
         selectedFocus = sidebarFocus,
         onFocusChange = { sidebarFocused = it },
@@ -301,6 +307,7 @@ private class TvTitleStack(private val titles: SnapshotStateList<TvTitleEntry>) 
 @Composable
 private fun TvSidebar(
     selected: TvTab,
+    avatarUrl: String?,
     dock: TvPlayerDock?,
     selectedFocus: FocusRequester,
     onFocusChange: (Boolean) -> Unit,
@@ -339,6 +346,7 @@ private fun TvSidebar(
                     tab = tab,
                     selected = tab == selected,
                     open = open,
+                    avatarUrl = avatarUrl.takeIf { tab == TvTab.ACCOUNT },
                     onClick = { onSelect(tab) },
                     modifier = if (tab == selected) Modifier.focusRequester(selectedFocus) else Modifier,
                 )
@@ -350,12 +358,16 @@ private fun TvSidebar(
 /** Darkens the screen behind the open sidebar, most on the left where its labels are. */
 private val SidebarScrim = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.9f), Color.Transparent))
 
-/** One destination: its icon, and its label while the sidebar is [open]; light while focused. */
+/**
+ * One destination: its icon, or the profile's photo ([avatarUrl]) over it once loaded, and its label while the sidebar
+ * is [open]; light while focused.
+ */
 @Composable
 private fun TvSidebarItem(
     tab: TvTab,
     selected: Boolean,
     open: Boolean,
+    avatarUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -395,6 +407,13 @@ private fun TvSidebarItem(
         CompositionLocalProvider(LocalContentColor provides ink) {
             Box(Modifier.width(SidebarIconWidth), contentAlignment = Alignment.Center) {
                 Icon(tab.icon, contentDescription = if (open) null else tab.label)
+                if (avatarUrl != null) {
+                    ArtworkImage(
+                        avatarUrl,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp).clip(CircleShape),
+                    )
+                }
             }
             if (open) Text(tab.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
         }

@@ -4,6 +4,9 @@ import com.powersync.connectors.PowerSyncCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
@@ -15,9 +18,12 @@ import quay.data.di.QuaySessionConfig
 import quay.data.model.ProfileId
 import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
+import quay.data.profiles.refreshAvatars
+import quay.data.profiles.savedAvatar
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.QuayConnectionFactory
 import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.screens.toChoice
 
 internal sealed interface WebAuthState {
     data object Starting : WebAuthState
@@ -92,6 +98,33 @@ internal class WebAuth(
             canGoBack -> choosing(profiles)
 
             else -> WebAuthState.SignedOut()
+        }
+    }
+
+    /**
+     * Keeps the photos the picker shows, for as long as it runs: the open profile's is asked for each time it opens,
+     * and on the picker only those never asked for, so a profile that isn't open stays quiet otherwise.
+     */
+    suspend fun keepAvatars() {
+        state.map {
+            when (it) {
+                is WebAuthState.ChoosingProfile -> it::class
+                is WebAuthState.SignedIn -> it.store
+                else -> null
+            }
+        }.distinctUntilChanged().collectLatest { showing ->
+            if (showing == null) return@collectLatest
+            val profiles = mutex.withLock {
+                currentSession?.let(::listOf) ?: loadProfiles().profiles.filter { it.avatar == null }
+            }
+            refreshAvatars(profiles, ask = { profile, block -> withApi(profile.token, block) }) { profile, avatar ->
+                mutex.withLock {
+                    val kept = loadProfiles().withAvatar(profile, avatar)
+                    saveProfiles(kept)
+                    val picker = mutableState.value as? WebAuthState.ChoosingProfile
+                    if (picker != null) mutableState.value = choosing(kept, picker.error)
+                }
+            }
         }
     }
 
@@ -198,7 +231,7 @@ internal class WebAuth(
 
     /** The profiles signed in here, as the picker shows them, and [error] if opening one failed. */
     private fun choosing(profiles: SavedProfiles, error: String? = null) = WebAuthState.ChoosingProfile(
-        profiles.profiles.map { ProfileChoice(it.profileId, it.name, it.server) },
+        profiles.profiles.map { it.toChoice() },
         error,
     )
 
@@ -241,6 +274,7 @@ internal class WebAuth(
         profileId = profile.id,
         name = profile.displayName ?: profile.username,
         token = token,
+        avatar = profile.savedAvatar(),
     )
 
     private suspend fun <T> withApi(token: String?, block: suspend (QuayApiClient) -> T): T {
