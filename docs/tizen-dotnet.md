@@ -393,7 +393,7 @@ Runs of 2026-12-22 with DotKt 0.9.42-bierdav.6.
 | Linux x64 | ❌ those that use SQLDelight's driver fail | ✅ |
 | Linux arm64 | ✅ | not tested |
 | macOS arm64 | ✅ | ✅ |
-| Linux armel | not tested | not tested |
+| Linux armel | not tested | ✅ under QEMU |
 
 The x64 failure is a DotKt bug that only matters with a JIT, so not on the TV ([clr-notes.md](clr-notes.md)).
 
@@ -416,6 +416,20 @@ fake follows `server/internal/api/connect.go`.
 
 Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
 fail in another way, so that the name gets removed.
+
+**The TV app for the TV's processor,** in Tizen 9.0's own .NET 6.0.9 under QEMU: `app/test` signs in two profiles, opens Home and
+Account, hides and shows the app and replaces the GL context; `tests/Screens` goes through all pages, the player and the error page as a
+native program. Only a rough guide to a TV, which has a GPU and a slower processor:
+
+| | under QEMU (ARM) | Linux x64 |
+|---|---|---|
+| `libtvscene.so` | 74.3 MB | |
+| start until the first picture | 6 to 8 s | 0.25 to 0.8 s |
+| memory at rest on Home, less what the process has without the library | 253 to 281 MB | 331 to 365 MB |
+| pictures drawn while nothing happens | 0 of 200 | 0 of 200 |
+
+Home's first picture zooms for ten seconds, which redraws the whole screen each time. In software that takes about ten seconds a picture
+under QEMU; whether a TV's GPU keeps up is the first thing to look at there.
 
 **All seven modules** compile, with the TV wiring in `clrMain`, and must. ILVerify finds nothing wrong in them.
 

@@ -212,9 +212,14 @@ internal static class Program
         _surface = HeadlessGl.Info(_gl.MakeFramebuffer(width, _height), width, _height);
     }
 
+    /// <summary>
+    /// In ns. Home's first picture zooms for ten seconds. Under QEMU a frame of that takes seconds, so there it gets fewer of them.
+    /// </summary>
+    private static readonly long FrameTime = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? 50_000_000 : 250_000_000;
+
     private static bool Frame()
     {
-        _time += 50_000_000;
+        _time += FrameTime;
         var drew = _scene.Render(_surface, _time);
         Host.RunWork();
         if (drew) HeadlessGl.Finish(); // as a swap would
@@ -222,7 +227,7 @@ internal static class Program
         return drew;
     }
 
-    /// <summary>In seconds. QEMU needs up to a second for a frame, and a page that opens draws a hundred.</summary>
+    /// <summary>In seconds. See <see cref="FrameTime"/>.</summary>
     private static readonly int Patience = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? 120 : 600;
 
     private static bool Wait(Func<bool> until)
