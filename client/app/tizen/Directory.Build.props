@@ -17,6 +17,7 @@
     <!-- DotKt has no stable binary interface: these are the builds made with the SDK in global.json. -->
     <DotKtXCoroutinesVersion>[0.9.20-bierdav.6]</DotKtXCoroutinesVersion>
     <DotKtXSerializationVersion>[0.1.1-bierdav.6]</DotKtXSerializationVersion>
+    <DotKtXAnnotationVersion>[0.1.7-bierdav.6]</DotKtXAnnotationVersion>
     <DotKtXComposeCompilerVersion>[2.4.21]</DotKtXComposeCompilerVersion>
     <QuaySqliteVersion>2.1.14</QuaySqliteVersion>
   </PropertyGroup>
