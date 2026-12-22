@@ -1,0 +1,18 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- Builds every Material icon the app uses (eng/material-icons.py fetches them first) and the TV's image loader. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UiTests</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <KotlinCompile Include="../../artifacts/material-icons/**/*.kt;../../clrMain/kotlin/quay/tizen/TizenImages.kt" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="DotKtX.AndroidX.Compose.Ui" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Coil3.Singleton" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Coil3.Network.Ktor3" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Coil3.Svg" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
+  </ItemGroup>
+</Project>

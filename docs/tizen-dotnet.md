@@ -122,18 +122,18 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 | compose-ui-test, compose-ui-tooling-preview, compose-desktop-jvm | tests / JVM only | not needed | — |
 | navigation3-ui (1.2.0) (+ navigation3-runtime, transitive) | ui/shared (5 files), which only use the runtime | ✅ **dotktx.compose** has the runtime | `DotKtX.AndroidX.Navigation3.Runtime` |
 | androidx.savedstate (transitive, through lifecycle/navigation3) | ui/shared (`androidx.savedstate.serialization`, 1 import) | ✅ **dotktx.compose** | `DotKtX.AndroidX.SavedState` |
-| kotlinx-io (transitive, through ktor) | core/data downloads and caches (3 files: `SystemFileSystem`, `Path`, `buffered`) | ✅ BierDav/ktor `ci-clr-dotkt` (0.9.3-clr.0.1.0-bierdav.17). `atomicMove` only renames, which suits Quay: a download's `.part` file is beside the final one. | `DotKtX.Kotlinx.Io`, `.Io.Bytestring` |
+| kotlinx-io (transitive, through ktor) | core/data downloads and caches (3 files: `SystemFileSystem`, `Path`, `buffered`) | ✅ BierDav/ktor `ci-clr-dotkt` (0.9.3-clr.0.1.0-bierdav.18). `atomicMove` only renames, which suits Quay: a download's `.part` file is beside the final one. | `DotKtX.Kotlinx.Io`, `.Io.Bytestring` |
 | navigationevent-compose (1.1.1) | ui/shared (6 files), ui/player (1), TV Back | ✅ **dotktx.compose** | `DotKtX.AndroidX.NavigationEvent.Compose` |
 | lifecycle-viewmodel, -viewmodel-compose, -runtime-compose, -viewmodel-navigation3 (2.11.0) | ui/shared (14 files), ui/player (2) | ✅ **dotktx.compose** | `DotKtX.AndroidX.Lifecycle.*` |
 | kotlinx-serialization-json (1.13.0) + compiler plugin | core/api (also `JsonElement`), core/data, ui/shared (routes: polymorphic `NavKey`) | ✅ published upstream (0.1.0; Core brings the compiler plugin). The fork's packages are no longer used. | `DotKtX.Serialization.Core`, `.Json` |
 | kotlinx-datetime (0.8.0) | ui/shared `EpisodeRelease.kt` only; everything else uses `kotlin.time` | ✅ `clrLib/DateTime`, about 120 lines over .NET's dates and time zones: `LocalDate` (`year`, `month`, `day`, comparison, `Formats.ISO.parseOrNull`), `TimeZone.currentSystemDefault()`, `Clock.todayIn`, `LocalDate.atStartOfDayIn`. Porting the library is only worth it once Quay uses much more. | none; `Quay.DateTime` |
-| ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.17) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
+| ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.18) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
 | ktor-client-okhttp / cio / js | engines for the other targets | replaced | the CLR engine in `DotKtX.Io.Ktor.Client` |
 | ktor-client-mock, turbine, kotlinx-coroutines-test | tests | not needed | — |
-| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.13) | `DotKtX.Koin.*` |
-| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.19) | `DotKtX.Coil3.*`. The app has to add `KtorNetworkFetcherFactory()` and `SvgDecoder.Factory()` to the `ImageLoader` itself. |
-| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.2) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
-| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.12) | `DotKtX.MaterialKolor.Utilities` |
+| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.14) | `DotKtX.Koin.*` |
+| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.20) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
+| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.4) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
+| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.13) | `DotKtX.MaterialKolor.Utilities` |
 | powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player` (0.1.0-bierdav.14); Quay's `PlayerSession` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player` lists what Quay uses. |
@@ -370,7 +370,7 @@ all requests with `api/openapi.yaml`.
 | home page, title, ratings, library, search | ✅ |
 | reading and writing progress, and a sync transaction, over the API | ✅ |
 | Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
-| TV sign-in: pairing, declined and expired codes, several profiles, restarting without the server, signing out | ✅, except on x64 with a JIT, as above |
+| TV sign-in: pairing, declined and expired codes, several profiles, restarting without the server, signing out | ✅ |
 | saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
 | uploading saved progress, retrying it after a 503, dropping it after a 422 | ❌ known: `?:` in `QuayUploadConnector.kt:84` |
 
@@ -397,7 +397,7 @@ client/app/tizen/
   clrMain/kotlin/quay/…    CLR actuals (table above); quay/tizen/ is the TV wiring
   clrLib/                  SqlDelight, Sqlite, PowerSync, DateTime, and tests/ (tests/Aot compiles them ahead of time)
   tests/Api/               core/api, core/data and signing in against a fake server (Aot/ compiles them ahead of time)
-  tests/Icons/             builds every Material icon
+  tests/Ui/                builds every Material icon, and checks the image loader's setup
   eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
   eng/adapt-sources.py     the TV build's copies: the API client, and shared files with a workaround for a DotKt bug
   eng/material-icons.py    the Material icons the shared code uses, from Google's sources
@@ -441,7 +441,8 @@ report above. It does not fail when Quay does not compile.
 3. **ui/shared and ui/player,** which then have every library they need, and wiring `TizenAuth` to the sign-in screens.
 4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
    armel.
-5. **Platform:** a `TizenPlatformBridge` and [what sign-in still lacks](#signing-in-on-the-tv), then
-   swap `SharedLoadingScreen` in `QuayTizenApp` for `QuayApp(windowInsets = TvWindowInsets)`.
+5. **Platform:** a `TizenPlatformBridge`, [what sign-in still lacks](#signing-in-on-the-tv), and a call to `installImageLoader`
+   at the start with a folder in the host's `cache_dir`.
+   Then swap `SharedLoadingScreen` in `QuayTizenApp` for `QuayApp(windowInsets = TvWindowInsets)`.
 6. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.
 7. **TPK packaging job** (`tizen package -t tpk`, signed with the Samsung certificate).

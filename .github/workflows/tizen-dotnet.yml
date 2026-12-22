@@ -185,11 +185,11 @@ jobs:
         run: |
           dotnet build Quay.Tizen.ktproj -p:QuayModules=${{ matrix.modules }} -p:QuayOnlyAvailablePackages=true -p:DotKtBirFormat=json > build.log 2>&1 \
             && echo "Compiled." || echo "Did not compile; see the report."
-      - name: Build every Material icon
+      - name: Test the Material icons and the image loader
         if: matrix.modules == 'core'
-        run: dotnet run --project tests/Icons -c Release
+        run: dotnet run --project tests/Ui -c Release
       - name: Report
-        if: always()
+        if: always() && hashFiles('client/app/tizen/build.log') != ''
         run: |
           {
             echo "## Quay on .NET (${{ matrix.modules }})"
