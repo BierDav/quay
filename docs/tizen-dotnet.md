@@ -160,7 +160,7 @@ directly, so they would fork the shared UI.
 - **`PowerSync`** has the `com.powersync` types core/data uses. `LocalPowerSyncDatabase` keeps the synced tables as plain
   tables, and triggers write every change into the upload queue `ps_crud`.
   - `connect()` and `disconnect()` do nothing: **there is no sync**, and the upload queue only grows.
-  - `currentStatus` says what is true: not connected, never synced. The account screen then shows "Connecting to library", its
+  - `currentStatus` says what is true: not connected, never synced. The settings screen then shows "Connecting to library", its
     text for that state, for as long as there is no sync. Pages of titles deleted elsewhere stay open, because `UiStateKeeper`
     waits for the first sync.
   - It is not PowerSync's file format (JSON rows behind views). Step two starts from a new database file.
@@ -206,7 +206,7 @@ The app has no web page to sign in on, so another device approves the TV's code,
 | Part | State |
 |---|---|
 | codes, polling, new codes after a declined or expired one, retrying (`TvPairing`, `TvPairingRunner` in ui/shared) | ✅ shared code, tested on .NET |
-| which profile is signed in; several profiles and their photos, switching, signing out (`clrMain/…/tizen/auth/TizenAuth.kt`, WebAuth's counterpart) | ✅ tested against the fake server |
+| which profile is signed in; several profiles and their photos, a default one, switching, signing any of them out (`clrMain/…/tizen/auth/TizenAuth.kt`, WebAuth's counterpart) | ✅ tested against the fake server |
 | keeping the sessions (`ProfileStore.kt`) | ✅ `profiles.json` in the app's data folder, readable by the app only, replaced in one step |
 | the screens (`SharedTvSignInScreen`, `SharedProfilePickerScreen`) | shared; they compile |
 | wiring in `QuayTizenApp`, as `WebApp` in app/web's `Main.kt` | to do, with the screens |
@@ -291,6 +291,7 @@ NativeAOT's compiler crashes; the three function references passed as a `fun int
 | composable with a nullable enum parameter, or an enum with a default | 0 | silent: not redrawn when only that enum changes |
 | in a suspend function, `for` over a range or array, or `repeat`, that doesn't suspend itself and has an expression that can leave it (`?: return`, `!!`, `require(…)`) | 0 | silent: evaluated once, before the loop; does not compile if it uses the loop variable |
 | `level!!.ordinal`, or comparing `level!!` with `<`, `>` or `compareTo`, on a nullable enum | 0 | silent: wrong value |
+| lambda passed as a `fun interface` with a `@Composable` method, such as `BasicTextField`'s `decorator` | 0 | `InvalidCastException`; `object : TextFieldDecorator { … }` works |
 | `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
 
 **A suspend call inside `try`, `runCatching` or `withLock` inside a loop** runs only once, without an error. The workaround is to
@@ -338,7 +339,7 @@ and `:79`, ui/player `PlayerSession.kt:804` and `PlayerScaffold.kt:597` (a doubl
 **A function value passed as a `fun interface`**, whether a variable or a reference like `keeper::setStack`, stops the build when
 the interface is in another assembly ("SAM conversion has no projected CLR delegate target or operand"). In the same
 assembly it throws `InvalidCastException` at run time. A lambda works: `flow.collect { handler(it) }`. The scanner does not
-look for this one. All 3 places pass a reference to `Flow.collect`: ui/shared `restore/UiStateKeeper.kt:302`, ui/player
+look for this one. All 3 places pass a reference to `Flow.collect`: ui/shared `restore/UiStateKeeper.kt:307`, ui/player
 `ConnectPlayerReceiver.kt:116` and `PlayerRestore.kt:27`.
 
 **Finding a serializer by type at run time** (`serializer<T>()`) needs rooting under NativeAOT. It failed in the `aot` lane.
@@ -382,7 +383,7 @@ all requests with `api/openapi.yaml`.
 | home page, title, ratings, library, search | ✅ |
 | reading and writing progress, and a sync transaction, over the API | ✅ |
 | Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
-| TV sign-in: pairing, declined and expired codes, several profiles and their photos, restarting without the server, signing out | ✅ |
+| TV sign-in: pairing, declined and expired codes, several profiles and their photos, a default profile, restarting without the server, signing out | ✅ |
 | saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
 | uploading saved progress, retrying it after a 503, dropping it after a 422 | ❌ known: `?:` in `QuayUploadConnector.kt:84` |
 
