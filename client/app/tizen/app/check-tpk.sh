@@ -15,7 +15,7 @@ python3 -I - "$folder" "$expected" <<'P'
 import re, sys
 from pathlib import Path
 folder, expected = Path(sys.argv[1]), re.sub(r":\d+$", "", sys.argv[2])
-# .NET keeps strings as UTF-16, native code and metadata as UTF-8.
+# .NET keeps strings as UTF-16, native code and metadata as UTF-8. NativeAOT may cut one into parts.
 found = {}
 for file in (p for p in folder.rglob("*") if p.is_file()):
     data = file.read_bytes()
@@ -23,7 +23,7 @@ for file in (p for p in folder.rglob("*") if p.is_file()):
         for address in re.findall(r"https?://[A-Za-z0-9.-]+|(?<![\w.-])/(?:home|Users)/[A-Za-z0-9._-]+", text):
             found.setdefault(address, set()).add(file.name)
 known = Path("app/known-addresses.txt").read_text().split()
-unknown = {a: sorted(f) for a, f in found.items() if a not in known and a != expected and not (expected and a[0] == "/")}
+unknown = {a: sorted(f) for a, f in found.items() if a not in known and not (expected and (a[0] == "/" or expected.startswith(a)))}
 for address, files in sorted(unknown.items()):
     print(f"unexpected: {address} in {', '.join(files)}")
 if expected and expected not in found:
