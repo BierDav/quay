@@ -30,7 +30,10 @@ internal interface TrackpadBackLink {
      */
     var onSidewaysPull: () -> Boolean
 
-    /** The back swipe took the gesture: stretches let go. */
+    /** Fingers came down on the trackpad to scroll: what still flings holds still under them. */
+    fun touch()
+
+    /** The back swipe took the gesture, or the fingers left without scrolling: stretches and held content let go. */
     fun endPan()
 }
 
@@ -50,7 +53,8 @@ internal fun DesktopBack(
         DesktopBackInput(
             edgeWidth,
             normalizeDistance = { it / contentWidth.coerceAtLeast(1f) },
-            onCapture = trackpad::endPan,
+            onTouch = trackpad::touch,
+            onLetGo = trackpad::endPan,
             canGoForward = { forward.canGoForward },
         )
     }
@@ -89,7 +93,8 @@ internal fun DesktopBack(
 internal class DesktopBackInput(
     private val edgeWidth: Float,
     private val normalizeDistance: (Float) -> Float,
-    private val onCapture: () -> Unit = {},
+    private val onTouch: () -> Unit = {},
+    private val onLetGo: () -> Unit = {},
     private val clock: () -> Long = System::nanoTime,
     private val canGoForward: () -> Boolean = { false },
 ) : NavigationEventInput() {
@@ -144,6 +149,9 @@ internal class DesktopBackInput(
     // Called on the AppKit thread by the window's local NSEvent monitor.
     @Suppress("unused")
     fun onScroll(phase: Int, x: Float, dx: Float, dy: Float): Int {
+        if (phase == MAY_BEGIN || phase == BEGAN) onTouch()
+        if (phase == MAY_BEGIN) return PASS
+        if (phase == CANCELLED) onLetGo()
         if (dx != 0f) lastDx = dx
         if (phase == BEGAN) begin(x)
         if (phase == ENDED || phase == CANCELLED) return end(phase)
@@ -283,7 +291,7 @@ internal class DesktopBackInput(
         val eligible = candidate || pulledBack
         if (!eligible || horizontal < INTENT_DISTANCE || horizontal < verticalTravel * 2f) return false
         started = true
-        onCapture()
+        onLetGo()
         dispatchOnBackStarted(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT, touchX = touchX))
         return true
     }
@@ -331,6 +339,7 @@ internal class DesktopBackInput(
         const val BEGAN = 1
         const val ENDED = 2
         const val CANCELLED = 3
+        const val MAY_BEGIN = 5
         const val PASS = 0
         const val CONSUME = 1
         const val INTENT_DISTANCE = 20f
