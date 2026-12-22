@@ -2,18 +2,41 @@ package quay.ui.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import dev.nucleusframework.mediaplayer.TvVideoOutput
 import dev.nucleusframework.mediaplayer.VideoPlayerState
+import kotlin.math.roundToInt
 
-// The Tizen player draws video on its own hardware plane under the GL window; Compose leaves the video's area
-// transparent (a hole) and keeps drawing the subtitles itself, over the HUD.
 internal actual val playerOwnsSubtitles: Boolean get() = true
 
-@Suppress("UnusedParameter") // TODO(tizen-host): ask the Tizen player to place its video plane at this box's bounds.
+/**
+ * The TV plays on a plane of its own under the app's window: this tells it the place and draws a transparent hole there. There is
+ * one plane for all players. When this leaves, the picture goes and the sound stays.
+ */
 @Composable
 internal actual fun PlayerVideoSurface(player: VideoPlayerState, contentScale: ContentScale, modifier: Modifier) {
-    Box(modifier)
+    val crop = contentScale == ContentScale.Crop
+    // A new node each time: only a change of its place makes one tell the TV again.
+    key(player, crop) {
+        DisposableEffect(Unit) { onDispose { TvVideoOutput.hide() } }
+        Box(
+            modifier
+                .onGloballyPositioned {
+                    val place = it.positionInWindow()
+                    TvVideoOutput.place(place.x.roundToInt(), place.y.roundToInt(), it.size.width, it.size.height, crop)
+                }
+                // Before there is a video, the player's black stays.
+                .drawBehind { if (player.hasMedia) drawRect(Color.Transparent, blendMode = BlendMode.Clear) },
+        )
+    }
 }
 
 /** In English, like the app's texts on the TV: .NET has no names of languages without ICU, which is not known to be on every TV. */
