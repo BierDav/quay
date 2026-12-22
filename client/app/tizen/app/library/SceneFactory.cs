@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using quay.tizen.scene;
@@ -17,9 +18,18 @@ static class SceneFactory
         if (first)
         {
             AppDomain.CurrentDomain.FirstChanceException += Tell;
+            UseLanguage(environment.locale);
             Tls.Prepare(environment.dataDir, m => environment.host.log(1, m));
         }
         return QuaySceneKt.createQuayScene(environment);
+    }
+
+    /// <summary>The TV's, for dates. The texts are English only, as in the browser app (docs/tizen-dotnet.md, ProvideTranslations).</summary>
+    static void UseLanguage(string? tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return;
+        try { CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(tag); }
+        catch (CultureNotFoundException) { } // stays as it is
     }
 
     /// <summary>

@@ -8,6 +8,7 @@ DotKt has no stable binary interface, so only packages built with the DotKt vers
 the newest of each. Prints a Markdown table of what it found.
 """
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -42,6 +43,9 @@ SKIKO = {"linux-x64": "8fd4393ca34b13eaae5b66fa4db267b66125ad5cccfbfbaacb4773ad1
 OPENSSL = ("https://download.tizen.org/releases/milestone/TIZEN/Tizen-9.0/Tizen-9.0-Base/latest/repos/standard/packages/armv7l/"
            "libopenssl3-3.0.13-1.6.armv7l.rpm", "0dccfcacfcf86821f1d34bd59f5f80107ff6c124bd12a08b28a063ba6d91c90e")
 SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]
+
+# The version in SQLitePCLRaw's package (QuaySqliteVersion), whose library for the TV's processor calls the kernel's ARMv5 helpers.
+SQLITE = ("https://sqlite.org/2026/sqlite-amalgamation-3540000.zip", "68e913b0fe8ec6b4e5f391c594a28872884e80d6cd042a1e50c957be46b5aa4d")
 
 
 def gh(*args):
@@ -151,7 +155,7 @@ def unpacked(package, name):
 
 
 def fetch_app():
-    """What only the app needs (app/): libskiko.so, OpenSSL for the TV and the certificates. Needs bsdtar (libarchive)."""
+    """What only the app needs (app/): libskiko.so, SQLite's source, OpenSSL for the TV and the certificates. Needs bsdtar (libarchive)."""
     tls = HERE / "artifacts" / "tls"
     tls.mkdir(parents=True, exist_ok=True)
     (tls / "cacert.pem").write_bytes(checked(*CERTIFICATES))
@@ -159,6 +163,8 @@ def fetch_app():
         folder = HERE / "artifacts" / "skiko" / rid
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "libskiko.so").write_bytes(checked(f"{SKIKO_RELEASE}libskiko-{rid}.so", sha256))
+    with zipfile.ZipFile(io.BytesIO(checked(*SQLITE))) as z:
+        (HERE / "artifacts" / "sqlite3.c").write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/sqlite3.c"))))
     package = checked(*OPENSSL)
     for name in ("crypto", "ssl"):
         # bsdtar reads RPM packages. The names are for library/SceneFactory.cs, which prefers the TV's own.

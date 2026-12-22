@@ -1,12 +1,19 @@
 package quay.ui.shared.screens
 
-import System.DateTime
-import System.Globalization.CultureInfo
 import kotlinx.datetime.LocalDate
 
+private val ENGLISH = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+private val GERMAN = listOf("Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.")
+
+/**
+ * As ICU writes it, for the languages Quay has. .NET would need ICU, which is not known to be on every TV; without it all
+ * its cultures are in English.
+ */
 internal actual fun formatEpisodeDate(date: LocalDate, tag: String): String {
-    val culture = CultureInfo.GetCultureInfo(tag)
-    // .NET has the language's order of day and month only with the month spelled out.
-    val pattern = culture.DateTimeFormat.MonthDayPattern.replace("MMMM", "MMM")
-    return DateTime(date.year, date.month.ordinal + 1, date.day).ToString(pattern, culture)
+    val month = date.month.ordinal
+    return when {
+        tag == "de-AT" && month == 0 -> "${date.day}. Jän."
+        tag == "de" || tag.startsWith("de-") -> "${date.day}. ${GERMAN[month]}"
+        else -> "${ENGLISH[month]} ${date.day}"
+    }
 }

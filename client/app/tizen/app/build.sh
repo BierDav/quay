@@ -4,13 +4,13 @@
 # CI, whose logs and files are public. Takes the TV host from the published TPK, which has no address, and compiles
 # the rest. BIR2CIR=<bir2cir.dll> compiles with a patched DotKt.
 set -euo pipefail
-tpk=$(realpath -m "${2:-Quay.tpk}"); quayServerUrl=${1:-}; export quayServerUrl
-cd "$(dirname "$0")/.."
+self=$(realpath "$0") tpk=$(realpath -m "${2:-Quay.tpk}"); quayServerUrl=${1:-}; export quayServerUrl
+cd "$(dirname "$self")/.."
 if [ -z "${QUAY_IN_NIX:-}" ]; then
   export QUAY_IN_NIX=1
   # clang without Nix's wrapper, which adds this computer's own libraries.
   exec nix shell nixpkgs#dotnet-sdk_11 nixpkgs#jdk25_headless nixpkgs#llvmPackages.clang-unwrapped nixpkgs#lld nixpkgs#llvm \
-    nixpkgs#binutils-unwrapped nixpkgs#libarchive nixpkgs#zip nixpkgs#unzip nixpkgs#gh nixpkgs#python3 -c "$0" "$quayServerUrl" "$tpk"
+    nixpkgs#binutils-unwrapped nixpkgs#libarchive nixpkgs#zip nixpkgs#unzip nixpkgs#gh nixpkgs#python3 -c "$self" "$quayServerUrl" "$tpk"
 fi
 export DOTNET_ROLL_FORWARD=LatestMajor DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 aot=11.0.1 host=BierDav/dotktx.compose.tizen armel=artifacts/armel
@@ -27,6 +27,6 @@ nice dotnet publish app/library -c Release -r linux-arm -o artifacts/app-private
   -p:SysRoot="$PWD/$armel/root" -p:SkikoDir="$PWD/artifacts/skiko/linux-armel" -p:QuayOnlyAvailablePackages=true \
   ${BIR2CIR:+-p:DotKtBir2Cir=$BIR2CIR} > build.log 2>&1 || { grep -E 'error|undefined' build.log | sort -u | head -20; eng/report-errors.py build.log all; exit 1; }
 gh release download ci-clr-quay -R $host -p Quay.tpk -O "$tpk" --clobber
-(cd artifacts/app-private && zip -q "$tpk" lib/libtvscene.so lib/libskiko.so lib/libe_sqlite3.so)
+(cd artifacts/app-private && zip -q "$tpk" lib/libtvscene.so lib/libskiko.so)
 app/check-tpk.sh "$tpk" "$quayServerUrl"
 echo "$tpk"
