@@ -30,13 +30,12 @@
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Animation" />
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Foundation" />
     <QuayClrPackage Include="DotKtX.AndroidX.Compose.Material3" />
-    <QuayClrPackage Include="DotKtX.AndroidX.Compose.Material.Icons.Extended" />
     <QuayClrPackage Include="DotKtX.JetBrains.Compose.Components.Resources" />
     <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.ViewModel.Compose" />
     <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.ViewModel.Navigation3" />
     <QuayClrPackage Include="DotKtX.AndroidX.Lifecycle.Runtime.Compose" />
     <QuayClrPackage Include="DotKtX.AndroidX.SavedState" />
-    <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Ui" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Runtime" />
     <QuayClrPackage Include="DotKtX.AndroidX.NavigationEvent.Compose" />
     <QuayClrPackage Include="DotKtX.JetBrains.Skiko" />
     <!-- BierDav/ktor (clr/dotkt). Client has the engine and the WebSockets plugin. -->
@@ -57,8 +56,7 @@
     <QuayClrPackage Include="DotKtX.Coil3.Compose" />
     <QuayClrPackage Include="DotKtX.Coil3.Network.Ktor3" />
     <QuayClrPackage Include="DotKtX.Coil3.Svg" />
-    <!-- BierDav/kotlinx-datetime, BierDav/MaterialKolor and BierDav/haze (clr/dotkt) -->
-    <QuayClrPackage Include="DotKtX.Kotlinx.DateTime" />
+    <!-- BierDav/MaterialKolor and BierDav/haze (clr/dotkt) -->
     <QuayClrPackage Include="DotKtX.MaterialKolor.Utilities" />
     <QuayClrPackage Include="DotKtX.Haze" />
     <QuayClrPackage Include="DotKtX.Haze.Blur" />

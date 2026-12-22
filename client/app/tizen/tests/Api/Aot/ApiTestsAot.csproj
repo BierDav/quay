@@ -30,4 +30,5 @@
       <TrimmerRootAssembly Include="ApiTests" />
     </ItemGroup>
   </Target>
+  <Import Project="../../../eng/NativeAot.targets" />
 </Project>

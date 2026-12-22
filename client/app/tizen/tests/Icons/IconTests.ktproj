@@ -1,0 +1,15 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- Builds every Material icon the app uses. eng/material-icons.py fetches them first. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>IconTests</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <KotlinCompile Include="../../artifacts/material-icons/**/*.kt" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="DotKtX.AndroidX.Compose.Ui" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
+  </ItemGroup>
+</Project>

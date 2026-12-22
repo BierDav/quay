@@ -112,6 +112,18 @@ internal fun powerSyncTests() {
         }
     }
 
+    test("says that it is not connected and never synced") { dir ->
+        val database = LocalPowerSyncDatabase("$dir/quay.db", Schema(listOf()))
+        try {
+            val status = database.currentStatus
+            assertEquals(listOf(false, false, false), listOf(status.connected, status.connecting, status.downloading))
+            assertEquals(false, status.hasSynced)
+            assertEquals(null, status.asFlow().first().lastSyncedAt)
+        } finally {
+            database.close()
+        }
+    }
+
     test("groups the queue by transaction, with PATCH and DELETE") { dir ->
         withPowerSync(dir) { db ->
             db.writeTransactionAsync { tx ->

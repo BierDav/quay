@@ -3,8 +3,8 @@ name: Tizen .NET (DotKt)
 # Quay's shared code compiled to .NET by DotKt for Samsung TVs (client/app/tizen, docs/tizen-dotnet.md):
 # - data-layer tests the SQLDelight port, its driver and the PowerSync façade on the .NET runtime and compiled ahead of
 #   time by NativeAOT.
-# - api runs core/api and core/data against a fake server on the same machine and compares what they exchange with
-#   api/openapi.yaml.
+# - api runs core/api, core/data and signing in on the TV against a fake server on the same machine and compares what they
+#   exchange with api/openapi.yaml.
 # Both must pass. Tests that a DotKt bug breaks are marked with its name, and fail once they pass (clrLib/tests/Harness.kt).
 # - compile builds Quay's own modules against the CLR ports the BierDav forks have published so far, and reports what is
 #   still missing. It is expected to fail until every port exists, so its result is a report in the job summary.
@@ -17,6 +17,7 @@ on:
       - "client/app/tizen/**"
       - "client/core/api/**"
       - "client/core/data/**"
+      - "client/ui/shared/src/commonMain/kotlin/quay/ui/shared/pairing/TvPairing.kt"
       - ".github/workflows/tizen-dotnet.yml"
 
 concurrency:
@@ -32,6 +33,8 @@ env:
 
 defaults:
   run:
+    # Named, so that it runs with pipefail: a command piped into tee must still fail its step.
+    shell: bash
     working-directory: client/app/tizen
 
 jobs:
@@ -69,12 +72,17 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
-          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj') }}
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - name: Generate the SQLDelight database
         run: eng/generate-sources.sh data
       - name: Test on the .NET runtime
         if: matrix.mode == 'runtime'
-        run: dotnet run --project clrLib/tests/DataTests.ktproj -c Release
+        run: |
+          dotnet build clrLib/tests/DataTests.ktproj -c Release -o artifacts/data
+          dotnet artifacts/data/DataTests.dll
+      - name: Verify the compiled code
+        if: matrix.mode == 'runtime'
+        run: eng/check-il.py artifacts/data/{DataTests,Quay.*}.dll
       - name: Compile with NativeAOT
         if: matrix.mode == 'NativeAOT'
         run: dotnet publish clrLib/tests/Aot -c Release -r ${{ matrix.rid }} -o artifacts/aot
@@ -83,7 +91,10 @@ jobs:
         timeout-minutes: 3
         run: |
           ls -l artifacts/aot
-          artifacts/aot/DataTestsAot
+          artifacts/aot/DataTestsAot | tee test.log
+          # ilc 11.0.0 breaks comparing maps (eng/NativeAot.targets), so these two must have run.
+          grep -x 'ok    compares maps' test.log
+          grep -x 'ok    updates a flow that holds a map' test.log
 
   api:
     name: API and data (${{ matrix.rid }}, ${{ matrix.mode }})
@@ -115,7 +126,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
-          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj') }}
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - name: Download the CLR ports
         run: eng/fetch-ports.py
       - name: Generate sources
@@ -129,6 +140,12 @@ jobs:
       - name: Test
         timeout-minutes: 5
         run: ${{ matrix.mode == 'NativeAOT' && 'artifacts/api/ApiTestsAot' || 'dotnet artifacts/api/ApiTests.dll' }}
+      - name: Verify the compiled code
+        if: matrix.mode == 'runtime'
+        run: |
+          # The one finding is the bug the upload tests are marked with.
+          eng/check-il.py artifacts/api/{ApiTests,Quay.*}.dll | tee il.txt || [ "${PIPESTATUS[0]}" = 1 ]
+          ! grep -E '^(WRONG VALUE|NOT LOADABLE|OTHER|NOT CHECKED)' il.txt | grep -v 'QuayUploadConnector_uploadTransaction'
       - name: Compare the requests and answers with api/openapi.yaml
         run: |
           python3 -m venv "$RUNNER_TEMP/python"
@@ -159,21 +176,27 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
-          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj') }}
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - name: Download the CLR ports
         run: eng/fetch-ports.py | tee artifacts-ports.md
       - name: Generate sources
         run: eng/generate-sources.sh ${{ matrix.modules }}
       - name: Compile
         run: |
-          set -o pipefail
-          dotnet build Quay.Tizen.ktproj -p:QuayModules=${{ matrix.modules }} -p:QuayOnlyAvailablePackages=true > build.log 2>&1 \
+          dotnet build Quay.Tizen.ktproj -p:QuayModules=${{ matrix.modules }} -p:QuayOnlyAvailablePackages=true -p:DotKtBirFormat=json > build.log 2>&1 \
             && echo "Compiled." || echo "Did not compile; see the report."
+      - name: Build every Material icon
+        if: matrix.modules == 'core'
+        run: dotnet run --project tests/Icons -c Release
       - name: Report
+        if: always()
         run: |
           {
             echo "## Quay on .NET (${{ matrix.modules }})"
             eng/report-errors.py build.log
+            echo; echo "### Known DotKt bugs in it"; echo '```'
+            eng/find-dotkt-bugs.py artifacts/obj/Quay.Tizen | sed "s#$GITHUB_WORKSPACE/client/##" || true
+            echo '```'
             echo; echo "### Ports"; cat artifacts-ports.md
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

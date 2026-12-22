@@ -35,15 +35,18 @@ These are findings from building Quay's shared code with DotKt in `.github/workf
   `flow.collect { keeper.update(it) }`.
 - **`a.map { … }.containsAll(b.map { … })`** stops the build: ilemit says "unscoped CIR type 'System.Type' names no TypeDef". With
   the argument in a `val` first it works.
-- **`mutex.withLock { map[key]?.get(name) }`** where the result is a nullable number: `InvalidProgramException` on x64, and
-  NativeAOT's compiler crashes ("Code generation failed"). `withLock { val size: Long? = …; size }` works, and so does an inline
-  function of one's own.
-- **`map == otherMap` in a NativeAOT program** ends it with SIGTRAP: DotKt's equality reads the size of the other map through
-  reflection, and the compiled `KotlinMapStorage.Count` traps. Any two maps do it, also inside a data class or a
-  `MutableStateFlow`. Lists and sets work. Rooting `DotKt.Stdlib` and the rd.xml of `AotRoots` do not help. The same
-  program works on the .NET runtime.
-- **To find all invalid code at once,** call `RuntimeHelpers.PrepareMethod` on every method of an assembly. A test only finds
-  what it calls, and NativeAOT's compiler stops at the first crash. "Could not load TypeSpec" on x64 is the bug above.
+- **`map?.get(key)` where the value is a number or Boolean** gives garbage, or `InvalidProgramException`; so does every `?.` call that
+  returns a nullable number or Boolean from generic code. Inside `withLock`, NativeAOT's compiler crashes on it ("Code
+  generation failed"). `if (map == null) null else map.get(key)` works. `val size: Long? = map?.get(key)` does not: it can give 0.
+  With a parameter or local `val` before the `?.`, only `==` and `!=` on the result are right; with anything else there, only
+  the result of an inlined lambda is wrong.
+- **`level!!` on a nullable enum:** `level!!.ordinal` is always 1, and `<`, `>` and `compareTo` are wrong. `level?.ordinal`, smart
+  casts, `level!!.name` and `when (level!!)` are right.
+- **`map == otherMap` in a NativeAOT program** ends it with SIGTRAP when ilc 11.0.0 compiled it. That is a .NET bug
+  (dotnet/runtime#136073), fixed in 11.0.1; `eng/NativeAot.targets` asks for that version. Lists and sets were never affected.
+- **To find invalid code without running it,** use `eng/check-il.py` (ILVerify). A test only finds what it calls, and NativeAOT's
+  compiler stops at the first crash.
+- **.NET arrays and spans:** `stream.Write(bytes)` doesn't take a `UByteArray`; `stream.Write(bytes, 0, bytes.size)` does.
 - **Common code can't see what `clrMain` declares.** A stand-in for a missing library has to be compiled as `DotKtCommon` too.
 - **.NET exceptions have `.Message`.** `.message` on a `System.IO.IOException` crashes bir2cir ("carries no selected native method").
 - **SQLitePCLRaw's `linux-arm` library is hard-float.** Tizen needs `linux-armel`, which the same package has.

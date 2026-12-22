@@ -5,9 +5,13 @@ import com.powersync.db.SqlCursor
 import com.powersync.db.crud.CrudTransaction
 import com.powersync.db.internal.PowerSyncTransaction
 import com.powersync.sync.SyncOptions
+import com.powersync.sync.SyncStatus
 
 /** A local database whose writes are queued for upload. */
 interface PowerSyncDatabase {
+    /** Whether the database is connected and has synced, now and as it changes. */
+    val currentStatus: SyncStatus
+
     /** Starts syncing with [connector]. */
     suspend fun connect(connector: PowerSyncBackendConnector, options: SyncOptions = SyncOptions())
 

@@ -1,0 +1,53 @@
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.todayIn
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+fun dateTimeTests() {
+    test("reads ISO dates and nothing else") { _ ->
+        val date = LocalDate.Formats.ISO.parseOrNull("2028-02-29")
+        assertEquals(LocalDate(2028, 2, 29), date)
+        assertEquals("2028-02-29", date.toString())
+        assertEquals(1, date?.month?.ordinal)
+        for (wrong in listOf("", "2027-02-29", "2026-13-01", "2026-00-10", "2026-1-01", "2026/01/01", "2026-01-01T00:00", "0000-01-01", "２０２６-01-01")) {
+            assertEquals(null, LocalDate.Formats.ISO.parseOrNull(wrong), wrong)
+        }
+    }
+
+    test("orders dates") { _ ->
+        val days = listOf(LocalDate(2026, 12, 31), LocalDate(2027, 1, 1), LocalDate(2026, 2, 28), LocalDate(2026, 12, 9))
+        assertEquals("[2026-02-28, 2026-12-09, 2026-12-31, 2027-01-01]", days.sorted().toString())
+        assertEquals(true, days[1] > days[0])
+        assertEquals(false, days[0] > LocalDate(2026, 12, 31))
+    }
+
+    // The expected values are java.time's, which kotlinx-datetime uses on the JVM.
+    test("a day starts at midnight, or when the clocks first show it") { _ ->
+        val starts = listOf(
+            Triple("2026-12-22", "Europe/Vienna", "2026-12-21T23:00:00Z"),
+            Triple("2026-03-29", "Europe/Vienna", "2026-03-28T23:00:00Z"),
+            Triple("2026-10-25", "Europe/Vienna", "2026-10-24T22:00:00Z"),
+            Triple("2026-07-01", "Asia/Kolkata", "2026-06-30T18:30:00Z"),
+            Triple("1969-12-31", "UTC", "1969-12-31T00:00:00Z"),
+            // Midnight is skipped, or comes twice.
+            Triple("2026-09-06", "America/Santiago", "2026-09-06T04:00:00Z"),
+            Triple("2026-03-08", "America/Havana", "2026-03-08T05:00:00Z"),
+            Triple("2026-11-01", "America/Havana", "2026-11-01T04:00:00Z"),
+        )
+        for ((day, zone, start) in starts) {
+            val date = checkNotNull(LocalDate.Formats.ISO.parseOrNull(day))
+            assertEquals(Instant.parse(start), date.atStartOfDayIn(TimeZone.of(zone)), "$day in $zone")
+        }
+    }
+
+    test("today depends on the time zone") { _ ->
+        val clock = object : Clock {
+            override fun now(): Instant = Instant.parse("2026-12-31T23:30:00Z")
+        }
+        assertEquals(LocalDate(2027, 1, 1), clock.todayIn(TimeZone.of("Europe/Vienna")))
+        assertEquals(LocalDate(2026, 12, 31), clock.todayIn(TimeZone.of("America/Havana")))
+        assertEquals(true, TimeZone.currentSystemDefault().id.isNotEmpty())
+    }
+}

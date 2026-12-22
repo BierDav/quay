@@ -27,12 +27,12 @@ WORKAROUNDS = [
             return after.variants.map { it.uri }.containsAll(variants) && after.renditions.map { it.uri }.containsAll(renditions)
 """),
     ("core/data/src/commonMain/kotlin/quay/data/download/StreamCache.kt",
-     "a?.b() giving a nullable number as withLock's result: invalid IL, on which NativeAOT's compiler crashes",
+     "map?.get(key) giving a nullable number: wrong values, or invalid IL on which NativeAOT's compiler crashes",
      """        lock.withLock { loadIndex()[videoId]?.get(name) }?.let { return it }
 """,
      """        lock.withLock {
-            val size: Long? = loadIndex()[videoId]?.get(name)
-            size
+            val files = loadIndex()[videoId]
+            if (files == null) null else files.get(name)
         }?.let { return it }
 """),
 ]

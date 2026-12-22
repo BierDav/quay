@@ -24,6 +24,7 @@
     <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/sync/TransactionlessSqlDriver.kt" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../DateTime/DateTime.ktproj" />
     <ProjectReference Include="../SqlDelight/SqlDelight.ktproj" />
     <ProjectReference Include="../Sqlite/Sqlite.ktproj" />
     <ProjectReference Include="../PowerSync/PowerSync.ktproj" />

@@ -21,6 +21,7 @@ public sealed class FakeQuay : IDisposable
         ("POST", "/v1/auth/pairings", "startPairing", true),
         ("POST", "/v1/auth/pairings/poll", "pollPairing", true),
         ("POST", "/v1/auth/token", "exchangeLoginCode", true),
+        ("DELETE", "/v1/auth/session", "revokeSession", false),
         ("POST", "/v1/auth/sync-token", "issueSyncToken", false),
         ("GET", "/v1/me", "getMe", false),
         ("GET", "/v1/home/hero", "listHomeHero", false),
@@ -41,7 +42,8 @@ public sealed class FakeQuay : IDisposable
     readonly CancellationTokenSource stop = new();
     readonly ConcurrentQueue<JsonObject> requests = new();
     readonly ConcurrentDictionary<string, bool> sessions = new();
-    readonly ConcurrentQueue<int> failures = new();
+    readonly ConcurrentQueue<(string Operation, int Status)> failures = new();
+    readonly ConcurrentQueue<string> pollAnswers = new();
     readonly ConcurrentDictionary<WebSocket, bool> sockets = new();
     int polls, sessionCount, syncTokens;
 
@@ -63,8 +65,14 @@ public sealed class FakeQuay : IDisposable
     /// <summary>Every session so far ends: the next request with one of their tokens gets a 401.</summary>
     public void ExpireSessions() => sessions.Clear();
 
-    /// <summary>The next upload gets <paramref name="status"/>. Several calls line up.</summary>
-    public void FailNextUpload(int status) => failures.Enqueue(status);
+    /// <summary>The next request for <paramref name="operation"/> gets <paramref name="status"/>. Several calls line up.</summary>
+    public void FailNext(string operation, int status) => failures.Enqueue((operation, status));
+
+    /// <summary>
+    /// What the next poll of a pairing says: "pending", "denied", "expired", "approved" or "approved-bob". Several calls line
+    /// up. Without any, the first poll is pending and the second approved.
+    /// </summary>
+    public void AnswerNextPoll(string answer) => pollAnswers.Enqueue(answer);
 
     /// <summary>Closes every open Connect socket as the server does when it shuts down.</summary>
     public void CloseSockets()
@@ -116,13 +124,20 @@ public sealed class FakeQuay : IDisposable
         if (route.Operation == null) { await Problem(context, 404); return; }
         if (!route.Public && !(token?.StartsWith("Bearer ") == true && sessions.ContainsKey(token[7..]))) { await Problem(context, 401); return; }
 
+        if (failures.TryPeek(out var failure) && failure.Operation == route.Operation && failures.TryDequeue(out _))
+        {
+            await Problem(context, failure.Status);
+            return;
+        }
+
         switch (route.Operation)
         {
             case "startPairing":
                 await Reply(context, 201, Response("startPairing"));
                 break;
             case "pollPairing":
-                await Reply(context, 200, Interlocked.Increment(ref polls) == 1 ? Response("pollPairing.pending") : NewSession("pollPairing.approved"));
+                if (!pollAnswers.TryDequeue(out var answer)) answer = Interlocked.Increment(ref polls) == 1 ? "pending" : "approved";
+                await Reply(context, 200, answer.StartsWith("approved") ? NewSession("pollPairing." + answer) : Response("pollPairing." + answer));
                 break;
             case "exchangeLoginCode":
                 await Reply(context, 200, NewSession("exchangeLoginCode"));
@@ -130,10 +145,13 @@ public sealed class FakeQuay : IDisposable
             case "issueSyncToken":
                 await Reply(context, 200, Response("issueSyncToken").Replace("sync-token", $"sync-token-{Interlocked.Increment(ref syncTokens)}"));
                 break;
+            case "revokeSession":
+                sessions.TryRemove(token![7..], out _);
+                await Reply(context, 204, null);
+                break;
             case "uploadSyncTransaction":
             case "putProgress":
-                if (failures.TryDequeue(out var status)) await Problem(context, status);
-                else await Reply(context, 204, null);
+                await Reply(context, 204, null);
                 break;
             case "sendConnectCommand":
                 await Reply(context, 202, Response("sendConnectCommand"));
@@ -226,6 +244,7 @@ public sealed class FakeQuay : IDisposable
 
     public void Dispose()
     {
+        if (stop.IsCancellationRequested) return;
         stop.Cancel();
         listener.Close();
         File.AppendAllLines(recordFile, requests.Select(r => r.ToJsonString()));

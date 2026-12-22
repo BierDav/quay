@@ -13,3 +13,4 @@ fi
 # shellcheck disable=SC2086 # One argument per task.
 ./gradlew $tasks
 python3 app/tizen/eng/adapt-sources.py
+if [ "$1" != data ]; then python3 app/tizen/eng/material-icons.py; fi
