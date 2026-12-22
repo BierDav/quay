@@ -33,7 +33,9 @@ class TelemetrySetup(
     private val app: TelemetryApp,
     private val store: TelemetryStore,
     private val ask: suspend (server: String) -> TelemetryAnswer = { askServer(it) },
-    /** Starts the platform's SDK. */
+    /** The server runs another version now; the SDK goes on as it is. */
+    private val updated: (TelemetryConfig) -> Unit = {},
+    /** Starts the platform's SDK, of which there is one per process. */
     private val start: (TelemetryConfig) -> TelemetrySink,
 ) {
     private var current: TelemetryConfig? = null
@@ -50,13 +52,14 @@ class TelemetrySetup(
      */
     suspend fun follow(accounts: Flow<TelemetryAccount?>, server: String? = null) =
         accounts.distinctUntilChanged().collectLatest { account ->
+            val target = account?.server ?: server
+            // Another server's Sentry has no business with this one's users, however long the answer takes.
+            if (target != null && target != current?.server) use(null)
             Telemetry.user(account)
-            (account?.server ?: server)?.let { reportTo(it) }
+            if (target != null) reportTo(target)
         }
 
     private suspend fun reportTo(server: String) {
-        // Another server's Sentry has no business with this one's users, however long the answer takes.
-        if (current?.server != server) use(null)
         when (val answer = ask(server)) {
             TelemetryAnswer.Unreachable -> Unit
 
@@ -64,16 +67,26 @@ class TelemetrySetup(
                 val config = answer.telemetry?.dsn(app)?.let {
                     TelemetryConfig(server, it, answer.telemetry.environment, answer.version)
                 }
-                store.saved = config?.let(Json::encodeToString)
                 use(config)
             }
         }
     }
 
     private fun use(config: TelemetryConfig?) {
-        if (config == current) return
-        current = config
-        Telemetry.use(config?.let(start))
+        val running = current
+        if (config == running) return
+        if (config != null && config == running?.copy(serverVersion = config.serverVersion)) {
+            current = config
+            updated(config)
+        } else {
+            // First the old one ends: closing it later would close the new one.
+            Telemetry.use(null)
+            // The app works without; a configuration no SDK takes must not end every start to come either.
+            val sink = config?.let { runCatching { start(it) }.getOrNull() }
+            Telemetry.use(sink)
+            current = config.takeIf { sink != null }
+        }
+        store.saved = current?.let(Json::encodeToString)
     }
 }
 

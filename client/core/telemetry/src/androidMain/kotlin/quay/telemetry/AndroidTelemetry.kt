@@ -39,7 +39,7 @@ fun androidTelemetry(app: Application, version: String, development: Boolean): T
  */
 private class ReplayGate {
     private val main = Handler(Looper.getMainLooper())
-    private val window = ReplayWindow()
+    private var window = ReplayWindow()
     private var watching = false
 
     @Volatile private var opened = false
@@ -54,7 +54,8 @@ private class ReplayGate {
                 Curtains.rootViews.forEach(::watch)
                 Curtains.onRootViewsChangedListeners += rootViews
             }
-            // Records the app coming up, too.
+            // The replay is a new one. It records the app coming up, too.
+            window = ReplayWindow()
             interaction()
         }
     }

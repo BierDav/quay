@@ -19,21 +19,29 @@ import (
 func TestErrorsAreReportedWithoutStreamTokens(t *testing.T) {
 	transport := &sentry.MockTransport{}
 	var logged bytes.Buffer
-	logger, flush, err := start(sentry.ClientOptions{
+	logger, err := start(sentry.ClientOptions{
 		Dsn: "https://key@sentry.example.test/1", Transport: transport,
 	}, "worker", slog.New(slog.NewJSONHandler(&logged, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer flush()
 
 	cause := errors.New("GET /stream/SECRET/video.m4s failed")
-	logger.With("job", "package").Error("packaging failed", "error", fmt.Errorf("open: %w", cause), "path", "/stream/SECRET/a")
+	logger.With("job", "package").Error("packaging failed", "error", fmt.Errorf("open: %w", cause), "path", "/stream/SECRET/a?token=SECRET&n=1")
 	logger.Warn("only a warning")
 
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		Guarded(func() { panic("boom") })()
+	}()
+
 	events := transport.Events()
-	if len(events) != 1 {
-		t.Fatalf("reported %d events, want only the error", len(events))
+	if len(events) != 2 || events[1].Message != "boom" {
+		t.Fatalf("reported %d events, want the error and the panic", len(events))
 	}
 	event := events[0]
 	if event.Message != "packaging failed" || event.Tags["role"] != "worker" || event.Contexts["log"]["job"] != "package" {
@@ -55,9 +63,8 @@ func TestStartWithoutDSNKeepsTheLogger(t *testing.T) {
 	t.Parallel()
 
 	logger := slog.New(slog.DiscardHandler)
-	got, flush, err := Start(config.Sentry{}, "server", "test", logger)
+	got, err := Start(config.Sentry{}, "server", "test", logger)
 	if err != nil || got != logger {
 		t.Fatalf("Start = %v, %v; want the same logger", got, err)
 	}
-	flush()
 }

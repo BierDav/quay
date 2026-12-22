@@ -637,7 +637,6 @@ internal class PhonePlayback(
             sample()
             return
         }
-        reports.asked(StallCause.SEEK)
         pendingSeekMs = positionMs.coerceAtLeast(0)
         // Shown at once, ahead of the next sample.
         this.positionMs = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
@@ -686,6 +685,11 @@ internal class PhonePlayback(
         reports.failed(kind, "${error.errorCodeName}: ${error.cause ?: error.message}")
         recovery.fail(kind, player.currentPosition.takeIf { loaded })
         sample()
+    }
+
+    /** Seeks come from the media controls and Quay Connect too, straight to the player. */
+    override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) reports.asked(StallCause.SEEK)
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {

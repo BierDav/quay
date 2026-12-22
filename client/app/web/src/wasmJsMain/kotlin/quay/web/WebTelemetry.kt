@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import quay.telemetry.TelemetryAccount
 import quay.telemetry.TelemetryApp
+import quay.telemetry.TelemetryConfig
 import quay.telemetry.TelemetrySetup
 import quay.telemetry.TelemetrySink
 import quay.telemetry.TelemetryStore
@@ -18,9 +19,15 @@ import kotlin.js.JsModule
  */
 internal fun webTelemetry(): TelemetrySetup {
     var beforeApp = true
-    return TelemetrySetup(TelemetryApp.WEB, LocalStorageTelemetryStore) { config ->
-        // The server and the page it serves are one build.
-        SentryModule.start(config.dsn, config.environment, "quay@${config.serverVersion}", beforeApp)
+
+    // The server and the page it serves are one build.
+    fun TelemetryConfig.release() = "quay@$serverVersion"
+    return TelemetrySetup(
+        TelemetryApp.WEB,
+        LocalStorageTelemetryStore,
+        updated = { SentryModule.release(it.release()) },
+    ) { config ->
+        SentryModule.start(config.dsn, config.environment, config.release(), beforeApp)
         BrowserSink
     }.also { setup ->
         setup.startSaved()
@@ -37,13 +44,6 @@ private object BrowserSink : TelemetrySink {
 
     override fun problem(kind: String, title: String, attributes: Map<String, Any>) =
         SentryModule.problem(kind, title, attributes.json())
-
-    override fun error(error: Throwable, where: String) = SentryModule.error(
-        error::class.simpleName ?: "Error",
-        error.message.orEmpty(),
-        error.stackTraceToString(),
-        where,
-    )
 
     override fun user(account: TelemetryAccount?) =
         SentryModule.user(account?.profileId.orEmpty(), account?.name.orEmpty())
@@ -75,9 +75,9 @@ private object LocalStorageTelemetryStore : TelemetryStore {
 @JsModule("./telemetry.mjs")
 private external object SentryModule {
     fun start(dsn: String, environment: String, release: String, beforeApp: Boolean)
+    fun release(release: String)
     fun stop()
     fun distribution(name: String, value: Double, unit: String, attributes: String)
     fun problem(kind: String, title: String, attributes: String)
-    fun error(name: String, message: String, stack: String, where: String)
     fun user(id: String, username: String)
 }

@@ -18,6 +18,7 @@ class TelemetrySetupTest {
     }
     private val answers = mutableMapOf<String, TelemetryAnswer>()
     private val started = mutableListOf<TelemetryConfig>()
+    private val steps = mutableListOf<String>()
     private val sink = RecordingSink()
     private val alice = TelemetryAccount("https://a.example", "1", "Alice")
 
@@ -80,11 +81,41 @@ class TelemetrySetupTest {
         assertEquals(emptyList(), sink.problems)
     }
 
+    @Test
+    fun theOldSentryEndsBeforeTheNextStarts() = runTest {
+        answers[alice.server] = sentry("dsn-a")
+        follow(alice)
+        answers[alice.server] = sentry("dsn-b")
+        follow(alice, setup().apply { startSaved() })
+        assertEquals(listOf("start", "close", "start", "close", "start"), steps)
+    }
+
+    @Test
+    fun aNewServerVersionLeavesTheSdkRunning() = runTest {
+        answers[alice.server] = sentry("dsn-a")
+        follow(alice)
+        steps.clear()
+        answers[alice.server] = sentry("dsn-a", version = "2")
+        follow(alice, setup().apply { startSaved() })
+        assertEquals(listOf("close", "start", "version 2"), steps)
+        assertEquals(alice, sink.user)
+    }
+
+    @Test
+    fun aConfigurationTheSdkRefusesIsForgotten() = runTest {
+        answers[alice.server] = sentry("bad")
+        follow(alice)
+        assertNull(store.saved)
+    }
+
     private fun setup() = TelemetrySetup(
         TelemetryApp.WEB,
         store,
         ask = { answers.getValue(it) },
+        updated = { steps += "version ${it.serverVersion}" },
         start = {
+            require(it.dsn != "bad")
+            steps += "start"
             started += it
             sink
         },
@@ -95,9 +126,10 @@ class TelemetrySetupTest {
         runCurrent()
     }
 
-    private fun sentry(dsn: String) = TelemetryAnswer.Server("1", ClientTelemetry(environment = "test", webDsn = dsn))
+    private fun sentry(dsn: String, version: String = "1") =
+        TelemetryAnswer.Server(version, ClientTelemetry(environment = "test", webDsn = dsn))
 
-    private class RecordingSink : TelemetrySink {
+    private inner class RecordingSink : TelemetrySink {
         val problems = mutableListOf<Map<String, Any>>()
         var user: TelemetryAccount? = null
 
@@ -107,12 +139,12 @@ class TelemetrySetupTest {
             problems += attributes
         }
 
-        override fun error(error: Throwable, where: String) = Unit
-
         override fun user(account: TelemetryAccount?) {
             user = account
         }
 
-        override fun close() = Unit
+        override fun close() {
+            steps += "close"
+        }
     }
 }
