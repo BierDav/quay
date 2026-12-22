@@ -1,19 +1,19 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
-Status: **Quay's shared code compiles to .NET, though not reliably yet. core/api, core/data and signing in work there, and so do the
-sign-in screens and the profile picker. Home and every page after it don't yet,** because of
-[DotKt bugs](#dotkt-bugs-that-quays-code-runs-into). Nothing has run on a TV.
+Status: **all of Quay's shared code compiles to .NET, and its pages open there:** signing in, profiles, Home, films and series, Search,
+Account and Settings, all with the TV's remote. **It can't play anything yet, and the library stays empty,** because the player and
+the sync aren't connected ([next steps](#next-steps)). Nothing has run on a TV.
 
 - `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
   generated `QuayDatabase` on Linux and macOS ([data layer](#powersync-and-sqldelight)).
 - `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
   core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
-- `client/app/tizen/tests/Screens/` draws those screens into pictures and operates them with the remote's keys
+- `client/app/tizen/tests/Screens/` draws the pages into pictures and operates them with the remote's keys
   ([how to run it](#running-the-screens)).
 - Every library Quay needs has a CLR port in the BierDav forks. `.github/workflows/tizen-dotnet.yml` compiles Quay against them.
 - The Gradle build and the other apps are unchanged.
 
-This route runs the shared Compose UI natively on the TV. Kotlin is compiled to .NET IL by DotKt (0.9.41), Compose
+This route runs the shared Compose UI natively on the TV. Kotlin is compiled to .NET IL by DotKt (0.9.42-bierdav.5), Compose
 renders through skiko (Skia) into a GL surface, and video plays through Tizen's own player. The Samsung app that exists
 today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv.md](samsung-tv.md)).
 
@@ -109,8 +109,8 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
   - The result is one assembly, `Quay.Tizen.dll`. DotKt's MPP is single-target and flat (no `-Xfragments`),
     so all seven modules become one module. `internal` spans them, which is harmless, but two modules must not
     declare the same top-level file-facade class (same package and file name). None do today.
-  - DotKt has no stable binary interface: every library in the app must be built with the same DotKt version. Wave 3
-    uses 0.9.41, and `eng/fetch-ports.py` skips packages built with another one.
+  - DotKt has no stable binary interface: every library in the app must be built with the same DotKt version, now
+    0.9.42-bierdav.5, and `eng/fetch-ports.py` skips packages built with another one.
 
 ## Dependency matrix
 
@@ -119,13 +119,13 @@ Every library in `client/gradle/libs.versions.toml` that the shared modules (`co
 the current program. Package ids follow `DotKtX.<PascalCase root package>`, and
 `client/app/tizen/Directory.Build.props` lists them as `QuayClrPackage` items. The status is that of 2026-12-22; the
 summary of each CI run lists the packages that exist and the DotKt version they were built with. A port built with
-0.9.37 counts as missing until it is rebuilt with 0.9.41.
+another version counts as missing until it is rebuilt.
 
 | Library (version) | Used by (commonMain) | CLR status / owner | CLR replacement / package |
 |---|---|---|---|
-| kotlin stdlib (2.5.0) | everything | DotKt 0.9.41; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
+| kotlin stdlib (2.5.0) | everything | patched DotKt 0.9.42-bierdav.5; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
 | kotlinx-coroutines-core (1.11.0) | everything; since the merge also `channels.ReceiveChannel` and `Flow.debounce` | ✅ published upstream (0.9.19) | `DotKtX.Coroutines` |
-| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.88, from the release `ci-clr-compose-ui-88`, which stays); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
+| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.91, from the release `ci-clr-compose-ui-91`); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
 | compose-ui (1.13.0) | core/ui, core/player, ui/* | ✅ **dotktx.compose**, with text and skiko. skiko's native library must be armel. | `DotKtX.AndroidX.Compose.Ui`, `DotKtX.JetBrains.Skiko` |
 | compose-animation, compose-foundation (1.13.0) | ui/* | ✅ **dotktx.compose** | `DotKtX.AndroidX.Compose.Animation`, `…Foundation` |
 | compose-material3 (1.13.0) | core/ui, ui/* (39 files) | ✅ **dotktx.compose**, since build 83 | `DotKtX.AndroidX.Compose.Material3` |
@@ -307,7 +307,7 @@ still picture stays).
 ## Kotlin features Quay uses that DotKt marks unsupported or different
 
 Checked against `docs/user/supported-features.md` and `docs/user/kotlin-on-clr-differences.md` in tmyt/dotkt
-(SDK 0.9.37), over the six common source sets. The bugs below were found on 0.9.41.
+(SDK 0.9.37), over the six common source sets. The bugs below are those of the patched 0.9.42-bierdav.5.
 
 | Feature in Quay | Where | DotKt | Impact / action |
 |---|---|---|---|
@@ -342,95 +342,30 @@ JSON is not affected: kotlinx.serialization writes `true` and `90.0`.
 
 ### DotKt bugs that Quay's code runs into
 
-The shared code stays as it is: the fixes should go into DotKt. The sites are from a source search on 2026-12-22.
-`find-dotkt-bugs.py` scans the compiler's own output and `check-il.py` verifies the compiled assembly with ILVerify; CI runs both on
-all seven modules. Loops and mixed widths need the first, wrong values the second.
+The TV build uses the owner's patched DotKt, 0.9.42-bierdav.5
+([what it fixes](https://github.com/BierDav/dotkt/blob/patched-0.9.42-bierdav.5/eng/patched/README.md)). Every package has to come
+from a build with the same version. ILVerify finds nothing wrong in all seven modules any more, and no page needs a change to the
+shared code. What 0.9.41 got wrong and this one doesn't, checked by running it: a suspend call inside `try` in a loop, `?:` with
+nullable numbers, mixed widths in a comparison, the order of statements in suspend functions, `takeIf` on a function value, and
+navigation's `entry<T> { … }`.
 
-**The three that matter most:**
+Five patterns are still wrong. The shared code stays as it is, because the fixes should go into DotKt. The TV build changes these
+places in a copy that only it compiles (`WORKAROUNDS` in `eng/adapt-sources.py`, and `clrLib/SqlDelight/SqlDelight.ktproj`):
 
-- **No page opens.** `entry<QuayRoute.Home> { … }` in ui/shared `QuayApp.kt` hands navigation3 a `ComposableLambda` where a .NET
-  delegate is needed: "Object of type 'ComposableLambdaImpl' cannot be converted to type 'System.Func`4'". A program with nothing but
-  an `entryProvider` fails the same way. A `val` for the lambda, `addEntryProvider` and an own inline function don't help, so this
-  needs a fix in DotKt or the Compose port.
-- **Compiling all seven modules is a matter of luck.** The compiler mixes up local variables of different files
-  ([clr-notes.md](clr-notes.md)), so a harmless source change can stop the build. core/* alone compiles.
-- **`a ?: b` makes 12 methods invalid,** the only ones of 13,843 that .NET's JIT refuses. They include `heroWatch`,
-  `PlayerScaffold`, opening a video and `QuayUploadConnector.uploadTransaction`, so **saved progress cannot be uploaded yet**.
-
-Only a bug that stops the build is worked around, in a copy that only the TV build compiles (`WORKAROUNDS` in
-`eng/adapt-sources.py`): `containsAll` in core/data `download/Hls.kt:104` and `:105`; `download/StreamCache.kt:209`, on which
-NativeAOT's compiler crashes; the four function references passed as a `fun interface`; and ui/shared
-`connect/ConnectServer.kt:43`, a suspend lambda in the arguments of `this(…)`.
-
-| Pattern | Sites | What happens |
+| Pattern | Places | What happens |
 |---|---|---|
-| suspend call inside `try` in a loop | 9 | silent: runs only once |
-| `a ?: b` with two nullable numbers or Booleans | 14 | `InvalidProgramException` |
-| composable lambda passed to a generic member of another library (`entry<T> { … }`) | 6, all pages | `ArgumentException` |
-| default argument that reads another library's internal object | 4 | `FieldAccessException` with a JIT; fixed by Compose build 88 |
-| `f.takeIf { … }` on a function value | 2 | `InvalidCastException` |
-| function value passed as a `fun interface` | 4 | does not compile; worked around |
-| suspend lambda in the arguments of `this(…)` or `super(…)` | 1 | does not compile; worked around |
-| mixed-width arithmetic compared directly | up to 4 | `InvalidCastException` |
-| `containsAll` with a computed argument, on a computed list | 2 | does not compile; worked around |
-| `a?.b()` giving a nullable number or Boolean from generic code | 1 | wrong values, or `InvalidProgramException`; NativeAOT may not compile it; worked around |
-| composable with a nullable enum parameter, or an enum with a default | 0 | silent: not redrawn when only that enum changes |
-| in a suspend function, `for` over a range or array, or `repeat`, that doesn't suspend itself and has an expression that can leave it (`?: return`, `!!`, `require(…)`) | 0 | silent: evaluated once, before the loop; does not compile if it uses the loop variable |
-| in a suspend function, `f(a(), b() ?: return)`, `a() + b.filter { … }` and the like | 6, all harmless | silent: `b` runs before `a()`. The worst: `download/StreamCache.kt:869` may retry a failed file early |
-| `level!!.ordinal`, or comparing `level!!` with `<`, `>` or `compareTo`, on a nullable enum | 0 | silent: wrong value |
-| lambda passed as a `fun interface` with a `@Composable` method, such as `BasicTextField`'s `decorator` | 0 | `InvalidCastException`; `object : TextFieldDecorator { … }` works |
-| `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
+| function reference passed as a `fun interface`: `flow.collect(keeper::setStack)` | core/player `PlaybackTelemetry.kt:47`, ui/shared `restore/UiStateKeeper.kt:307`, ui/player `ConnectPlayerReceiver.kt:116`, `PlayerRestore.kt:27` | does not compile |
+| suspend lambda in the arguments of `this(…)` | ui/shared `connect/ConnectServer.kt:43` | does not compile |
+| `containsAll` on a computed list, with an inlined lambda in the argument | core/data `download/Hls.kt:104` and `:105` | does not compile |
+| function reference passed as a suspend function: `flow.onEach(writer::reconcile)` | ui/shared `screens/TitleActions.kt:127` | silent: `NotImplementedError` when it runs, on every page |
+| suspend lambda (`withContext`, `async`, `mapLatest`, …) that ends in a call or property declared `T?`, when the function around it returns another type: `fun …: Flow<T?> = map { withContext(context) { it.awaitAsOneOrNull() } }` | SQLDelight's `mapToOneOrNull` and `mapToOneNotNull`; ui/shared `connect/ConnectControls.kt:29` | silent: the result is cast to the return type of the function around it, `InvalidCastException`. Home fails once the library has a title |
 
-**A suspend call inside `try`, `runCatching` or `withLock` inside a loop** runs only once, without an error. The workaround is to
-move the whole `try` into its own suspend function. 9 sites:
+What avoids them: a lambda in place of the reference, a `val` for the argument, and for the last one a `val` with its type for the lambda's
+result, or a suspend function of its own where that type is a type parameter.
 
-| Site | What is in the loop |
-|---|---|
-| core/data `download/DownloadRetry.kt:26` | retrying a failed download request |
-| core/data `download/StreamCache.kt:698` | fetching a file for the player again after there was no room |
-| core/data `download/StreamCache.kt:802` | reloading a live playlist |
-| core/data `download/StreamCache.kt:865` | picking the next file to fetch ahead |
-| core/data `download/StreamCache.kt:878` | fetching ahead |
-| ui/player `PlayerSession.kt:405` | saving playback progress regularly |
-| ui/shared `connect/QuayConnect.kt:160` | reconnecting the event stream |
-| ui/shared `screens/SharedDownloadsScreen.kt:158` | looking up the title of each download |
-| ui/shared `screens/SharedHomeScreen.kt:256` | looking up the episodes of each show in Continue watching |
-
-**`a ?: b` where both are nullable numbers or Booleans** throws `InvalidProgramException`. `?: return`, `?: throw` and
-a single `?: 0` are fine. In a chain like `a ?: b ?: 0`, the first `?:` is one of these. 14 places:
-
-- core/data `sync/QuayUploadConnector.kt:84`
-- ui/shared `screens/HeroWatch.kt:60`, `screens/SharedTitleScreen.kt:1013` and `:1111`, `restore/PageScroll.kt:260`,
-  `connect/ConnectOverlay.kt:961`, `connect/QuayConnect.kt:535` and `:536`
-- ui/player `PlayerControls.kt:307`, `PlayerScaffold.kt:331`, `PlayerSession.kt:556`, `:557`, `:607` and `:702`
-
-**`a?.b()` that gives a nullable number or Boolean from generic code,** such as `map?.get(key)` on a `Map<String, Long>?` or
-`list?.firstOrNull()`, gives wrong values or invalid code. If `a` is a parameter or a local `val`, only comparing the result with
-`==` or `!=` is right. If `a` is anything else (a property, a `var`, a call), only the result of an inlined lambda is wrong.
-`if (map == null) null else map.get(key)` works; putting the result in a `val` does not. 1 place: core/data `download/StreamCache.kt:209`, which the TV build works around. ILVerify finds no other.
-
-**A composable with a nullable enum parameter, or an enum parameter with a default,** is not drawn again when only that enum
-changes. This only concerns enums that become .NET enums. One whose entries have properties becomes a class and is fine, such as
-`PlayerPanel` in ui/player `PlayerOptions.kt:102`. `titleLength` in ui/shared (`screens/SharedTitleScreen.kt:621`) returns a value,
-and Compose never skips those. So Quay has none.
-
-**A default argument that reads another library's internal object** throws `FieldAccessException` on ordinary .NET. 4 places ran
-into it with Compose's packages up to build 84: `darkColorScheme(…)` in core/ui `theme/QuayTheme.kt:75`, which every screen needs,
-and `SizeTransform(…)` in ui/shared `connect/ConnectBar.kt` (2) and `connect/ConnectOverlay.kt` (1). Build 88 makes those objects
-public, and ILVerify finds none of them any more.
-
-**`takeIf` on a function value** always throws `InvalidCastException`. 2 places, both in ui/shared: `screens/SharedSettingsScreen.kt:217`,
-so the settings don't open, and `screens/SharedTitleScreen.kt:1127`, the episodes of a show.
-
-**Arithmetic compared directly, when its left operand is the narrower type** (`int * float >= x`), throws
-`InvalidCastException`. Swapping the operands or using a `val` avoids it. 4 candidates: ui/shared `screens/LogoInk.kt:76`
-and `:79`, ui/player `PlayerSession.kt:832` and `PlayerScaffold.kt:597` (a double tap, so never with a remote).
-
-**A function value passed as a `fun interface`**, whether a variable or a reference like `keeper::setStack`, stops the build when
-the interface is in another assembly ("SAM conversion has no projected CLR delegate target or operand"). In the same
-assembly it throws `InvalidCastException` at run time. A lambda works: `flow.collect { handler(it) }`. The scanner does not
-look for this one. All 4 places pass a reference to `Flow.collect`: core/player `PlaybackTelemetry.kt:47`, ui/shared
-`restore/UiStateKeeper.kt:307`, ui/player `ConnectPlayerReceiver.kt:116` and `PlayerRestore.kt:27`.
+Two more are wrong and not used: `substring(n)` passed directly to a `CharSequence` parameter, as in `s.substring(2).split(' ')`
+(`EntryPointNotFoundException`), and a function value turned into a `fun interface`, `Handler(f)` (`InvalidCastException`). CI looks for
+both with `eng/find-dotkt-bugs.py`. ILVerify can't see any of the silent ones, so a page counts as working only once it has run.
 
 **Finding a serializer by type at run time** (`serializer<T>()`) needs rooting under NativeAOT. It failed in the `aot` lane.
 In the data-layer and API tests, which root every Kotlin assembly, it works. Quay relies on such lookups here:
@@ -450,13 +385,13 @@ function references, constructor references to private nested classes, and `try 
 
 ## What CI shows today
 
-Runs of 2026-12-22 with DotKt 0.9.41.
+Runs of 2026-12-22 with DotKt 0.9.42-bierdav.5.
 
-**Data layer** (23 tests, against Quay's own `QuayDatabase`):
+**Data layer** (25 tests, against Quay's own `QuayDatabase`):
 
 | | .NET runtime | NativeAOT |
 |---|---|---|
-| Linux x64 | ❌ 10 of 23 fail | ✅ |
+| Linux x64 | ❌ those that use SQLDelight's driver fail | ✅ |
 | Linux arm64 | ✅ | not tested |
 | macOS arm64 | ✅ | ✅ |
 | Linux armel | not tested | not tested |
@@ -475,7 +410,7 @@ all requests with `api/openapi.yaml`.
 | Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
 | TV sign-in: pairing, declined and expired codes, several profiles and their photos, a default profile, restarting without the server, signing out; the server's address built in, saved, typed wrongly and changed | ✅ |
 | saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
-| uploading saved progress, retrying it after a 503, dropping it after a 422 | ❌ known: `?:` in `QuayUploadConnector.kt:84` |
+| uploading saved progress, retrying it after a 503, dropping it after a 422 | ✅, except on x64 with a JIT |
 
 Quay has no token refresh: a session that ends means signing in again. The Connect socket is not in `api/openapi.yaml`, so the
 fake follows `server/internal/api/connect.go`.
@@ -483,21 +418,30 @@ fake follows `server/internal/api/connect.go`.
 Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
 fail in another way, so that the name gets removed.
 
-**All seven modules** have compiled, with the TV wiring in `clrMain`, but not after every change to the sources
-([why](#dotkt-bugs-that-quays-code-runs-into)). So CI can't run `tests/Screens` yet.
+**All seven modules** compile, with the TV wiring in `clrMain`, and must. ILVerify finds nothing wrong in them.
 
-### Running the screens
+### Running the pages
 
-`tests/Screens` runs `QuayTizenApp` in a window of 1920 × 1080 pixels without a screen, against the fake server: it asks for a server
-address, types one, shows the code, changes the address, signs in two profiles and picks one, all with the remote's keys. It reads
-the texts and the focus from the semantics tree and saves a picture of each step. With Compose build 88 and a patched `bir2cir`
-([clr-notes.md](clr-notes.md)) all of it passes on Linux x64, on ordinary .NET and as a native program:
+`tests/Screens` runs `QuayTizenApp` in a window of 1920 × 1080 pixels without a screen, against the fake server, with the remote's keys
+only. It asks for a server's address, types one, shows the code, changes the address, signs in two profiles and picks one. Then it goes
+through the pages: Home with its rows, a film, the message in place of the player, a series and its episodes, Search, Account, Settings
+and a row of the feed as a page. It reads the texts and the focus from the semantics tree and saves a picture of each step. The library
+is filled by the test, because only the sync would bring it.
+
+It needs ARM: on x64 with a JIT, SQLDelight's driver can't be called ([clr-notes.md](clr-notes.md)).
 
 ```
-dotnet build tests/Screens -p:QuayOnlyAvailablePackages=true -p:DotKtBir2Cir=…/bir2cir.dll
-# libskiko.so from the release ci-clr-native-desktop of BierDav/skiko, beside Screens.dll
-dotnet artifacts/bin/Screens/Debug/net10.0/Screens.dll <folder for the pictures>
+dotnet build tests/Screens -o artifacts/screens
+# libskiko from the release ci-clr-native-desktop of BierDav/skiko, as libskiko.so or libskiko.dylib beside Screens.dll
+dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
+
+What the pages showed about the shared code. All three are the same on the JVM, so they are not the port's, and stay as they are here:
+
+- **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
+  of it. Beside the rail it works.
+- **When the player closes over a page, the rail gets the focus,** not the button that opened it.
+- **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
 
 ## Layout
 
@@ -506,13 +450,13 @@ client/app/tizen/
   Quay.Tizen.ktproj        DotKt.Sdk.Mpp; Quay's commonMain + generated sources + clrMain.
                            -p:QuayModules=data builds core/api and core/data only, core adds core/telemetry, core/player and core/ui
   Directory.Build.props    versions, and the ports Quay needs (QuayClrPackage)
-  global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins
-  NuGet.config             artifacts/feed (ports from the forks), dotkt.utatane.dev, nuget.org
+  global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins: the patched DotKt, from eng/fetch-ports.py --sdk
+  NuGet.config             artifacts/feed (the patched DotKt and the ports from the forks), dotkt.utatane.dev, nuget.org
   clrMain/kotlin/quay/…    CLR actuals (table above); quay/tizen/ is the TV wiring
   clrLib/                  SqlDelight, Sqlite, PowerSync, DateTime, and tests/ (tests/Aot compiles them ahead of time)
   tests/Api/               core/api, core/data and signing in against a fake server (Aot/ compiles them ahead of time)
   app/                     the TV app: library, C# host, TPK, and its tests (app/README.md)
-  tests/Screens/           draws and operates signing in and the profile picker (Aot/ compiles them ahead of time)
+  tests/Screens/           draws and operates signing in and all pages (Aot/ compiles them ahead of time)
   tests/Ui/                builds every Material icon, and checks the image loader's setup
   eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
   eng/adapt-sources.py     the TV build's copies: the API client, and shared files with a workaround for a DotKt bug
@@ -549,18 +493,15 @@ dotnet artifacts/api/ApiTests.dll && eng/check-contract.py artifacts/api/request
 After `fetch-ports.py` finds newer packages, build once with `--force`: NuGet otherwise keeps the versions it had.
 
 `.github/workflows/tizen-dotnet.yml` (push to `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
-and both test programs must pass. Another job compiles Quay with `QuayModules=data` and `core`, which must work, and `all`, which may
-fail without failing the job. Its name says so, and its summary starts with whether it compiled, and if not why and with how many
-errors; the run's page shows a warning. The summary also lists where DotKt's bugs hit.
+and all test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`. The pages' pictures are in the
+files of each run.
 
 ## Next steps
 
-1. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): composable lambdas for navigation, without which no
-   page opens; `?:`, which breaks the player, Home and uploading progress; and the loop bug in downloads, the stream cache and saving
-   progress.
-2. **`tests/Screens` in CI,** once a DotKt release compiles all seven modules every time.
-3. **Home:** the first page, in `tests/Screens`, once composable lambdas for navigation are fixed.
-4. **Platform:** a `TizenPlatformBridge`, then `QuayApp(windowInsets = TvWindowInsets)` in place of the message in `QuayTizenApp`.
-5. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
+1. **Sync.** A title's page takes its name, videos and episodes from the database that PowerSync fills, and so do Continue watching and
+   the library. The façade has only the local half, so on a TV those stay empty; only what comes from the server directly shows (Home's
+   first pictures and rows, Search, ratings). It needs PowerSync's core extension behind the façade, and `SyncStatus`.
+2. **The player:** ui/player's `PlayerScreen` on the TV host's player, in place of `PlayerMissing` in `QuayTizenApp.kt`.
+3. **Quay Connect,** so that a phone can operate the TV.
+4. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
    the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.
-6. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.

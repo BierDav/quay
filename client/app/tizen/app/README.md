@@ -1,8 +1,8 @@
 # Quay for Samsung TVs
 
-A TPK for Tizen 9.0 TVs. It is **an early version**: it signs in and picks a profile, and then says that it can't show films yet
-([why](../../../../docs/tizen-dotnet.md#dotkt-bugs-that-quays-code-runs-into)). It has not run on a TV, only in Tizen 9.0's own
-.NET under QEMU.
+A TPK for Tizen 9.0 TVs. It is **an early version**: signing in, profiles and Quay's pages are there, but it can't play anything, and
+the library stays empty ([why](../../../../docs/tizen-dotnet.md#next-steps)). It has not run on a TV, only in Tizen 9.0's own .NET
+under QEMU.
 
 | Folder | |
 |---|---|
