@@ -65,6 +65,10 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-tizen-${{ matrix.rid }}-${{ hashFiles('client/app/tizen/**/*.*proj', 'client/app/tizen/*.props', 'client/app/tizen/global.json') }}
           restore-keys: nuget-tizen-${{ matrix.rid }}-
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj') }}
       - name: Generate the SQLDelight database
         run: eng/generate-sources.sh data
       - name: Test on the .NET runtime
@@ -101,6 +105,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj') }}
       - name: Download the CLR ports
         run: eng/fetch-ports.py | tee artifacts-ports.md
       - name: Generate sources
