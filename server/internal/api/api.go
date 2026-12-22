@@ -53,6 +53,8 @@ type Principal struct {
 	Username    string
 	DisplayName *string
 	AvatarURL   *string
+	// AvatarBlurHash previews AvatarURL, once the server has computed it.
+	AvatarBlurHash *string
 }
 
 type principalContextKey struct{}
@@ -262,10 +264,11 @@ func registerSystemRoutes(api huma.API, deps Dependencies) {
 
 // ProfileDTO represents a signed-in user profile.
 type ProfileDTO struct {
-	ID          uuid.UUID `json:"id" format:"uuid" doc:"Profile UUIDv7."`
-	Username    string    `json:"username" doc:"Display handle from the OIDC provider."`
-	DisplayName *string   `json:"displayName,omitempty" doc:"Optional human display name."`
-	AvatarURL   *string   `json:"avatarUrl,omitempty" doc:"HTTPS profile photo URL from the OIDC provider."`
+	ID             uuid.UUID `json:"id" format:"uuid" doc:"Profile UUIDv7."`
+	Username       string    `json:"username" doc:"Display handle from the OIDC provider."`
+	DisplayName    *string   `json:"displayName,omitempty" doc:"Optional human display name."`
+	AvatarURL      *string   `json:"avatarUrl,omitempty" doc:"HTTPS profile photo URL from the OIDC provider."`
+	AvatarBlurHash *string   `json:"avatarBlurHash,omitempty" doc:"BlurHash of the profile photo, once the server has computed it."`
 }
 
 type getMeOutput struct {
@@ -287,10 +290,11 @@ func registerProfileRoutes(api huma.API, _ Dependencies) {
 		}
 		return &getMeOutput{
 			Body: ProfileDTO{
-				ID:          p.ProfileID,
-				Username:    p.Username,
-				DisplayName: p.DisplayName,
-				AvatarURL:   p.AvatarURL,
+				ID:             p.ProfileID,
+				Username:       p.Username,
+				DisplayName:    p.DisplayName,
+				AvatarURL:      p.AvatarURL,
+				AvatarBlurHash: p.AvatarBlurHash,
 			},
 		}, nil
 	})
