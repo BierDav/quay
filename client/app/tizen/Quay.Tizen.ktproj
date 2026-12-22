@@ -38,6 +38,7 @@
     <!-- Copies of shared files with a workaround for a DotKt bug take the place of the originals (eng/adapt-sources.py). -->
     <_QuayAdapted Include="artifacts/adapted/shared/**/*.kt" />
     <_QuayAdapted Condition="'$(QuayModules)' != 'all'" Remove="artifacts/adapted/shared/ui/**" />
+    <_QuayAdapted Condition="'$(QuayModules)' == 'data'" Remove="artifacts/adapted/shared/core/player/**" />
     <DotKtCommon Remove="@(_QuayAdapted->'$(QuayClientDir)%(RecursiveDir)%(Filename)%(Extension)')" />
     <DotKtCommon Include="@(_QuayAdapted)" />
     <!-- kotc takes every source positionally; DotKtCommon only tags which of them are common. The SDK's default
