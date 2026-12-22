@@ -22,4 +22,5 @@
     <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />
     <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
   </ItemGroup>
+  <Import Project="../../eng/PowerSyncCore.targets" />
 </Project>

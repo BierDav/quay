@@ -21,4 +21,5 @@
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
   </ItemGroup>
+  <Import Project="../../eng/PowerSyncCore.targets" />
 </Project>
