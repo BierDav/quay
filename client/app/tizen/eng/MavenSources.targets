@@ -20,7 +20,11 @@
       <_QuayJar>$(QuayMavenSourcesDir)jars/%(QuayMavenSources.Sha256).zip</_QuayJar>
     </PropertyGroup>
     <RemoveDir Directories="$(_QuayJarDir)" />
+    <!-- CI's many jobs share addresses, and Maven Central then answers 429. Google's mirror has the same files; the checksum decides. -->
     <DownloadFile Condition="!Exists('$(_QuayJar)')" SourceUrl="%(QuayMavenSources.Url)" DestinationFolder="$(_QuayJarDir)"
+                  DestinationFileName="sources.zip" Retries="1" RetryDelayMilliseconds="5000" ContinueOnError="WarnAndContinue" />
+    <DownloadFile Condition="!Exists('$(_QuayJar)') and !Exists('$(_QuayJarDir)sources.zip')" DestinationFolder="$(_QuayJarDir)"
+                  SourceUrl="$([System.String]::Copy('%(QuayMavenSources.Url)').Replace('https://repo1.maven.org/maven2/', 'https://maven-central.storage-download.googleapis.com/maven2/'))"
                   DestinationFileName="sources.zip" Retries="4" RetryDelayMilliseconds="10000" />
     <VerifyFileHash Condition="!Exists('$(_QuayJar)')" File="$(_QuayJarDir)sources.zip" Algorithm="SHA256" Hash="%(QuayMavenSources.Sha256)" />
     <Move Condition="!Exists('$(_QuayJar)')" SourceFiles="$(_QuayJarDir)sources.zip" DestinationFiles="$(_QuayJar)" />
