@@ -3,7 +3,7 @@
     The TV app's screens: signing in, typing the server's address, picking a profile, all pages, the player and the error page. Drawn into pictures, operated
     with the remote's keys, against the fake server of ../Api. Aot/ compiles it ahead of time.
     Needs libskiko (ci-clr-native-desktop of BierDav/skiko) next to the program:
-      Screens <folder for the pictures> [height of the pictures]
+      Screens <folder for the pictures> [height of the pictures] [pages | errors, for only one part]
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

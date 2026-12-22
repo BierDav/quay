@@ -36,6 +36,7 @@ import quay.data.sync.QuayConnectionFactory
 import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
+import quay.tizen.ReportFailure
 import quay.tizen.installImageLoader
 import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
@@ -111,6 +112,10 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     /** Compose wants a frame; it may say so from another thread. */
     @Volatile
     private var changed = true
+
+    /** What ended the app. Without this, its last picture would only fail the next steps. */
+    @Volatile
+    private var failure: Throwable? = null
     var left = false
     val player = FakePlayer()
 
@@ -121,12 +126,16 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
 
     init {
         TvPlayers.attach(player)
-        host.setContent { QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope) }
+        host.setContent {
+            ReportFailure { failure = it }
+            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope)
+        }
     }
 
     fun frames(count: Int) {
         for (i in 1..count) {
             work.run()
+            failure?.let { throw IllegalStateException("An error ended the app", it) }
             player.frame(FRAME_MS)
             time += FRAME_MS * 1_000_000L
             Snapshot.sendApplyNotifications()
@@ -171,7 +180,7 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
             for (child in part.children) add(child)
         }
         add(node)
-        return texts.joinToString(" ")
+        return if (texts.isEmpty()) "something at ${node.boundsInRoot}" else texts.joinToString(" ")
     }
 
     fun waitFor(what: String, met: () -> Boolean) {
@@ -182,6 +191,9 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
             waited += FRAME_MS
         }
     }
+
+    /** Whether [text] is gone: a page stays in the tree while another is over it, but not once it has closed. */
+    fun waitForNo(text: String) = waitFor("end of \"$text\"") { texts().none { text in it } }
 
     fun waitForText(text: String) = waitFor("\"$text\"") { texts().any { text in it } }
 
@@ -318,14 +330,15 @@ private fun pages(tv: Tv, sync: FakeSync) {
     page(tv, "a title that hasn't synced says what the server knows, and Back returns", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
-        tv.waitForText("No video is available yet.")
         tv.waitForText("Overview")
+        tv.waitForText("it can't play this title")
         tv.picture("20-not-synced")
-        check(tv.focused() != "nothing") { "The remote is on nothing" }
-        for (key in listOf(Key.DirectionDown, Key.DirectionRight, Key.DirectionUp, Key.DirectionLeft)) tv.press(key)
-        check(tv.focused() != "nothing") { "The remote got lost" }
+        // Back is the only button that shows. Down leads to the rail: Quay's own code, which expects a video (docs/tizen-dotnet.md).
+        expect("Back", tv.focused(), "the remote is on")
+        tv.goTo("Home", listOf(Key.DirectionDown))
         tv.back()
-        tv.waitForText("Start watching")
+        tv.waitForNo("Overview")
+        tv.waitForNo("it can't play this title")
         expect(false, tv.left, "left the app")
     }
     page(tv, "Home fills from the sync, and shows the feed", "Home") {
@@ -408,6 +421,9 @@ private fun playing(tv: Tv) {
         tv.media("XF86PlayBack")
         expect(true, player.playing, "playing after Play/Pause")
         val before = player.positionMs
+        tv.press(Key.DirectionDown)
+        tv.waitFor("running clock") { tv.texts().any { it.startsWith("00:0") && !it.startsWith("00:00") } }
+        tv.back()
         for (i in 1..3) tv.press(Key.DirectionRight)
         tv.waitFor("seek ahead") { player.positionMs > before + 20_000 }
         tv.press(Key.DirectionDown)
@@ -415,7 +431,7 @@ private fun playing(tv: Tv) {
         tv.press(Key.Enter)
         tv.frames(30)
         tv.picture("12-player-options")
-        tv.goTo("English", listOf(Key.DirectionDown))
+        tv.goTo("English", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("in two lines")
         tv.back()
@@ -429,7 +445,7 @@ private fun playing(tv: Tv) {
         tv.picture("12-player-docked")
         check(player.place != full && player.place != "") { "The video is at \"${player.place}\"" }
         tv.back()
-        tv.waitForText("Start watching")
+        tv.waitForNo("A hacker learns the truth.")
         tv.back()
         tv.waitFor("full screen") { player.place == full }
         expect(false, tv.left, "left the app")
@@ -438,16 +454,17 @@ private fun playing(tv: Tv) {
         val stopped = player.positionMs
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen && player.place == "" }
+        tv.open("Home")
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
-        tv.waitForText("Continue watching")
+        tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on Continue watching") { "Continue watching" in tv.focused() }
         tv.press(Key.Enter)
         tv.waitFor("film where it was") { player.playing && player.positionMs > stopped - 10_000 }
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
         tv.back()
-        tv.waitForText("Start watching")
+        tv.waitForNo("A hacker learns the truth.")
     }
 }
 
@@ -543,6 +560,10 @@ fun main(args: Array<String>) {
     val typing = Directory.CreateTempSubdirectory("quay-typing").FullName
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
 
+    if (args.size > 2 && args[2] == "errors") {
+        failures(pictures)
+        end()
+    }
     screen("the image loader is set up") {
         installImageLoader(Path.Combine(data, "images"))
         expect(1000L, NativeReleaseQueue.minPixelCollectIntervalMillis, "least time between collections for bitmaps")
@@ -611,9 +632,13 @@ fun main(args: Array<String>) {
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
     withTv(server.Url, data, pictures) { tv -> pages(tv, sync) }
-    failures(pictures)
     server.Dispose()
     sync.Dispose()
+    if (args.size < 3) failures(pictures)
+    end()
+}
+
+private fun end() {
     println(if (failed == 0) "All passed" else "$failed failed")
-    if (failed > 0) System.Environment.Exit(1)
+    System.Environment.Exit(if (failed == 0) 0 else 1)
 }

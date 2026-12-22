@@ -453,8 +453,12 @@ dotnet build tests/Screens -o artifacts/screens
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
 
-What the pages showed about the shared code. All four are the same on the JVM, so they are not the port's, and stay as they are here:
+What the pages showed about the shared code. All six are the same on the JVM, so they are not the port's. All but the first stay as they
+are here:
 
+- **Docking the player ends the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
+  subtitles goes to 0 on a springy animation, which first goes below. `ui/player` `PlayerScreen.kt:138` needs
+  `bottom.coerceAtLeast(0.dp)`. The TV build has that in its copy (`eng/adapt-sources.py`); the browser's TV mode doesn't.
 - **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
   of it. Beside the rail it works. `QuayApp.kt:367`: a `focusProperties` around the rail's `focusGroup` could send Right (`onExit`) to
   the page on top, with `TvFocusHost.restorePage`.
@@ -464,6 +468,9 @@ What the pages showed about the shared code. All four are the same on the JVM, s
 - **When the player closes over a page, the rail gets the focus,** not the button that opened it. `tv/TvPlayerDock.kt:189`
   (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
   (`TvFocusHost.restorePage`), which remembers its button.
+- **On a title without a video, only Back and the rail can be reached.** The page's own buttons are not where Down looks first, and
+  its line "No video is available yet." is below the screen. The TV build says over the page why nothing plays. With a video,
+  "Watch now" gets the focus, and from there everything can be reached.
 - **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
 
 ## Layout

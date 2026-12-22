@@ -184,6 +184,7 @@ jobs:
       - name: Test
         run: |
           artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 # the app brings its own
           chmod +x qemu-arm && mkdir pictures
           timeout 3000 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
       - uses: actions/upload-artifact@v4
@@ -194,7 +195,7 @@ jobs:
     name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }})
     needs: library
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

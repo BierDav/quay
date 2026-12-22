@@ -20,9 +20,9 @@
   <ItemGroup>
     <ProjectReference Include="../DataTests.ktproj" />
   </ItemGroup>
-  <!-- Only what the TV app keeps whole as well (app/library), so that these tests find what is missing there. -->
+  <!-- The libraries that stay whole are in eng/AotRoots.targets, for the TV app too, so that these tests find what is missing there. -->
   <ItemGroup>
-    <TrimmerRootAssembly Include="DataTests;DotKt.Stdlib;DotKtX.Serialization.Core;DotKtX.Serialization.Json" />
+    <TrimmerRootAssembly Include="DataTests" />
   </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
   <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
