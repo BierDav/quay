@@ -162,7 +162,7 @@ internal class PhoneAuth(
             mutableState.value = PhoneAuthState.Starting
             mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
                 closeProfile()
-                connect(profile).also { saveProfiles(profiles.using(profile)) }
+                openKept(profile, profiles.using(profile))
             }
         }
     }
@@ -336,9 +336,12 @@ internal class PhoneAuth(
                     )
                     closeProfile()
                 }
-                SQLiteDatabase.deleteDatabase(
-                    File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
-                )
+                // Named after the profile alone: the same one, signed in under another address of its server, uses it too.
+                if (left.profiles.none { it.profileId == session.profileId }) {
+                    SQLiteDatabase.deleteDatabase(
+                        File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
+                    )
+                }
                 when {
                     !open && before is PhoneAuthState.SignedIn -> before.copy(error = null)
                     left.profiles.isEmpty() -> PhoneAuthState.SignedOut(session.server)
@@ -423,6 +426,19 @@ internal class PhoneAuth(
                 result.profile.savedAvatar(),
             )
         }
+
+    /**
+     * Opens [session] and keeps [profiles]; when keeping them fails, the profile closes again, so what shows as
+     * failed is not open behind it.
+     */
+    private suspend fun openKept(session: SavedProfile, profiles: SavedProfiles): PhoneAuthState.SignedIn {
+        val signedIn = connect(session)
+        runCatching { saveProfiles(profiles) }.onFailure {
+            closeProfile()
+            throw it
+        }
+        return signedIn
+    }
 
     private suspend fun connect(session: SavedProfile): PhoneAuthState.SignedIn {
         val store = host.connectSession(

@@ -2,7 +2,6 @@ package quay.desktop
 
 import com.powersync.DatabaseDriverFactory
 import com.sun.net.httpserver.HttpServer
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -192,15 +191,9 @@ class DesktopAuthProfilesTest {
             assertTrue(calls.none { it.endsWith("token-grace") }, "calls: $calls")
 
             auth.choose(ProfileChoice(grace.profileId, grace.name, origin))
-            withTimeout(10.seconds) {
-                while (SavedProfiles.decode(prefs.get("profiles", null)).profiles.last().avatar?.blurHash == null) {
-                    delay(20)
-                }
-            }
-            assertEquals(
-                listOf("https://id.example/ada.png", "https://id.example/grace-2.png"),
-                auth.profiles.value.map { it.avatarUrl },
-            )
+            val shown = listOf("https://id.example/ada.png", "https://id.example/grace-2.png")
+            withTimeout(10.seconds) { auth.profiles.first { all -> all.map { it.avatarUrl } == shown } }
+            assertEquals("hash", SavedProfiles.decode(prefs.get("profiles", null)).profiles.last().avatar?.blurHash)
             keeping.cancel()
         }
 

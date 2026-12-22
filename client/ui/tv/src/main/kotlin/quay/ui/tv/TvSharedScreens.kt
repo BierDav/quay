@@ -79,13 +79,18 @@ internal fun TvSearchScreen(
 
 /**
  * Who's watching, with the open profile marked: picking it goes [toHome], and picking another opens that one. Its
- * settings button opens the settings over it, and Back closes them.
+ * settings button opens the [settings] over it, and Back closes them.
  */
 @Composable
-internal fun TvAccountScreen(session: TvSession, focus: TvFocusMemory, toHome: () -> Unit) {
-    var settings by rememberSaveable { mutableStateOf(false) }
+internal fun TvAccountScreen(
+    session: TvSession,
+    focus: TvFocusMemory,
+    settings: Boolean,
+    onSettings: (Boolean) -> Unit,
+    toHome: () -> Unit,
+) {
     val show = { shown: Boolean ->
-        settings = shown
+        onSettings(shown)
         focus.restoreKey = TV_CONTENT_FOCUS
     }
     BackHandler(enabled = settings) { show(false) }

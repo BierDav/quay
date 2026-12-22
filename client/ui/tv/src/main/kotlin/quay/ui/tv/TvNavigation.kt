@@ -150,6 +150,8 @@ internal fun TvSignedInApp(
     val keeper = session.uiState
     // Opens where it was when the app last quit: the same destination, with the same title pages over it.
     var tab by rememberSaveable { mutableStateOf(keeper?.let { TvTab.of(it.initialStack) } ?: TvTab.HOME) }
+    // The settings are open over who's watching, which choosing Account always comes back to.
+    var settings by rememberSaveable { mutableStateOf(false) }
     val titles = rememberSaveable(saver = titleStackSaver(keeper)) { restoredTitles(keeper) }
     if (keeper != null) KeepTvStack(keeper, session, tab, titles)
     val tabFocus = remember { tabFocusOf(keeper) }
@@ -199,6 +201,7 @@ internal fun TvSignedInApp(
         onFocusChange = { sidebarFocused = it },
         onSelect = { selected ->
             tab = selected
+            settings = false
             // Search starts in the field with the keyboard up; the other tabs return to where focus last was.
             if (selected == TvTab.SEARCH) {
                 searchFocusRequest++
@@ -216,7 +219,7 @@ internal fun TvSignedInApp(
 
                     TvTab.SEARCH -> TvSearchScreen(session, focus, searchFocusRequest, open)
 
-                    TvTab.ACCOUNT -> TvAccountScreen(session, focus) {
+                    TvTab.ACCOUNT -> TvAccountScreen(session, focus, settings, { settings = it }) {
                         tab = TvTab.HOME
                         tabFocus.getValue(TvTab.HOME).restore(fallback = HOME_INITIAL_FOCUS)
                     }

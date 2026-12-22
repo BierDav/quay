@@ -108,6 +108,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
+import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
@@ -692,9 +693,12 @@ class SharedScreensRenderTest {
     @Test
     fun `settings screen offers watch sync and metered downloads`() {
         render("account", 412, 1400, waitFor = "Link account", content = {
-            SharedSettingsScreen(session.profiles, onBack = {}, session = session, platform = platform)
+            val profiles = session.profiles.copy(
+                choices = listOf(ProfileChoice(session.store.profileId.value, session.name, session.server)),
+            )
+            SharedSettingsScreen(profiles, onBack = {}, session = session, platform = platform)
         }) {
-            expect("Ada", "https://quay.test", "Pause downloads on metered networks", "SerienStream (s.to)", "Sign out")
+            expect("Ada", "quay.test", "Pause downloads on metered networks", "SerienStream (s.to)", "Sign out")
             onNode(isToggleable()).performClick()
             waitForIdle()
         }

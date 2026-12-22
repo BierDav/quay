@@ -47,6 +47,9 @@ import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.i18n.InMemoryLanguageStore
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.ADD_PROFILE_TAG
 import quay.ui.shared.screens.CONFIRM_SIGN_OUT_TAG
@@ -281,11 +284,14 @@ class ProfilePickerTest {
     @Test
     fun `while nobody is watching yet, the picker's settings manage the profiles alone`() {
         render("gate", 412, 1400, waitFor = "Who’s watching?", content = {
-            ProfileGate(DeviceProfiles(listOf(ada, grace), Actions()), error = null)
+            // As a phone has it: the language is the device's own to set, whoever is watching.
+            CompositionLocalProvider(LocalLanguageSettings provides LanguageSettings(InMemoryLanguageStore())) {
+                ProfileGate(DeviceProfiles(listOf(ada, grace), Actions()), error = null)
+            }
         }) {
             onNodeWithContentDescription("Settings").performClick()
             waitForIdle()
-            expect("Profiles", "Ada", "Grace", "This device")
+            expect("Profiles", "Ada", "Grace", "This device", "Language")
             assertTrue(onAllNodesWithText("SerienStream (s.to)").fetchSemanticsNodes().isEmpty())
             onNodeWithContentDescription("Back").performClick()
             waitForIdle()

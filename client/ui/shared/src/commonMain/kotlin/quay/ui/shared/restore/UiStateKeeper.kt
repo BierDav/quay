@@ -117,11 +117,16 @@ class UiStateKeeper(
 
     /**
      * The pages to open with: the last run's, bottom first, or Home. A page saved twice in a row, as an earlier
-     * version could save it, opens once: the stack can't show the same page twice under one key.
+     * version could save it, opens once: the stack can't show the same page twice under one key. Who is watching is
+     * where one leaves a profile for another, so a profile left there opens on Home, not on asking again.
      */
     val initialStack: List<QuayRoute>
-        get() = routes.filterIndexed { index, route -> index == 0 || routes[index - 1] != route }
-            .takeIf { it.isNotEmpty() } ?: listOf(QuayRoute.Home)
+        get() {
+            val stack = routes.filter { it != QuayRoute.Settings }
+                .map { if (it == QuayRoute.Account) QuayRoute.Home else it }
+            return stack.filterIndexed { index, route -> index == 0 || stack[index - 1] != route }
+                .ifEmpty { listOf(QuayRoute.Home) }
+        }
 
     /** The memory of [route]'s page, created the first time it is asked for. */
     fun page(route: QuayRoute): PageMemory {

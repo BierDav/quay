@@ -168,7 +168,7 @@ internal class WebAuth(
         mutableState.value = WebAuthState.Starting
         mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
             closeProfile()
-            connect(profile).also { saveProfiles(profiles.using(profile)) }
+            openKept(profile, profiles.using(profile))
         }
     }
 
@@ -210,7 +210,7 @@ internal class WebAuth(
         val paired = session.toSavedProfile()
         // The session is kept only once its profile opened, so a failure leaves nothing behind to retry it with.
         mutableState.value = recover(WebAuthState.SignedOut("Sign-in failed. Try again.", signedOut.canGoBack)) {
-            connect(paired).also { saveProfiles(loadProfiles().signedIn(paired)) }
+            openKept(paired, loadProfiles().signedIn(paired))
         }
         mutableState.value is WebAuthState.SignedIn
     }
@@ -246,7 +246,8 @@ internal class WebAuth(
                     throw WebApiException("Session revocation failed")
                 }
             }
-            val left = profiles.signedOut(session)
+            // Read again: another tab may have changed them meanwhile.
+            val left = loadProfiles().signedOut(session)
             saveProfiles(left)
             if (open) closeProfile()
             when {
@@ -292,6 +293,19 @@ internal class WebAuth(
         if (currentSession == null) return
         currentSession = null
         host.signOut(connections, clearPersistedSession = false)
+    }
+
+    /**
+     * Opens [session] and keeps [profiles]; when keeping them fails, the profile closes again, so what shows as
+     * failed is not open behind it.
+     */
+    private suspend fun openKept(session: SavedProfile, profiles: SavedProfiles): WebAuthState.SignedIn {
+        val signedIn = connect(session)
+        runCatching { saveProfiles(profiles) }.onFailure {
+            closeProfile()
+            throw it
+        }
+        return signedIn
     }
 
     private suspend fun connect(session: SavedProfile): WebAuthState.SignedIn {
