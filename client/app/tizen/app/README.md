@@ -16,8 +16,8 @@ The host's own code, the tests' GL and the tool chain for the TV's processor com
 
 ## Install
 
-The published TPK has no server's address and asks for one. **Typing on the TV doesn't work yet**, so build one with your server's
-address, on x64 Linux with Nix:
+The published TPK has no server's address and asks for one, which you type with the TV's keyboard. To build in your server's address
+instead, on x64 Linux with Nix:
 
 ```
 client/app/tizen/app/build.sh https://quay.example.com

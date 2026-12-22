@@ -11,7 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <KotlinCompile Include="$(_TizenKotlin)SkiaScene/SkiaContent.kt;$(_TizenKotlin)SkiaScene/SkiaTvScene.kt" />
-    <KotlinCompile Include="$(_TizenKotlin)ComposeScene/ComposeContent.kt;$(_TizenKotlin)ComposeScene/RemoteKeys.kt" />
+    <KotlinCompile Include="$(_TizenKotlin)ComposeScene/ComposeContent.kt;$(_TizenKotlin)ComposeScene/TvTextInput.kt;$(_TizenKotlin)ComposeScene/RemoteKeys.kt" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Quay.Tizen.ktproj" />

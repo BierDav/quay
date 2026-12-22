@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check-tpk.sh <TPK> [address]: it has all its parts, and no server's address and nothing else of whoever built it. With the
-# address that its build was given, it must have that one.
+# address that its build was given, it must have that one, and may have paths of the computer that built it.
 set -euo pipefail
 tpk=$1; expected=${2:-}
 unzip -l "$tpk"
@@ -14,7 +14,7 @@ unzip -q "$tpk" -d "$folder"
 python3 -I - "$folder" "$expected" <<'P'
 import re, sys
 from pathlib import Path
-folder, expected = Path(sys.argv[1]), sys.argv[2]
+folder, expected = Path(sys.argv[1]), re.sub(r":\d+$", "", sys.argv[2])
 # .NET keeps strings as UTF-16, native code and metadata as UTF-8.
 found = {}
 for file in (p for p in folder.rglob("*") if p.is_file()):
@@ -23,11 +23,11 @@ for file in (p for p in folder.rglob("*") if p.is_file()):
         for address in re.findall(r"https?://[A-Za-z0-9.-]+|(?<![\w.-])/(?:home|Users)/[A-Za-z0-9._-]+", text):
             found.setdefault(address, set()).add(file.name)
 known = Path("app/known-addresses.txt").read_text().split()
-unknown = {a: sorted(f) for a, f in found.items() if a not in known and a != expected}
+unknown = {a: sorted(f) for a, f in found.items() if a not in known and a != expected and not (expected and a[0] == "/")}
 for address, files in sorted(unknown.items()):
     print(f"unexpected: {address} in {', '.join(files)}")
 if expected and expected not in found:
     sys.exit(f"{expected} is not built in")
 sys.exit(1 if unknown else 0)
 P
-echo "Nothing private in it. sha256 $(sha256sum "$tpk" | cut -d' ' -f1)"
+echo "Nothing ${expected:+else }private in it. sha256 $(sha256sum "$tpk" | cut -d' ' -f1)"

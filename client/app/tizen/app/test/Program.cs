@@ -11,8 +11,9 @@ using static Screen;
 
 /// <summary>
 /// QuaySceneTest &lt;libtvscene.so&gt; &lt;part&gt; &lt;data folder&gt; &lt;height of the frames&gt; &lt;folder for pictures&gt; [folder of QuayTestServer]
-///   ask        without a server's address: the app asks for one; Back leaves
-///   sign-in    signs in two profiles with the remote, over HTTPS, and picks one; measures memory; loses the GL context
+///   ask        without a server's address: the app asks for one, and refuses one without HTTPS; Back leaves
+///   sign-in    types the server's address and signs in two profiles with the remote, over HTTPS, and picks one; measures memory; hides
+///              and shows the app; loses the GL context
 ///   restart    afterwards, without the server: shows the profiles, and opens one
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
@@ -39,11 +40,13 @@ internal static class Program
         _gl = new HeadlessGl();
         MakeSurface();
         Console.WriteLine($".NET {Environment.Version}, {RuntimeInformation.ProcessArchitecture}, {_gl.Version}");
-        if (args[1] is "sign-in" or "untrusted") File.WriteAllText(Path.Combine(data, "server.txt"), File.ReadAllText(Path.Combine(_server, "address.txt")));
+        if (args[1] is "untrusted") File.WriteAllText(Path.Combine(data, "server.txt"), File.ReadAllText(Path.Combine(_server, "address.txt")));
 
         var before = Memory();
         var clock = Stopwatch.StartNew();
-        _scene = new NativeScene(Host, data, Directory.CreateDirectory(Path.Combine(data, "cache")).FullName, "de-AT");
+        _scene = new NativeScene(Host, data, Directory.CreateDirectory(Path.Combine(data, "cache")).FullName, "de-AT",
+            new SceneDevice("Test TV", "Europe/Vienna", null, 60));
+        Host.TextInput.StateChanged += _scene.SetTextInputState;
         try { _scene.Init(_surface, _height / 540f); }
         catch { Log(); throw; }
         var created = clock.ElapsedMilliseconds;
@@ -78,14 +81,37 @@ internal static class Program
         Check("something is drawn", Ink(200, 100, 560, 340) > 1);
         foreach (var key in new[] { RemoteKey.Down, RemoteKey.Up, RemoteKey.Up, RemoteKey.Down, RemoteKey.Right, RemoteKey.Left, RemoteKey.Play, RemoteKey.Digit1, RemoteKey.Red }) Press(key);
         Check("the app is still there", !Host.Exited);
+
+        for (var i = 0; i < 3; i++) Press(RemoteKey.Up);
+        Check("moving to the field does not open the keyboard", !Host.TextInput.IsOpen);
+        Remote("Return");
+        Check("OK does", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go, Text: "" } });
+        Host.Field!.Type("http://quay.example.test");
+        Remote("Return");
+        Check("Go closes it", !Host.TextInput.IsOpen);
+        Rest();
+        See("ask-2-refused");
+        Remote("Return");
+        Check("the address is still there", Host.Field.Opened is { Text: "http://quay.example.test" });
+        Remote("XF86Back");
+        Check("Back closes the keyboard and not the app", !Host.TextInput.IsOpen && !Host.Exited);
         Press(RemoteKey.Back);
         Check("Back leaves it", Host.Exited);
     }
 
     private static void SignIn(long before)
     {
+        Shows("asking for the server");
+        Rest();
+        Remote("Return");
+        Check("OK on the address opens the keyboard", Host.Field is { Shown: true });
+        Host.Field!.Type(File.ReadAllText(Path.Combine(_server, "address.txt")));
+        for (var i = 0; i < 6; i++) Frame();
+        See("sign-in-0-address");
+        Remote("Return");
         Shows("showing a code");
         Check("the server is asked for the code's approval", Wait(() => Polls() > 0));
+        Check("... and is told the TV's name", File.ReadAllText(Path.Combine(_server, "pairing.txt")).Contains("Test TV"));
         Rest();
         See("sign-in-1-code");
         Press(RemoteKey.Up);
@@ -112,6 +138,13 @@ internal static class Program
         Rest();
         See("sign-in-3-profiles");
         AtRest("with two profiles to choose from", before);
+
+        // ---- the TV's owner goes to another app and comes back, which the host tells on another thread ----
+        FromElsewhere(AppEvent.Hidden);
+        FromElsewhere(AppEvent.LowMemory);
+        FromElsewhere(AppEvent.Shown);
+        Check("the app is drawn again", Frame());
+        Rest();
 
         // ---- the TV takes the GL context away and gives a new one ----
         _scene.Dispose();
@@ -174,6 +207,7 @@ internal static class Program
     {
         _time += 50_000_000;
         var drew = _scene.Render(_surface, _time);
+        Host.RunWork();
         if (drew) HeadlessGl.Finish(); // as a swap would
         else Thread.Sleep(10); // for the threads that wait for the network
         return drew;
@@ -207,6 +241,26 @@ internal static class Program
         }
     }
 
+    /// <summary>A key as the TV's window gets it: the host decides whether the scene or the keyboard is to have it.</summary>
+    private static void Remote(string name)
+    {
+        var key = name == "Return" ? RemoteKey.Enter : RemoteKey.Back;
+        foreach (var down in new[] { true, false })
+        {
+            if (Host.TextInput.IsForScene(name, down, _time / 1_000_000))
+                _scene.OnKey(new RemoteKeyEvent(key, down ? RemoteKeyAction.Down : RemoteKeyAction.Up, false, name, 0, 0));
+            else Host.Field!.Send(name, down);
+            for (var i = 0; i < 6; i++) Frame();
+        }
+    }
+
+    private static void FromElsewhere(AppEvent e)
+    {
+        var thread = new Thread(() => _scene.AppEvent(e));
+        thread.Start();
+        thread.Join();
+    }
+
     private static void See(string picture)
     {
         Screen.See((int)_surface.Framebuffer, _surface.Width, _surface.Height, _height / 540f);
@@ -237,6 +291,29 @@ internal static class Program
     private sealed class Services : ISceneServices
     {
         private readonly List<string> _log = new();
+        private readonly Queue<Action> _work = new();
+
+        public Services() => TextInput = new TextInput(() => Field = new FakeTextField());
+
+        /// <summary>The host's own, with a keyboard that the test types on.</summary>
+        public TextInput TextInput { get; }
+        public FakeTextField? Field { get; private set; }
+
+        /// <summary>What the TV host does on its UI thread.</summary>
+        public void RunWork()
+        {
+            while (true)
+            {
+                Action next;
+                lock (_work)
+                {
+                    if (_work.Count == 0) return;
+                    next = _work.Dequeue();
+                }
+                next();
+            }
+        }
+
         public bool Exited { get; private set; }
         public string? Opened { get; private set; }
 
@@ -257,5 +334,6 @@ internal static class Program
         public void OpenBrowser(string url) => Opened = url;
         public void Player(PlayerCommand command) { }
         public void SetVideoRect(VideoRect rect) { }
+        void ISceneServices.TextInput(TextInputRequest request) { lock (_work) _work.Enqueue(() => TextInput.Execute(request)); }
     }
 }

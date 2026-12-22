@@ -31,7 +31,9 @@ mkdir "$work/website" && echo -n https://example.com > "$work/website/server.txt
 part ask empty & ask=$!
 # Before the others sign in: it checks that the server hears nothing.
 part untrusted untrusted || failed=1
-part website website & website=$!
+# Only with the certificates in the app: under QEMU a file that Tizen's root lacks is taken from this computer.
+mkdir "$work/no-certificates"
+part website website "SSL_CERT_DIR=$work/no-certificates" & website=$!
 { part sign-in data "$trust" && part restart data; } || failed=1
 wait $ask || failed=1
 wait $website || failed=1

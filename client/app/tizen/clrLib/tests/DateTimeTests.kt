@@ -50,4 +50,17 @@ fun dateTimeTests() {
         assertEquals(LocalDate(2026, 12, 31), clock.todayIn(TimeZone.of("America/Havana")))
         assertEquals(true, TimeZone.currentSystemDefault().id.isNotEmpty())
     }
+
+    test("takes the time zone from the host") { _ ->
+        try {
+            TimeZone.useAsDefault("Asia/Kolkata", 60)
+            assertEquals("Asia/Kolkata", TimeZone.currentSystemDefault().id)
+            TimeZone.useAsDefault("Nowhere/Unknown", 330)
+            val zone = TimeZone.currentSystemDefault()
+            assertEquals("Nowhere/Unknown", zone.id)
+            assertEquals("2026-12-21T18:30:00Z", LocalDate(2026, 12, 22).atStartOfDayIn(zone).toString())
+        } finally {
+            TimeZone.useAsDefault(null, null)
+        }
+    }
 }

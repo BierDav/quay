@@ -31,6 +31,11 @@ fun installImageLoader(directory: String) {
     SingletonImageLoader.setSafe { imageLoader(it, directory) }
 }
 
+/** For when the TV runs out of memory. What the screen shows stays. */
+fun emptyImageCache() {
+    SingletonImageLoader.get(PlatformContext.INSTANCE).memoryCache?.clear()
+}
+
 internal fun imageLoader(context: PlatformContext, directory: String): ImageLoader =
     ImageLoader.Builder(context)
         .components {
