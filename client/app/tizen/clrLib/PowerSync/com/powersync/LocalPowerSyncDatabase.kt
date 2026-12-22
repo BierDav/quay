@@ -9,6 +9,7 @@ import com.powersync.db.crud.UpdateType
 import com.powersync.db.internal.PowerSyncTransaction
 import com.powersync.db.schema.Schema
 import com.powersync.sync.SyncOptions
+import com.powersync.sync.SyncStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -25,6 +26,8 @@ import quay.sqlite.SqliteStatement
 class LocalPowerSyncDatabase(path: String, schema: Schema) : PowerSyncDatabase {
     /** The connection behind it, for a SQLDelight driver to share. */
     val sqlite: SqliteDatabase = SqliteDatabase(path) { it.install(schema) }
+
+    override val currentStatus: SyncStatus = SyncStatus()
 
     override suspend fun connect(connector: PowerSyncBackendConnector, options: SyncOptions) = Unit
 

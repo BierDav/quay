@@ -22,6 +22,7 @@
     <!-- DotKt reaches generic helpers and members of star-projected types through reflection, which trimming can't see.
          Rooting an assembly also compiles its generic methods for reference types. -->
     <TrimmerRootAssembly Include="DotKt.Stdlib;DotKtX.Coroutines;DotKtX.AtomicFU;DotKtX.Serialization.Core;DotKtX.Serialization.Json" />
-    <TrimmerRootAssembly Include="Quay.SqlDelight;Quay.Sqlite;Quay.PowerSync;DataTests" />
+    <TrimmerRootAssembly Include="Quay.SqlDelight;Quay.Sqlite;Quay.PowerSync;Quay.DateTime;DataTests" />
   </ItemGroup>
+  <Import Project="../../../eng/NativeAot.targets" />
 </Project>

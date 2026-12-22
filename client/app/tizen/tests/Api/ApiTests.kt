@@ -37,7 +37,7 @@ private const val TITLE = "01950000-0000-7000-8000-000000000101"
 private const val VIDEO = "01950000-0000-7000-8000-000000000201"
 private const val PROFILE = "01950000-0000-7000-8000-000000000001"
 
-private class Quay(val server: FakeQuay) {
+internal class Quay(val server: FakeQuay) {
     var token: String? = null
     val client = QuayApiClient(server.Url, { token })
 
@@ -47,7 +47,7 @@ private class Quay(val server: FakeQuay) {
     }
 }
 
-private suspend fun withQuay(body: suspend (Quay) -> Unit) {
+internal suspend fun withQuay(body: suspend (Quay) -> Unit) {
     val base = System.AppContext.BaseDirectory
     val server = FakeQuay(System.IO.Path.Combine(base, "responses"), System.IO.Path.Combine(base, "requests.jsonl"))
     val quay = Quay(server)
@@ -65,6 +65,7 @@ fun main() {
     browsingTests()
     progressTests()
     connectTests()
+    tizenAuthTests()
     finish()
 }
 
@@ -245,7 +246,7 @@ private fun progressTests() {
             withProfile(quay, dir) { host ->
                 host.save(61.0)
                 val store = checkNotNull(host.activeStore)
-                quay.server.FailNextUpload(503)
+                quay.server.FailNext("uploadSyncTransaction", 503)
                 val failure = assertFails { store.uploadPending() }
                 if (failure !is SyncUploadRetryException) throw failure
                 assertEquals(503, failure.statusCode)
@@ -270,7 +271,7 @@ private fun progressTests() {
             withProfile(quay, dir, { rejected += it }) { host ->
                 host.save(1.0)
                 host.save(2.5, watched = true)
-                quay.server.FailNextUpload(422)
+                quay.server.FailNext("uploadSyncTransaction", 422)
                 checkNotNull(host.activeStore).uploadPending()
                 assertEquals(listOf(422), rejected)
                 assertEquals(2, quay.server.RequestCount("uploadSyncTransaction"))
