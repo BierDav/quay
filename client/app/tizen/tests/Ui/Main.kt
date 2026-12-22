@@ -1,9 +1,11 @@
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.unit.dp
 import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.network.NetworkFetcher
 import coil3.svg.SvgDecoder
-import quay.tizen.imageLoader
+import org.jetbrains.skia.impl.NativeReleaseQueue
+import quay.tizen.installImageLoader
 
 /** What works of the TV's UI without a window. Decoding needs Skia's native library, which this test doesn't have. */
 fun main() {
@@ -12,7 +14,9 @@ fun main() {
 }
 
 private fun images() {
-    val images = imageLoader(PlatformContext.INSTANCE, "/quay/images")
+    installImageLoader("/quay/images")
+    check(NativeReleaseQueue.minPixelCollectIntervalMillis == 1000L) { "collects bitmaps too often" }
+    val images = SingletonImageLoader.get(PlatformContext.INSTANCE)
     check(images.memoryCache?.maxSize == 32L * 1024 * 1024) { "the memory cache holds ${images.memoryCache?.maxSize}" }
     check(images.diskCache?.directory?.toString() == "/quay/images") { "images are in ${images.diskCache?.directory}" }
     check(images.components.fetcherFactories.any { it.first is NetworkFetcher.Factory }) { "loads nothing over the network" }

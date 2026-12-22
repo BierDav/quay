@@ -8,17 +8,28 @@ import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.svg.SvgDecoder
 import okio.Path.Companion.toPath
+import org.jetbrains.skia.impl.NativeReleaseQueue
 
 /** How much decoded artwork stays in memory. Coil's default, a share of the device's memory, is too much for a TV app. */
 private const val MEMORY_CACHE_BYTES = 32L * 1024 * 1024
 
 /**
- * Loads the app's images: artwork, logos and avatars. [directory] is Quay's own folder for them; Coil's default is the
+ * The least time between two garbage collections that new bitmaps start. Skia's default, 250 ms, took up to a quarter more
+ * processor time with a heap of 50 to 100 MB on Linux x64. Like [MEMORY_CACHE_BYTES], to be measured on a TV: on Linux, 8 MB
+ * instead of 32 saved the most memory of all settings.
+ */
+private const val BITMAP_COLLECT_INTERVAL_MS = 1000L
+
+/**
+ * Loads the app's images: artwork, logos and avatars. Once, when the app starts. [directory] is Quay's own folder for them; Coil's default is the
  * temporary folder, which may be in memory on a TV.
  *
  * Bitmaps the memory cache drops must not be closed: the screen may still draw them.
  */
-internal fun installImageLoader(directory: String) = SingletonImageLoader.setSafe { imageLoader(it, directory) }
+internal fun installImageLoader(directory: String) {
+    NativeReleaseQueue.minPixelCollectIntervalMillis = BITMAP_COLLECT_INTERVAL_MS
+    SingletonImageLoader.setSafe { imageLoader(it, directory) }
+}
 
 internal fun imageLoader(context: PlatformContext, directory: String): ImageLoader =
     ImageLoader.Builder(context)

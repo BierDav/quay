@@ -1,0 +1,1 @@
+MainKt.main(args);
