@@ -140,6 +140,9 @@ fun tizenAuthTests() {
                 tv.auth.choose(tv.profile(BOB))
                 assertEquals("Bob", tv.auth.signedIn().name)
                 assertEquals(listOf(ALICE, BOB), tv.auth.profiles.value.map { it.id })
+                tv.auth.showProfiles()
+                assertEquals(listOf(ALICE, BOB), tv.auth.choosing().profiles.map { it.id })
+                assertFails { tv.auth.withSignedInApi(BOB) { it.auth.getMe() } }
                 tv.auth.openAtStartup(tv.profile(BOB))
             }
             withTv(quay.server, dir) { tv ->

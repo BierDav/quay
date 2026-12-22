@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using DotKtX.Compose.Tizen.Host;
+using static Screen;
+
+/// <summary>
+/// QuaySceneTest &lt;libtvscene.so&gt; &lt;part&gt; &lt;data folder&gt; &lt;height of the frames&gt; &lt;folder for pictures&gt; [folder of QuayTestServer]
+///   ask        without a server's address: the app asks for one; Back leaves
+///   sign-in    signs in two profiles with the remote, over HTTPS, and picks one; measures memory; loses the GL context
+///   restart    afterwards, without the server: shows the profiles, and opens one
+///   untrusted  the server's certificate is not trusted: the app must not talk to it
+///   website    the address in the data folder is a real website: its certificate must be trusted
+/// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
+/// </summary>
+internal static class Program
+{
+    private static readonly Services Host = new();
+    private static HeadlessGl _gl = null!;
+    private static NativeScene _scene = null!;
+    private static GlContextInfo _surface;
+    private static int _height;
+    private static long _time = 1_000_000_000;
+    private static string _pictures = "", _server = "";
+
+    private static int Main(string[] args)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(Path.GetFullPath(args[0])));
+        var data = Directory.CreateDirectory(args[2]).FullName;
+        _height = int.Parse(args[3]);
+        _pictures = Directory.CreateDirectory(args[4]).FullName;
+        if (args.Length > 5) _server = Path.GetFullPath(args[5]);
+        _gl = new HeadlessGl();
+        MakeSurface();
+        Console.WriteLine($".NET {Environment.Version}, {RuntimeInformation.ProcessArchitecture}, {_gl.Version}");
+        if (args[1] is "sign-in" or "untrusted") File.WriteAllText(Path.Combine(data, "server.txt"), File.ReadAllText(Path.Combine(_server, "address.txt")));
+
+        var before = Memory();
+        var clock = Stopwatch.StartNew();
+        _scene = new NativeScene(Host, data, Directory.CreateDirectory(Path.Combine(data, "cache")).FullName, "de-AT");
+        _scene.Init(_surface, _height / 540f);
+        var created = clock.ElapsedMilliseconds;
+        Check("the first frame is drawn", Frame());
+        Console.WriteLine($"     start-up: scene created {created} ms, first frame done {clock.ElapsedMilliseconds} ms");
+        switch (args[1])
+        {
+            case "ask": Ask(); break;
+            case "sign-in": SignIn(before); break;
+            case "restart": Restart(); break;
+            case "untrusted": Untrusted(); break;
+            case "website": Website(); break;
+            default: throw new ArgumentException(args[1]);
+        }
+        Check($"no GL error", HeadlessGl.Error() == 0);
+        _scene.Dispose();
+        foreach (var line in Host.Lines()) Console.WriteLine("     log: " + line);
+        foreach (var error in Host.Lines().Where(l => l[0] == '3')) Check(error, false);
+        Console.WriteLine(Failures == 0 ? $"Quay scene test passed: {args[1]}" : $"{Failures} checks failed: {args[1]}");
+        return Failures == 0 ? 0 : 1;
+    }
+
+    private static void Ask()
+    {
+        Shows("asking for the server");
+        See("ask-1");
+        Check("something is drawn", Ink(200, 100, 560, 340) > 1);
+        foreach (var key in new[] { RemoteKey.Down, RemoteKey.Up, RemoteKey.Up, RemoteKey.Down, RemoteKey.Right, RemoteKey.Left, RemoteKey.Play, RemoteKey.Digit1, RemoteKey.Red }) Press(key);
+        Check("the app is still there", !Host.Exited);
+        Press(RemoteKey.Back);
+        Check("Back leaves it", Host.Exited);
+    }
+
+    private static void SignIn(long before)
+    {
+        Shows("showing a code");
+        Check("the server is asked for the code's approval", Wait(() => Polls() > 0));
+        Rest();
+        See("sign-in-1-code");
+        Press(RemoteKey.Up);
+        Press(RemoteKey.Enter);
+        Check($"\"Sign in on this TV\" opens the page in the TV's browser: {Host.Opened}", Host.Opened == "https://quay.example.test/pair");
+
+        Answer("approved");
+        Shows("signed in");
+        Rest();
+        See("sign-in-2-signed-in");
+        AtRest("signed in", before);
+
+        Press(RemoteKey.Enter);
+        Shows("choosing a profile");
+        Rest();
+        Press(RemoteKey.Right);
+        Press(RemoteKey.Enter);
+        Shows("showing a code");
+        Answer("approved-bob");
+        Shows("signed in");
+        Rest();
+        Press(RemoteKey.Enter);
+        Shows("choosing a profile");
+        Rest();
+        See("sign-in-3-profiles");
+        AtRest("with two profiles to choose from", before);
+
+        // ---- the TV takes the GL context away and gives a new one ----
+        _scene.Dispose();
+        _gl.Destroy();
+        _gl = new HeadlessGl();
+        MakeSurface();
+        _scene.Init(_surface, _height / 540f);
+        Check("a new GL context is drawn into", Frame());
+        Rest();
+        See("sign-in-4-new-context");
+        Host.Forget();
+        Press(RemoteKey.Right);
+        Press(RemoteKey.Enter);
+        Shows("signed in");
+        Rest();
+        See("sign-in-5-picked");
+        Press(RemoteKey.Back);
+        Check("Back leaves the app", Host.Exited);
+    }
+
+    private static void Restart()
+    {
+        Shows("choosing a profile");
+        Rest();
+        See("restart-1-profiles");
+        Press(RemoteKey.Enter);
+        Shows("signed in");
+        Rest();
+        See("restart-2-signed-in");
+    }
+
+    private static void Untrusted()
+    {
+        Shows("showing a code");
+        Check("the app refuses the certificate", Wait(() => Host.Said("network: TLS")));
+        Check("the server hears nothing", Polls() == 0);
+        See("untrusted");
+    }
+
+    private static void Website()
+    {
+        Shows("showing a code");
+        // The site doesn't know Quay, so there is no code. Long enough for several tries.
+        var clock = Stopwatch.StartNew();
+        Wait(() => clock.Elapsed.TotalSeconds > 20 || Host.Said("network: "));
+        Check("no network or certificate problem", !Host.Said("network: "));
+        See("website");
+    }
+
+    // ---- the host ----
+
+    private static void MakeSurface()
+    {
+        var width = _height * 16 / 9;
+        _surface = HeadlessGl.Info(_gl.MakeFramebuffer(width, _height), width, _height);
+    }
+
+    private static bool Frame()
+    {
+        _time += 50_000_000;
+        var drew = _scene.Render(_surface, _time);
+        if (drew) HeadlessGl.Finish(); // as a swap would
+        else Thread.Sleep(10); // for the threads that wait for the network
+        return drew;
+    }
+
+    private static bool Wait(Func<bool> until)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 120;)
+        {
+            Frame();
+            if (until()) return true;
+        }
+        return false;
+    }
+
+    private static void Shows(string state) => Check($"it is {state}", Wait(() => Host.State == state));
+
+    /// <summary>Until nothing is drawn for a while: the focus ring looks twice a second where to go.</summary>
+    private static void Rest()
+    {
+        var quiet = 0;
+        Check("it comes to rest", Wait(() => (quiet = Frame() ? 0 : quiet + 1) > 20));
+    }
+
+    private static void Press(RemoteKey key)
+    {
+        foreach (var action in new[] { RemoteKeyAction.Down, RemoteKeyAction.Up })
+        {
+            _scene.OnKey(new RemoteKeyEvent(key, action, false, key.ToString(), 0, 0));
+            for (var i = 0; i < 6; i++) Frame();
+        }
+    }
+
+    private static void See(string picture)
+    {
+        Screen.See((int)_surface.Framebuffer, _surface.Width, _surface.Height, _height / 540f);
+        Save(_pictures, picture);
+    }
+
+    private static void AtRest(string when, long before)
+    {
+        // Not measured on a clock: how many of the host's calls draw although nothing happens.
+        var drawn = Enumerable.Range(0, 200).Count(_ => Frame());
+        Check($"{when}: {drawn} of 200 frames drawn while nothing happens", drawn < 20);
+        _scene.OnKey(new RemoteKeyEvent(RemoteKey.Info, RemoteKeyAction.Down, true, "XF86Info", 0, 0)); // collects garbage
+        for (var i = 0; i < 5; i++) Frame();
+        var now = Memory();
+        Console.WriteLine($"     memory at rest, {when}: {now / 1024} MB in this process, {before / 1024} MB of it before the library was loaded");
+    }
+
+    /// <summary>In KB, with the emulator's own under QEMU.</summary>
+    private static long Memory() =>
+        long.Parse(File.ReadLines("/proc/self/status").First(l => l.StartsWith("VmRSS")).Split(' ', StringSplitOptions.RemoveEmptyEntries)[^2]);
+
+    // ---- the server ----
+
+    private static int Polls() => int.Parse(File.ReadAllText(Path.Combine(_server, "polls.txt")));
+
+    private static void Answer(string answer) => File.AppendAllText(Path.Combine(_server, "answers.txt"), answer + "\n");
+
+    private sealed class Services : ISceneServices
+    {
+        private readonly List<string> _log = new();
+        public bool Exited { get; private set; }
+        public string? Opened { get; private set; }
+
+        /// <summary>What the app said last that it shows.</summary>
+        public string? State { get; private set; }
+
+        public void Forget() => State = null;
+
+        public void Log(int level, string message)
+        {
+            lock (_log) _log.Add($"{level} {message}");
+            if (message.StartsWith("quay: ")) State = message["quay: ".Length..];
+        }
+
+        public bool Said(string what) { lock (_log) return _log.Any(l => l.Contains(what)); }
+        public List<string> Lines() { lock (_log) return _log.ToList(); }
+        public void Exit() => Exited = true;
+        public void OpenBrowser(string url) => Opened = url;
+        public void Player(PlayerCommand command) { }
+        public void SetVideoRect(VideoRect rect) { }
+    }
+}

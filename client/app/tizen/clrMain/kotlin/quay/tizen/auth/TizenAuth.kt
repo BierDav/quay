@@ -213,6 +213,13 @@ class TizenAuth(
         mutableState.value = signedOut()
     }
 
+    /** Closes the profile that is open and shows the ones signed in here. */
+    suspend fun showProfiles() = mutex.withLock {
+        if (mutableState.value !is TizenAuthState.SignedIn) return@withLock
+        closeProfile()
+        mutableState.value = choosing(store.load())
+    }
+
     /** Leaves changing the server's address for the code, and signing in another profile for the profiles signed in here. */
     suspend fun back() = mutex.withLock {
         val signedOut = mutableState.value as? TizenAuthState.SignedOut ?: return@withLock

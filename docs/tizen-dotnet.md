@@ -567,7 +567,7 @@ To run the data-layer tests (.NET 10 SDK; .NET 11 as well for the ahead-of-time 
 cd client/app/tizen
 eng/generate-sources.sh data
 dotnet run --project clrLib/tests/DataTests.ktproj -c Release
-eng/fetch-ports.py --aot-roots
+eng/fetch-ports.py --tizen-host
 dotnet publish clrLib/tests/Aot -c Release -r linux-x64 -o artifacts/aot && artifacts/aot/DataTestsAot
 ```
 

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# run.sh <linux-x64 | linux-armel> <folder with libtvscene.so> <folder with test/ and server/> <folder for the pictures>
+# All parts of QuaySceneTest against QuayTestServer. linux-armel runs in Tizen 9.0's own .NET 6.0.9 under QEMU (/tmp/tizen9 from
+# tools/tizen9-armel/fetch.sh of BierDav/dotktx.compose.tizen); softpipe is slow there, so its frames are smaller.
+set -uo pipefail
+rid=$1 lib=$(realpath "$2") programs=$(realpath "$3"); mkdir -p "$4"; pictures=$(realpath "$4")
+work=$(mktemp -d); height=1080
+export DOTNET_ROLL_FORWARD=LatestMajor LIBGL_ALWAYS_SOFTWARE=1
+if [ "$rid" = linux-armel ]; then
+  height=540 host=$(realpath artifacts/tizen-host/tools/tizen9-armel/run.sh)
+  chmod +x qemu-arm; QEMU=$(realpath qemu-arm); export QEMU
+  run() { timeout 900 "$host" /tmp/tizen9 "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
+else
+  # The TV's .NET, if it is there.
+  run() { DOTNET_ROLL_FORWARD=${QUAY_ROLL_FORWARD:-LatestPatch} timeout 300 dotnet "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
+fi
+mkdir "$work/server"
+dotnet "$programs/server/QuayTestServer.dll" "$work/server" > "$work/server.txt" 2>&1 &
+trap 'touch "$work/server/stop"; wait' EXIT
+for _ in $(seq 100); do [ -s "$work/server/polls.txt" ] && break; sleep 0.1; done
+[ -s "$work/server/address.txt" ] || { cat "$work/server.txt"; exit 1; }
+
+failed=0
+part() { # <name> <data folder> [NAME=value]...
+  local name=$1 data=$2; shift 2
+  ( [ $# = 0 ] || export "$@"; run "$name" "$work/$data" $height "$pictures" "$work/server" ) > "$work/$name.txt" 2>&1 || echo "exit code $?" >> "$work/$name.txt"
+  grep -q "^Quay scene test passed: $name" "$work/$name.txt"
+}
+trust="SSL_CERT_DIR=$work/server/certificates"
+mkdir "$work/website" && echo -n https://example.com > "$work/website/server.txt"
+part ask empty & ask=$!
+# Before the others sign in: it checks that the server hears nothing.
+part untrusted untrusted || failed=1
+part website website & website=$!
+{ part sign-in data "$trust" && part restart data; } || failed=1
+wait $ask || failed=1
+wait $website || failed=1
+for name in ask untrusted website sign-in restart; do echo "== $name"; cut -c1-1500 "$work/$name.txt" 2>/dev/null || echo "did not run"; done
+exit $failed

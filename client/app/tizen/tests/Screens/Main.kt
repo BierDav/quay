@@ -291,7 +291,11 @@ fun main(args: Array<String>) {
             tv.goTo("Bob", listOf(Key.DirectionRight))
             tv.press(Key.Enter)
             tv.waitFor("Bob's profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
-            tv.picture("8-loading")
+            tv.waitForText("Signed in as Bob")
+            tv.picture("8-signed-in")
+            check("Profiles" in tv.focused()) { "The remote is on ${tv.focused()}" }
+            tv.press(Key.Enter)
+            tv.waitForText("Who’s watching?")
         }
     }
     server.Dispose()

@@ -1,0 +1,76 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Quay.FakeServer;
+
+// QuayTestServer <folder>: runs until its folder has a file "stop". In the folder it writes
+//   address.txt        its HTTPS address
+//   certificates/      the authority that signed its certificate
+//   polls.txt          how often an app has asked whether its code was approved
+// and it takes from answers.txt, line by line as they come, what the next such question gets (FakeQuay.AnswerNextPoll).
+var folder = Path.GetFullPath(args[0]);
+Directory.CreateDirectory(Path.Combine(folder, "certificates"));
+using var quay = new FakeQuay(Path.Combine(AppContext.BaseDirectory, "responses"), Path.Combine(folder, "requests.jsonl")) { OtherPolls = "pending" };
+
+using var authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+var authorityRequest = new CertificateRequest("CN=Quay test authority", authorityKey, HashAlgorithmName.SHA256);
+authorityRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+var now = DateTimeOffset.UtcNow;
+using var authority = authorityRequest.CreateSelfSigned(now.AddDays(-1), now.AddDays(2));
+using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+var request = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256);
+var names = new SubjectAlternativeNameBuilder();
+names.AddIpAddress(IPAddress.Loopback);
+request.CertificateExtensions.Add(names.Build());
+using var signed = request.Create(authority, now.AddDays(-1), now.AddDays(1), [1, 2, 3]);
+using var certificate = signed.CopyWithPrivateKey(key);
+File.WriteAllText(Path.Combine(folder, "certificates", "authority.pem"), authority.ExportCertificatePem());
+
+// HttpListener has no TLS on Linux.
+var listener = new TcpListener(IPAddress.Loopback, 0);
+listener.Start();
+_ = Task.Run(async () =>
+{
+    while (true)
+    {
+        var client = await listener.AcceptTcpClientAsync();
+        _ = Task.Run(() => Relay(client));
+    }
+});
+File.WriteAllText(Path.Combine(folder, "address.txt"), $"https://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
+
+int answered = 0, polls = -1;
+var answers = Path.Combine(folder, "answers.txt");
+while (!File.Exists(Path.Combine(folder, "stop")))
+{
+    // Only whole lines.
+    var lines = File.Exists(answers) ? File.ReadAllText(answers).Split('\n')[..^1] : [];
+    foreach (var answer in lines.Skip(answered)) quay.AnswerNextPoll(answer);
+    answered = lines.Length;
+    if (polls != quay.RequestCount("pollPairing"))
+    {
+        polls = quay.RequestCount("pollPairing");
+        File.WriteAllText(Path.Combine(folder, "polls.new"), $"{polls}");
+        File.Move(Path.Combine(folder, "polls.new"), Path.Combine(folder, "polls.txt"), true);
+    }
+    await Task.Delay(50);
+}
+
+async Task Relay(TcpClient client)
+{
+    using (client)
+    {
+        try
+        {
+            using var tls = new SslStream(client.GetStream());
+            await tls.AuthenticateAsServerAsync(certificate);
+            using var plain = new TcpClient();
+            await plain.ConnectAsync(IPAddress.Loopback, new Uri(quay.Url).Port);
+            await Task.WhenAny(tls.CopyToAsync(plain.GetStream()), plain.GetStream().CopyToAsync(tls));
+        }
+        // An app that doesn't trust the certificate, or closes.
+        catch (Exception e) when (e is IOException or System.Security.Authentication.AuthenticationException or SocketException) { }
+    }
+}
