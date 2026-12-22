@@ -42,6 +42,9 @@ it has no public API, so these were compared (December 2026):
   decoded previews in memory until eviction or the end of the session.
   The server also generates private previews for profile photos on the HTTPS
   origin of the configured OIDC issuer. It declines redirects and other hosts.
+  `/v1/me` returns the preview with the photo's URL. Each app keeps both beside
+  the profile's session, so the profile picker can show them while no profile
+  is open.
   Clients start loading the full image immediately, even when a preview has
   yet to arrive. Transparent wordmarks keep their existing treatment because
   BlurHash cannot represent transparency.

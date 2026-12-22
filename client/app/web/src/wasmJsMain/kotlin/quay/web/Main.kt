@@ -58,6 +58,7 @@ fun main() {
 
     ComposeViewport {
         LaunchedEffect(auth) { auth.start() }
+        LaunchedEffect(auth) { auth.keepAvatars() }
         LocalizedQuayTheme(languageSettings) {
             if (tvRemote != null) {
                 TvHost(tvRemote) {

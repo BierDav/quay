@@ -2,8 +2,13 @@ package quay.desktop
 
 import com.powersync.DatabaseDriverFactory
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import quay.data.di.ActiveProfileHost
+import quay.data.profiles.SavedAvatar
 import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
 import quay.ui.shared.screens.ProfileChoice
@@ -23,6 +28,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Mac's sign-in with several profiles, over the real profile host and PowerSync databases (in a temporary folder),
@@ -32,6 +38,9 @@ class DesktopAuthProfilesTest {
     private val prefs = Preferences.userRoot().node("io/github/bierdav/quay/test-${UUID.randomUUID()}")
     private val dbDir: File = Files.createTempDirectory("quay-auth-test").toFile()
     private val calls = Collections.synchronizedList(mutableListOf<String>())
+
+    /** What /v1/me answers each session; the others are refused. */
+    private val photos = Collections.synchronizedMap(mutableMapOf<String, String>())
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { exchange ->
             calls +=
@@ -45,7 +54,20 @@ class DesktopAuthProfilesTest {
             } else {
                 401
             }
-            exchange.sendResponseHeaders(status, -1)
+            val me = if (exchange.requestURI.path ==
+                "/v1/me"
+            ) {
+                photos[exchange.requestHeaders.getFirst("Authorization")]
+            } else {
+                null
+            }
+            if (me != null) {
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, me.length.toLong())
+                exchange.responseBody.use { it.write(me.toByteArray()) }
+            } else {
+                exchange.sendResponseHeaders(status, -1)
+            }
             exchange.close()
         }
         start()
@@ -105,6 +127,39 @@ class DesktopAuthProfilesTest {
         auth.back()
         assertIs<DesktopAuthState.ChoosingProfile>(auth.state.value)
     }
+
+    @Test
+    fun `the picker asks once for the photos it never had, and a profile's own is asked for again as it opens`() =
+        runBlocking<Unit> {
+            fun me(profile: SavedProfile, photo: String) =
+                """{"id":"${profile.profileId}","username":"${profile.name}",""" +
+                    """"avatarUrl":"$photo","avatarBlurHash":"hash"}"""
+            val known = grace.copy(avatar = SavedAvatar("https://id.example/grace.png"))
+            photos["Bearer token-ada"] = me(ada, "https://id.example/ada.png")
+            photos["Bearer token-grace"] = me(grace, "https://id.example/grace-2.png")
+            prefs.put("profiles", SavedProfiles().signedIn(ada).signedIn(known).encode())
+            val keeping = launch { auth.keepAvatars() }
+            suspend fun pickerWith(vararg urls: String) = withTimeout(10.seconds) {
+                auth.state.first { state ->
+                    state is DesktopAuthState.ChoosingProfile && state.profiles.map { it.avatarUrl } == urls.toList()
+                }
+            }
+
+            auth.start()
+            val picker = pickerWith("https://id.example/ada.png", "https://id.example/grace.png")
+            assertEquals("hash", assertIs<DesktopAuthState.ChoosingProfile>(picker).profiles.first().avatarBlurHash)
+            assertTrue(calls.none { it.endsWith("token-grace") }, "calls: $calls")
+
+            auth.choose(ProfileChoice(grace.profileId, grace.name, origin))
+            withTimeout(10.seconds) {
+                while (SavedProfiles.decode(prefs.get("profiles", null)).profiles.last().avatar?.blurHash == null) {
+                    delay(20)
+                }
+            }
+            auth.switchProfile()
+            pickerWith("https://id.example/ada.png", "https://id.example/grace-2.png")
+            keeping.cancel()
+        }
 
     @Test
     fun `the one session kept before opens by itself and becomes the first profile`() = runBlocking<Unit> {

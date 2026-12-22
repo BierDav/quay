@@ -599,6 +599,13 @@ func remux(
 	return remuxSource(ctx, dir, input, nil, probe, out, crop, progress, live)
 }
 
+// fragmentEncoderTimeBase is the clock of the pictures encoded for a batch. By
+// default it ticks once per frame. Matroska rounds timestamps to milliseconds,
+// so in a batch that starts between two ticks, neighboring frames round to the
+// same one and FFmpeg aborts, on every retry. The MP4 track timescale follows
+// this clock; 24000 is what 23.976 fps sources got from the default.
+const fragmentEncoderTimeBase = "1/24000"
+
 // remuxSource also accepts a non-seekable fragmented MP4 on stdin. Each
 // batch retains its input frame cadence, including when its first PTS is nonzero.
 func remuxSource(
@@ -627,7 +634,7 @@ func remuxSource(
 		if out.Video.Codec == "hevc" {
 			preset = "ultrafast"
 		}
-		args = append(args, "-preset:v:0", preset, "-fps_mode:v:0", "passthrough")
+		args = append(args, "-preset:v:0", preset, "-fps_mode:v:0", "passthrough", "-enc_time_base:v:0", fragmentEncoderTimeBase)
 	}
 	fallback := fallbackVideo(probe, out.Video)
 	if fallback != nil {
@@ -644,7 +651,7 @@ func remuxSource(
 		args = appendFallbackCodec(args, 1, fallback, crop)
 		if source != nil {
 			// A fresh CFR encoder can fill the initial PTS offset with duplicate frames.
-			args = append(args, "-fps_mode:v:1", "passthrough")
+			args = append(args, "-fps_mode:v:1", "passthrough", "-enc_time_base:v:1", fragmentEncoderTimeBase)
 		}
 		if live != nil {
 			live.fallback = fallback
