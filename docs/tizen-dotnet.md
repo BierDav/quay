@@ -66,6 +66,10 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
     their own in lists and maps. Naming all libraries only makes the program bigger.
   - `eng/MissingMembers.cs` ends a native test program with an error on any "Missing … member" and "missing native code" message,
     also when the code caught the exception.
+  - **Sizes on Linux x64:** `ScreensAot`, which has all of Quay and Compose, is 68.4 MB (debug build). With the tool before
+    dotktx.compose.tizen#9 it was 58.2 MB: the fix keeps 4,991 methods instead of 2,237, nearly all for Quay's own enums and value
+    classes in helpers with several type parameters. `ApiTestsAot`, which roots every Kotlin assembly, is 43.5 MB, and `DataTestsAot`
+    18.7 MB. Nothing has been built for the TV's armel yet.
   - Sorting a list or set *of an enum* threw until dotktx.compose.tizen#9. Quay's shared code never does that (searched on
     2026-12-22): its 8 places that sort take classes or map entries.
 
@@ -384,7 +388,7 @@ all seven modules. Loops and mixed widths need the first, wrong values the secon
   needs a fix in DotKt or the Compose port.
 - **Compiling all seven modules is a matter of luck.** The compiler mixes up local variables of different files
   ([clr-notes.md](clr-notes.md)), so a harmless source change can stop the build. core/* alone compiles.
-- **`a ?: b` makes 12 methods invalid,** the only ones of 13,521 that .NET's JIT refuses. They include `heroWatch`,
+- **`a ?: b` makes 12 methods invalid,** the only ones of 13,843 that .NET's JIT refuses. They include `heroWatch`,
   `PlayerScaffold`, opening a video and `QuayUploadConnector.uploadTransaction`, so **saved progress cannot be uploaded yet**.
 
 Only a bug that stops the build is worked around, in a copy that only the TV build compiles (`WORKAROUNDS` in
