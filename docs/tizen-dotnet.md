@@ -488,7 +488,7 @@ all requests with `api/openapi.yaml`.
 | home page, title, ratings, library, search | ✅ |
 | reading and writing progress, and a sync transaction, over the API | ✅ |
 | Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
-| TV sign-in: pairing, declined and expired codes, several profiles and their photos, a default profile, restarting without the server, signing out | ✅ |
+| TV sign-in: pairing, declined and expired codes, several profiles and their photos, a default profile, restarting without the server, signing out; the server's address built in, saved, typed wrongly and changed | ✅ |
 | saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
 | uploading saved progress, retrying it after a 503, dropping it after a 422 | ❌ known: `?:` in `QuayUploadConnector.kt:84` |
 
