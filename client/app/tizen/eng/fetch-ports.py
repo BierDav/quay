@@ -107,10 +107,8 @@ def fetch(repo):
         if sdk in (None, SDK):
             seen.add(package_id)
             (FEED / name).write_bytes(target.read_bytes())
+        # Else on to an older build: the ports are also published for the next SDK, before this build moves to it.
         rows.append((repo, name, sdk or "none", "yes" if sdk in (None, SDK) else "no"))
-        if sdk not in (None, SDK):
-            # Older builds of the same package were made with an older SDK still.
-            seen.add(package_id)
     return rows
 
 

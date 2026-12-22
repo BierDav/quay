@@ -44,7 +44,8 @@ internal static class Program
         var before = Memory();
         var clock = Stopwatch.StartNew();
         _scene = new NativeScene(Host, data, Directory.CreateDirectory(Path.Combine(data, "cache")).FullName, "de-AT");
-        _scene.Init(_surface, _height / 540f);
+        try { _scene.Init(_surface, _height / 540f); }
+        catch { Log(); throw; }
         var created = clock.ElapsedMilliseconds;
         Check("the first frame is drawn", Frame());
         Console.WriteLine($"     start-up: scene created {created} ms, first frame done {clock.ElapsedMilliseconds} ms");
@@ -59,10 +60,15 @@ internal static class Program
         }
         Check($"no GL error", HeadlessGl.Error() == 0);
         _scene.Dispose();
-        foreach (var line in Host.Lines()) Console.WriteLine("     log: " + line);
+        Log();
         foreach (var error in Host.Lines().Where(l => l[0] == '3')) Check(error, false);
         Console.WriteLine(Failures == 0 ? $"Quay scene test passed: {args[1]}" : $"{Failures} checks failed: {args[1]}");
         return Failures == 0 ? 0 : 1;
+    }
+
+    private static void Log()
+    {
+        foreach (var line in Host.Lines()) Console.WriteLine("     log: " + line);
     }
 
     private static void Ask()
@@ -112,7 +118,8 @@ internal static class Program
         _gl.Destroy();
         _gl = new HeadlessGl();
         MakeSurface();
-        _scene.Init(_surface, _height / 540f);
+        try { _scene.Init(_surface, _height / 540f); }
+        catch { Log(); throw; }
         Check("a new GL context is drawn into", Frame());
         Rest();
         See("sign-in-4-new-context");

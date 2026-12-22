@@ -36,7 +36,7 @@ def jar(name):
     path = JARS / f"{SHA256[name]}.zip"
     if not path.exists():
         url = f"{MAVEN}/{name}/{VERSION}/{name}-{VERSION}-sources.jar"
-        for wait in (10, 30, None):
+        for wait in (10, 30, 90, 180, None):  # Maven Central limits CI's shared addresses at times
             try:
                 data = urllib.request.urlopen(url, timeout=60).read()
                 break
