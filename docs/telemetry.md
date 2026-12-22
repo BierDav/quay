@@ -52,11 +52,20 @@ after a seek also become the issues *Stream was slow to start* and *Playback
 stalled*. Their events link to the user's replay. *Playback failed* is an error
 that stopped the stream; the player then retries on its own.
 
+Android times playback on a Cast device too. The browser and the Mac don't: there
+the receiver plays on its own.
+
+## Server
+
+Everything the server and workers log as an error is an issue, with a panic of
+theirs. What fixes itself on the next try is a warning in the log only.
+
 ## Replays
 
 A replay records while the user touches, types, scrolls or moves the pointer, and
 for 5 seconds after (`ReplayWindow`). The rest is left out, such as the film
-someone watches: only the seconds around a touch of the controls show it. A break of 5 minutes starts a new replay.
+someone watches: only the seconds around a touch of the controls show it. A
+break of 5 minutes starts a new replay.
 
 - **Android**: Sentry's own recorder.
 - **macOS**: Sentry has no recorder for it, so `ReplayRecorder` makes one: a

@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,6 +64,7 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
         interacted()
         SentrySink(onClose = {
             recorder = null
+            sender.cancel()
             Sentry.endSession()
         })
     }
@@ -88,8 +90,11 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
         LaunchedEffect(layer) {
             while (true) {
                 wake.receive()
-                while (recorder?.wantsFrame(System.currentTimeMillis()) == true) {
-                    capture.take(layer)?.let { recorder?.frame(it, System.currentTimeMillis()) }
+                while (true) {
+                    val current = recorder?.takeIf { it.wantsFrame(System.currentTimeMillis()) } ?: break
+                    val frame = capture.take(layer)
+                    // Taking it takes a moment, in which another server's Sentry may have come.
+                    if (frame != null && recorder === current) current.frame(frame, System.currentTimeMillis())
                     delay(FRAME_MS)
                 }
             }

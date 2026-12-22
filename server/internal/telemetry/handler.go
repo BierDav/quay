@@ -25,7 +25,7 @@ func (h handler) Handle(ctx context.Context, record slog.Record) error {
 	event.Level = sentry.LevelError
 	event.Message = record.Message
 	event.Timestamp = record.Time
-	details := sentry.Context{"message": record.Message}
+	details := sentry.Context{}
 	add := func(attr slog.Attr) {
 		if err, ok := attr.Value.Any().(error); ok && (attr.Key == "error" || attr.Key == "err") {
 			event.SetException(err, maxErrorDepth)

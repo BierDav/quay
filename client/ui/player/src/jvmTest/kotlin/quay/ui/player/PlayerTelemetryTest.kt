@@ -131,8 +131,6 @@ class PlayerTelemetryTest {
 
         override fun problem(kind: String, title: String, attributes: Map<String, Any>) = Unit
 
-        override fun error(error: Throwable, where: String) = Unit
-
         override fun user(account: TelemetryAccount?) = Unit
 
         override fun close() = Unit

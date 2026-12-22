@@ -23,10 +23,6 @@ internal class SentrySink(private val onClose: () -> Unit = {}) : TelemetrySink 
         Sentry.captureEvent(event)
     }
 
-    override fun error(error: Throwable, where: String) {
-        Sentry.captureException(error) { scope -> scope.setTag("where", where) }
-    }
-
     override fun user(account: TelemetryAccount?) = Sentry.setUser(
         account?.let {
             User().apply {
@@ -38,6 +34,11 @@ internal class SentrySink(private val onClose: () -> Unit = {}) : TelemetrySink 
 
     override fun close() {
         onClose()
+        // Runs on the UI thread, which must not wait for a Sentry that doesn't answer.
+        Sentry.getCurrentScopes().options.apply {
+            flushTimeoutMillis = 0
+            shutdownTimeoutMillis = 0
+        }
         Sentry.close()
     }
 }

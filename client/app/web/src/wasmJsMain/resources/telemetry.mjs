@@ -16,6 +16,8 @@ let canvasReplay = null;
 /** What was reported while the SDK still loaded. */
 let waiting = [];
 let started = false;
+/** The SDK records replays only once per page load. */
+let used = false;
 let canvasKept = false;
 let recordUntil = 0;
 let frameTimer = null;
@@ -63,13 +65,22 @@ function appCanvas() {
     return null;
 }
 
+const recording = () => performance.now() < recordUntil;
+
+/** The app takes a sign-in code out of the address as it starts; a replay would show the address with it. */
+async function signInCodeGone() {
+    while (new URLSearchParams(window.location.search).has('code')) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+}
+
 function onInput() {
     recordUntil = performance.now() + TAIL_MS;
     if (frameTimer === null) takeFrame();
 }
 
 function takeFrame() {
-    if (!canvasReplay || performance.now() >= recordUntil) {
+    if (!canvasReplay || !recording()) {
         frameTimer = null;
         return;
     }
@@ -84,20 +95,29 @@ function withSdk(report) {
     else waiting.push(report);
 }
 
-/** Starts reporting; `beforeApp` when Compose has not made its canvas yet, without which there are no replays. */
+/**
+ * Starts reporting; `beforeApp` when Compose has not made its canvas yet, without which there are no replays. After a
+ * `stop`, the next page load starts it again.
+ */
 export function start(dsn, environment, release, beforeApp) {
+    if (used) return;
+    used = true;
     started = true;
     if (beforeApp) keepCanvasPictures();
-    import('@sentry/browser').then((sentry) => {
+    Promise.all([import('@sentry/browser'), signInCodeGone()]).then(([sentry]) => {
         if (!started) return;
         const integrations = [];
         if (canvasKept) {
+            recordUntil = performance.now() + TAIL_MS;
             canvasReplay = sentry.replayCanvasIntegration({ enableManualSnapshot: true, quality: 'medium' });
             integrations.push(
                 sentry.replayIntegration({
                     maskAllText: false,
                     blockAllMedia: false,
-                    beforeAddRecordingEvent: redactedDeep,
+                    // A video's address opens the stream.
+                    block: ['video'],
+                    // The requests and log lines of a film nobody touches are left out like its pictures.
+                    beforeAddRecordingEvent: (event) => (recording() ? redactedDeep(event) : null),
                 }),
                 canvasReplay,
             );
@@ -109,6 +129,12 @@ export function start(dsn, environment, release, beforeApp) {
             integrations,
             replaysSessionSampleRate: 1,
             replaysOnErrorSampleRate: 1,
+            beforeSend: (event) => {
+                for (const part of ['message', 'exception', 'request', 'extra', 'contexts', 'tags']) {
+                    if (event[part]) event[part] = redactedDeep(event[part]);
+                }
+                return event;
+            },
             beforeBreadcrumb: (breadcrumb) => {
                 // Every few seconds of a film are a request of their own.
                 const segment = String(breadcrumb.data?.url ?? '').includes('/stream/');
@@ -116,14 +142,10 @@ export function start(dsn, environment, release, beforeApp) {
                 return redactedDeep(breadcrumb);
             },
         });
-        // Runs on replays too, which list the addresses they were at.
+        // A replay lists the addresses it was at, and passes no `beforeSend`.
         client?.addEventProcessor((event) => {
-            if (event.message) event.message = redacted(event.message);
             if (event.request) event.request = redactedDeep(event.request);
             if (event.urls) event.urls = redactedDeep(event.urls);
-            for (const exception of event.exception?.values ?? []) {
-                if (exception.value) exception.value = redacted(exception.value);
-            }
             return event;
         });
         sdk = sentry;
@@ -135,8 +157,17 @@ export function start(dsn, environment, release, beforeApp) {
         }
     }).catch((error) => {
         // Blocked or offline: the app works without.
+        started = false;
         waiting = [];
         console.warn('Telemetry did not load', error);
+    });
+}
+
+/** The page's version, once the server said; what was saved is the last visit's. */
+export function release(name) {
+    withSdk((sentry) => {
+        const client = sentry.getClient();
+        if (client) client.getOptions().release = name;
     });
 }
 
@@ -145,8 +176,10 @@ export function stop() {
     waiting = [];
     canvasReplay = null;
     INPUT.forEach((type) => window.removeEventListener(type, onInput, { capture: true }));
-    sdk?.close();
+    const ended = sdk;
     sdk = null;
+    // What a replay recorded until now is sent first.
+    Promise.resolve(ended?.getReplay()?.stop()).finally(() => ended?.close());
 }
 
 export function distribution(name, value, unit, attributes) {
@@ -159,15 +192,6 @@ export function problem(kind, title, attributes) {
         fingerprint: [kind],
         tags: JSON.parse(attributes),
     }));
-}
-
-export function error(name, message, stack, where) {
-    withSdk((sentry) => {
-        const failure = new Error(message);
-        failure.name = name;
-        failure.stack = stack;
-        sentry.captureException(failure, { tags: { where } });
-    });
 }
 
 /** Whose reports the next ones are; an empty `id` is nobody's. */

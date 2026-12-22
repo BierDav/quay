@@ -64,6 +64,7 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	defer telemetry.Flush()
 	var err error
 	switch os.Args[1] {
 	case "server":
@@ -85,7 +86,8 @@ func run() int {
 	}
 
 	if err != nil {
-		logger.Error("quay exited with error", "error", err)
+		// The default logger reports to Sentry once that has started.
+		slog.Error("quay exited with error", "error", err)
 		return 1
 	}
 	return 0
@@ -96,11 +98,10 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger, flush, err := telemetry.Start(cfg.Sentry, "server", version, logger)
+	logger, err = telemetry.Start(cfg.Sentry, "server", version, logger)
 	if err != nil {
 		return err
 	}
-	defer flush()
 	slog.SetDefault(logger)
 	s, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -268,11 +269,10 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger, flush, err := telemetry.Start(cfg.Sentry, "worker", version, logger)
+	logger, err = telemetry.Start(cfg.Sentry, "worker", version, logger)
 	if err != nil {
 		return err
 	}
-	defer flush()
 	slog.SetDefault(logger)
 	s, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -292,8 +292,8 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
 	var background sync.WaitGroup
 	if !packageOnly {
-		background.Go(func() { skipdb.Run(ctx, s, logger) })
-		background.Go(func() { artwork.Run(ctx, s, logger) })
+		background.Go(telemetry.Guarded(func() { skipdb.Run(ctx, s, logger) }))
+		background.Go(telemetry.Guarded(func() { artwork.Run(ctx, s, logger) }))
 	}
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
 	background.Wait()

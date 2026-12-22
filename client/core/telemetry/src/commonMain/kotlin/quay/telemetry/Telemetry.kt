@@ -13,9 +13,6 @@ interface TelemetrySink {
     /** Something that went wrong for the user without an exception; those of one [kind] make up one issue. */
     fun problem(kind: String, title: String, attributes: Map<String, Any>)
 
-    /** An exception the app handled, met while doing [where]. */
-    fun error(error: Throwable, where: String)
-
     /** Whose reports the next ones are; null while nobody is signed in. */
     fun user(account: TelemetryAccount?)
 
@@ -39,10 +36,6 @@ object Telemetry {
 
     fun problem(kind: String, title: String, attributes: Map<String, Any> = emptyMap()) {
         sink?.problem(kind, title, attributes.redacted())
-    }
-
-    fun error(error: Throwable, where: String) {
-        sink?.error(error, where)
     }
 
     internal fun user(account: TelemetryAccount?) {
