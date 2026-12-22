@@ -36,6 +36,7 @@
                  Include="$(QuayClientDir)core/ui/build/generated/compose/resourceGenerator/kotlin/common*/**/*.kt" />
     <!-- Copies of shared files with a workaround for a DotKt bug take the place of the originals (eng/adapt-sources.py). -->
     <_QuayAdapted Include="artifacts/adapted/shared/**/*.kt" />
+    <_QuayAdapted Condition="'$(QuayModules)' != 'all'" Remove="artifacts/adapted/shared/ui/**" />
     <DotKtCommon Remove="@(_QuayAdapted->'$(QuayClientDir)%(RecursiveDir)%(Filename)%(Extension)')" />
     <DotKtCommon Include="@(_QuayAdapted)" />
     <!-- kotc takes every source positionally; DotKtCommon only tags which of them are common. The SDK's default
@@ -60,6 +61,8 @@
     <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />
     <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
     <PackageReference Condition="'$(QuayModules)' != 'data'" Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
+    <!-- ProfileChoice.kt is marked @Immutable. Otherwise this comes with the Compose runtime. -->
+    <PackageReference Condition="'$(QuayModules)' == 'data'" Include="DotKtX.AndroidX.Compose.Runtime.Annotation" Version="$(QuayCiVersion)" />
     <PackageReference Include="@(QuayClrPackage)" Version="$(QuayCiVersion)" />
   </ItemGroup>
 </Project>

@@ -37,6 +37,10 @@ private class Tv(server: FakeQuay, dir: String) {
         return auth.state.first { it is TizenAuthState.SignedIn } as TizenAuthState.SignedIn
     }
 
+    val actions = auth.actions(scope)
+
+    fun profile(id: String) = auth.profiles.value.single { it.id == id }
+
     fun keepAvatars() = scope.launch { auth.keepAvatars() }
 
     suspend fun close() {
@@ -112,7 +116,6 @@ fun tizenAuthTests() {
                 tv.auth.start()
                 quay.server.AnswerNextPoll("approved")
                 tv.signInByPhone()
-                tv.auth.switchProfile()
                 tv.auth.addProfile()
                 assertEquals(true, tv.auth.signedOut().canGoBack)
                 tv.auth.back()
@@ -129,9 +132,24 @@ fun tizenAuthTests() {
                 tv.auth.withSignedInApi(ALICE) { it.auth.getMe() }
                 assertEquals("Bearer session-1", quay.server.Last("getMe", "headers", "Authorization"))
 
-                tv.auth.signOut()
+                tv.auth.choose(tv.profile(BOB))
+                assertEquals("Bob", tv.auth.signedIn().name)
+                assertEquals(listOf(ALICE, BOB), tv.auth.profiles.value.map { it.id })
+                tv.auth.openAtStartup(tv.profile(BOB))
+            }
+            withTv(quay.server, dir) { tv ->
+                tv.auth.start()
+                assertEquals("Bob", tv.auth.signedIn().name, "the default profile opens without asking")
+                assertEquals(listOf(false, true), tv.auth.profiles.value.map { it.default })
+
+                // One that isn't open, as the settings do it.
+                tv.actions.signOut(tv.profile(ALICE))
+                withTimeout(10_000) { tv.auth.profiles.first { it.size == 1 } }
                 assertEquals("Bearer session-1", quay.server.Last("revokeSession", "headers", "Authorization"))
-                assertEquals(listOf(BOB), tv.auth.choosing().profiles.map { it.id })
+                assertEquals("Bob", tv.auth.signedIn().name)
+                assertEquals(null, tv.auth.signedIn().error)
+                tv.auth.signOut(tv.profile(BOB))
+                assertEquals(false, tv.auth.signedOut().canGoBack)
             }
         }
     }
@@ -150,7 +168,8 @@ fun tizenAuthTests() {
                 // As a version without photos kept it.
                 val kept = store.load()
                 store.save(kept.copy(profiles = kept.profiles.map { it.copy(avatar = null) }))
-                tv.auth.switchProfile()
+                tv.auth.addProfile()
+                tv.auth.back()
                 val shown = withTimeout(10_000) {
                     tv.auth.state.first { it is TizenAuthState.ChoosingProfile && it.profiles.single().avatarUrl != null }
                 } as TizenAuthState.ChoosingProfile
@@ -168,12 +187,12 @@ fun tizenAuthTests() {
                 quay.server.AnswerNextPoll("approved")
                 tv.signInByPhone()
                 quay.server.FailNext("revokeSession", 503)
-                tv.auth.signOut()
-                assertEquals("Could not sign out.", tv.auth.signedIn().error)
+                tv.auth.signOut(tv.profile(ALICE))
+                assertEquals("Could not sign out. Try again when online.", tv.auth.signedIn().error)
                 assertEquals(1, ProfileStore(dir).load().profiles.size)
 
                 quay.server.ExpireSessions()
-                tv.auth.signOut()
+                tv.auth.signOut(tv.profile(ALICE))
                 assertEquals(null, tv.auth.signedOut().error)
                 assertEquals(0, ProfileStore(dir).load().profiles.size)
             }

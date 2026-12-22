@@ -2,12 +2,14 @@ package quay.tizen.auth
 
 import com.powersync.connectors.PowerSyncCredentials
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
@@ -24,8 +26,9 @@ import quay.data.sync.QuayConnectionFactory
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.TvPairing
 import quay.ui.shared.pairing.TvPairingRunner
+import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
-import quay.ui.shared.screens.toChoice
+import quay.ui.shared.screens.toChoices
 
 sealed interface TizenAuthState {
     data object Starting : TizenAuthState
@@ -41,12 +44,12 @@ sealed interface TizenAuthState {
 
 /**
  * Who is signed in on this TV, as WebAuth keeps it in the browser, with one difference: there is no web page in the app
- * to sign in on, so another device approves the TV's code ([pair]). Each profile keeps its own session in [profiles].
+ * to sign in on, so another device approves the TV's code ([pair]). Each profile keeps its own session in [store].
  */
 class TizenAuth(
     private val host: ActiveProfileHost,
     private val connections: QuayConnectionFactory,
-    private val profiles: ProfileStore,
+    private val store: ProfileStore,
     /** The origin of the Quay server, as in `https://quay.example.com`. */
     val server: String,
     /** What the phone shows when it asks whether to sign this TV in. */
@@ -55,15 +58,20 @@ class TizenAuth(
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<TizenAuthState>(TizenAuthState.Starting)
     val state: StateFlow<TizenAuthState> = mutableState.asStateFlow()
+    private val mutableProfiles = MutableStateFlow<List<ProfileChoice>>(emptyList())
+
+    /** The profiles signed in here, the open one among them. */
+    val profiles: StateFlow<List<ProfileChoice>> = mutableProfiles.asStateFlow()
     private var currentSession: SavedProfile? = null
 
-    /** Opens the only profile kept here, or asks which one or to sign in. Works without the server. */
+    /** Opens the default or only profile kept here, or asks which one or to sign in. Works without the server. */
     suspend fun start() = mutex.withLock {
         if (mutableState.value != TizenAuthState.Starting) return@withLock
         val kept = load()
+        mutableProfiles.value = kept.toChoices()
         val only = kept.atStartup()
         mutableState.value = when {
-            only != null -> recover(TizenAuthState.SignedOut("Could not open your profile.")) { connect(only) }
+            only != null -> recover(notOpened(kept, only)) { connect(only) }
             kept.profiles.isNotEmpty() -> choosing(kept)
             else -> TizenAuthState.SignedOut()
         }
@@ -88,7 +96,7 @@ class TizenAuth(
         )
         // Kept only once its profile opened, so a failure leaves nothing behind.
         val failed = TizenAuthState.SignedOut("Sign-in failed. Try again.", signedOut.canGoBack)
-        mutableState.value = recover(failed) { connect(paired).also { profiles.save(load().signedIn(paired)) } }
+        mutableState.value = recover(failed) { openKept(paired, load().signedIn(paired)) }
         mutableState.value is TizenAuthState.SignedIn
     }
 
@@ -112,7 +120,7 @@ class TizenAuth(
             refreshAvatars(asked, ask = { profile, block -> withApi(profile.token, block) }) { profile, avatar ->
                 mutex.withLock {
                     val kept = load().withAvatar(profile, avatar)
-                    profiles.save(kept)
+                    save(kept)
                     val picker = mutableState.value as? TizenAuthState.ChoosingProfile
                     if (picker != null) mutableState.value = choosing(kept, picker.error)
                 }
@@ -120,30 +128,57 @@ class TizenAuth(
         }
     }
 
-    /** Opens [choice], one of the profiles signed in here, with its own session. */
+    /** What the screens do with the profiles signed in here, each in [scope]. */
+    fun actions(scope: CoroutineScope): ProfileActions = object : ProfileActions {
+        override fun pick(profile: ProfileChoice) {
+            scope.launch { choose(profile) }
+        }
+
+        override fun add() {
+            scope.launch { addProfile() }
+        }
+
+        override fun setDefault(profile: ProfileChoice?) {
+            scope.launch { openAtStartup(profile) }
+        }
+
+        override fun signOut(profile: ProfileChoice) {
+            scope.launch { this@TizenAuth.signOut(profile) }
+        }
+    }
+
+    /** Whether a profile is open or being picked, rather than one opening or signing in just now. */
+    private fun canLeaveProfile() =
+        mutableState.value is TizenAuthState.ChoosingProfile || mutableState.value is TizenAuthState.SignedIn
+
+    /** Opens [choice], one of the profiles signed in here, with its own session, closing the one open. */
     suspend fun choose(choice: ProfileChoice) = mutex.withLock {
-        if (mutableState.value !is TizenAuthState.ChoosingProfile) return@withLock
+        if (!canLeaveProfile()) return@withLock
         val kept = load()
         val profile = kept.find(choice.server, choice.id) ?: return@withLock
+        if (currentSession?.sameAs(profile) == true) return@withLock
         mutableState.value = TizenAuthState.Starting
         mutableState.value = recover(choosing(kept, "Could not open ${profile.name}'s profile.")) {
-            connect(profile).also { profiles.save(kept.using(profile)) }
+            closeProfile()
+            openKept(profile, kept.using(profile))
         }
     }
 
-    /** Closes the open profile and asks which one to open. */
-    suspend fun switchProfile() = mutex.withLock {
-        if (mutableState.value !is TizenAuthState.SignedIn) return@withLock
-        mutableState.value = TizenAuthState.Starting
-        closeProfile()
-        mutableState.value = choosing(load())
+    /** Opens [choice] at startup from now on, without asking who is watching; null asks again. */
+    suspend fun openAtStartup(choice: ProfileChoice?) = mutex.withLock {
+        val before = load()
+        val kept = before.withDefault(choice?.let { before.find(it.server, it.id) })
+        // Not kept, it shows as it was.
+        if (runCatching { save(kept) }.isFailure) return@withLock
+        val picker = mutableState.value as? TizenAuthState.ChoosingProfile
+        if (picker != null) mutableState.value = choosing(kept, picker.error)
     }
 
-    /** Signs in another profile, beside those signed in here. */
+    /** Signs in another profile, beside those signed in here; the one open closes for it. */
     suspend fun addProfile() = mutex.withLock {
-        if (mutableState.value is TizenAuthState.ChoosingProfile) {
-            mutableState.value = TizenAuthState.SignedOut(canGoBack = true)
-        }
+        if (!canLeaveProfile()) return@withLock
+        closeProfile()
+        mutableState.value = TizenAuthState.SignedOut(canGoBack = true)
     }
 
     /** Leaves signing in another profile for the profiles signed in here. */
@@ -152,11 +187,17 @@ class TizenAuth(
         if (signedOut.canGoBack) mutableState.value = choosing(load())
     }
 
-    /** Ends the open profile's session on the server and forgets it here; the other profiles stay. */
-    suspend fun signOut() = mutex.withLock {
-        val active = mutableState.value as? TizenAuthState.SignedIn ?: return@withLock
-        val session = currentSession ?: return@withLock
-        val failed = TizenAuthState.SignedIn(active.name, active.store, "Could not sign out.")
+    /** Ends [choice]'s session on the server and forgets it here, open or not; the other profiles stay. */
+    suspend fun signOut(choice: ProfileChoice) = mutex.withLock {
+        val before = mutableState.value
+        val session = load().find(choice.server, choice.id) ?: return@withLock
+        val open = currentSession?.sameAs(session) == true
+        val error = "Could not sign out. Try again when online."
+        val failed = when (before) {
+            is TizenAuthState.SignedIn -> TizenAuthState.SignedIn(before.name, before.store, error)
+            is TizenAuthState.ChoosingProfile -> TizenAuthState.ChoosingProfile(before.profiles, error)
+            else -> return@withLock
+        }
         mutableState.value = recover(failed) {
             withApi(session.token) { client ->
                 val response = client.auth.revokeSession()
@@ -164,9 +205,13 @@ class TizenAuth(
                 check(response.success || response.status == HTTP_UNAUTHORIZED) { "Session revocation failed" }
             }
             val left = load().signedOut(session)
-            profiles.save(left)
-            closeProfile()
-            if (left.profiles.isEmpty()) TizenAuthState.SignedOut() else choosing(left)
+            save(left)
+            if (open) closeProfile()
+            when {
+                !open && before is TizenAuthState.SignedIn -> TizenAuthState.SignedIn(before.name, before.store)
+                left.profiles.isEmpty() -> TizenAuthState.SignedOut()
+                else -> choosing(left)
+            }
         }
     }
 
@@ -182,17 +227,39 @@ class TizenAuth(
 
     /** The profiles kept here for [server]. */
     private fun load(): SavedProfiles {
-        val all = profiles.load()
+        val all = store.load()
         return all.copy(profiles = all.profiles.filter { it.server == server })
     }
 
-    private fun choosing(kept: SavedProfiles, error: String? = null) =
-        TizenAuthState.ChoosingProfile(kept.profiles.map { it.toChoice() }, error)
+    private fun save(kept: SavedProfiles) {
+        store.save(kept)
+        mutableProfiles.value = kept.toChoices()
+    }
+
+    /** What shows when [only] couldn't open at startup: the picker, if there are others to open instead. */
+    private fun notOpened(kept: SavedProfiles, only: SavedProfile): TizenAuthState = if (kept.profiles.size > 1) {
+        choosing(kept, "Could not open ${only.name}'s profile.")
+    } else {
+        TizenAuthState.SignedOut("Could not open your profile.")
+    }
+
+    private fun choosing(kept: SavedProfiles, error: String? = null) = TizenAuthState.ChoosingProfile(kept.toChoices(), error)
 
     private suspend fun closeProfile() {
         if (currentSession == null) return
         currentSession = null
         host.signOut(connections, clearPersistedSession = false)
+    }
+
+    /** Opens [session] and keeps [kept]. When keeping them fails, the profile closes again: it shows as failed. */
+    private suspend fun openKept(session: SavedProfile, kept: SavedProfiles): TizenAuthState.SignedIn {
+        val signedIn = connect(session)
+        val failure = runCatching { save(kept) }.exceptionOrNull()
+        if (failure != null) {
+            closeProfile()
+            throw failure
+        }
+        return signedIn
     }
 
     private suspend fun connect(session: SavedProfile): TizenAuthState.SignedIn {
