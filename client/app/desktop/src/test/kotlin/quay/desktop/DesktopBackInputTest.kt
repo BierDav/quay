@@ -30,7 +30,7 @@ class DesktopBackInputTest {
     @Test
     fun `edge swipe follows the fingers one to one and goes back past the commit point`() = runTest {
         var captures = 0
-        val input = input(onLetGo = { captures++ })
+        val input = input(onCapture = { captures++ })
         val back = RecordingBackHandler(input)
 
         assertEquals(0, input.onScroll(1, 120f, 15f, 2f))
@@ -50,12 +50,21 @@ class DesktopBackInputTest {
     @Test
     fun `fingers that come down without scrolling hold the content until they leave`() = runTest {
         val calls = mutableListOf<String>()
-        val input = input(onTouch = { calls += "touch" }, onLetGo = { calls += "let go" })
+        val input = input(onTouch = { calls += "touch" }, onLift = { calls += "lift" })
 
         assertEquals(0, input.onScroll(5, 0f, 0f, 0f))
         assertEquals(listOf("touch"), calls)
         assertEquals(0, input.onScroll(3, 0f, 0f, 0f))
-        assertEquals(listOf("touch", "let go"), calls)
+        assertEquals(listOf("touch", "lift"), calls)
+
+        // macOS ends a scroll once the fingers rest; they hold on until the trackpad no longer feels them.
+        calls.clear()
+        input.onFingers(2)
+        input.onScroll(1, 500f, 0f, 0f)
+        input.onScroll(2, 500f, 0f, 0f)
+        assertEquals(listOf("touch"), calls)
+        input.onFingers(0)
+        assertEquals(listOf("touch", "lift"), calls)
     }
 
     @Test
@@ -165,12 +174,14 @@ class DesktopBackInputTest {
     private fun TestScope.input(
         canGoForward: Boolean = false,
         onTouch: () -> Unit = {},
-        onLetGo: () -> Unit = {},
+        onLift: () -> Unit = {},
+        onCapture: () -> Unit = {},
     ): DesktopBackInput = DesktopBackInput(
         edgeWidth = 128f,
         normalizeDistance = { it / 1_000f },
         onTouch = onTouch,
-        onLetGo = onLetGo,
+        onLift = onLift,
+        onCapture = onCapture,
         clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
         canGoForward = { canGoForward },
     )

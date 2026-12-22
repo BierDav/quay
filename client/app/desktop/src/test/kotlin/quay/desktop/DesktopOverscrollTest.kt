@@ -137,9 +137,22 @@ class DesktopOverscrollTest {
         mainClock.advanceTimeBy(1_000)
         assertEquals(held, row.position(), "the row holds still under the fingers")
 
-        runOnIdle { trackpad.endPan() }
+        runOnIdle { trackpad.lift() }
+        mainClock.advanceTimeBy(48)
+        val settling = row.position()
+        assertTrue(settling != held, "it settles once they lift")
+        runOnIdle { trackpad.touch() }
+        mainClock.advanceTimeBy(500)
+        assertTrue(row.firstVisibleItemScrollOffset != 0, "and stops again under another touch")
+        // A tap: down and up again before the row gets to run.
+        runOnIdle { trackpad.lift() }
+        mainClock.advanceTimeBy(48)
+        runOnIdle {
+            trackpad.touch()
+            trackpad.lift()
+        }
         mainClock.advanceTimeBy(1_000)
-        assertEquals(0, row.firstVisibleItemScrollOffset, "it lines up once they lift")
+        assertEquals(0, row.firstVisibleItemScrollOffset, "it lines up")
         assertTrue(abs(row.position() - held) <= 50, "with the closest card")
 
         // Caught again, but this time the fingers drag the row on before they lift.
@@ -160,6 +173,7 @@ class DesktopOverscrollTest {
         assertEquals(caught - 30, row.position(), "the row follows the fingers")
         onRoot().performTrackpadInput {
             advanceEventTime(500)
+            trackpad.lift()
             panEnd()
         }
         mainClock.advanceTimeBy(1_000)

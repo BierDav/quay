@@ -76,28 +76,42 @@ private class TrackpadPan : TrackpadBackLink {
 
     /** Fingers resting on the trackpad, until they lift; null while none do. */
     private var touching: CompletableJob? = null
-    private val flings = mutableSetOf<Job>()
+    private val flings = mutableSetOf<Fling>()
 
     /** Containers whose fling the fingers stopped, as long as this pan hasn't scrolled them itself. */
     val held = mutableSetOf<TrackpadStretch>()
 
+    private class Fling(val container: TrackpadStretch, val job: Job) {
+        /** The touch that stopped it, if one did. */
+        var stoppedBy: Job? = null
+    }
+
     override fun touch() {
-        if (touching == null) touching = Job()
-        flings.toList().forEach(Job::cancel)
+        val touch = touching ?: Job().also { touching = it }
+        flings.forEach {
+            it.stoppedBy = touch
+            held += it.container
+            it.job.cancel()
+        }
+    }
+
+    override fun lift() {
+        touching?.complete()
+        touching = null
     }
 
     /** Runs [fling] and returns what it left, or null once fingers that came down on it have lifted again. */
     suspend fun flingUntilTouched(container: TrackpadStretch, fling: suspend () -> Velocity): Velocity? =
         coroutineScope {
-            val running = async(start = CoroutineStart.UNDISPATCHED) { fling() }
+            val job = async(start = CoroutineStart.UNDISPATCHED) { fling() }
+            val running = Fling(container, job)
             flings += running
             try {
-                running.await()
+                job.await()
             } catch (interrupted: CancellationException) {
                 // Without fingers down, another scroll took over.
-                val touch = touching ?: throw interrupted
+                val touch = running.stoppedBy ?: throw interrupted
                 ensureActive()
-                held += container
                 touch.join()
                 null
             } finally {
@@ -108,7 +122,7 @@ private class TrackpadPan : TrackpadBackLink {
     override fun endPan() = letGo(Offset.Zero)
 
     /** The fingers lifted: what they stretched carries on at their speed before it springs back. */
-    fun lift(timeMillis: Long) {
+    fun release(timeMillis: Long) {
         // Fingers that rested before lifting have no speed left; the tracker only sees that with a last position.
         fingers.addPosition(timeMillis, travel)
         val velocity = fingers.calculateVelocity()
@@ -122,8 +136,6 @@ private class TrackpadPan : TrackpadBackLink {
         travel = Offset.Zero
         stretched.forEach { it.release(velocity) }
         stretched.clear()
-        touching?.complete()
-        touching = null
     }
 
     fun track(timeMillis: Long, delta: Offset) {
@@ -166,7 +178,7 @@ private fun Modifier.trackpadEdges(pan: TrackpadPan): Modifier = onGloballyPosit
                 val event = awaitPointerEvent(PointerEventPass.Final)
                 val change = event.changes.firstOrNull() ?: continue
                 when (type) {
-                    PointerEventType.PanEnd -> pan.lift(change.uptimeMillis)
+                    PointerEventType.PanEnd -> pan.release(change.uptimeMillis)
 
                     PointerEventType.PanMove -> {
                         val delta = -change.panOffset
@@ -255,14 +267,14 @@ private class TrackpadStretch(scope: CoroutineScope, private val pan: TrackpadPa
 
     override suspend fun applyToFling(velocity: Velocity, performFling: suspend (Velocity) -> Velocity) {
         motion.release()
-        val left = pan.flingUntilTouched(this) { velocity - performFling(velocity) }
-        if (left != null) {
+        var speed = velocity
+        do {
+            val left = pan.flingUntilTouched(this) { speed - performFling(speed) }
             // A fling that ran into the edge stretches the content with the speed it had left, as on Android.
-            motion.absorb(Offset(left.x, left.y))
-        } else if (pan.held.remove(this)) {
-            // Let go where the fingers stopped it, so a row that snaps still lines up.
-            performFling(Velocity.Zero)
-        }
+            if (left != null) motion.absorb(Offset(left.x, left.y))
+            // Let go where the fingers stopped it, a row that snaps still lines up, unless they stop that too.
+            speed = Velocity.Zero
+        } while (left == null && pan.held.remove(this))
     }
 
     private companion object {

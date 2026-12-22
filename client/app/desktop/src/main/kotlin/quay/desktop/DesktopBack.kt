@@ -33,7 +33,10 @@ internal interface TrackpadBackLink {
     /** Fingers came down on the trackpad to scroll: what still flings holds still under them. */
     fun touch()
 
-    /** The back swipe took the gesture, or the fingers left without scrolling: stretches and held content let go. */
+    /** They left the trackpad again, wherever the pointer is: what they held still settles. */
+    fun lift()
+
+    /** The back swipe took the gesture: stretches let go. */
     fun endPan()
 }
 
@@ -54,7 +57,8 @@ internal fun DesktopBack(
             edgeWidth,
             normalizeDistance = { it / contentWidth.coerceAtLeast(1f) },
             onTouch = trackpad::touch,
-            onLetGo = trackpad::endPan,
+            onLift = trackpad::lift,
+            onCapture = trackpad::endPan,
             canGoForward = { forward.canGoForward },
         )
     }
@@ -94,7 +98,8 @@ internal class DesktopBackInput(
     private val edgeWidth: Float,
     private val normalizeDistance: (Float) -> Float,
     private val onTouch: () -> Unit = {},
-    private val onLetGo: () -> Unit = {},
+    private val onLift: () -> Unit = {},
+    private val onCapture: () -> Unit = {},
     private val clock: () -> Long = System::nanoTime,
     private val canGoForward: () -> Boolean = { false },
 ) : NavigationEventInput() {
@@ -149,9 +154,7 @@ internal class DesktopBackInput(
     // Called on the AppKit thread by the window's local NSEvent monitor.
     @Suppress("unused")
     fun onScroll(phase: Int, x: Float, dx: Float, dy: Float): Int {
-        if (phase == MAY_BEGIN || phase == BEGAN) onTouch()
-        if (phase == MAY_BEGIN) return PASS
-        if (phase == CANCELLED) onLetGo()
+        followTouch(phase)
         if (dx != 0f) lastDx = dx
         if (phase == BEGAN) begin(x)
         if (phase == ENDED || phase == CANCELLED) return end(phase)
@@ -162,6 +165,17 @@ internal class DesktopBackInput(
         vertical += dy
         if (!started && !startIfHorizontal()) return PASS
         return followSwipe(dx)
+    }
+
+    private fun followTouch(phase: Int) = when (phase) {
+        MAY_BEGIN, BEGAN -> onTouch()
+
+        CANCELLED -> onLift()
+
+        // Fingers that only rest still hold the content; onFingers tells when they lift.
+        ENDED -> if (fingers <= 0) onLift() else Unit
+
+        else -> Unit
     }
 
     private fun begin(x: Float) {
@@ -250,6 +264,7 @@ internal class DesktopBackInput(
     @Suppress("unused")
     fun onFingers(count: Int) {
         fingers = count
+        if (count == 0) onLift()
         if (count == 0 && forwardHeld) releaseForward(lifted = true)
         if (count == 0 && held) {
             held = false
@@ -291,7 +306,7 @@ internal class DesktopBackInput(
         val eligible = candidate || pulledBack
         if (!eligible || horizontal < INTENT_DISTANCE || horizontal < verticalTravel * 2f) return false
         started = true
-        onLetGo()
+        onCapture()
         dispatchOnBackStarted(NavigationEvent(swipeEdge = NavigationEvent.EDGE_LEFT, touchX = touchX))
         return true
     }
