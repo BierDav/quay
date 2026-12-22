@@ -8,7 +8,7 @@
     <OutputType>Library</OutputType>
     <AssemblyName>Quay.Tizen</AssemblyName>
     <RootNamespace>quay.tizen</RootNamespace>
-    <!-- QuayModules=data stops after core/api and core/data, which need no Compose; core adds core/player and core/ui. -->
+    <!-- QuayModules=data stops after core/api and core/data, which need no Compose; core adds core/telemetry, core/player and core/ui. -->
     <QuayModules Condition="'$(QuayModules)' == ''">all</QuayModules>
     <DotKtKotcOptions>-Xexpect-actual-classes -opt-in=kotlin.ExperimentalMultiplatform -opt-in=kotlin.time.ExperimentalTime -opt-in=kotlin.uuid.ExperimentalUuidApi</DotKtKotcOptions>
     <DotKtKotcOptions Condition="'$(QuayModules)' != 'data'">$(DotKtKotcOptions) -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
@@ -19,6 +19,7 @@
   <ItemGroup>
     <DotKtCommon Include="$(QuayClientDir)core/api/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Include="$(QuayClientDir)core/data/src/commonMain/kotlin/**/*.kt" />
+    <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/telemetry/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/player/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/ui/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)ui/shared/src/commonMain/kotlin/**/*.kt" />

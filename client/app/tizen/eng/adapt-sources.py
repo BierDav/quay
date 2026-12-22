@@ -37,6 +37,8 @@ WORKAROUNDS = [
             if (files == null) null else files.get(name)
         }?.let { return it }
 """),
+    ("core/player/src/commonMain/kotlin/quay/player/PlaybackTelemetry.kt", FUN_INTERFACE,
+     ".collect(meter::update)", ".collect { meter.update(it) }"),
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
      ".collect(keeper::setStack)", ".collect { keeper.setStack(it) }"),
     ("ui/player/src/commonMain/kotlin/quay/ui/player/ConnectPlayerReceiver.kt", FUN_INTERFACE,
