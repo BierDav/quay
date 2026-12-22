@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 FEED = HERE / "artifacts" / "feed"
 DOWNLOADS = HERE / "artifacts" / "feed-downloads"
-REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "kotlinx-datetime", "ktor", "koin", "coil", "MaterialKolor"]
+REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "kotlinx-datetime", "ktor", "koin", "coil", "MaterialKolor", "haze"]
 # In dotktx.compose.tizen, branch clr/aot.
 AOT_ROOTS = "01c80b1f5"
 SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]

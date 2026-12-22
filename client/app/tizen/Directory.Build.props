@@ -57,10 +57,12 @@
     <QuayClrPackage Include="DotKtX.Coil3.Compose" />
     <QuayClrPackage Include="DotKtX.Coil3.Network.Ktor3" />
     <QuayClrPackage Include="DotKtX.Coil3.Svg" />
-    <!-- BierDav/kotlinx-datetime and BierDav/MaterialKolor (clr/dotkt); nobody has started on Haze. Nucleus is on BierDav/dotktx.compose.tizen (clr/player) -->
+    <!-- BierDav/kotlinx-datetime, BierDav/MaterialKolor and BierDav/haze (clr/dotkt) -->
     <QuayClrPackage Include="DotKtX.Kotlinx.DateTime" />
     <QuayClrPackage Include="DotKtX.MaterialKolor.Utilities" />
-    <QuayClrPackage Include="DotKtX.ChrisBanes.Haze" />
+    <QuayClrPackage Include="DotKtX.Haze" />
+    <QuayClrPackage Include="DotKtX.Haze.Blur" />
+    <!-- BierDav/dotktx.compose.tizen (clr/player) -->
     <QuayClrPackage Include="DotKtX.Nucleus.MediaPlayer" />
     <QuayClrPackage Condition="'$(QuayModules)' == 'data'" Remove="@(QuayClrPackage->WithMetadataValue('Data', ''))" />
   </ItemGroup>
