@@ -2,6 +2,7 @@
   <!-- The API tests compiled ahead of time; ../../../clrLib/tests/Aot explains the choices. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <KotlinProgram>ApiTests</KotlinProgram>
     <TargetFramework>net11.0</TargetFramework>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -11,17 +12,6 @@
   <ItemGroup>
     <ProjectReference Include="../ApiTests.ktproj" />
   </ItemGroup>
-  <!-- What DotKt reaches only through reflection and rooting an assembly doesn't keep, such as members of collection
-       interfaces. The tool comes from eng/fetch-ports.py. -->
-  <PropertyGroup>
-    <_AotRoots>$(BaseIntermediateOutputPath)roots.rd.xml</_AotRoots>
-  </PropertyGroup>
-  <ItemGroup>
-    <RdXmlFile Include="$(_AotRoots)" />
-  </ItemGroup>
-  <Target Name="ListAotRoots" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="ResolveReferences">
-    <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)../../../artifacts/AotRoots&quot; -- &quot;@(ReferencePath->WithMetadataValue('Filename', 'ApiTests')->'%(RootDir)%(Directory)')&quot; &quot;$(_AotRoots)&quot; ApiTests Quay.Tizen" StandardOutputImportance="low" />
-  </Target>
   <!-- Every Kotlin assembly, whatever the ports' packages bring along. -->
   <Target Name="RootKotlin" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="PrepareForILLink">
     <ItemGroup>
@@ -31,4 +21,5 @@
     </ItemGroup>
   </Target>
   <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../eng/AotRoots.targets" />
 </Project>

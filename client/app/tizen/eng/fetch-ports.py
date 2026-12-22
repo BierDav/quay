@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fills artifacts/feed with the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
 artifacts/missing-packages.props with the packages Quay needs that nobody has published yet. Also fetches AotRoots, the
-tool that lists what NativeAOT must keep.
+tool that lists what NativeAOT must keep; with --aot-roots only that.
 
 DotKt has no stable binary interface, so only packages built with the DotKt version in global.json count, and of those
 the newest of each. Prints a Markdown table of what it found.
@@ -108,11 +108,13 @@ def fetch_aot_roots():
     target = HERE / "artifacts" / "AotRoots"
     target.mkdir(parents=True, exist_ok=True)
     for name in ("AotRoots.csproj", "Program.cs"):
-        path = f"repos/BierDav/dotktx.compose.tizen/contents/samples/kotlin-hello/AotRoots/{name}?ref={AOT_ROOTS}"
-        (target / name).write_text(gh("api", path, "-H", "Accept: application/vnd.github.raw"))
+        url = f"https://raw.githubusercontent.com/BierDav/dotktx.compose.tizen/{AOT_ROOTS}/samples/kotlin-hello/AotRoots/{name}"
+        download(url, target / name)
 
 
 fetch_aot_roots()
+if sys.argv[1:] == ["--aot-roots"]:
+    sys.exit()
 FEED.mkdir(parents=True, exist_ok=True)
 for old in FEED.glob("*.nupkg"):
     old.unlink()
