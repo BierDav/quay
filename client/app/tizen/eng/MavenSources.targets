@@ -8,16 +8,21 @@
     <QuayMavenSourcesDir>$(MSBuildThisFileDirectory)../artifacts/maven-sources/</QuayMavenSourcesDir>
   </PropertyGroup>
 
-  <!-- Batched per jar. The stamp is written last, so a jar that fails its checksum is never compiled. -->
+  <!-- Batched per jar. A jar is kept by its checksum (CI caches jars/, because Maven Central limits how often it can be
+       asked). The stamp is written last, so a jar that fails its checksum is never compiled. -->
   <Target Name="QuayFetchMavenSources" Inputs="$(MSBuildProjectFullPath)"
           Outputs="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/.verified">
     <PropertyGroup>
       <_QuayJarDir>$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/</_QuayJarDir>
+      <_QuayJar>$(QuayMavenSourcesDir)jars/%(QuayMavenSources.Sha256).zip</_QuayJar>
     </PropertyGroup>
     <RemoveDir Directories="$(_QuayJarDir)" />
-    <DownloadFile SourceUrl="%(QuayMavenSources.Url)" DestinationFolder="$(_QuayJarDir)" DestinationFileName="sources.zip" Retries="2" />
-    <VerifyFileHash File="$(_QuayJarDir)sources.zip" Algorithm="SHA256" Hash="%(QuayMavenSources.Sha256)" />
-    <Unzip SourceFiles="$(_QuayJarDir)sources.zip" DestinationFolder="$(_QuayJarDir)src/" />
+    <DownloadFile Condition="!Exists('$(_QuayJar)')" SourceUrl="%(QuayMavenSources.Url)" DestinationFolder="$(_QuayJarDir)"
+                  DestinationFileName="sources.zip" Retries="4" RetryDelayMilliseconds="10000" />
+    <VerifyFileHash Condition="!Exists('$(_QuayJar)')" File="$(_QuayJarDir)sources.zip" Algorithm="SHA256" Hash="%(QuayMavenSources.Sha256)" />
+    <Move Condition="!Exists('$(_QuayJar)')" SourceFiles="$(_QuayJarDir)sources.zip" DestinationFiles="$(_QuayJar)" />
+    <VerifyFileHash File="$(_QuayJar)" Algorithm="SHA256" Hash="%(QuayMavenSources.Sha256)" />
+    <Unzip SourceFiles="$(_QuayJar)" DestinationFolder="$(_QuayJarDir)src/" />
     <Touch Files="$(_QuayJarDir).verified" AlwaysCreate="true" />
   </Target>
 

@@ -33,7 +33,10 @@ log = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 errors = sorted({(m["file"], int(m["line"]), m["code"], m["text"]) for m in map(ERROR.match, log.splitlines()) if m})
 if not errors:
     other = sorted({line.strip() for line in log.splitlines() if ": error" in line or "bir2cir:" in line and "Exception" in line})
-    print("\nNo Kotlin errors." + ("\n\n```\n" + "\n".join(other[:20]) + "\n```" if other else ""))
+    if other:
+        print("\nThe build stopped for another reason than Kotlin errors:\n\n```\n" + "\n".join(other[:20]) + "\n```")
+    else:
+        print("\nNo errors.")
     sys.exit()
 
 missing, broken = {}, set()
