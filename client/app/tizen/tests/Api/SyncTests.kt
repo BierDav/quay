@@ -64,7 +64,9 @@ internal fun syncTests() {
             withProfile(quay, dir) { host ->
                 host.save(61.0)
                 until("the upload") { !host.waiting() }
-                val sent = quay.server.Bodies("uploadSyncTransaction").split("\n")
+                // A variable, because DotKt calls a C# method's string as a CharSequence without making it one.
+                val bodies: String = quay.server.Bodies("uploadSyncTransaction")
+                val sent = bodies.split("\n")
                 assertEquals(3, sent.size)
                 assertEquals(1, sent.toSet().size, "the same operation")
                 until("its return through the sync") { sync.SentOperations == 1L }
