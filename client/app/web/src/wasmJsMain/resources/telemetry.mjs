@@ -130,7 +130,8 @@ export function start(dsn, environment, release, beforeApp) {
             replaysSessionSampleRate: 1,
             replaysOnErrorSampleRate: 1,
             beforeSend: (event) => {
-                for (const part of ['message', 'exception', 'request', 'extra', 'contexts', 'tags']) {
+                if (!started) return null;
+                for (const part of ['message', 'exception', 'request', 'extra', 'contexts', 'tags', 'breadcrumbs']) {
                     if (event[part]) event[part] = redactedDeep(event[part]);
                 }
                 return event;
