@@ -51,11 +51,12 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, bearerToken strin
 	}
 
 	return api.Principal{
-		TokenID:     row.TokenID,
-		TokenKind:   row.Kind,
-		ProfileID:   row.ProfileID,
-		Username:    row.Username,
-		DisplayName: row.DisplayName,
-		AvatarURL:   row.AvatarUrl,
+		TokenID:        row.TokenID,
+		TokenKind:      row.Kind,
+		ProfileID:      row.ProfileID,
+		Username:       row.Username,
+		DisplayName:    row.DisplayName,
+		AvatarURL:      row.AvatarUrl,
+		AvatarBlurHash: row.AvatarBlurHash,
 	}, nil
 }

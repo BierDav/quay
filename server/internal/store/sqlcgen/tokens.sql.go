@@ -66,21 +66,24 @@ SELECT
     p.id AS profile_id,
     p.username,
     p.display_name,
-    p.avatar_url
+    p.avatar_url,
+    preview.blurhash AS avatar_blur_hash
 FROM tokens t
 JOIN profiles p ON p.id = t.profile_id
+LEFT JOIN profile_image_placeholders preview ON preview.profile_id = p.id AND preview.path = p.avatar_url
 WHERE t.hash = $1
   AND (t.expires_at IS NULL OR t.expires_at > now())
 `
 
 type GetAuthPrincipalByTokenHashRow struct {
-	TokenID     uuid.UUID
-	LastUsedAt  *time.Time
-	Kind        model.TokenKind
-	ProfileID   uuid.UUID
-	Username    string
-	DisplayName *string
-	AvatarUrl   *string
+	TokenID        uuid.UUID
+	LastUsedAt     *time.Time
+	Kind           model.TokenKind
+	ProfileID      uuid.UUID
+	Username       string
+	DisplayName    *string
+	AvatarUrl      *string
+	AvatarBlurHash *string
 }
 
 func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error) {
@@ -94,6 +97,7 @@ func (q *Queries) GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) 
 		&i.Username,
 		&i.DisplayName,
 		&i.AvatarUrl,
+		&i.AvatarBlurHash,
 	)
 	return i, err
 }

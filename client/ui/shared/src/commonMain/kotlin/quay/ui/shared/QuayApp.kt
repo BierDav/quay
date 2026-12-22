@@ -71,6 +71,7 @@ import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
 import org.jetbrains.compose.resources.StringResource
+import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -242,7 +243,7 @@ private fun QuayAppContent(
         QuayRoute.Account -> TopLevelDestination.ACCOUNT
         else -> TopLevelDestination.HOME
     }
-    val avatarUrl = rememberAccountAvatar(session, platform)
+    val avatarUrl = rememberAccountAvatar(session.store.profileId, platform)
     // Kept across back stack changes, so moving between pages leaves the rail's items alone.
     val items = remember(platform.supportsDownloads, avatarUrl) { navItems(platform.supportsDownloads, avatarUrl) }
     val onSelect: (NavItem) -> Unit = remember(backStack) { { switchTab(backStack, it.route) } }
@@ -505,10 +506,11 @@ internal data class ShellConnect(val host: ConnectHost? = null, val cast: Connec
 /** Material 3's navigation bar, which the mini player sits on. */
 private val NavigationBarHeight = 80.dp
 
+/** The photo of [profileId], the profile open, once the server said so; null without one. */
 @Composable
-private fun rememberAccountAvatar(session: QuaySession, platform: QuayPlatformBridge): String? {
-    var avatarUrl by remember(session.store.profileId, platform) { mutableStateOf<String?>(null) }
-    LaunchedEffect(session.store.profileId, platform) {
+fun rememberAccountAvatar(profileId: ProfileId, platform: QuayPlatformBridge): String? {
+    var avatarUrl by remember(profileId, platform) { mutableStateOf<String?>(null) }
+    LaunchedEffect(profileId, platform) {
         avatarUrl = try {
             platform.withApi { client ->
                 val response = client.auth.getMe()

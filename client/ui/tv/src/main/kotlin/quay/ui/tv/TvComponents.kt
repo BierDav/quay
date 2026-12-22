@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -53,7 +54,7 @@ import quay.ui.shared.tv.tvShowWhole
 internal val TvSafeHorizontal = 48.dp
 internal val TvSafeVertical = 27.dp
 
-private val CardShape = RoundedCornerShape(10.dp)
+internal val TvCardShape = RoundedCornerShape(10.dp)
 
 /**
  * Remembers which item last had focus on one screen, so the screen can give it focus again when the user comes
@@ -154,12 +155,42 @@ internal fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, 
 private const val FOCUSED_CARD_SCALE = 1.06f
 
 /**
- * A 10-foot artwork card: the image scales up and gains a bright border on focus, with its caption underneath.
- * [aspectRatio] is width / height (16:9 for landscape stills, 2:3 for posters).
+ * The rounded frame of a card, which OK clicks: it scales up and gains a bright border while [focused], as
+ * [interaction] says.
  *
- * The card grows in a few frames that only redraw its own layer; its border and z-index change at once. Compose for
+ * It grows in a few frames that only redraw its own layer; its border and z-index change at once. Compose for
  * TV's Card animates its scale and z-index on every focus change, some 30 frames for the card that gains focus and the
  * one that loses it, each composing and redrawing the whole screen, which a TV's chip can't keep up with.
+ */
+@Composable
+internal fun TvCardFrame(
+    onClick: () -> Unit,
+    interaction: MutableInteractionSource,
+    focused: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val grow = animateFocusScale(focused, FOCUSED_CARD_SCALE)
+    val ring = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                scaleX = grow.value
+                scaleY = grow.value
+            }
+            .clip(TvCardShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+    ) {
+        content()
+        if (focused) Box(Modifier.matchParentSize().border(3.dp, ring, TvCardShape))
+    }
+}
+
+/**
+ * A 10-foot artwork card: the image in a [TvCardFrame], with its caption underneath. [aspectRatio] is width / height
+ * (16:9 for landscape stills, 2:3 for posters).
  */
 @Composable
 internal fun TvArtworkCard(
@@ -175,20 +206,8 @@ internal fun TvArtworkCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val grow = animateFocusScale(focused, FOCUSED_CARD_SCALE)
-    val ring = MaterialTheme.colorScheme.onSurface
     Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(aspectRatio)
-                .zIndex(if (focused) 1f else 0f)
-                .graphicsLayer {
-                    scaleX = grow.value
-                    scaleY = grow.value
-                }
-                .clip(CardShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        ) {
+        TvCardFrame(onClick, interaction, focused, Modifier.fillMaxWidth().aspectRatio(aspectRatio)) {
             Box(Modifier.fillMaxWidth().fillMaxHeight()) {
                 TvImage(imageUrl, Modifier.fillMaxWidth().fillMaxHeight())
                 if (imageUrl == null) {
@@ -205,7 +224,6 @@ internal fun TvArtworkCard(
                     TvProgressBar(progress, Modifier.align(Alignment.BottomCenter).padding(10.dp))
                 }
             }
-            if (focused) Box(Modifier.matchParentSize().border(3.dp, ring, CardShape))
         }
         val captionColor = if (focused) {
             MaterialTheme.colorScheme.onSurface
