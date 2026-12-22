@@ -7,18 +7,20 @@ import kotlin.time.Duration.Companion.seconds
 
 private var failures = 0
 
-/** DotKt bugs that make a test fail. A test that names one must fail, so that the name goes when the bug is fixed. */
+/** A DotKt bug. A test marked with one must fail with [error] in its message, so that the mark goes when the bug is fixed. */
+internal class DotKtBug(val name: String, val error: String)
+
 internal object DotKtBugs {
     /** docs/tizen-dotnet.md: `a ?: b` with two nullable numbers, in core/data's QuayUploadConnector. */
-    const val NULLABLE_ELVIS = "nullable-primitive-elvis"
+    val NULLABLE_ELVIS = DotKtBug("nullable-primitive-elvis", "InvalidProgramException")
 
     /** docs/clr-notes.md: SQLDelight's driver can't be called on x64 with a JIT. */
-    val X64_TYPESPEC: String? = "x64-typespec-modopt"
+    val X64_TYPESPEC: DotKtBug? = DotKtBug("x64-typespec-modopt", "Could not load TypeSpec")
         .takeIf { RuntimeFeature.IsDynamicCodeSupported && RuntimeInformation.ProcessArchitecture == Architecture.X64 }
 }
 
 /** Runs [body] with a new directory for its files and prints how it went. */
-internal fun test(name: String, bug: String? = null, body: suspend (dir: String) -> Unit) {
+internal fun test(name: String, bug: DotKtBug? = null, body: suspend (dir: String) -> Unit) {
     val dir = System.IO.Directory.CreateTempSubdirectory("quay-clr-").FullName
     val failure = try {
         runBlocking { withTimeout(30.seconds) { body(dir) } }
@@ -33,10 +35,10 @@ internal fun test(name: String, bug: String? = null, body: suspend (dir: String)
 
         failure == null -> {
             failures++
-            println("FAIL  $name: passes although it is marked with the DotKt bug $bug")
+            println("FAIL  $name: passes although it is marked with the DotKt bug ${bug?.name}")
         }
 
-        bug != null -> println("known $name: $bug (${failure::class.simpleName}: ${failure.message})")
+        bug != null && failure.toString().contains(bug.error) -> println("known $name: ${bug.name} ($failure)")
 
         else -> {
             failures++

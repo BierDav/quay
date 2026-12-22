@@ -53,7 +53,9 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
 - **Root what is only reached through reflection.** DotKt calls some generic helpers through `MakeGenericMethod`, which
   the compiler cannot see. Without rooting, the first `runBlocking` of the data-layer tests hangs. `clrLib/tests/Aot`
   roots whole assemblies, which makes the test program 17 MB instead of 7 MB. `samples/kotlin-hello/AotRoots`
-  (dotktx.compose.tizen, branch `clr/aot`) lists only the helpers, which suits the TV better.
+  (dotktx.compose.tizen, branch `clr/aot`) lists the helpers and the members of collection interfaces in an rd.xml.
+  `tests/Api/Aot` uses both: without the rd.xml, opening a profile's database fails with "Missing projected member Contains".
+  That program is 40 MB. The TV should root less.
 
 ### Parts
 
@@ -341,8 +343,8 @@ all requests with `api/openapi.yaml`.
 Quay has no token refresh: a session that ends means signing in again. The Connect socket is not in `api/openapi.yaml`, so the
 fake follows `server/internal/api/connect.go`.
 
-Tests that a DotKt bug breaks carry its name (`clrLib/tests/Harness.kt`). They fail the run once they pass, so that the
-name gets removed.
+Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
+fail in another way, so that the name gets removed.
 
 **core/player** compiles. **core/ui** compiles without `theme/QuayTheme.kt`, which needs Material 3 and the resources' `Font`.
 
@@ -375,7 +377,7 @@ client/app/tizen/
   eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
   eng/adapt-sources.py     the TV build's copies: the API client, and shared files with a workaround for a DotKt bug
   eng/check-contract.py    compares what the API tests exchanged with api/openapi.yaml
-  eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases
+  eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases, and fetches AotRoots
   eng/report-errors.py     summarises a build log by missing library
   eng/MavenSources.targets compiles pinned source JARs from Maven Central
 ```

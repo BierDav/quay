@@ -247,7 +247,8 @@ private fun progressTests() {
                 val store = checkNotNull(host.activeStore)
                 quay.server.FailNextUpload(503)
                 val failure = assertFails { store.uploadPending() }
-                assertEquals(503, (failure as SyncUploadRetryException).statusCode)
+                if (failure !is SyncUploadRetryException) throw failure
+                assertEquals(503, failure.statusCode)
                 val refused = quay.server.Last("uploadSyncTransaction", "body", "")
 
                 store.uploadPending()

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fills artifacts/feed with the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
-artifacts/missing-packages.props with the packages Quay needs that nobody has published yet.
+artifacts/missing-packages.props with the packages Quay needs that nobody has published yet. Also fetches AotRoots, the
+tool that lists what NativeAOT must keep.
 
 DotKt has no stable binary interface, so only packages built with the DotKt version in global.json count, and of those
 the newest of each. Prints a Markdown table of what it found.
@@ -19,6 +20,8 @@ HERE = Path(__file__).resolve().parent.parent
 FEED = HERE / "artifacts" / "feed"
 DOWNLOADS = HERE / "artifacts" / "feed-downloads"
 REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "kotlinx-datetime", "ktor", "koin", "coil", "MaterialKolor"]
+# In dotktx.compose.tizen, branch clr/aot.
+AOT_ROOTS = "01c80b1f5"
 SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]
 
 
@@ -81,6 +84,15 @@ def on_dotkt_feed(package_id):
         return False
 
 
+def fetch_aot_roots():
+    target = HERE / "artifacts" / "AotRoots"
+    target.mkdir(parents=True, exist_ok=True)
+    for name in ("AotRoots.csproj", "Program.cs"):
+        path = f"repos/BierDav/dotktx.compose.tizen/contents/samples/kotlin-hello/AotRoots/{name}?ref={AOT_ROOTS}"
+        (target / name).write_text(gh("api", path, "-H", "Accept: application/vnd.github.raw"))
+
+
+fetch_aot_roots()
 FEED.mkdir(parents=True, exist_ok=True)
 for old in FEED.glob("*.nupkg"):
     old.unlink()
