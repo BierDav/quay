@@ -20,6 +20,9 @@ HERE = Path(__file__).resolve().parent.parent
 FEED = HERE / "artifacts" / "feed"
 DOWNLOADS = HERE / "artifacts" / "feed-downloads"
 REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coil", "MaterialKolor", "haze"]
+# Repositories whose packages come from one release that stays. The rolling release of dotktx.compose is published even when its
+# tests fail, and keeps only the newest build.
+PINNED = {"dotktx.compose": "ci-clr-compose-ui-88"}
 # In dotktx.compose.tizen, branch clr/aot.
 AOT_ROOTS = "01c80b1f5"
 SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]
@@ -37,10 +40,10 @@ def gh(*args):
 
 
 def assets(repo):
-    """(download address, asset name, upload time) of every package in the repository's ci-* releases."""
+    """(download address, asset name, upload time) of every package in the repository's ci-* releases, or its pinned one."""
     found = []
     for release in json.loads(gh("api", f"repos/BierDav/{repo}/releases?per_page=100")):
-        if release["tag_name"].startswith("ci-"):
+        if release["tag_name"] == PINNED.get(repo, release["tag_name"]) and release["tag_name"].startswith("ci-"):
             found += [(a["browser_download_url"], a["name"], a["updated_at"]) for a in release["assets"]
                       if a["name"].endswith(".nupkg")]
     return sorted(found, key=lambda a: a[2], reverse=True)

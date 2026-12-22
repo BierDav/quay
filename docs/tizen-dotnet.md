@@ -111,7 +111,7 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 |---|---|---|---|
 | kotlin stdlib (2.5.0) | everything | DotKt 0.9.41; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
 | kotlinx-coroutines-core (1.11.0) | everything; since the merge also `channels.ReceiveChannel` and `Flow.debounce` | ✅ published upstream (0.9.19) | `DotKtX.Coroutines` |
-| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.83); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
+| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.88, from the release `ci-clr-compose-ui-88`, which stays); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
 | compose-ui (1.13.0) | core/ui, core/player, ui/* | ✅ **dotktx.compose**, with text and skiko. skiko's native library must be armel. | `DotKtX.AndroidX.Compose.Ui`, `DotKtX.JetBrains.Skiko` |
 | compose-animation, compose-foundation (1.13.0) | ui/* | ✅ **dotktx.compose** | `DotKtX.AndroidX.Compose.Animation`, `…Foundation` |
 | compose-material3 (1.13.0) | core/ui, ui/* (39 files) | ✅ **dotktx.compose**, since build 83 | `DotKtX.AndroidX.Compose.Material3` |
@@ -121,18 +121,18 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 | compose-ui-test, compose-ui-tooling-preview, compose-desktop-jvm | tests / JVM only | not needed | — |
 | navigation3-ui (1.2.0) (+ navigation3-runtime, transitive) | ui/shared (5 files), which only use the runtime | ✅ **dotktx.compose** has the runtime | `DotKtX.AndroidX.Navigation3.Runtime` |
 | androidx.savedstate (transitive, through lifecycle/navigation3) | ui/shared (`androidx.savedstate.serialization`, 1 import) | ✅ **dotktx.compose** | `DotKtX.AndroidX.SavedState` |
-| kotlinx-io (transitive, through ktor) | core/data downloads and caches (3 files: `SystemFileSystem`, `Path`, `buffered`) | ✅ BierDav/ktor `ci-clr-dotkt` (0.9.3-clr.0.1.0-bierdav.18). `atomicMove` only renames, which suits Quay: a download's `.part` file is beside the final one. | `DotKtX.Kotlinx.Io`, `.Io.Bytestring` |
+| kotlinx-io (transitive, through ktor) | core/data downloads and caches (3 files: `SystemFileSystem`, `Path`, `buffered`) | ✅ BierDav/ktor `ci-clr-dotkt` (0.9.3-clr.0.1.0-bierdav.19). `atomicMove` only renames, which suits Quay: a download's `.part` file is beside the final one. | `DotKtX.Kotlinx.Io`, `.Io.Bytestring` |
 | navigationevent-compose (1.1.1) | ui/shared (6 files), ui/player (1), TV Back | ✅ **dotktx.compose** | `DotKtX.AndroidX.NavigationEvent.Compose` |
 | lifecycle-viewmodel, -viewmodel-compose, -runtime-compose, -viewmodel-navigation3 (2.11.0) | ui/shared (14 files), ui/player (2) | ✅ **dotktx.compose** | `DotKtX.AndroidX.Lifecycle.*` |
 | kotlinx-serialization-json (1.13.0) + compiler plugin | core/api (also `JsonElement`), core/data, ui/shared (routes: polymorphic `NavKey`) | ✅ published upstream (0.1.0; Core brings the compiler plugin). The fork's packages are no longer used. | `DotKtX.Serialization.Core`, `.Json` |
 | kotlinx-datetime (0.8.0) | ui/shared `EpisodeRelease.kt` only; everything else uses `kotlin.time` | ✅ `clrLib/DateTime`, about 120 lines over .NET's dates and time zones: `LocalDate` (`year`, `month`, `day`, comparison, `Formats.ISO.parseOrNull`), `TimeZone.currentSystemDefault()`, `Clock.todayIn`, `LocalDate.atStartOfDayIn`. Porting the library is only worth it once Quay uses much more. | none; `Quay.DateTime` |
-| ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.18) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
+| ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.19) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
 | ktor-client-okhttp / cio / js | engines for the other targets | replaced | the CLR engine in `DotKtX.Io.Ktor.Client` |
 | ktor-client-mock, turbine, kotlinx-coroutines-test | tests | not needed | — |
-| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.14) | `DotKtX.Koin.*` |
-| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.20) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
-| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.4) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
-| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.13) | `DotKtX.MaterialKolor.Utilities` |
+| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.15) | `DotKtX.Koin.*` |
+| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.21) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
+| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.5) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
+| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.14) | `DotKtX.MaterialKolor.Utilities` |
 | powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player` (0.1.0-bierdav.14); Quay's `PlayerSession` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player` lists what Quay uses. |
@@ -382,7 +382,7 @@ NativeAOT's compiler crashes; the three function references passed as a `fun int
 | suspend call inside `try` in a loop | 9 | silent: runs only once |
 | `a ?: b` with two nullable numbers or Booleans | 14 | `InvalidProgramException` |
 | composable lambda passed to a generic member of another library (`entry<T> { … }`) | 6, all pages | `ArgumentException` |
-| default argument that reads another library's internal object | 4 | `FieldAccessException` with a JIT; fine with NativeAOT |
+| default argument that reads another library's internal object | 4 | `FieldAccessException` with a JIT; fixed by Compose build 88 |
 | `f.takeIf { … }` on a function value | 2 | `InvalidCastException` |
 | function value passed as a `fun interface` | 3 | does not compile; worked around |
 | suspend lambda in the arguments of `this(…)` or `super(…)` | 1 | does not compile; worked around |
@@ -429,10 +429,10 @@ changes. This only concerns enums that become .NET enums. One whose entries have
 `PlayerPanel` in ui/player `PlayerOptions.kt:102`. `titleLength` in ui/shared (`screens/SharedTitleScreen.kt:621`) returns a value,
 and Compose never skips those. So Quay has none.
 
-**A default argument that reads another library's internal object** throws `FieldAccessException` on ordinary .NET. NativeAOT doesn't
-check that (tried with a small C# program), so the TV build should not be affected, but the screens can't be tried on desktop .NET. 4 places: `darkColorScheme(…)` in
-core/ui `theme/QuayTheme.kt:75`, which every screen needs, and `SizeTransform(…)` in ui/shared `connect/ConnectBar.kt` (2) and
-`connect/ConnectOverlay.kt` (1).
+**A default argument that reads another library's internal object** throws `FieldAccessException` on ordinary .NET. 4 places ran
+into it with Compose's packages up to build 84: `darkColorScheme(…)` in core/ui `theme/QuayTheme.kt:75`, which every screen needs,
+and `SizeTransform(…)` in ui/shared `connect/ConnectBar.kt` (2) and `connect/ConnectOverlay.kt` (1). Build 88 makes those objects
+public, and ILVerify finds none of them any more.
 
 **`takeIf` on a function value** always throws `InvalidCastException`. 2 places, both in ui/shared: `screens/SharedSettingsScreen.kt:217`,
 so the settings don't open, and `screens/SharedTitleScreen.kt:1127`, the episodes of a show.
