@@ -6,7 +6,6 @@
     <string name="nav_account">Account</string>
     <string name="search_placeholder">Search movies and shows</string>
     <string name="attribution_data">Metadata from TMDB. Skip times from SkipDB (ODbL 1.0).</string>
-    <string name="account_title">Account</string>
     <string name="account_library_synced">Library synced</string>
     <string name="account_library_syncing">Syncing library</string>
     <string name="account_library_offline">Offline · showing your saved library</string>
@@ -16,7 +15,14 @@
     <string name="account_stream_cache">Stream cache</string>
     <string name="account_stream_cache_body">Keeps what you stream on disk: a minute behind where you are, and as much ahead as fits, so playback does not stall. Using %1$s.</string>
     <string name="account_sign_out">Sign out</string>
-    <string name="account_switch_profile">Switch profile</string>
+    <string name="account_sign_out_title">Sign out %1$s?</string>
+    <string name="account_sign_out_body">This removes the profile from this device. Sign in again to bring it back. Downloads stay.</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_profiles">Profiles</string>
+    <string name="profiles_default">Opens at startup</string>
+    <string name="settings_default_body">The profile with the star opens when Quay starts, without asking who’s watching.</string>
+    <string name="settings_device">This device</string>
+    <string name="action_cancel">Cancel</string>
     <string name="profiles_title">Who’s watching?</string>
     <string name="profiles_body">Each profile keeps its own library, progress and devices.</string>
     <string name="profiles_add">Add profile</string>

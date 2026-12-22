@@ -41,8 +41,9 @@ import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.restore.uiStateKey
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.ProfileGate
 import quay.ui.shared.screens.SharedLoadingScreen
-import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.tv.TvPlayerDockHost
 
@@ -89,7 +90,9 @@ private fun WebApp(
     openExternal: ((String) -> Unit)? = null,
 ) {
     val authState by auth.state.collectAsStateWithLifecycle()
+    val profiles by auth.profiles.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val profileActions = remember(scope) { auth.actions(scope) }
     val playerWindow = remember { WebPlayerWindow() }
     val uiStateStorage = remember { LocalStorageUiStateStorage() }
     LaunchedEffect(tv) { if (!tv) initializePlayerHistory() }
@@ -106,12 +109,7 @@ private fun WebApp(
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
-            is WebAuthState.ChoosingProfile -> SharedProfilePickerScreen(
-                profiles = state.profiles,
-                error = state.error,
-                onPick = { profile -> scope.launch { auth.choose(profile) } },
-                onAdd = { scope.launch { auth.addProfile() } },
-            )
+            is WebAuthState.ChoosingProfile -> ProfileGate(DeviceProfiles(state.profiles, profileActions), state.error)
 
             is WebAuthState.SignedOut -> if (tv && tvPairing != null) {
                 WebTvSignIn(auth, state, tvPairing, openExternal)
@@ -154,10 +152,9 @@ private fun WebApp(
                             store = state.store,
                             library = profileHost.libraryRepository,
                             error = state.error,
-                            onSwitchProfile = { scope.launch { auth.switchProfile() } },
+                            profiles = DeviceProfiles(profiles, profileActions),
                         ),
                         platform = platform,
-                        onSignOut = { scope.launch { auth.signOut() } },
                         applyTheme = false,
                         // No traffic lights to clear: the same gap above the first item as below the last,
                         // as the desktop rail has in fullscreen.

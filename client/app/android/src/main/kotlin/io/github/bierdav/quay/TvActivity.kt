@@ -37,8 +37,9 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.restore.restorePlayback
+import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.LocalLibraryConnect
-import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.tv.TvPlayerDockHost
 import quay.ui.theme.QuayTheme
 import quay.ui.tv.QuayTvApp
@@ -73,6 +74,14 @@ class TvActivity : ComponentActivity() {
         setContent {
             val state by app.phoneAuth.state.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
+            val profiles by app.phoneAuth.profiles.collectAsStateWithLifecycle()
+            val profileActions = remember(scope) {
+                object : TvProfiles, ProfileActions by app.phoneAuth.actions(scope) {
+                    override fun back() {
+                        scope.launch { app.phoneAuth.back() }
+                    }
+                }
+            }
             val homeViewModel: HomeViewModel = viewModel { HomeViewModel(library) }
             val auth = when (val current = state) {
                 PhoneAuthState.Starting -> TvAuthState.Loading
@@ -102,8 +111,8 @@ class TvActivity : ComponentActivity() {
                             library,
                             platform,
                             connectAccess(),
-                            onSwitchProfile = { scope.launch { app.phoneAuth.switchProfile() } },
                             uiState = uiState,
+                            profiles = DeviceProfiles(emptyList(), profileActions),
                         )
                     }
                     // An explicit launch for this profile takes precedence over the saved player.
@@ -114,7 +123,9 @@ class TvActivity : ComponentActivity() {
                             }
                         }
                     }
-                    TvAuthState.SignedIn(session)
+                    TvAuthState.SignedIn(
+                        session.copy(profiles = DeviceProfiles(profiles, profileActions), error = current.error),
+                    )
                 }
             }
             val signIn = remember(scope) {
@@ -145,27 +156,8 @@ class TvActivity : ComponentActivity() {
                         auth = auth,
                         homeViewModel = homeViewModel,
                         signIn = signIn,
-                        onSignOut = { scope.launch { app.phoneAuth.signOut() } },
                         dock = player.dock,
-                        profiles = remember(scope) {
-                            object : TvProfiles {
-                                override fun pick(profile: ProfileChoice) {
-                                    scope.launch { app.phoneAuth.choose(profile) }
-                                }
-
-                                override fun add() {
-                                    scope.launch { app.phoneAuth.addProfile() }
-                                }
-
-                                override fun back() {
-                                    scope.launch { app.phoneAuth.back() }
-                                }
-
-                                override fun switch() {
-                                    scope.launch { app.phoneAuth.switchProfile() }
-                                }
-                            }
-                        },
+                        profiles = profileActions,
                     )
                 }
             }

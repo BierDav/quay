@@ -18,7 +18,6 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,14 +57,13 @@ import quay.ui.resources.pair_tv_title
 import quay.ui.shared.QuayPlatformBridge
 
 /**
- * Account's "Sign in a TV": type the code a TV shows, check which TV it is and sign it in to [profileName]'s
+ * The settings' "Sign in a TV": type the code a TV shows, check which TV it is and sign it in to [profileName]'s
  * account.
  */
 @Composable
 fun SignInTvSection(platform: QuayPlatformBridge, profileName: String, modifier: Modifier = Modifier) {
     val approval = remember(platform) { PairingApproval(QuayPairingApprovalApi(platform)) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider()
         Text(quayString(Res.string.pair_tv_title), style = MaterialTheme.typography.titleMedium)
         PairingApprovalContent(
             approval,

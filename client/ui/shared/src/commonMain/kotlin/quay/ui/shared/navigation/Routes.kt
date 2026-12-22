@@ -29,6 +29,9 @@ sealed interface QuayRoute : NavKey {
     data object Account : QuayRoute
 
     @Serializable
+    data object Settings : QuayRoute
+
+    @Serializable
     data class TitleDetail(val titleId: String) : QuayRoute
 
     @Serializable

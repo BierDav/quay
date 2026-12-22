@@ -74,8 +74,9 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.restore.uiStateKey
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.ProfileGate
 import quay.ui.shared.screens.SharedLoadingScreen
-import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import java.awt.Taskbar
 import java.util.concurrent.atomic.AtomicBoolean
@@ -208,13 +209,15 @@ fun main(args: Array<String>) {
 
                             is DesktopAuthState.SignedIn -> {
                                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
+                                val profiles by desktopAuth.profiles.collectAsStateWithLifecycle()
+                                val profileActions = remember(scope) { desktopAuth.actions(scope) }
                                 val session = QuaySession(
                                     name = auth.name,
                                     server = auth.server,
                                     store = auth.store,
                                     library = profileHost.libraryRepository,
                                     error = auth.error,
-                                    onSwitchProfile = { scope.launch { desktopAuth.switchProfile() } },
+                                    profiles = DeviceProfiles(profiles, profileActions),
                                 )
                                 val platform = remember(auth.store, desktopAuth, hostScope) {
                                     DesktopPlatformBridge(desktopAuth, auth.store.profileId.value)
@@ -244,7 +247,6 @@ fun main(args: Array<String>) {
                                             homeViewModel = viewModel,
                                             session = session,
                                             platform = platform,
-                                            onSignOut = { scope.launch { desktopAuth.signOut() } },
                                             modifier = backInput,
                                             applyTheme = false,
                                             railTopPadding = railTopPadding,
@@ -334,12 +336,8 @@ private val RAIL_FULLSCREEN_TOP_PADDING = 19.5.dp
 @Composable
 private fun DesktopSignIn(auth: DesktopAuthState, desktopAuth: DesktopAuth, scope: CoroutineScope) {
     when (auth) {
-        is DesktopAuthState.ChoosingProfile -> SharedProfilePickerScreen(
-            profiles = auth.profiles,
-            error = auth.error,
-            onPick = { profile -> scope.launch { desktopAuth.choose(profile) } },
-            onAdd = { scope.launch { desktopAuth.addProfile() } },
-        )
+        is DesktopAuthState.ChoosingProfile ->
+            ProfileGate(DeviceProfiles(auth.profiles, remember(scope) { desktopAuth.actions(scope) }), auth.error)
 
         is DesktopAuthState.SignedOut -> SharedSignInScreen(
             server = auth.server,

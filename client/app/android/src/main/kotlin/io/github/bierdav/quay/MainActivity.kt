@@ -23,8 +23,9 @@ import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.restore.restorePlayback
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.ProfileGate
 import quay.ui.shared.screens.SharedLoadingScreen
-import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
 
 class MainActivity : ComponentActivity() {
@@ -52,17 +53,15 @@ class MainActivity : ComponentActivity() {
         receiveLogin(intent)
         setContent {
             val state by quayApp.phoneAuth.state.collectAsStateWithLifecycle()
+            val profiles by quayApp.phoneAuth.profiles.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
+            val profileActions = remember(scope) { quayApp.phoneAuth.actions(scope) }
             LocalizedQuayTheme(quayApp.languageSettings) {
                 when (val auth = state) {
                     PhoneAuthState.Starting -> SharedLoadingScreen()
 
-                    is PhoneAuthState.ChoosingProfile -> SharedProfilePickerScreen(
-                        profiles = auth.profiles,
-                        error = auth.error,
-                        onPick = { profile -> scope.launch { quayApp.phoneAuth.choose(profile) } },
-                        onAdd = { scope.launch { quayApp.phoneAuth.addProfile() } },
-                    )
+                    is PhoneAuthState.ChoosingProfile ->
+                        ProfileGate(DeviceProfiles(auth.profiles, profileActions), auth.error)
 
                     is PhoneAuthState.SignedOut -> SharedSignInScreen(
                         server = auth.server,
@@ -84,7 +83,7 @@ class MainActivity : ComponentActivity() {
                             auth.store,
                             library,
                             auth.error,
-                            onSwitchProfile = { scope.launch { quayApp.phoneAuth.switchProfile() } },
+                            DeviceProfiles(profiles, profileActions),
                         )
                         val platform = remember(auth.store) {
                             AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
@@ -103,7 +102,6 @@ class MainActivity : ComponentActivity() {
                             homeViewModel = home,
                             session = session,
                             platform = platform,
-                            onSignOut = { scope.launch { quayApp.phoneAuth.signOut() } },
                             applyTheme = false,
                             connect = connect,
                             cast = cast,
