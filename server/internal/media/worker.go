@@ -23,6 +23,7 @@ import (
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
+	"github.com/BierDav/quay/server/internal/telemetry"
 )
 
 const (
@@ -53,13 +54,13 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 	defer tiers.Wait()
 	// Both slots claim from the same queue, regardless of upload state.
 	for range 2 {
-		tiers.Go(func() { s.runPackaging(ctx, scratch, logger) })
+		tiers.Go(telemetry.Guarded(func() { s.runPackaging(ctx, scratch, logger) }))
 	}
 	if s.Archive != nil && !s.PackageOnly {
-		tiers.Go(func() { s.runArchive(ctx, logger) })
-		tiers.Go(func() { s.runRestore(ctx, logger) })
-		tiers.Go(func() { s.runEvict(ctx, logger) })
-		tiers.Go(func() { s.runFallbackWarm(ctx, logger) })
+		tiers.Go(telemetry.Guarded(func() { s.runArchive(ctx, logger) }))
+		tiers.Go(telemetry.Guarded(func() { s.runRestore(ctx, logger) }))
+		tiers.Go(telemetry.Guarded(func() { s.runEvict(ctx, logger) }))
+		tiers.Go(telemetry.Guarded(func() { s.runFallbackWarm(ctx, logger) }))
 	}
 	if s.PackageOnly {
 		return
@@ -83,8 +84,8 @@ func (s *Service) runPackaging(ctx context.Context, scratch string, logger *slog
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		worked, err := s.packageNext(ctx, scratch, logger)
-		if err != nil {
-			logger.Warn("media worker operation failed", "error", err)
+		if err != nil && ctx.Err() == nil {
+			logger.Error("media worker operation failed", "error", err)
 		}
 		if worked && err == nil {
 			continue
@@ -682,7 +683,7 @@ func remuxSource(
 	if live != nil {
 		liveCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { defer close(done); live.run(liveCtx) }()
+		go telemetry.Guarded(func() { defer close(done); live.run(liveCtx) })()
 		stopLive = func() { cancel(); <-done }
 	}
 	packageErr := runFFmpeg(command, report)

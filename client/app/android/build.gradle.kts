@@ -55,6 +55,7 @@ android {
 dependencies {
     implementation(project(":core:api"))
     implementation(project(":core:data"))
+    implementation(project(":core:telemetry"))
     implementation(project(":core:youtube"))
     implementation(project(":ui:shared"))
     implementation(project(":ui:player"))
