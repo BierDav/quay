@@ -1,8 +1,8 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
 Status: **all of Quay's shared code compiles to .NET, and its pages open there:** signing in, profiles, Home, films and series, Search,
-Account and Settings, all with the TV's remote. **It can't play anything yet, and the library stays empty,** because the player and
-the sync aren't connected ([next steps](#next-steps)). Nothing has run on a TV.
+Account and Settings, and the player, all with the TV's remote. **The library stays empty, so there is nothing to play yet,** because the sync isn't
+connected ([next steps](#next-steps)). Nothing has run on a TV.
 
 - `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
   generated `QuayDatabase` on Linux and macOS ([data layer](#powersync-and-sqldelight)).
@@ -13,7 +13,7 @@ the sync aren't connected ([next steps](#next-steps)). Nothing has run on a TV.
 - Every library Quay needs has a CLR port in the BierDav forks. `.github/workflows/tizen-dotnet.yml` compiles Quay against them.
 - The Gradle build and the other apps are unchanged.
 
-This route runs the shared Compose UI natively on the TV. Kotlin is compiled to .NET IL by DotKt (0.9.42-bierdav.5), Compose
+This route runs the shared Compose UI natively on the TV. Kotlin is compiled to .NET IL by DotKt (0.9.42-bierdav.6), Compose
 renders through skiko (Skia) into a GL surface, and video plays through Tizen's own player. The Samsung app that exists
 today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv.md](samsung-tv.md)).
 
@@ -86,7 +86,7 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
   | `tvs_init` (`data_dir`, `cache_dir`, `locale`, `density`, callbacks) | `QuayScene.kt`: `QuayTizenRemote(exitApp, openInBrowser)` from the `exit` and `open_browser` callbacks, a `TizenAuth` that outlives the GL context, and `QuayTizenApp(remote, auth, scope)`; `data_dir` goes to `QuayConnectionFactory`, `ProfileStore` and `ServerAddress`, `cache_dir` to `installImageLoader` |
   | `tvs_key_event_received` | Back and the media keys: `QuayTizenRemote.onKey`; all others: Compose |
   | `tvs_frame`, `tvs_resize`, `tvs_dispose` | the `ComposeScene` |
-  | `player_command`, `video_rect`, `tvs_player_state_changed` | the Nucleus player API (`TvPlayers`); `PlayerVideoSurface` doesn't place the video yet |
+  | `player_command`, `video_rect`, `tvs_player_state_changed` | the Nucleus player API (`TvPlayers`), which Quay's `PlayerScreen` uses (`TizenPlayer.kt`); `PlayerVideoSurface` places the video |
 
   All `tvs_*` calls come on the GL thread, so they must not wait for the database or the network.
 
@@ -110,7 +110,7 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
     so all seven modules become one module. `internal` spans them, which is harmless, but two modules must not
     declare the same top-level file-facade class (same package and file name). None do today.
   - DotKt has no stable binary interface: every library in the app must be built with the same DotKt version, now
-    0.9.42-bierdav.5, and `eng/fetch-ports.py` skips packages built with another one.
+    0.9.42-bierdav.6, and `eng/fetch-ports.py` skips packages built with another one.
 
 ## Dependency matrix
 
@@ -123,7 +123,7 @@ another version counts as missing until it is rebuilt.
 
 | Library (version) | Used by (commonMain) | CLR status / owner | CLR replacement / package |
 |---|---|---|---|
-| kotlin stdlib (2.5.0) | everything | patched DotKt 0.9.42-bierdav.5; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
+| kotlin stdlib (2.5.0) | everything | patched DotKt 0.9.42-bierdav.6; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
 | kotlinx-coroutines-core (1.11.0) | everything; since the merge also `channels.ReceiveChannel` and `Flow.debounce` | ✅ published upstream (0.9.19) | `DotKtX.Coroutines` |
 | compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.91, from the release `ci-clr-compose-ui-91`); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
 | compose-ui (1.13.0) | core/ui, core/player, ui/* | ✅ **dotktx.compose**, with text and skiko. skiko's native library must be armel. | `DotKtX.AndroidX.Compose.Ui`, `DotKtX.JetBrains.Skiko` |
@@ -145,11 +145,11 @@ another version counts as missing until it is rebuilt.
 | ktor-client-mock, turbine, kotlinx-coroutines-test | tests | not needed | — |
 | koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.16) | `DotKtX.Koin.*` |
 | coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.22) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
-| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.6) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
-| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.14) | `DotKtX.MaterialKolor.Utilities` |
+| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.9) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
+| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.17) | `DotKtX.MaterialKolor.Utilities` |
 | powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
-| nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player` (0.1.0-bierdav.14); Quay's `PlayerSession` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player` lists what Quay uses. |
+| nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player-patched` (0.3.1-bierdav.21); Quay's `PlayerScreen` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player-patched` lists what Quay uses. |
 | media3 exoplayer/-hls/-ui/-session/-cast (1.11.1), mediarouter | Android actuals only | replaced | the Tizen player (**tizen-host**) |
 | hls.js (1.7.4, npm) | browser actuals only | replaced | the Tizen player plays HLS natively |
 | Schmäh compose SDK | core/ui (Gradle plugin and `quayString` actuals) | no CLR SDK | bundled strings: Compose resources' `strings.xml`, exactly as the Wasm app does (`clrMain/.../QuayStrings.clr.kt`) |
@@ -200,7 +200,7 @@ core/player and core/ui, ui/shared and ui/player compile with Quay's code; only 
 | `internal fun ImageRequest.Builder.readablePixels()` (ui/shared, `connect/ConnectTint.kt`) | `allowHardware(false)` | `this` | `this` | ✅ `this` (Skia bitmaps are readable) |
 | `internal fun formatEpisodeDate(date: LocalDate, tag: String): String` (ui/shared, `screens/EpisodeRelease.kt`) | `DateFormat` best pattern | `ofLocalizedPattern("MMMd")` | `Intl.DateTimeFormat` | ✅ own English and German patterns, English for any other language ([below](#what-the-app-takes-from-the-tv)) |
 | `internal val wheelStep: Dp` (ui/shared, `connect/WheelStep.kt`) | 64 dp | 10 dp on macOS, 32 dp elsewhere | 1 dp | ✅ 32 dp (only a USB mouse scrolls on a TV) |
-| `@Composable internal fun PlayerVideoSurface(player, contentScale, modifier)` (ui/player, `PlayerVideoSurface.kt`) | Nucleus `VideoPlayerSurface` (Nucleus plays through media3 there) | Nucleus texture view (`TextureView`) | `<video>` → WebGL texture | 🚧 empty `Box`. Target: `TvVideoOutput.place(…)` and `hide()` of the player port. The Tizen player renders on its video plane under the GL window (punch-through); the Box reports its bounds to the host (`player.setDisplayRoi`) and Compose leaves the area transparent. |
+| `@Composable internal fun PlayerVideoSurface(player, contentScale, modifier)` (ui/player, `PlayerVideoSurface.kt`) | Nucleus `VideoPlayerSurface` (Nucleus plays through media3 there) | Nucleus texture view (`TextureView`) | `<video>` → WebGL texture | ✅ a transparent hole: the TV plays on a plane under the GL window, and the `Box` tells it where (`TvVideoOutput`) |
 | `internal val playerOwnsSubtitles: Boolean` (ui/player) | false | `textureSink != null` | true | ✅ true (Compose draws subtitles over the HUD) |
 | `internal fun displayLanguage(tag: String): String` (ui/player) | `Locale.forLanguageTag(tag).displayLanguage` | same | `Intl.DisplayNames` | ✅ own table of 42 languages in English, else the tag; .NET would need ICU for it ([below](#what-the-app-takes-from-the-tv)) |
 | `@Composable internal fun ProvideTranslations(uiTag, content)` (core/ui, `i18n/QuayLocalization.kt`) | Schmäh | Schmäh | `content()` (no Schmäh wasm SDK) | ✅ `content()`, as on Wasm |
@@ -289,7 +289,7 @@ list. The Tizen APIs behind it compile, and the host's logic is tested without t
 |---|---|---|---|
 | TV's name | the approval question on the phone; later the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else the model |
 | text input | the server's address; later Search | nothing can be typed | a hidden `TextField`, which brings up the TV's keyboard |
-| hidden, shown, low memory | low memory empties the image cache; the UI's lifecycle goes to CREATED and back, for the player to pause and save by | | `OnPause`, `OnResume`, `OnLowMemory` |
+| hidden, shown, low memory | low memory empties the image cache; the UI's lifecycle goes to CREATED and back, and the player pauses | | `OnPause`, `OnResume`, `OnLowMemory` |
 | time zone, offset from UTC | when an episode stops being announced as coming (`TimeZone.useAsDefault`) | .NET's own lookup, which may give UTC on a TV | `SystemSettings.LocaleTimeZone` |
 | key for the saved sessions | not used yet; could encrypt `profiles.json` | the file is only protected by its folder | 32 random bytes in `SecureRepository.DataManager` |
 
@@ -307,7 +307,7 @@ still picture stays).
 ## Kotlin features Quay uses that DotKt marks unsupported or different
 
 Checked against `docs/user/supported-features.md` and `docs/user/kotlin-on-clr-differences.md` in tmyt/dotkt
-(SDK 0.9.37), over the six common source sets. The bugs below are those of the patched 0.9.42-bierdav.5.
+(SDK 0.9.37), over the six common source sets. The bugs below are those of the patched 0.9.42-bierdav.6.
 
 | Feature in Quay | Where | DotKt | Impact / action |
 |---|---|---|---|
@@ -342,25 +342,24 @@ JSON is not affected: kotlinx.serialization writes `true` and `90.0`.
 
 ### DotKt bugs that Quay's code runs into
 
-The TV build uses the owner's patched DotKt, 0.9.42-bierdav.5
-([what it fixes](https://github.com/BierDav/dotkt/blob/patched-0.9.42-bierdav.5/eng/patched/README.md)). Every package has to come
+The TV build uses the owner's patched DotKt, 0.9.42-bierdav.6
+([what it fixes](https://github.com/BierDav/dotkt/blob/patched-0.9.42-bierdav.6/eng/patched/README.md)). Every package has to come
 from a build with the same version. ILVerify finds nothing wrong in all seven modules any more, and no page needs a change to the
 shared code. What 0.9.41 got wrong and this one doesn't, checked by running it: a suspend call inside `try` in a loop, `?:` with
 nullable numbers, mixed widths in a comparison, the order of statements in suspend functions, `takeIf` on a function value, and
-navigation's `entry<T> { … }`.
+navigation's `entry<T> { … }`, and `containsAll` with an inlined lambda in its argument.
 
-Five patterns are still wrong. The shared code stays as it is, because the fixes should go into DotKt. The TV build changes these
+Four patterns are still wrong. The shared code stays as it is, because the fixes should go into DotKt. The TV build changes these
 places in a copy that only it compiles (`WORKAROUNDS` in `eng/adapt-sources.py`, and `clrLib/SqlDelight/SqlDelight.ktproj`):
 
 | Pattern | Places | What happens |
 |---|---|---|
 | function reference passed as a `fun interface`: `flow.collect(keeper::setStack)` | core/player `PlaybackTelemetry.kt:47`, ui/shared `restore/UiStateKeeper.kt:307`, ui/player `ConnectPlayerReceiver.kt:116`, `PlayerRestore.kt:27` | does not compile |
 | suspend lambda in the arguments of `this(…)` | ui/shared `connect/ConnectServer.kt:43` | does not compile |
-| `containsAll` on a computed list, with an inlined lambda in the argument | core/data `download/Hls.kt:104` and `:105` | does not compile |
 | function reference passed as a suspend function: `flow.onEach(writer::reconcile)` | ui/shared `screens/TitleActions.kt:127` | silent: `NotImplementedError` when it runs, on every page |
 | suspend lambda (`withContext`, `async`, `mapLatest`, …) that ends in a call or property declared `T?`, when the function around it returns another type: `fun …: Flow<T?> = map { withContext(context) { it.awaitAsOneOrNull() } }` | SQLDelight's `mapToOneOrNull` and `mapToOneNotNull`; ui/shared `connect/ConnectControls.kt:29` | silent: the result is cast to the return type of the function around it, `InvalidCastException`. Home fails once the library has a title |
 
-What avoids them: a lambda in place of the reference, a `val` for the argument, and for the last one a `val` with its type for the lambda's
+What avoids them: a lambda in place of the reference, a function in place of the lambda in `this(…)`, and for the last one a `val` with its type for the lambda's
 result, or a suspend function of its own where that type is a type parameter.
 
 Two more are wrong and not used: `substring(n)` passed directly to a `CharSequence` parameter, as in `s.substring(2).split(' ')`
@@ -385,7 +384,7 @@ function references, constructor references to private nested classes, and `try 
 
 ## What CI shows today
 
-Runs of 2026-12-22 with DotKt 0.9.42-bierdav.5.
+Runs of 2026-12-22 with DotKt 0.9.42-bierdav.6.
 
 **Data layer** (25 tests, against Quay's own `QuayDatabase`):
 
@@ -424,8 +423,9 @@ fail in another way, so that the name gets removed.
 
 `tests/Screens` runs `QuayTizenApp` in a window of 1920 × 1080 pixels without a screen, against the fake server, with the remote's keys
 only. It asks for a server's address, types one, shows the code, changes the address, signs in two profiles and picks one. Then it goes
-through the pages: Home with its rows, a film, the message in place of the player, a series and its episodes, Search, Account, Settings
-and a row of the feed as a page. It reads the texts and the focus from the semantics tree and saves a picture of each step. The library
+through the pages: Home with its rows, a film, the player (with a fake one in place of the TV's: pausing, seeking,
+subtitles, playing on in a corner, going on where it was), a series and its episodes, Search, Account, Settings
+and a row of the feed as a page. At the end it breaks a page in three ways and checks that the app says so and opens again. It reads the texts and the focus from the semantics tree and saves a picture of each step. The library
 is filled by the test, because only the sync would bring it.
 
 It needs ARM: on x64 with a JIT, SQLDelight's driver can't be called ([clr-notes.md](clr-notes.md)).
@@ -439,10 +439,14 @@ dotnet artifacts/screens/Screens.dll <folder for the pictures>
 What the pages showed about the shared code. All four are the same on the JVM, so they are not the port's, and stay as they are here:
 
 - **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
-  of it. Beside the rail it works.
+  of it. Beside the rail it works. `QuayApp.kt:367`: a `focusProperties` around the rail's `focusGroup` could send Right (`onExit`) to
+  the page on top, with `TvFocusHost.restorePage`.
 - **Left from "Start watching" goes to a button that can't be seen,** that of the title before. OK opens that title. Only the next Left
-  reaches the rail.
-- **When the player closes over a page, the rail gets the focus,** not the button that opened it.
+  reaches the rail. `screens/HomeHero.kt:452`: a page that isn't `leading` should let no focus in on a TV (`onEnter` with
+  `cancelFocusChange()`, on a `focusGroup`); now only the page itself can't have it, but its buttons can.
+- **When the player closes over a page, the rail gets the focus,** not the button that opened it. `tv/TvPlayerDock.kt:189`
+  (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
+  (`TvFocusHost.restorePage`), which remembers its button.
 - **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
 
 ## Layout
@@ -500,10 +504,11 @@ files of each run.
 
 ## Next steps
 
-1. **Sync.** A title's page takes its name, videos and episodes from the database that PowerSync fills, and so do Continue watching and
+1. **Sync.** A title's page takes its videos and episodes from the database that PowerSync fills, and so do Continue watching and
    the library. The façade has only the local half, so on a TV those stay empty; only what comes from the server directly shows (Home's
-   first pictures and rows, Search, ratings). It needs PowerSync's core extension behind the façade, and `SyncStatus`.
-2. **The player:** ui/player's `PlayerScreen` on the TV host's player, in place of `PlayerMissing` in `QuayTizenApp.kt`.
+   first pictures and rows, Search, ratings, and a title's name, picture and text through `ServerTitles.kt`). It needs PowerSync's
+   core extension behind the façade, and `SyncStatus`.
+2. **The player on a TV:** `TizenPlayer.kt` has only met fake players.
 3. **Quay Connect,** so that a phone can operate the TV.
 4. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
    the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.

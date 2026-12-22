@@ -1,28 +1,14 @@
 package quay.tizen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import quay.tizen.auth.TizenAuth
@@ -66,7 +52,7 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, uiStates: UiStateStora
                 is TizenAuthState.SignedOut ->
                     TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
 
-                is TizenAuthState.SignedIn -> Pages(tizen, auth, state, uiStates, profileActions)
+                is TizenAuthState.SignedIn -> Pages(tizen, auth, state, uiStates, profileActions, scope)
             }
         }
     }
@@ -74,21 +60,29 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, uiStates: UiStateStora
 
 /** Quay's pages for the profile that is open, as WebApp in app/web's `Main.kt`. */
 @Composable
-private fun Pages(tizen: QuayTizenRemote, auth: TizenAuth, state: TizenAuthState.SignedIn, uiStates: UiStateStorage, actions: ProfileActions) {
+private fun Pages(
+    tizen: QuayTizenRemote,
+    auth: TizenAuth,
+    state: TizenAuthState.SignedIn,
+    uiStates: UiStateStorage,
+    actions: ProfileActions,
+    scope: CoroutineScope,
+) {
     val profiles by auth.profiles.collectAsStateWithLifecycle()
-    val home = remember(auth) { HomeViewModel(auth.library) }
     val platform = remember(state.store) {
         TizenPlatformBridge(auth, state.store.profileId.value) { tizen.uriHandler.openUri(it) }
     }
+    val library = remember(platform) { ServerTitles(auth.library) { platform.title(it) } }
+    val home = remember(auth) { HomeViewModel(auth.library) }
     val uiState = remember(state.store) { UiStateKeeper(uiStates, uiStateKey(state.server, state.store.profileId.value)) }
-    TvPlayerDockHost(dock = platform.playerDock, player = { PlayerMissing(platform) }) {
+    TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState) }) {
         QuayApp(
             homeViewModel = home,
             session = QuaySession(
                 name = state.name,
                 server = state.server,
                 store = state.store,
-                library = auth.library,
+                library = library,
                 error = state.error,
                 profiles = DeviceProfiles(profiles, actions),
             ),
@@ -99,31 +93,6 @@ private fun Pages(tizen: QuayTizenRemote, auth: TizenAuth, state: TizenAuthState
             windowInsets = TvWindowInsets,
             uiState = uiState,
         )
-    }
-}
-
-/** Stands in for the player, which isn't wired yet (docs/tizen-dotnet.md#next-steps). Back closes it. */
-@Composable
-private fun PlayerMissing(platform: TizenPlatformBridge) {
-    val request by platform.nowPlaying.collectAsStateWithLifecycle()
-    val title = request?.title ?: return
-    val back = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(back, isBackEnabled = true, onBackCompleted = platform::closePlayer)
-    val button = remember { FocusRequester() }
-    LaunchedEffect(request) { button.requestFocus() }
-    Surface(Modifier.fillMaxSize()) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(title, style = MaterialTheme.typography.headlineMedium)
-            Text(
-                "This is an early version of Quay for Samsung TVs. It can't play films and series yet.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Button(onClick = platform::closePlayer, modifier = Modifier.focusRequester(button)) { Text("Back") }
-        }
     }
 }
 

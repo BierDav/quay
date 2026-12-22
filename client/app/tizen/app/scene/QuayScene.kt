@@ -1,7 +1,9 @@
 package quay.tizen.scene
 
 import System.IO.Path
+import androidx.compose.runtime.Composable
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,9 +12,11 @@ import kotlinx.datetime.TimeZone
 import org.jetbrains.skia.Canvas
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
+import quay.tizen.FailurePage
 import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
+import quay.tizen.ReportFailure
 import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
@@ -30,16 +34,42 @@ import tvscene.skia.SkiaContent
 import tvscene.skia.SkiaTvScene
 
 private const val LOG_INFO = 1
+private const val LOG_ERROR = 3
+private const val MAX_PLACE = 160
 
 /** Quay in the TV host's window. Called again when the TV took the GL context away: the app itself goes on. */
 fun createQuayScene(env: SceneEnvironment): TvScene {
     val app = QuayApplication.of(env)
-    return SkiaTvScene(env) { QuayContent(it, app) }
+    return SkiaTvScene(env) { scene ->
+        GuardedContent(
+            scene.host,
+            pages = { failed ->
+                QuayContent(scene) { remote ->
+                    ReportFailure(failed)
+                    QuayTizenApp(remote, app.auth, app.uiStates, app.scope)
+                }
+            },
+            sorry = { error, again ->
+                app.uiStates.forget()
+                QuayContent(scene) { remote -> FailurePage(remote, describe(error), again) }
+            },
+        )
+    }
+}
+
+/** Its kind and where in Quay it happened: enough to find it from a photo of the screen. */
+private fun describe(error: Throwable): String {
+    val calls = error.stackTraceToString().lines().map { it.trim() }.filter { it.startsWith("at ") }
+    val place = calls.firstOrNull { it.startsWith("at quay.") } ?: calls.firstOrNull() ?: ""
+    return "${error::class.simpleName} ${place.take(MAX_PLACE)}"
 }
 
 /** What lives as long as the process, whatever becomes of the window. */
 private class QuayApplication(env: SceneEnvironment) {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            CoroutineExceptionHandler { _, e -> host.log(LOG_ERROR, "quay: in the background: ${describe(e)}") },
+    )
 
     /** The scene that shows now; a closed one's ignores what it is told. */
     @Volatile
@@ -77,9 +107,9 @@ private class QuayApplication(env: SceneEnvironment) {
 }
 
 /** The Compose UI; Back and the media keys go to [QuayTizenRemote], which knows what they do in Quay. */
-private class QuayContent(env: SceneEnvironment, app: QuayApplication) : SkiaContent {
+private class QuayContent(env: SceneEnvironment, content: @Composable (QuayTizenRemote) -> Unit) : SkiaContent {
     private val remote = QuayTizenRemote({ env.host.exit() }, { env.host.openBrowser(it) })
-    private val compose = ComposeContent(env, onLowMemory = ::emptyImageCache) { QuayTizenApp(remote, app.auth, app.uiStates, app.scope) }
+    private val compose = ComposeContent(env, onLowMemory = ::emptyImageCache) { content(remote) }
 
     override fun resize(width: Int, height: Int, density: Float) = compose.resize(width, height, density)
 
