@@ -26,6 +26,9 @@ internal class LivePackagePlayer(player: Player) : ForwardingPlayer(player) {
             return wrappedPlayer.duration.takeIf { it != C.TIME_UNSET }
         }
 
+    /** Whether it plays at the end of what exists of a video still being made. */
+    val atLiveEdge: Boolean get() = availableMs?.let { currentPosition >= it - LIVE_EDGE_MS } == true
+
     override fun getDuration(): Long {
         val full = fullDurationMs
         val available = availableMs ?: return super.getDuration()

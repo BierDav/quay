@@ -14,6 +14,23 @@ import (
 // Common holds configuration shared across all roles that connect to PostgreSQL.
 type Common struct {
 	DatabaseURL string
+	Sentry      Sentry
+}
+
+// Sentry says where the server's own processes report errors (QUAY_SENTRY_DSN);
+// empty reports nowhere.
+type Sentry struct {
+	DSN         string
+	Environment string
+}
+
+// ClientSentry are the Sentry projects the apps that sign in here report to. The
+// apps are public and work with any server, so they ask it (GET /v1/client-config)
+// instead of having a project built in. A DSN is not a secret.
+type ClientSentry struct {
+	AndroidDSN string
+	MacosDSN   string
+	WebDSN     string
 }
 
 // Server holds configuration for the `quay server` HTTP role.
@@ -42,6 +59,7 @@ type Server struct {
 	// comma-separated addresses or CIDRs, such as the nodes a host-network ingress runs on). None by default: the
 	// connection's peer is the client, and nobody can claim another address.
 	TrustedProxies []netip.Prefix
+	ClientSentry   ClientSentry
 }
 
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
@@ -132,7 +150,43 @@ func LoadMigrate(lookup LookupFunc) (Common, error) {
 	if dbURL == "" {
 		return Common{}, errors.New("QUAY_DATABASE_URL is required")
 	}
-	return Common{DatabaseURL: dbURL}, nil
+	sentry := Sentry{
+		DSN:         getString(lookup, "QUAY_SENTRY_DSN", ""),
+		Environment: getString(lookup, "QUAY_SENTRY_ENVIRONMENT", "production"),
+	}
+	if err := checkDSN("QUAY_SENTRY_DSN", sentry.DSN); err != nil {
+		return Common{}, err
+	}
+	return Common{DatabaseURL: dbURL, Sentry: sentry}, nil
+}
+
+func loadClientSentry(lookup LookupFunc) (ClientSentry, error) {
+	c := ClientSentry{
+		AndroidDSN: getString(lookup, "QUAY_SENTRY_ANDROID_DSN", ""),
+		MacosDSN:   getString(lookup, "QUAY_SENTRY_MACOS_DSN", ""),
+		WebDSN:     getString(lookup, "QUAY_SENTRY_WEB_DSN", ""),
+	}
+	return c, errors.Join(
+		checkDSN("QUAY_SENTRY_ANDROID_DSN", c.AndroidDSN),
+		checkDSN("QUAY_SENTRY_MACOS_DSN", c.MacosDSN),
+		checkDSN("QUAY_SENTRY_WEB_DSN", c.WebDSN),
+	)
+}
+
+// checkDSN refuses what no Sentry SDK could use, and a DSN with a secret key,
+// which must not reach the apps.
+func checkDSN(name, dsn string) error {
+	if dsn == "" {
+		return nil
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User.Username() == "" || strings.Trim(u.Path, "/") == "" {
+		return fmt.Errorf("%s must be a Sentry DSN (https://<key>@<host>/<project>)", name)
+	}
+	if _, secret := u.User.Password(); secret {
+		return fmt.Errorf("%s must be the public DSN, without a secret key", name)
+	}
+	return nil
 }
 
 // LoadServer loads and validates configuration for `quay server`.
@@ -154,6 +208,10 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		return Server{}, err
 	}
 	proxies, err := parseTrustedProxies(getString(lookup, "QUAY_TRUSTED_PROXIES", ""))
+	if err != nil {
+		return Server{}, err
+	}
+	clientSentry, err := loadClientSentry(lookup)
 	if err != nil {
 		return Server{}, err
 	}
@@ -179,6 +237,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		Drive:            drive,
 		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
 		TrustedProxies:   proxies,
+		ClientSentry:     clientSentry,
 	}
 
 	if err := cfg.Validate(); err != nil {

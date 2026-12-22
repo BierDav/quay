@@ -110,6 +110,7 @@ class QuayApiClient(baseUrl: String, private val tokenProvider: TokenProvider, e
             "/pair",
             "/v1/auth/pairings",
             "/v1/auth/token",
+            "/v1/client-config",
         )
 
         private val PUBLIC_PATH_PREFIXES = listOf(

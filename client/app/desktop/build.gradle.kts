@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":ui:player"))
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
+    implementation(project(":core:telemetry"))
     implementation(project(":core:youtube"))
     implementation(libs.compose.runtime)
     implementation(libs.compose.animation)
@@ -109,6 +110,8 @@ nucleus.application {
     mainClass = "quay.desktop.MainKt"
     nucleusOptimization = true
     jvmArgs += listOf("-Dapple.awt.application.name=Quay", "-Xdock:name=Quay")
+    // What telemetry reports as; a build without one is a developer's.
+    providers.gradleProperty("quay.version").orNull?.let { jvmArgs += "-Dquay.version=$it" }
 
     nativeDistributions {
         targetFormats(TargetFormat.Dmg)

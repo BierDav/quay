@@ -145,6 +145,45 @@ components:
         - page
         - totalPages
       type: object
+    ClientConfigOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ClientConfigOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        telemetry:
+          $ref: "#/components/schemas/ClientTelemetry"
+          description: Where the apps report; absent when they should not.
+        version:
+          description: The server's version, which is the browser app's too.
+          type: string
+      required:
+        - version
+      type: object
+    ClientTelemetry:
+      additionalProperties: false
+      properties:
+        androidDsn:
+          description: Sentry DSN of the Android phone and TV app.
+          type: string
+        environment:
+          description: The Sentry environment to report as.
+          examples:
+            - production
+          type: string
+        macosDsn:
+          description: Sentry DSN of the macOS app.
+          type: string
+        webDsn:
+          description: Sentry DSN of the browser app.
+          type: string
+      required:
+        - environment
+      type: object
     ConnectCastReceiver:
       additionalProperties: false
       properties:
@@ -2943,6 +2982,29 @@ paths:
       summary: List weekly trending movies and TV shows via TMDB
       tags:
         - catalog
+  /v1/client-config:
+    get:
+      operationId: getClientConfig
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientConfigOutputBody"
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: What the apps need to know of this server (public)
+      tags:
+        - system
   /v1/connect/active:
     put:
       description: Apps start playback on the active device from then on. If another device plays, playback moves to the new one at the same position.

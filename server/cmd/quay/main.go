@@ -41,6 +41,7 @@ import (
 	"github.com/BierDav/quay/server/internal/s3"
 	"github.com/BierDav/quay/server/internal/skipdb"
 	"github.com/BierDav/quay/server/internal/store"
+	"github.com/BierDav/quay/server/internal/telemetry"
 	"github.com/BierDav/quay/server/internal/tmdb"
 	"github.com/BierDav/quay/server/internal/watchsync"
 	"github.com/BierDav/quay/server/internal/web"
@@ -63,6 +64,7 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	defer telemetry.Flush()
 	var err error
 	switch os.Args[1] {
 	case "server":
@@ -84,7 +86,8 @@ func run() int {
 	}
 
 	if err != nil {
-		logger.Error("quay exited with error", "error", err)
+		// The default logger reports to Sentry once that has started.
+		slog.Error("quay exited with error", "error", err)
 		return 1
 	}
 	return 0
@@ -95,6 +98,11 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	logger, err = telemetry.Start(cfg.Sentry, "server", version, logger)
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(logger)
 	s, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -171,15 +179,16 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		SignIn:  signIn,
 		Pairing: auth.NewPairing(s, cfg.PublicURL),
 		// The ingress in front of the server names the client in X-Forwarded-For.
-		TrustedProxies: cfg.TrustedProxies,
-		WatchSync:      stoSync,
-		Media:          videos,
-		Episodes:       episodes,
-		Home:           homeFeed,
-		Connect:        connectHub,
-		Processing:     processing,
-		Version:        version,
-		Web:            webApp,
+		TrustedProxies:  cfg.TrustedProxies,
+		WatchSync:       stoSync,
+		Media:           videos,
+		Episodes:        episodes,
+		Home:            homeFeed,
+		Connect:         connectHub,
+		Processing:      processing,
+		Version:         version,
+		Web:             webApp,
+		ClientTelemetry: clientTelemetry(cfg),
 	})
 
 	if episodes != nil {
@@ -220,6 +229,19 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 	}
 }
 
+// clientTelemetry is where the apps report, or nil when no app has a Sentry project.
+func clientTelemetry(cfg config.Server) *api.ClientTelemetry {
+	if cfg.ClientSentry == (config.ClientSentry{}) {
+		return nil
+	}
+	return &api.ClientTelemetry{
+		Environment: cfg.Sentry.Environment,
+		AndroidDSN:  cfg.ClientSentry.AndroidDSN,
+		MacosDSN:    cfg.ClientSentry.MacosDSN,
+		WebDSN:      cfg.ClientSentry.WebDSN,
+	}
+}
+
 func recoverMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -247,6 +269,11 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	logger, err = telemetry.Start(cfg.Sentry, "worker", version, logger)
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(logger)
 	s, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -265,8 +292,8 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
 	var background sync.WaitGroup
 	if !packageOnly {
-		background.Go(func() { skipdb.Run(ctx, s, logger) })
-		background.Go(func() { artwork.Run(ctx, s, logger) })
+		background.Go(telemetry.Guarded(func() { skipdb.Run(ctx, s, logger) }))
+		background.Go(telemetry.Guarded(func() { artwork.Run(ctx, s, logger) }))
 	}
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
 	background.Wait()

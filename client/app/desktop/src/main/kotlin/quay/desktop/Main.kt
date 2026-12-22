@@ -55,12 +55,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import quay.data.di.ActiveProfileHost
 import quay.desktop.player.NowPlaying
 import quay.desktop.player.TaoPlayerWindow
+import quay.telemetry.MacTelemetry
+import quay.telemetry.TelemetryAccount
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.i18n.PreferencesLanguageStore
@@ -104,6 +107,11 @@ fun main(args: Array<String>) {
     // drops macOS's momentum, so Nucleus has none to wait for.
     System.setProperty("nucleus.tao.trackpadMomentumGraceMillis", "0")
     installImageCache()
+    val telemetry = MacTelemetry(
+        Preferences.userRoot().node("io/github/bierdav/quay/desktop"),
+        System.getProperty("quay.version"),
+    )
+    telemetry.setup.startSaved()
     nucleusApplication(args = args) {
         val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
         val driverFactory = remember { DatabaseDriverFactory() }
@@ -124,6 +132,7 @@ fun main(args: Array<String>) {
         }
         LaunchedEffect(desktopAuth) { desktopAuth.start() }
         LaunchedEffect(desktopAuth) { desktopAuth.keepAvatars() }
+        LaunchedEffect(desktopAuth) { telemetry.setup.follow(desktopAuth.state.map { it.account() }) }
         LaunchedEffect(Unit) { DesktopDownloads.running.collect(MacBackground::setDownloading) }
 
         val languageSettings = remember {
@@ -176,6 +185,7 @@ fun main(args: Array<String>) {
                 minimumSize = DpSize(960.dp, 600.dp),
                 titleBarStyle = titleBarStyle,
                 onPreviewKeyEvent = { event ->
+                    telemetry.interacted()
                     val search = desktopAuth.state.value is DesktopAuthState.SignedIn && event.key == Key.F &&
                         event.isMetaPressed && !event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed
                     if (search && event.type == KeyEventType.KeyDown) searchRequests.tryEmit(Unit)
@@ -192,7 +202,7 @@ fun main(args: Array<String>) {
                 }
                 val railTopPadding by railTopPadding(playerWindow)
 
-                Box(
+                telemetry.Recorded(
                     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                         .onPointerEvent(PointerEventType.Move, PointerEventPass.Initial) {
                             playerWindow.pointerAt(it.changes.first().position, size)
@@ -297,6 +307,9 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+private fun DesktopAuthState.account(): TelemetryAccount? =
+    (this as? DesktopAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name) }
 
 private fun Modifier.windowDragArea(onDrag: () -> Unit): Modifier = pointerInput(onDrag) {
     awaitEachGesture {
