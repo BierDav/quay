@@ -23,8 +23,8 @@ REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coi
 # Repositories whose packages come from one release that stays. The rolling release of dotktx.compose is published even when its
 # tests fail, and keeps only the newest build.
 PINNED = {"dotktx.compose": "ci-clr-compose-ui-88"}
-# In dotktx.compose.tizen, branch clr/aot.
-AOT_ROOTS = "01c80b1f5"
+# In dotktx.compose.tizen, pull request 9 against branch clr/aot.
+AOT_ROOTS = "de8a8f3f639a9a6c04cd8502b59fadbe74ff9cdd"
 SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]
 
 

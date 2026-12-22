@@ -16,10 +16,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.jetbrains.skia.Surface
+import org.jetbrains.skia.impl.NativeReleaseQueue
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
+import quay.tizen.installImageLoader
 import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
@@ -159,9 +161,9 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
         frames(12)
     }
 
-    /** Presses [key] until the remote is on the element with [text]. */
-    fun goTo(text: String, key: Key) {
-        for (i in 1..4) if (text !in focused()) press(key)
+    /** Presses [keys] in turn until the remote is on the element with [text]: where it starts depends on how fast the code came. */
+    fun goTo(text: String, keys: List<Key>) {
+        for (i in 0..5) if (text !in focused()) press(keys[i % keys.size])
         check(text in focused()) { "The remote doesn't reach \"$text\", it is on ${focused()}" }
     }
 
@@ -226,6 +228,10 @@ fun main(args: Array<String>) {
     val typing = Directory.CreateTempSubdirectory("quay-typing").FullName
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
 
+    screen("the image loader is set up") {
+        installImageLoader(Path.Combine(data, "images"))
+        expect(1000L, NativeReleaseQueue.minPixelCollectIntervalMillis, "least time between collections for bitmaps")
+    }
     screen("without an address the app asks for one, and Back leaves it") {
         withTv("", typing, pictures) { tv ->
             tv.waitForText("Server address")
@@ -237,7 +243,7 @@ fun main(args: Array<String>) {
     screen("the remote reaches the address field, and a typed address is used") {
         withTv("", typing, pictures) { tv ->
             tv.waitForText("Server address")
-            tv.goTo("[]", Key.DirectionUp)
+            tv.goTo("[]", listOf(Key.DirectionUp))
             tv.type("https://127.0.0.1:1")
             tv.picture("2-typed")
             check("[https://127.0.0.1:1]" in tv.texts()) { "typed: ${tv.texts()}" }
@@ -251,11 +257,11 @@ fun main(args: Array<String>) {
     screen("the code shows, the address can be changed, and Back returns to the code") {
         withTv(server.Url, data, pictures) { tv ->
             tv.waitForText("ABCD-EFGH")
-            tv.goTo("Sign in on this TV", Key.DirectionUp)
+            tv.goTo("Sign in on this TV", listOf(Key.DirectionUp))
             tv.picture("4-code")
             tv.press(Key.Enter)
             expect(listOf("https://quay.example.test/pair"), tv.opened, "opened in the TV's browser")
-            tv.goTo("Server address", Key.DirectionDown)
+            tv.goTo("Server address", listOf(Key.DirectionDown))
             tv.press(Key.Enter)
             tv.waitForText("[${server.Url}]")
             tv.picture("5-change-address")
@@ -271,6 +277,7 @@ fun main(args: Array<String>) {
             tv.waitFor("signed-in profile") { tv.auth.state.value is TizenAuthState.SignedIn }
             tv.auth.actions(CoroutineScope(Dispatchers.Default)).add()
             tv.waitForText("Back to profiles")
+            tv.goTo("Back to profiles", listOf(Key.DirectionUp, Key.DirectionRight))
             tv.picture("6-second-profile")
             server.AnswerNextPoll("approved-bob")
             tv.waitFor("second profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
@@ -281,7 +288,7 @@ fun main(args: Array<String>) {
             tv.waitForText("Bob")
             tv.waitForText("Alice Ö.")
             tv.picture("7-profiles")
-            tv.goTo("Bob", Key.DirectionRight)
+            tv.goTo("Bob", listOf(Key.DirectionRight))
             tv.press(Key.Enter)
             tv.waitFor("Bob's profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
             tv.picture("8-loading")

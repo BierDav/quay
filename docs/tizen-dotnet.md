@@ -1,12 +1,15 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
-Status: **Quay's shared code compiles to .NET, though not reliably yet. core/api, core/data and signing in work there; the screens don't yet,**
-because of [DotKt bugs](#dotkt-bugs-that-quays-code-runs-into). Nothing has run on a TV.
+Status: **Quay's shared code compiles to .NET, though not reliably yet. core/api, core/data and signing in work there, and so do the
+sign-in screens and the profile picker. Home and every page after it don't yet,** because of
+[DotKt bugs](#dotkt-bugs-that-quays-code-runs-into). Nothing has run on a TV.
 
 - `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
   generated `QuayDatabase` on Linux and macOS ([data layer](#powersync-and-sqldelight)).
 - `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
   core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
+- `client/app/tizen/tests/Screens/` draws those screens into pictures and operates them with the remote's keys
+  ([how to run it](#running-the-screens)).
 - Every library Quay needs has a CLR port in the BierDav forks. `.github/workflows/tizen-dotnet.yml` compiles Quay against them.
 - The Gradle build and the other apps are unchanged.
 
@@ -55,8 +58,16 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
 - **Root what is only reached through reflection.** DotKt calls some generic helpers through `MakeGenericMethod`, which
   the compiler cannot see. Without rooting, the first `runBlocking` of the data-layer tests hangs. `clrLib/tests/Aot`
   roots whole assemblies, which makes the test program 17 MB instead of 7 MB. `samples/kotlin-hello/AotRoots`
-  (dotktx.compose.tizen, branch `clr/aot`) lists the helpers and the members of collection interfaces in an rd.xml.
-  `tests/Api/Aot` uses both: without the rd.xml, opening a profile's database fails with "Missing projected member Contains".
+  (dotktx.compose.tizen, branch `clr/aot`) lists the helpers and the members of collection interfaces in an rd.xml. Without it,
+  opening a profile's database fails with "Missing projected member Contains", and `sortedBy`, `last { … }`, `removeAll { … }` and
+  many more throw too, all only in the native program.
+  - `eng/AotRoots.targets` runs the tool for all three native test programs. **The TV's library must import it as well**; there is no
+    project for that yet. It passes every Kotlin assembly: each brings its own enums, which need code of their own in lists. For
+    all of Quay that is 81 assemblies, 31 of them with about 200 enums, and 4,600 methods instead of 2,100.
+  - `eng/MissingMembers.cs` ends a native test program with an error on any "Missing … member" and "missing native code" message,
+    also when the code caught the exception.
+  - **Still missing in all of DotKt:** sorting a list or set *of an enum* throws. Quay's shared code never does that (searched on
+    2026-12-22): its 8 places that sort take classes or map entries. A fix for the tool is being tested.
   That program is 40 MB. The TV should root less.
 
 ### Parts
@@ -117,7 +128,7 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 | compose-material3 (1.13.0) | core/ui, ui/* (39 files) | ✅ **dotktx.compose**, since build 83 | `DotKtX.AndroidX.Compose.Material3` |
 | compose-material-icons-extended (1.7.3) | ui/shared (19 files), ui/player (3); 53 icons | ✅ taken from upstream: `eng/material-icons.py` copies the icons the shared code imports from Google's sources (Apache 2.0) and fails if one is missing | none; compiled into the app |
 | compose-material3-adaptive (+layout, +navigation), navigation-suite (1.3.0 / 1.13.0) | declared on ui/shared, but **no commonMain imports** | not needed | drop from the TV build |
-| compose-components-resources (1.13.0) | core/ui (`Res`, strings, fonts, drawables), ui/shared | ✅ **dotktx.compose** | `DotKtX.JetBrains.Compose.Components.Resources`. The generated `Res` comes from Gradle in CI, and the JVM resource collectors serve as the CLR actuals. Resource files must be readable from the TPK's `res/`. |
+| compose-components-resources (1.13.0) | core/ui (`Res`, strings, fonts, drawables), ui/shared | ✅ **dotktx.compose** | `DotKtX.JetBrains.Compose.Components.Resources`. The generated `Res` comes from Gradle in CI, and the JVM resource collectors serve as the CLR actuals. `Quay.Tizen.ktproj` puts the files (strings, font, logo) in `composeResources/` beside the program; the TPK needs that folder in `res/`. |
 | compose-ui-test, compose-ui-tooling-preview, compose-desktop-jvm | tests / JVM only | not needed | — |
 | navigation3-ui (1.2.0) (+ navigation3-runtime, transitive) | ui/shared (5 files), which only use the runtime | ✅ **dotktx.compose** has the runtime | `DotKtX.AndroidX.Navigation3.Runtime` |
 | androidx.savedstate (transitive, through lifecycle/navigation3) | ui/shared (`androidx.savedstate.serialization`, 1 import) | ✅ **dotktx.compose** | `DotKtX.AndroidX.SavedState` |
@@ -129,9 +140,9 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 | ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.19) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
 | ktor-client-okhttp / cio / js | engines for the other targets | replaced | the CLR engine in `DotKtX.Io.Ktor.Client` |
 | ktor-client-mock, turbine, kotlinx-coroutines-test | tests | not needed | — |
-| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.15) | `DotKtX.Koin.*` |
-| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.21) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
-| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.5) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
+| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.16) | `DotKtX.Koin.*` |
+| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.22) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
+| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.6) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
 | materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.14) | `DotKtX.MaterialKolor.Utilities` |
 | powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
@@ -208,13 +219,18 @@ The app has no web page to sign in on, so another device approves the TV's code,
 | codes, polling, new codes after a declined or expired one, retrying (`TvPairing`, `TvPairingRunner` in ui/shared) | ✅ shared code, tested on .NET |
 | which profile is signed in; several profiles and their photos, a default one, switching, signing any of them out (`clrMain/…/tizen/auth/TizenAuth.kt`, WebAuth's counterpart) | ✅ tested against the fake server |
 | keeping the sessions (`ProfileStore.kt`) | ✅ `profiles.json` in the app's data folder, readable by the app only, replaced in one step |
-| the screens (`SharedTvSignInScreen`, `SharedProfilePickerScreen`) | shared; they compile |
-| wiring in `QuayTizenApp` and `TizenSignIn`, as `WebApp` in app/web's `Main.kt` | written; ends at the loading screen once signed in, until `QuayApp` is wired |
+| the screens (`SharedTvSignInScreen`, `SharedSignInScreen`, `SharedProfilePickerScreen`) | ✅ shared; drawn and operated in `tests/Screens` |
+| wiring in `QuayTizenApp` and `TizenSignIn`, as `WebApp` in app/web's `Main.kt` | ✅ the same; ends at the loading screen once signed in, until `QuayApp` is wired |
 | the server's address (`ServerAddress.kt`) | ✅ tested; [below](#the-servers-address) |
 | the TV's name for the approval question | from the host, which can't pass it yet ([list](#what-the-host-still-has-to-provide)) |
 
 - **The token is not encrypted.** Tizen keeps other apps out of the data folder. `Tizen.Security.SecureRepository` could encrypt the
-  file's key, but only the C# host can call it, so it would need two more functions in `tvscene.h`.
+  file's key, but only the C# host can call it, so it would have to pass a key ([list](#what-the-host-still-has-to-provide)).
+- **After a screen with nothing to focus, the arrow keys do nothing.** `TvRemoteScope` (ui/shared) passes focus on once. If nothing
+  can take it then, as on the loading screen or while every button of `SharedTvSignInScreen` waits for the code, it stays on the
+  root, from where Compose's arrow keys don't lead to a child. The TV build avoids it: `QuayTizenApp` gives focus to each new screen,
+  and `TizenSignIn`'s own button is always enabled. By its code the browser app on a TV has the same problem with "Sign in on this
+  TV"; nobody has tried that yet.
 - **There is no token refresh.** A session ended on the server shows as failing requests, as in the browser app. Signing out
   still works then.
 - **HTTPS and hashing use the TV's OpenSSL.** .NET loads `libssl` from the system: 1.1.1 or 3.x. The host's .NET 6 needs it too, so
@@ -369,7 +385,7 @@ all six modules. Loops and mixed widths need the first, wrong values the second.
   needs a fix in DotKt or the Compose port.
 - **Compiling all six modules is a matter of luck.** The compiler mixes up local variables of different files
   ([clr-notes.md](clr-notes.md)), so a harmless source change can stop the build. core/* alone compiles.
-- **`a ?: b` makes 12 methods invalid,** the only ones of 13,220 that .NET's JIT refuses. They include `heroWatch`,
+- **`a ?: b` makes 12 methods invalid,** the only ones of 13,521 that .NET's JIT refuses. They include `heroWatch`,
   `PlayerScaffold`, opening a video and `QuayUploadConnector.uploadTransaction`, so **saved progress cannot be uploaded yet**.
 
 Only a bug that stops the build is worked around, in a copy that only the TV build compiles (`WORKAROUNDS` in
@@ -498,8 +514,21 @@ fake follows `server/internal/api/connect.go`.
 Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
 fail in another way, so that the name gets removed.
 
-**All six modules** have compiled, with the TV wiring in `clrMain`, but not after every change to the sources. No screen has run: see
-[the DotKt bugs](#dotkt-bugs-that-quays-code-runs-into).
+**All six modules** have compiled, with the TV wiring in `clrMain`, but not after every change to the sources
+([why](#dotkt-bugs-that-quays-code-runs-into)). So CI can't run `tests/Screens` yet.
+
+### Running the screens
+
+`tests/Screens` runs `QuayTizenApp` in a window of 1920 × 1080 pixels without a screen, against the fake server: it asks for a server
+address, types one, shows the code, changes the address, signs in two profiles and picks one, all with the remote's keys. It reads
+the texts and the focus from the semantics tree and saves a picture of each step. With Compose build 88 and a patched `bir2cir`
+([clr-notes.md](clr-notes.md)) all of it passes on Linux x64, on ordinary .NET and as a native program:
+
+```
+dotnet build tests/Screens -p:QuayOnlyAvailablePackages=true -p:DotKtBir2Cir=…/bir2cir.dll
+# libskiko.so from the release ci-clr-native-desktop of BierDav/skiko, beside Screens.dll
+dotnet artifacts/bin/Screens/Debug/net10.0/Screens.dll <folder for the pictures>
+```
 
 ## Layout
 
@@ -513,6 +542,7 @@ client/app/tizen/
   clrMain/kotlin/quay/…    CLR actuals (table above); quay/tizen/ is the TV wiring
   clrLib/                  SqlDelight, Sqlite, PowerSync, DateTime, and tests/ (tests/Aot compiles them ahead of time)
   tests/Api/               core/api, core/data and signing in against a fake server (Aot/ compiles them ahead of time)
+  tests/Screens/           draws and operates signing in and the profile picker (Aot/ compiles them ahead of time)
   tests/Ui/                builds every Material icon, and checks the image loader's setup
   eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
   eng/adapt-sources.py     the TV build's copies: the API client, and shared files with a workaround for a DotKt bug
@@ -521,6 +551,8 @@ client/app/tizen/
   eng/find-dotkt-bugs.py, eng/check-il.py
                            look for DotKt's known bugs in the compiler's input and in the compiled code
   eng/check-contract.py    compares what the API tests exchanged with api/openapi.yaml
+  eng/AotRoots.targets, eng/MissingMembers.cs
+                           for native programs: keep what only reflection reaches, and fail when something is missing
   eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases, and fetches AotRoots
   eng/report-errors.py     summarises a build log by missing library
   eng/MavenSources.targets compiles pinned source JARs from Maven Central
@@ -532,6 +564,7 @@ To run the data-layer tests (.NET 10 SDK; .NET 11 as well for the ahead-of-time 
 cd client/app/tizen
 eng/generate-sources.sh data
 dotnet run --project clrLib/tests/DataTests.ktproj -c Release
+eng/fetch-ports.py --aot-roots
 dotnet publish clrLib/tests/Aot -c Release -r linux-x64 -o artifacts/aot && artifacts/aot/DataTestsAot
 ```
 
@@ -555,8 +588,8 @@ errors; the run's page shows a warning. The summary also lists where DotKt's bug
 1. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): composable lambdas for navigation, without which no
    page opens; `?:`, which breaks the player, Home and uploading progress; and the loop bug in downloads, the stream cache and saving
    progress.
-2. **Drawing the first screen,** without a TV: `QuayTizenApp` as a native program that renders into a bitmap.
-3. **Running the sign-in screens** (`TizenSignIn`), once text fields work in the Compose port.
+2. **`tests/Screens` in CI,** once a DotKt release compiles all six modules every time.
+3. **Home:** the first page, in `tests/Screens`, once composable lambdas for navigation are fixed.
 4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
    armel.
 5. **Platform:** a `TizenPlatformBridge`, [what the host still lacks](#what-the-host-still-has-to-provide), and a call to `installImageLoader`
