@@ -4,8 +4,8 @@ other apps stays as it is.
 
 1. The generated API client: DotKt prints a Boolean as "True", so parameters of that type are written out as "true" and
    "false". Fails when a Boolean or a floating-point number becomes text another way, so a new API can't bring that back.
-2. WORKAROUNDS: shared files DotKt can't compile yet, each with the bug's name. Only for bugs that stop the build. Delete an
-   entry once DotKt is fixed; a changed source line fails here instead of being skipped.
+2. WORKAROUNDS: shared files DotKt can't compile yet, each with the bug's name, and one that ends the app on every platform.
+   Only for bugs that stop the build or the app. Delete an entry once its bug is fixed; a changed source line fails here instead of being skipped.
 """
 import re
 import shutil
@@ -53,6 +53,9 @@ WORKAROUNDS = [
             { block -> platform.withApi(block) }
     }
 """),
+    ("ui/player/src/commonMain/kotlin/quay/ui/player/PlayerScreen.kt",
+     "not DotKt's: the springy animation of the subtitles' gap goes below 0 when the player docks, and Compose ends with \"Padding must be non-negative\"",
+     "Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom)", "Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom.coerceAtLeast(0.dp))"),
 ]
 
 

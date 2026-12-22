@@ -1,8 +1,8 @@
 # Quay for Samsung TVs
 
-A TPK for Tizen 9.0 TVs. It is **an early version**: signing in, profiles and Quay's pages are there, but it can't play anything, and
-the library stays empty ([why](../../../../docs/tizen-dotnet.md#next-steps)). It has not run on a TV, only in Tizen 9.0's own .NET
-under QEMU.
+A TPK for Tizen 9.0 TVs. It is **an early version**: signing in, profiles, Quay's pages and its player are there, but the library stays
+empty, so there is nothing to play yet ([why](../../../../docs/tizen-dotnet.md#next-steps)). It has not run on a TV, only in Tizen
+9.0's own .NET under QEMU, and the player only with a fake one in place of the TV's.
 
 | Folder | |
 |---|---|
@@ -27,7 +27,7 @@ This writes `Quay.tpk`. Don't commit it, and don't build it in CI: the repositor
 [tv-probe.md](https://github.com/BierDav/dotktx.compose.tizen/blob/clr/probe/docs/tv-probe.md#install-with-apps2samsung), with this
 file in place of `TvProbe.tpk`.
 
-When something goes wrong, the app says so on the screen, and in the TV's log: `sdb dlog QuayTv:I '*:S'`. The log has no names,
+When something goes wrong, the app says so on the screen and offers to open again or to leave. It also writes to the TV's log: `sdb dlog QuayTv:I '*:S'`. The log has no names,
 addresses or codes.
 
 ## Test

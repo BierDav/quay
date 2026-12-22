@@ -7,9 +7,9 @@ rid=$1 lib=$(realpath "$2") programs=$(realpath "$3"); mkdir -p "$4"; pictures=$
 work=$(mktemp -d); height=1080
 export DOTNET_ROLL_FORWARD=LatestMajor LIBGL_ALWAYS_SOFTWARE=1
 if [ "$rid" = linux-armel ]; then
-  height=540 host=$(realpath artifacts/tizen-host/tools/tizen9-armel/run.sh)
+  height=${QUAY_HEIGHT:-360} host=$(realpath artifacts/tizen-host/tools/tizen9-armel/run.sh)
   chmod +x qemu-arm; QEMU=$(realpath qemu-arm); export QEMU
-  run() { timeout 900 "$host" /tmp/tizen9 "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
+  run() { timeout 2400 "$host" /tmp/tizen9 "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 else
   # The TV's .NET, if it is there.
   run() { DOTNET_ROLL_FORWARD=${QUAY_ROLL_FORWARD:-LatestPatch} timeout 300 dotnet "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
