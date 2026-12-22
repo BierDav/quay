@@ -218,7 +218,7 @@ modules compile, `find-dotkt-bugs.py` can scan the compiler's own output; it fin
 |---|---|---|
 | suspend call inside `try` in a loop | 9 | silent: runs only once |
 | `a ?: b` with two nullable numbers or Booleans | 11 | `InvalidProgramException` |
-| function reference passed as a `fun interface` | 3 | does not compile |
+| function value passed as a `fun interface` | 3 | does not compile |
 | mixed-width arithmetic compared directly | up to 3 | `InvalidCastException` |
 | `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
 
@@ -249,8 +249,10 @@ move the whole `try` into its own suspend function. 9 sites:
 `InvalidCastException`. Swapping the operands or using a `val` avoids it. 3 candidates: ui/shared `screens/LogoInk.kt:76`
 and `:79`, ui/player `PlayerSession.kt:804`.
 
-**A function reference passed as a `fun interface`** stops the build: "SAM conversion has no projected CLR delegate target
-or operand". `flow.collect { handler(it) }` works. 3 places: ui/shared `restore/UiStateKeeper.kt:302`, ui/player
+**A function value passed as a `fun interface`**, whether a variable or a reference like `keeper::setStack`, stops the build when
+the interface is in another assembly ("SAM conversion has no projected CLR delegate target or operand"). In the same
+assembly it throws `InvalidCastException` at run time. A lambda works: `flow.collect { handler(it) }`. The scanner does not
+look for this one. All 3 places pass a reference to `Flow.collect`: ui/shared `restore/UiStateKeeper.kt:302`, ui/player
 `ConnectPlayerReceiver.kt:116` and `PlayerRestore.kt:27`.
 
 **Finding a serializer by type at run time** (`serializer<T>()`) needs rooting under NativeAOT. It failed in the `aot` lane.
