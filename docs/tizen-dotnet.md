@@ -293,7 +293,7 @@ NativeAOT's compiler crashes; the three function references passed as a `fun int
 | `a?.b()` giving a nullable number or Boolean from generic code | 1 | wrong values, or `InvalidProgramException`; NativeAOT may not compile it; worked around |
 | composable with a nullable enum parameter, or an enum with a default | 0 | silent: not redrawn when only that enum changes |
 | in a suspend function, `for` over a range or array, or `repeat`, that doesn't suspend itself and has an expression that can leave it (`?: return`, `!!`, `require(…)`) | 0 | silent: evaluated once, before the loop; does not compile if it uses the loop variable |
-| in a suspend function, `f(a(), b() ?: return)`, `a() + b.filter { … }` and the like | 6, all harmless | silent: `b` runs before `a()`. The worst: `download/StreamCache.kt:868` may retry a failed file early |
+| in a suspend function, `f(a(), b() ?: return)`, `a() + b.filter { … }` and the like | 6, all harmless | silent: `b` runs before `a()`. The worst: `download/StreamCache.kt:869` may retry a failed file early |
 | `level!!.ordinal`, or comparing `level!!` with `<`, `>` or `compareTo`, on a nullable enum | 0 | silent: wrong value |
 | lambda passed as a `fun interface` with a `@Composable` method, such as `BasicTextField`'s `decorator` | 0 | `InvalidCastException`; `object : TextFieldDecorator { … }` works |
 | `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
