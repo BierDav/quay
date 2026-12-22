@@ -16,8 +16,10 @@
   </ItemGroup>
   <!-- Not every Kotlin assembly, as ../../Api/Aot does: with Compose that takes too much memory to compile. -->
   <ItemGroup>
-    <TrimmerRootAssembly Include="Screens;Quay.Tizen" />
+    <TrimmerRootAssembly Include="Screens;Quay.Tizen;QuayScene" />
   </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+  <Import Project="../../../eng/Sqlite.targets" Condition="'$(OwnSqlite)' == 'true'" />
   <Import Project="../../../eng/AotRoots.targets" />
 </Project>

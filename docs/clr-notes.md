@@ -4,7 +4,7 @@ These are findings from building Quay's shared code with DotKt in `.github/workf
 [tizen-dotnet.md](tizen-dotnet.md), which also lists the
 [DotKt bugs Quay's shared code runs into](tizen-dotnet.md#dotkt-bugs-that-quays-code-runs-into).
 
-## DotKt 0.9.42-bierdav.5 (patched; all of Quay)
+## DotKt 0.9.42-bierdav.6 (patched; all of Quay)
 
 What it still gets wrong in Quay, with the places, is in [tizen-dotnet.md](tizen-dotnet.md#dotkt-bugs-that-quays-code-runs-into).
 Besides that:
@@ -13,7 +13,8 @@ Besides that:
   neither the compiler nor ILVerify notices them. A startup hook that prints every `FirstChanceException` with its stack finds the
   place: what a coroutine reports later has lost it.
 - **An exception in a page's effect ends the whole UI.** Afterwards the last picture stays and no key does anything, which looks like
-  lost focus. A database that is closed while a page still asks it now cancels the page's work instead (`clrLib/Sqlite`).
+  lost focus. kotlinx.coroutines only prints it. The composition's job tells the app about it (`ReportFailure` in `TizenFailure.kt`), and
+  `GuardedContent.kt` in `app/scene` then shows a page to open Quay again or leave. A database that is closed while a page still asks it now cancels the page's work instead (`clrLib/Sqlite`).
 - **`ImageLoader.newBuilder().components { … }` replaces the components,** as in Coil itself. To add one: `components(loader.components.newBuilder()…)`.
 - **A second `NuGet.config` in a subfolder hides the feeds of the first** if it starts with `<clear />`.
 

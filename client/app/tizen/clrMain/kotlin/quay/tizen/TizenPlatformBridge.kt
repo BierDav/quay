@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import quay.api.QuayApiClient
+import quay.api.generated.models.TitleDetailDTO
 import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.tizen.auth.TizenAuth
@@ -59,6 +60,13 @@ internal class TizenPlatformBridge(
 
     override fun openExternalUrl(url: String) = openUrl(url)
 
+    /** What the server knows of a title, for a TV that hasn't synced it. */
+    suspend fun title(id: String): TitleDetailDTO = withApi { client ->
+        val response = client.catalog.getTitle(id)
+        check(response.success) { "No such title." }
+        response.body()
+    }
+
     override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T = auth.withSignedInApi(profile, block)
 }
 
@@ -78,6 +86,16 @@ class FileUiStateStorage(dataDirectory: String) : UiStateStorage {
             Directory.CreateDirectory(folder)
             replacePrivately(file(key), value)
             written[key] = sequence
+        } finally {
+            Monitor.Exit(lock)
+        }
+    }
+
+    /** The app starts at Home again, for every profile: where one stood may be what made Quay fail. */
+    fun forget() {
+        Monitor.Enter(lock)
+        try {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true)
         } finally {
             Monitor.Exit(lock)
         }

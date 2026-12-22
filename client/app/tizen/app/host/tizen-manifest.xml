@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- api-version is the platform version (9.0), not the TizenFX API level (12). -->
-<manifest package="io.github.bierdav.quay" version="0.1.0" api-version="9.0" xmlns="http://tizen.org/ns/packages">
+<manifest package="io.github.bierdav.quay" version="0.2.0" api-version="9.0" xmlns="http://tizen.org/ns/packages">
   <profile name="tv" />
   <ui-application appid="io.github.bierdav.quay" exec="Quay.dll" type="dotnet" multiple="false" nodisplay="false" taskmanage="true" launch_mode="single">
     <label>Quay</label>

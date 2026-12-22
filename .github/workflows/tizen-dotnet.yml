@@ -233,7 +233,7 @@ jobs:
           path: client/app/tizen/artifacts/maven-sources/jars
           key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - name: Download the CLR ports
-        run: eng/fetch-ports.py
+        run: eng/fetch-ports.py && eng/fetch-ports.py --tizen-host
       - name: Generate sources
         run: eng/generate-sources.sh all
       - name: Compile

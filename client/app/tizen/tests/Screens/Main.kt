@@ -4,6 +4,7 @@ import System.IO.File
 import System.IO.Path
 import System.Threading.Monitor
 import System.Threading.Thread
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.PlatformContext
@@ -17,11 +18,14 @@ import coil3.intercept.Interceptor
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.ImageResult
 import coil3.svg.SvgDecoder
+import dotktx.compose.tizen.player.TvPlayers
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
@@ -37,8 +41,9 @@ import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
 
-private const val WIDTH = 1920
-private const val HEIGHT = 1080
+/** Of the pictures; smaller under QEMU, where drawing is slow. */
+private var height = 1080
+private val width get() = height * 16 / 9
 private const val FRAME_MS = 16
 private val RAIL = listOf("Home", "Search", "Account")
 private const val PATIENCE_MS = 10_000
@@ -99,25 +104,36 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     private val profiles = ActiveProfileHost()
     private val work = Work()
     private val platform = Platform()
-    private val surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)
+    private val surface = Surface.makeRasterN32Premul(width, height)
     private var time = 0L
+
+    /** Compose wants a frame; it may say so from another thread. */
+    @Volatile
+    private var changed = true
     var left = false
+    val player = FakePlayer()
 
     val opened = ArrayList<String>()
     val auth = TizenAuth(profiles, QuayConnectionFactory(dir), ProfileStore(dir), ServerAddress(dir, builtIn), "Wohnzimmer")
     private val tizen = QuayTizenRemote({ left = true }, { opened.add(it) })
-    private val host = ClrComposeHost({ work.post(it) }, WIDTH, HEIGHT, 1f, platform)
+    private val host = ClrComposeHost({ work.post(it) }, width, height, 1f, platform) { changed = true }
 
     init {
+        TvPlayers.attach(player)
         host.setContent { QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope) }
     }
 
     fun frames(count: Int) {
         for (i in 1..count) {
             work.run()
+            player.frame(FRAME_MS)
             time += FRAME_MS * 1_000_000L
-            surface.canvas.clear(0)
-            host.render(surface.canvas, time)
+            Snapshot.sendApplyNotifications()
+            if (changed) {
+                changed = false
+                surface.canvas.clear(0)
+                host.render(surface.canvas, time)
+            }
             Thread.Sleep(FRAME_MS)
         }
     }
@@ -219,20 +235,35 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
 
     fun picture(name: String) {
         frames(80) // the focus ring looks twice a second where to go
-        val png = checkNotNull(surface.makeImageSnapshot().encodeToData()).bytes
-        File.WriteAllBytes(Path.Combine(pictures, "$name.png"), UByteArray(png.size) { png[it].toUByte() })
+        save(surface, Path.Combine(pictures, "$name.png"))
         println("      $name: ${texts()}, focus on ${focused()}")
     }
 
+    /** A media key, by the TV's name for it. */
+    fun media(name: String) {
+        tizen.onKey(name)
+        frames(12)
+    }
+
+    /** Whether the TV's video shows through at a point, in percent: nothing is drawn there. */
+    fun isHole(x: Int, y: Int): Boolean =
+        Bitmap.makeFromImage(surface.makeImageSnapshot()).getColor(width * x / 100, height * y / 100) == 0
+
     fun close() {
         host.close()
+        TvPlayers.detach()
         scope.cancel()
     }
 }
 
+internal fun save(surface: Surface, path: String) {
+    val png = checkNotNull(surface.makeImageSnapshot().encodeToData()).bytes
+    File.WriteAllBytes(path, UByteArray(png.size) { png[it].toUByte() })
+}
+
 private var failed = 0
 
-private fun screen(name: String, body: () -> Unit) {
+internal fun screen(name: String, body: () -> Unit) {
     try {
         body()
         println("ok    $name")
@@ -254,7 +285,7 @@ private fun withTv(builtIn: String, dir: String, pictures: String, body: (Tv) ->
     }
 }
 
-private fun expect(expected: Any?, actual: Any?, what: String) =
+internal fun expect(expected: Any?, actual: Any?, what: String) =
     check(expected == actual) { "$what: expected $expected, was $actual" }
 
 /** A page of Quay, reached with the remote from the rail. When something is missing, the picture shows what was there. */
@@ -281,6 +312,19 @@ private fun pages(tv: Tv) {
         tv.waitForText("Start watching")
         tv.picture("8-home")
     }
+    page(tv, "a title that hasn't synced says what the server knows, and Back returns", "Home") {
+        tv.goTo("More", listOf(Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("No video is available yet.")
+        tv.waitForText("Overview")
+        tv.picture("20-not-synced")
+        check(tv.focused() != "nothing") { "The remote is on nothing" }
+        for (key in listOf(Key.DirectionDown, Key.DirectionRight, Key.DirectionUp, Key.DirectionLeft)) tv.press(key)
+        check(tv.focused() != "nothing") { "The remote got lost" }
+        tv.back()
+        tv.waitForText("Start watching")
+        expect(false, tv.left, "left the app")
+    }
     page(tv, "Home shows the library and the feed", "Home") {
         fillLibrary(tv)
         tv.goTo("Harbour", down)
@@ -289,24 +333,14 @@ private fun pages(tv: Tv) {
         tv.waitForText("Im Trend")
         tv.picture("10-home-feed")
     }
-    page(tv, "a film opens from Home, its video too, and Back returns", "Home") {
+    page(tv, "a film opens from Home", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("A hacker learns the truth.")
         tv.waitFor("focus on Watch now") { "Watch now" in tv.focused() }
         tv.picture("11-film")
-        tv.press(Key.Enter)
-        tv.waitForText("It can't play films and series yet.")
-        tv.picture("12-player-missing")
-        expect("Back", tv.focused(), "the player has the focus")
-        tv.back()
-        tv.waitForText("A hacker learns the truth.")
-        // Not "Watch now", where it was: Quay's own code puts it on the rail when the player closes over a page (on the JVM too).
-        expect("Home", tv.focused(), "the app has the focus again")
-        tv.back()
-        tv.waitForText("Start watching")
-        expect(false, tv.left, "left the app")
     }
+    playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
         tv.goTo("Harbour", down)
         tv.press(Key.Enter)
@@ -342,6 +376,73 @@ private fun pages(tv: Tv) {
         tv.picture("19-category")
         tv.back()
         tv.goTo("Im Trend", down)
+    }
+}
+
+private val full get() = "0 0 $width $height"
+
+/** The player, from the film's page on, which is open. */
+@Suppress("LongMethod") // One thing after the other.
+private fun playing(tv: Tv) {
+    val player = tv.player
+    page(tv, "a film plays, and its picture shows through the app", null) {
+        tv.press(Key.Enter)
+        tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
+        check(player.asked.first() == "open https://stream.example.test/film.m3u8") { "asked: ${player.asked}" }
+        expect(full, player.place, "the video's place")
+        tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
+    }
+    page(tv, "the remote pauses, seeks and picks subtitles", null) {
+        tv.press(Key.Enter)
+        expect(false, player.playing, "playing after OK")
+        tv.picture("12-player-paused")
+        tv.media("XF86AudioPlay")
+        expect(true, player.playing, "playing after Play")
+        tv.media("XF86AudioPause")
+        expect(false, player.playing, "playing after Pause")
+        tv.media("XF86PlayBack")
+        expect(true, player.playing, "playing after Play/Pause")
+        val before = player.positionMs
+        for (i in 1..3) tv.press(Key.DirectionRight)
+        tv.waitFor("seek ahead") { player.positionMs > before + 20_000 }
+        tv.press(Key.DirectionDown)
+        tv.goTo("ubtitle", listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight, Key.DirectionUp, Key.DirectionLeft, Key.DirectionLeft, Key.DirectionLeft))
+        tv.press(Key.Enter)
+        tv.frames(30)
+        tv.picture("12-player-options")
+        tv.goTo("English", listOf(Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitForText("in two lines")
+        tv.back()
+        tv.back()
+        tv.picture("12-player-subtitle")
+    }
+    page(tv, "Back docks the player, and Back at Home brings it back", null) {
+        tv.back()
+        expect(true, player.playing, "plays on in the corner")
+        tv.waitForText("A hacker learns the truth.")
+        tv.picture("12-player-docked")
+        check(player.place != full && player.place != "") { "The video is at \"${player.place}\"" }
+        tv.back()
+        tv.waitForText("Start watching")
+        tv.back()
+        tv.waitFor("full screen") { player.place == full }
+        expect(false, tv.left, "left the app")
+    }
+    page(tv, "Stop closes the player, and the film goes on from there", null) {
+        val stopped = player.positionMs
+        tv.media("XF86AudioStop")
+        tv.waitFor("closed player") { !player.isOpen && player.place == "" }
+        tv.goTo("More", listOf(Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("Continue watching")
+        tv.waitFor("focus on Continue watching") { "Continue watching" in tv.focused() }
+        tv.press(Key.Enter)
+        tv.waitFor("film where it was") { player.playing && player.positionMs > stopped - 10_000 }
+        tv.media("XF86AudioStop")
+        tv.waitFor("closed player") { !player.isOpen }
+        tv.back()
+        tv.waitForText("Start watching")
     }
 }
 
@@ -420,6 +521,7 @@ private fun testPicture(): UByteArray {
 
 fun main(args: Array<String>) {
     val pictures = args[0]
+    if (args.size > 1) height = args[1].toInt()
     val base = System.AppContext.BaseDirectory
     val server = FakeQuay(Path.Combine(base, "responses"), Path.Combine(pictures, "requests.jsonl"))
     server.OtherPolls = "pending"
@@ -494,6 +596,7 @@ fun main(args: Array<String>) {
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
     withTv(server.Url, data, pictures) { tv -> pages(tv) }
+    failures(pictures)
     server.Dispose()
     println(if (failed == 0) "All passed" else "$failed failed")
     if (failed > 0) System.Environment.Exit(1)
