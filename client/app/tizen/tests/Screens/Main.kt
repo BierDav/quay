@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
@@ -227,6 +228,8 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     fun close() {
         host.close()
         scope.cancel()
+        // Or its profile's sync goes on, and the next run's waits for it.
+        runBlocking { profiles.close() }
     }
 }
 
@@ -284,7 +287,7 @@ private fun pages(tv: Tv, sync: FakeSync) {
     page(tv, "Home fills from the sync, and shows the feed", "Home") {
         check("Harbour" !in tv.texts()) { "the library is there before its sync: ${tv.texts()}" }
         fillLibrary(sync)
-        tv.waitForText("Harbour")
+        tv.waitForText("2 h 16 min") // the film's length, beside the first picture; all else came before it
         tv.goTo("Harbour", down)
         tv.picture("9-home-library")
         tv.goTo("Film", down)
@@ -368,7 +371,6 @@ private fun fillLibrary(sync: FakeSync) {
     )
     val film = "01950000-0000-7000-8000-000000000101"
     val series = "01950000-0000-7000-8000-000000000102"
-    title(film, "movie", 603, "The Matrix", "A hacker learns the truth.")
     title(series, "show", 1399, "Harbour", "A town by the sea.")
     video("01950000-0000-7000-8000-000000000201", film, "null")
     sync.Put("library", "seasons", "s1", """{"title_id":"$series","number":1,"name":${text("Season 1")},"overview":"{}",$times}""")
@@ -388,6 +390,8 @@ private fun fillLibrary(sync: FakeSync) {
         """{"profile_id":"01950000-0000-7000-8000-000000000002","title_id":"$series","episode_id":"e2","position_seconds":900,""" +
             """"duration_seconds":2700,"watched":0,$times}""",
     )
+    // Last: Home shows its length without scrolling, so the test knows that all of it has come.
+    title(film, "movie", 603, "The Matrix", "A hacker learns the truth.")
 }
 
 /** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */

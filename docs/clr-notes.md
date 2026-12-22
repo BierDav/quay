@@ -13,7 +13,7 @@ Besides that:
   neither the compiler nor ILVerify notices them. A startup hook that prints every `FirstChanceException` with its stack finds the
   place: what a coroutine reports later has lost it.
 - **An exception in a page's effect ends the whole UI.** Afterwards the last picture stays and no key does anything, which looks like
-  lost focus. A database that is closed while a page still asks it now cancels the page's work instead (`clrLib/Sqlite`).
+  lost focus. A database that is closed while a page still asks it now cancels the page's work instead (`clrLib/PowerSync/powersync.patch`).
 - **`ImageLoader.newBuilder().components { … }` replaces the components,** as in Coil itself. To add one: `components(loader.components.newBuilder()…)`.
 - **A second `NuGet.config` in a subfolder hides the feeds of the first** if it starts with `<clear />`.
 
@@ -21,10 +21,10 @@ Besides that:
 
 - **`try { return block() } finally { … }` in an inline function** goes wrong when the function is inlined into a suspend
   lambda: the value is cast to the return type of the named function around the lambda, and an `InvalidCastException`
-  follows at run time. `val result = try { block() } finally { … }; return result` works. `clrLib/Sqlite` does that.
-- **"Unconsumed lowering fact on BirCallInstance"** stopped the build in `LocalPowerSyncDatabase.getOptional`, where a
-  suspend lambda returned a mapper's type parameter. Going through `Any` avoids it. A smaller example did not reproduce it.
-- **`synchronized` does not exist.** `clrLib/Sqlite/Lock.kt` uses .NET's `Monitor`.
+  follows at run time. `val result = try { block() } finally { … }; return result` works.
+- **"Unconsumed lowering fact on BirCallInstance"** stops the build where a suspend call has `T?` or `List<T>` as its type argument
+  and `T` is a type parameter of the function around it. Going through `Any` avoids it (`clrLib/PowerSync/powersync.patch`).
+- **`synchronized` does not exist.** .NET's `Monitor` takes its place.
 - **An executable is marked as a library** in its PE header. `dotnet` runs it, but NativeAOT stops with "No entrypoint
   module". `clrLib/tests/Aot` is a C# program that calls the Kotlin `main`.
 - **`ByteArray` is `sbyte[]`.** Pass `toUByteArray()` where .NET wants `byte[]`.
