@@ -65,4 +65,20 @@
     <PackageReference Condition="'$(QuayModules)' == 'data'" Include="DotKtX.AndroidX.Compose.Runtime.Annotation" Version="$(QuayCiVersion)" />
     <PackageReference Include="@(QuayClrPackage)" Version="$(QuayCiVersion)" />
   </ItemGroup>
+
+  <!-- quayServerUrl is the Quay server built into the app, as the Android app's Gradle property of the same name; empty
+       without it. It comes from the command line or the environment; never commit one. An address saved on the TV replaces it. -->
+  <Target Name="WriteBuiltInServer" BeforeTargets="DotKtComputeCompileOptions" DependsOnTargets="PrepareForBuild">
+    <!-- The message leaves the address out: build logs get shared. The pattern also keeps it a plain Kotlin string. -->
+    <Error Condition="'$(quayServerUrl)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(quayServerUrl)', '^https://[A-Za-z0-9.:\[\]-]+/?$'))"
+           Text="quayServerUrl must be an HTTPS address without a path, such as https://quay.example.com." />
+    <PropertyGroup>
+      <_BuiltInServerFile>$(IntermediateOutputPath)BuiltInServer.kt</_BuiltInServerFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_BuiltInServerFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="package quay.tizen.auth;;/** The build's quayServerUrl, or empty. */;const val BUILT_IN_SERVER: String = &quot;$(quayServerUrl.TrimEnd('/'))&quot;" />
+    <ItemGroup>
+      <KotlinCompile Include="$(_BuiltInServerFile)" />
+    </ItemGroup>
+  </Target>
 </Project>

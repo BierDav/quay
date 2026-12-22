@@ -17,20 +17,23 @@ class ProfileStore(dataDirectory: String) {
     fun load(): SavedProfiles = SavedProfiles.decode(if (File.Exists(file)) File.ReadAllText(file) else null)
 
     /** Keeps [profiles] in place of those kept before. The TV losing power halfway leaves the old ones. */
-    fun save(profiles: SavedProfiles) {
-        val next = "$file.new"
-        File.Delete(next)
-        File.WriteAllText(next, "")
-        // Before the tokens are in it.
-        File.SetUnixFileMode(next, UnixFileMode.UserRead or UnixFileMode.UserWrite)
-        val bytes = Encoding.UTF8.GetBytes(profiles.encode())
-        val stream = File.OpenWrite(next)
-        try {
-            stream.Write(bytes, 0, bytes.size)
-            stream.Flush(true)
-        } finally {
-            stream.Dispose()
-        }
-        File.Move(next, file, true)
+    fun save(profiles: SavedProfiles) = replacePrivately(file, profiles.encode())
+}
+
+/** Writes [text] to [file], which only the app may read, in one step: until it is all on disk, the old file stays. */
+internal fun replacePrivately(file: String, text: String) {
+    val next = "$file.new"
+    File.Delete(next)
+    File.WriteAllText(next, "")
+    // Before anything secret is in it.
+    File.SetUnixFileMode(next, UnixFileMode.UserRead or UnixFileMode.UserWrite)
+    val bytes = Encoding.UTF8.GetBytes(text)
+    val stream = File.OpenWrite(next)
+    try {
+        stream.Write(bytes, 0, bytes.size)
+        stream.Flush(true)
+    } finally {
+        stream.Dispose()
     }
+    File.Move(next, file, true)
 }

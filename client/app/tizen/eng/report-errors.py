@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Summarises the compile errors in a `dotnet build` log of Quay.Tizen.ktproj as Markdown: which libraries the unresolved
-imports belong to, how many errors each module has, and the errors in files whose imports all resolve, which are not
-caused by a missing library directly."""
+"""Summarises a `dotnet build` log of Quay.Tizen.ktproj as Markdown: first whether it compiled, and if not, why and with how
+many errors; then which libraries the unresolved imports belong to, how many errors each module has, and the errors in files
+whose imports all resolve, which are not caused by a missing library directly.
+
+report-errors.py <build.log> <modules>; in GitHub Actions a failed build also becomes a warning on the run's page."""
 import os
 import re
 import sys
@@ -31,18 +33,43 @@ def module(path):
     return match.group(1) + (" (generated)" if match.lastindex > 1 and match.group(2) == "build" else "")
 
 
+# What stops the build although Quay's code is fine, by the message DotKt's tools give.
+KNOWN = [
+    ("cannot bind exact foreign star member", "a known DotKt bug: it mixes up the local variables of different files "
+     "(docs/clr-notes.md), so any source change can cause this or make it go away"),
+]
+
+
+def failed(why):
+    """The first thing in the summary, and an annotation: the job itself stays green for the modules that may fail."""
+    print(f"\n> [!CAUTION]\n> **BUILD FAILED: Quay ({modules}) did not compile, and there is no assembly.** {why}")
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::warning title=Quay ({modules}) did not compile::{why.replace('`', '')}", file=sys.stderr)
+
+
 log = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+modules = sys.argv[2]
 errors = sorted({(m["file"], int(m["line"]), m["code"], m["text"]) for m in map(ERROR.match, log.splitlines()) if m})
 if not errors:
+    if "Build succeeded." in log:
+        print(f"\n**Quay ({modules}) compiled**, without errors.")
+        sys.exit()
     # DotKt's own steps print what is wrong without "error", and MSBuild adds only that they failed.
     step = re.compile(r"\s*(bir2cir|ilemit): (?!ref-reader|lowered|skipping)")
+    steps = [line.strip() for line in log.splitlines() if step.match(line)]
     other = sorted({line.strip() for line in log.splitlines() if ": error" in line})
-    if other:
-        other = [line.strip() for line in log.splitlines() if step.match(line)] + other
-    if other:
-        print("\nThe build stopped for another reason than Kotlin errors:\n\n```\n" + "\n".join(other[:20]) + "\n```")
+    cause = next((why for text, why in KNOWN if text in log), None)
+    if steps:
+        tool = steps[0].split(":")[0]
+        why = f"1 error, in DotKt's `{tool}`, which stops at the first; none in the Kotlin code. "
+        why += f"It is {cause}." if cause else "The error: " + steps[0].split(": ", 1)[1][:300]
+    elif other:
+        why = f"{len(other)} error{'s' * (len(other) != 1)}, none of them in the Kotlin code. The first: {other[0][:300]}"
     else:
-        print("\nNo errors.")
+        why = "The build was cut off before it gave an error."
+    failed(why)
+    if steps or other:
+        print("\n```\n" + "\n".join((steps + other)[:20]) + "\n```")
     sys.exit()
 
 missing, broken = {}, set()
@@ -57,7 +84,12 @@ for path, line, code, text in errors:
     missing.setdefault(library, Counter())[name] += 1
     broken.add(path)
 
-print(f"\n{len(errors)} errors.\n\n### Imports that don't resolve, by library\n\n| Library | Imports | Files |\n|---|---|---|")
+files = len({e[0] for e in errors})
+unresolved = sum(sum(names.values()) for names in missing.values())
+failed(f"{len(errors)} error{'s' * (len(errors) != 1)} in the Kotlin code, in {files} file{'s' * (files != 1)}, "
+       f"{unresolved} of them imports that don't resolve.")
+if missing:
+    print("\n### Imports that don't resolve, by library\n\n| Library | Imports | Files |\n|---|---|---|")
 for library, names in sorted(missing.items(), key=lambda kv: -sum(kv[1].values())):
     print(f"| {library} | {len(names)} | {sum(names.values())} |")
 print("\n### Errors by module\n\n| Module | Errors |\n|---|---|")

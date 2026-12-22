@@ -36,25 +36,35 @@ sealed interface TizenAuthState {
     /** Several profiles are signed in on this TV: whoever uses it picks theirs, or adds another. */
     class ChoosingProfile(val profiles: List<ProfileChoice>, val error: String? = null) : TizenAuthState
 
-    /** [canGoBack]: other profiles are signed in here, so signing in adds one and may be left for them. */
-    class SignedOut(val error: String? = null, val canGoBack: Boolean = false) : TizenAuthState
+    /**
+     * [server] is the one to sign in to, or with [askServer] what the address field shows: there is no address yet, or
+     * someone is changing it. [canGoBack]: [TizenAuth.back] leads to the profiles signed in here, or with [askServer] to
+     * the code for the address in use.
+     */
+    class SignedOut(
+        val server: String,
+        val error: String? = null,
+        val canGoBack: Boolean = false,
+        val askServer: Boolean = server.isEmpty(),
+    ) : TizenAuthState
 
-    class SignedIn(val name: String, val store: ProfileSyncStore, val error: String? = null) : TizenAuthState
+    class SignedIn(val name: String, val server: String, val store: ProfileSyncStore, val error: String? = null) : TizenAuthState
 }
 
 /**
- * Who is signed in on this TV, as WebAuth keeps it in the browser, with one difference: there is no web page in the app
- * to sign in on, so another device approves the TV's code ([pair]). Each profile keeps its own session in [store].
+ * Who is signed in on this TV, as PhoneAuth keeps it on Android, with one difference: there is no web page in the app
+ * to sign in on, so another device approves the TV's code ([pair]). Each profile keeps its own session, and the server
+ * it is for, in [store].
  */
 class TizenAuth(
     private val host: ActiveProfileHost,
     private val connections: QuayConnectionFactory,
     private val store: ProfileStore,
-    /** The origin of the Quay server, as in `https://quay.example.com`. */
-    val server: String,
+    private val address: ServerAddress,
     /** What the phone shows when it asks whether to sign this TV in. */
-    private val deviceName: String,
+    deviceName: String,
 ) {
+    private val deviceName = deviceName.trim().take(MAX_NAME).ifEmpty { "Samsung TV" }
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<TizenAuthState>(TizenAuthState.Starting)
     val state: StateFlow<TizenAuthState> = mutableState.asStateFlow()
@@ -67,26 +77,44 @@ class TizenAuth(
     /** Opens the default or only profile kept here, or asks which one or to sign in. Works without the server. */
     suspend fun start() = mutex.withLock {
         if (mutableState.value != TizenAuthState.Starting) return@withLock
-        val kept = load()
+        val kept = store.load()
         mutableProfiles.value = kept.toChoices()
         val only = kept.atStartup()
         mutableState.value = when {
             only != null -> recover(notOpened(kept, only)) { connect(only) }
             kept.profiles.isNotEmpty() -> choosing(kept)
-            else -> TizenAuthState.SignedOut()
+            else -> signedOut()
         }
     }
 
-    /**
-     * The code another device approves to sign this TV in; [runner] keeps it going while the sign-in screen comes and
-     * goes. The state becomes [TizenAuthState.SignedIn] by itself.
-     */
-    fun pair(runner: TvPairingRunner): TvPairing =
-        runner.pair(server, { QuayTvPairingApi(server, deviceName) }) { _, session -> signInPaired(session) }
+    /** Makes [input] the server to sign in to, while signed out. Its code shows next. */
+    suspend fun useServer(input: String) = mutex.withLock {
+        if (mutableState.value !is TizenAuthState.SignedOut) return@withLock
+        val server = httpsOrigin(input)
+        mutableState.value = when {
+            server == null -> askingServer(input, "Enter a valid HTTPS server address.")
+            runCatching { address.save(server) }.isFailure -> askingServer(server, "Could not save the server address.")
+            else -> signedOut()
+        }
+    }
 
-    /** Signs in with [session], which another device approved. True once signed in with it. */
-    suspend fun signInPaired(session: SessionDTO): Boolean = mutex.withLock {
-        val signedOut = mutableState.value as? TizenAuthState.SignedOut ?: return@withLock false
+    /** Asks for another server address, while signed out. [back] keeps the one there is. */
+    suspend fun changeServer() = mutex.withLock {
+        if (mutableState.value is TizenAuthState.SignedOut) mutableState.value = askingServer(address.load())
+    }
+
+    /**
+     * The code another device approves to sign this TV in to [server]; [runner] keeps it going while the sign-in screen
+     * comes and goes. The state becomes [TizenAuthState.SignedIn] by itself.
+     */
+    fun pair(runner: TvPairingRunner, server: String): TvPairing =
+        runner.pair(server, { QuayTvPairingApi(server, deviceName) }) { approvedOn, session -> signInPaired(approvedOn, session) }
+
+    /** Signs in with [session], which another device approved on [server]. True once signed in with it. */
+    suspend fun signInPaired(server: String, session: SessionDTO): Boolean = mutex.withLock {
+        // Someone may be changing the server meanwhile: only an approval for the one in use counts.
+        val signedOut = (mutableState.value as? TizenAuthState.SignedOut)?.takeIf { it.server == server && !it.askServer }
+            ?: return@withLock false
         val paired = SavedProfile(
             server = server,
             profileId = session.profile.id,
@@ -95,8 +123,12 @@ class TizenAuth(
             avatar = session.profile.savedAvatar(),
         )
         // Kept only once its profile opened, so a failure leaves nothing behind.
-        val failed = TizenAuthState.SignedOut("Sign-in failed. Try again.", signedOut.canGoBack)
-        mutableState.value = recover(failed) { openKept(paired, load().signedIn(paired)) }
+        val failed = TizenAuthState.SignedOut(server, "Sign-in failed. Try again.", signedOut.canGoBack)
+        mutableState.value = recover(failed) {
+            // An update that builds in another address leaves this TV on the server it uses.
+            address.save(server)
+            openKept(paired, store.load().signedIn(paired))
+        }
         mutableState.value is TizenAuthState.SignedIn
     }
 
@@ -115,11 +147,11 @@ class TizenAuth(
             if (showing == null) return@collectLatest
             val asked = mutex.withLock {
                 val open = currentSession
-                if (open != null) listOf(open) else load().profiles.filter { it.avatar == null }
+                if (open != null) listOf(open) else store.load().profiles.filter { it.avatar == null }
             }
-            refreshAvatars(asked, ask = { profile, block -> withApi(profile.token, block) }) { profile, avatar ->
+            refreshAvatars(asked, ask = { profile, block -> withApi(profile, block) }) { profile, avatar ->
                 mutex.withLock {
-                    val kept = load().withAvatar(profile, avatar)
+                    val kept = store.load().withAvatar(profile, avatar)
                     save(kept)
                     val picker = mutableState.value as? TizenAuthState.ChoosingProfile
                     if (picker != null) mutableState.value = choosing(kept, picker.error)
@@ -154,7 +186,7 @@ class TizenAuth(
     /** Opens [choice], one of the profiles signed in here, with its own session, closing the one open. */
     suspend fun choose(choice: ProfileChoice) = mutex.withLock {
         if (!canLeaveProfile()) return@withLock
-        val kept = load()
+        val kept = store.load()
         val profile = kept.find(choice.server, choice.id) ?: return@withLock
         if (currentSession?.sameAs(profile) == true) return@withLock
         mutableState.value = TizenAuthState.Starting
@@ -166,7 +198,7 @@ class TizenAuth(
 
     /** Opens [choice] at startup from now on, without asking who is watching; null asks again. */
     suspend fun openAtStartup(choice: ProfileChoice?) = mutex.withLock {
-        val before = load()
+        val before = store.load()
         val kept = before.withDefault(choice?.let { before.find(it.server, it.id) })
         // Not kept, it shows as it was.
         if (runCatching { save(kept) }.isFailure) return@withLock
@@ -178,38 +210,40 @@ class TizenAuth(
     suspend fun addProfile() = mutex.withLock {
         if (!canLeaveProfile()) return@withLock
         closeProfile()
-        mutableState.value = TizenAuthState.SignedOut(canGoBack = true)
+        mutableState.value = signedOut()
     }
 
-    /** Leaves signing in another profile for the profiles signed in here. */
+    /** Leaves changing the server's address for the code, and signing in another profile for the profiles signed in here. */
     suspend fun back() = mutex.withLock {
         val signedOut = mutableState.value as? TizenAuthState.SignedOut ?: return@withLock
-        if (signedOut.canGoBack) mutableState.value = choosing(load())
+        if (!signedOut.canGoBack) return@withLock
+        mutableState.value =
+            if (signedOut.askServer && address.load().isNotEmpty()) signedOut() else choosing(store.load())
     }
 
     /** Ends [choice]'s session on the server and forgets it here, open or not; the other profiles stay. */
     suspend fun signOut(choice: ProfileChoice) = mutex.withLock {
         val before = mutableState.value
-        val session = load().find(choice.server, choice.id) ?: return@withLock
+        val session = store.load().find(choice.server, choice.id) ?: return@withLock
         val open = currentSession?.sameAs(session) == true
         val error = "Could not sign out. Try again when online."
         val failed = when (before) {
-            is TizenAuthState.SignedIn -> TizenAuthState.SignedIn(before.name, before.store, error)
+            is TizenAuthState.SignedIn -> TizenAuthState.SignedIn(before.name, before.server, before.store, error)
             is TizenAuthState.ChoosingProfile -> TizenAuthState.ChoosingProfile(before.profiles, error)
             else -> return@withLock
         }
         mutableState.value = recover(failed) {
-            withApi(session.token) { client ->
+            withApi(session) { client ->
                 val response = client.auth.revokeSession()
                 // 401: the session had ended already.
                 check(response.success || response.status == HTTP_UNAUTHORIZED) { "Session revocation failed" }
             }
-            val left = load().signedOut(session)
+            val left = store.load().signedOut(session)
             save(left)
             if (open) closeProfile()
             when {
-                !open && before is TizenAuthState.SignedIn -> TizenAuthState.SignedIn(before.name, before.store)
-                left.profiles.isEmpty() -> TizenAuthState.SignedOut()
+                !open && before is TizenAuthState.SignedIn -> TizenAuthState.SignedIn(before.name, before.server, before.store)
+                left.profiles.isEmpty() -> signedOut()
                 else -> choosing(left)
             }
         }
@@ -222,13 +256,7 @@ class TizenAuth(
     suspend fun <T> withSignedInApi(profile: String, block: suspend (QuayApiClient) -> T): T {
         val session = checkNotNull(mutex.withLock { currentSession }) { "Not signed in." }
         check(session.profileId == profile) { "Another profile is open now." }
-        return withApi(session.token, block)
-    }
-
-    /** The profiles kept here for [server]. */
-    private fun load(): SavedProfiles {
-        val all = store.load()
-        return all.copy(profiles = all.profiles.filter { it.server == server })
+        return withApi(session, block)
     }
 
     private fun save(kept: SavedProfiles) {
@@ -236,11 +264,20 @@ class TizenAuth(
         mutableProfiles.value = kept.toChoices()
     }
 
+    private fun signedOut() = TizenAuthState.SignedOut(address.load(), canGoBack = store.load().profiles.isNotEmpty())
+
+    private fun askingServer(shown: String, error: String? = null) = TizenAuthState.SignedOut(
+        shown,
+        error,
+        canGoBack = address.load().isNotEmpty() || store.load().profiles.isNotEmpty(),
+        askServer = true,
+    )
+
     /** What shows when [only] couldn't open at startup: the picker, if there are others to open instead. */
     private fun notOpened(kept: SavedProfiles, only: SavedProfile): TizenAuthState = if (kept.profiles.size > 1) {
         choosing(kept, "Could not open ${only.name}'s profile.")
     } else {
-        TizenAuthState.SignedOut("Could not open your profile.")
+        TizenAuthState.SignedOut(address.load(), "Could not open your profile.")
     }
 
     private fun choosing(kept: SavedProfiles, error: String? = null) = TizenAuthState.ChoosingProfile(kept.toChoices(), error)
@@ -266,11 +303,11 @@ class TizenAuth(
         val store = host.connectSession(
             connections,
             QuaySessionConfig(
-                serverBaseUrl = server,
+                serverBaseUrl = session.server,
                 profileId = ProfileId(session.profileId),
                 accessTokenProvider = { session.token },
                 syncEndpointProvider = {
-                    withApi(session.token) { client ->
+                    withApi(session) { client ->
                         val response = client.auth.issueSyncToken()
                         check(response.success) { "Sync token request failed (${response.status})" }
                         val body = response.body()
@@ -280,11 +317,11 @@ class TizenAuth(
             ),
         )
         currentSession = session
-        return TizenAuthState.SignedIn(session.name, store)
+        return TizenAuthState.SignedIn(session.name, session.server, store)
     }
 
-    private suspend fun <T> withApi(token: String?, block: suspend (QuayApiClient) -> T): T {
-        val client = QuayApiClient(server, { token })
+    private suspend fun <T> withApi(session: SavedProfile, block: suspend (QuayApiClient) -> T): T {
+        val client = QuayApiClient(session.server, { session.token })
         return try {
             block(client)
         } finally {
@@ -304,5 +341,8 @@ class TizenAuth(
 
     private companion object {
         const val HTTP_UNAUTHORIZED = 401
+
+        /** The server refuses a longer one. */
+        const val MAX_NAME = 60
     }
 }
