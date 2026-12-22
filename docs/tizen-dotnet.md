@@ -399,14 +399,18 @@ function references, constructor references to private nested classes, and `try 
 
 Runs of 2026-12-22 with DotKt 0.9.42-bierdav.5.
 
-**Data layer** (25 tests, against Quay's own `QuayDatabase`):
+**Data layer** (34 tests with Quay's own `QuayDatabase`, 10 of them against a fake sync service in C#, `clrLib/tests/FakeSync`):
 
 | | .NET runtime | NativeAOT |
 |---|---|---|
 | Linux x64 | ❌ those that use SQLDelight's driver fail | ✅ |
 | Linux arm64 | ✅ | not tested |
 | macOS arm64 | ✅ | ✅ |
-| Linux armel | not tested | not tested |
+| Linux armel (soft-float), under QEMU with Tizen 9.0's glibc | not tested | ✅ |
+
+The sync tests cover the first sync and live changes over one stream, uploads and the server's version coming back, refused and expiring
+tokens, a network that refuses, breaks or goes silent, two profiles at once, a stream held back while nothing can be stored, disconnecting
+and clearing, and the end of the app's scope. The native programs keep only what the app keeps whole, so they fail where the app would.
 
 The x64 failure is a DotKt bug that only matters with a JIT, so not on the TV ([clr-notes.md](clr-notes.md)).
 
