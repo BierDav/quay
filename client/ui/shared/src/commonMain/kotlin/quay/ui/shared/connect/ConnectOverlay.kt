@@ -1,6 +1,8 @@
 package quay.ui.shared.connect
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
@@ -11,8 +13,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -93,16 +98,25 @@ import quay.ui.resources.connect_open
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlin.time.Instant
 import kotlin.time.TimeSource
 
-/** The app's Quay Connect, with whether its bar is open into the device list. */
+/** The open bar's pages: what plays, with its volume and where it plays, and the devices to pick from. */
+internal enum class BarPage { MAIN, DEVICES }
+
+/** The app's Quay Connect, with whether its bar is open, and on which of its pages. */
 @Stable
 class ConnectHost(val connect: QuayConnect) {
-    /** Whether the bar has grown into the list of devices. */
+    /** Whether the bar has grown into its pages. */
     var expanded by mutableStateOf(false)
         private set
 
+    /** The page the open bar shows while something plays; with nothing playing it shows the devices alone. */
+    internal var page by mutableStateOf(BarPage.MAIN)
+
+    /** Opens the bar on its first page; an open bar (a drag let go open, say) stays on the page it shows. */
     fun expand() {
+        if (!expanded) page = BarPage.MAIN
         expanded = true
     }
 
@@ -116,9 +130,16 @@ class ConnectHost(val connect: QuayConnect) {
     /** A touchpad or wheel dragging the bar; the app takes its events while it runs ([connectTouchpad]). */
     internal val touchpad = TouchpadDrag()
 
-    /** Back (or Escape): gives up a drag where it started, or else closes the bar. */
-    internal fun back() {
-        if (drag.dragging) drag.abort() else collapse()
+    /**
+     * Back (or Escape): gives up a drag where it started, or else goes back to the first page from the devices while
+     * something plays ([paged]), or else closes the bar.
+     */
+    internal fun back(paged: Boolean = false) {
+        when {
+            drag.dragging -> drag.abort()
+            paged && expanded && page == BarPage.DEVICES -> page = BarPage.MAIN
+            else -> collapse()
+        }
     }
 }
 
@@ -142,11 +163,14 @@ fun ConnectOverlay(
     modifier: Modifier = Modifier,
     barBottom: Dp = 0.dp,
     cast: ConnectCastTargets? = null,
+    onOpenTitle: ((titleId: String) -> Unit)? = null,
     cover: @Composable (videoId: String) -> Any? = { rememberConnectArtwork(store, it) },
 ) {
     val connect = host.connect
     val devices by connect.devices.collectAsStateWithLifecycle()
     val online by connect.online.collectAsStateWithLifecycle()
+    val waitingForPlayback by connect.waitingForPlayback.collectAsStateWithLifecycle()
+    val available = online && !waitingForPlayback
     val optimistic by connect.optimistic.collectAsStateWithLifecycle()
     val remembered by connect.remembered.collectAsStateWithLifecycle()
     var tick by remember { mutableLongStateOf(0L) }
@@ -157,24 +181,22 @@ fun ConnectOverlay(
         }
     }
     // Read so positions advance and optimistic commands show.
-    val nowPlaying = remember(devices, optimistic, tick) { connect.nowPlaying() }
+    val nowPlaying = remember(devices, optimistic, tick, available) { connect.nowPlaying() }
     val castingHere by connect.castingHere.collectAsStateWithLifecycle()
-    val selected = remember(devices, optimistic, tick, remembered, castingHere) { connect.selected() }
-    // The device it last showed keeps showing while the bar slides away.
-    val last = remember { mutableStateOf<ConnectDevice?>(null) }
-    SideEffect { if (selected != null) last.value = selected }
-    val visible = online && selected != null
-    // The bar takes the open list with it when it leaves.
-    LaunchedEffect(visible) { if (!visible) host.collapse() }
+    val selected = remember(devices, optimistic, tick, remembered, castingHere, available) { connect.selected() }
+    val local = remember(connect.identity) { connect.identity.asLocalDevice() }
+    LaunchedEffect(available) { if (!available) host.collapse() }
     val seek = remember { SeekDrag() }
     val touchpad = host.touchpad
     AttachTouchpad(touchpad)
-    ConnectBack(host, seek)
+    ConnectBack(host, seek, paged = nowPlaying != null)
 
-    val state = OverlayState(nowPlaying, selected ?: last.value, visible)
+    val state = OverlayState(nowPlaying, selected ?: local, true)
     val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
     val fillState = rememberBarFill(nowPlaying, seek)
-    val bar = BarState(devices, online, seek, selected?.id, touchpad, cast)
+    // Read so a volume set here shows at once.
+    connect.pendingVolumes.collectAsStateWithLifecycle().value
+    val bar = BarState(devices, available, seek, selected?.id, touchpad, cast, onOpenTitle)
     cast?.let { CastWatch(connect, it) }
     ConnectPairingPrompt(connect, devices)
 
@@ -208,12 +230,12 @@ fun ConnectOverlay(
  * nothing more; otherwise [ConnectHost.back].
  */
 @Composable
-private fun ConnectBack(host: ConnectHost, seek: SeekDrag) {
+private fun ConnectBack(host: ConnectHost, seek: SeekDrag, paged: Boolean) {
     val back = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         back,
         isBackEnabled = host.expanded || host.drag.dragging || seek.fraction != null,
-        onBackCompleted = { if (seek.fraction != null) seek.fraction = null else host.back() },
+        onBackCompleted = { if (seek.fraction != null) seek.fraction = null else host.back(paged) },
     )
 }
 
@@ -230,8 +252,8 @@ fun Modifier.connectTouchpad(host: ConnectHost?): Modifier = if (host == null) t
 internal class OverlayState(val nowPlaying: RemotePlayback?, val device: ConnectDevice?, val visible: Boolean)
 
 /**
- * The devices the open bar lists with the [selected] one and what else it can [cast] to, the drag that seeks, and the
- * touchpad's drag.
+ * The devices the open bar lists with the [selected] one and what else it can [cast] to, the drag that seeks, the
+ * touchpad's drag, and where a tap on the open bar's cover goes ([openTitle]).
  */
 internal class BarState(
     val devices: List<ConnectDevice>,
@@ -240,6 +262,7 @@ internal class BarState(
     val selected: String?,
     val touchpad: TouchpadDrag,
     val cast: ConnectCastTargets? = null,
+    val openTitle: ((titleId: String) -> Unit)? = null,
 )
 
 /** How the bar is laid out: its [sizes], its [width] and the tallest it grows to, its list included. */
@@ -266,21 +289,26 @@ private fun ConnectLayers(
 }
 
 /**
- * How much of a page's bottom the Connect bar covers while it shows (this device online), the bar's margins
+ * How much of a page's bottom the Connect bar covers, the bar's margins
  * included: pages add it to their bottom padding so their last row scrolls clear of it.
  */
-@Composable
-fun connectBarClearance(host: ConnectHost?, wide: Boolean): Dp {
-    if (host == null) return 0.dp
-    val online by host.connect.online.collectAsStateWithLifecycle()
-    val devices by host.connect.devices.collectAsStateWithLifecycle()
-    val remembered by host.connect.remembered.collectAsStateWithLifecycle()
-    val shown = online && remember(devices, remembered) { host.connect.selected() } != null
-    return when {
-        !shown -> 0.dp
-        wide -> BarSizes.Wide.height + WIDE_MARGIN * 2
-        else -> BarSizes.Phone.height + PHONE_MARGIN * 2
-    }
+fun connectBarClearance(host: ConnectHost?, wide: Boolean): Dp = when {
+    host == null -> 0.dp
+    wide -> BarSizes.Wide.height + WIDE_MARGIN * 2
+    else -> BarSizes.Phone.height + PHONE_MARGIN * 2
+}
+
+private fun quay.api.connect.ConnectIdentity.asLocalDevice(): ConnectDevice {
+    val epoch = Instant.fromEpochSeconds(0)
+    return ConnectDevice(
+        id = id,
+        name = name,
+        kind = kind,
+        canPlay = canPlay,
+        active = false,
+        connectedAt = epoch,
+        updatedAt = epoch,
+    )
 }
 
 /** While the bar is open: catches a tap beside it, which folds it. It draws nothing; this is no full-screen mode. */
@@ -352,14 +380,22 @@ private fun ConnectPanel(
                     // A dark state layer: it deepens the fill rather than lightening it, so the light text and the
                     // accent device line keep their contrast while hovered or pressed.
                     .clickable(
+                        enabled = bar.online,
                         interactionSource = null,
                         indication = ripple(color = Color.Black),
                         onClickLabel = label,
                     ) { if (host.expanded) host.collapse() else host.expand() }
-                    .barGestures { gestures.value }
-                    .barScrolls(bar.touchpad) { gestures.value }
+                    .then(
+                        if (bar.online) {
+                            Modifier.barGestures { gestures.value }
+                                .barScrolls(bar.touchpad) { gestures.value }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .testTag(BAR_TAG),
             ) {
+                val openTitle = bar.openTitle
                 ConnectBar(
                     host.connect,
                     playing,
@@ -369,9 +405,17 @@ private fun ConnectPanel(
                     sizes,
                     stagger = stagger,
                     expanded = host.expanded,
+                    onOpenTitle = if (openTitle != null && playing != null) {
+                        {
+                            host.collapse()
+                            openTitle(playing.playback.titleId)
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
-            if (listShown) BarDevices(host, bar, look, fling) { expansion.value }
+            if (listShown) BarPages(host, playing, bar, look, fling) { expansion.value }
         }
     }
 }
@@ -427,16 +471,25 @@ private fun GrowingColumn(
 }
 
 /**
- * The open bar's list ([ConnectPickList], which the player's Connect card shows too) on the bar's own fill, the
- * selected device on the show's lighter tint with its check in the accent, and under them, the same way, the
- * receivers this device can cast to, itself or through another device. They fade in as it grows; picking a device
- * selects it (moving playback there, if any) and folds the bar, and so does picking a receiver; while this device
- * casts to it, this device is the one to watch on ([QuayConnect.castingHere]).
- * A drag on the list past its top or end moves the bar instead ([ListOverscroll], [listScrolls]).
+ * The open bar's pages on the bar's own fill, fading in as it grows. While something plays it opens on [BarMainPage]:
+ * the volume of the device it plays on, and that device, whose row leads to the devices; with nothing playing it
+ * shows the devices alone. The devices are [ConnectPickList], which the player's Connect card shows too: the selected
+ * device on the show's lighter tint with its check in the accent, and under them, the same way, the receivers this
+ * device can cast to, itself or through another device. Picking one selects it (moving playback there, if any) and
+ * folds the bar; while this device casts to it, this device is the one to watch on ([QuayConnect.castingHere]). The
+ * pages slide sideways into each other, forwards to the devices and back. A drag on a page past its top or end moves
+ * the bar instead ([ListOverscroll], [listScrolls]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, fling: Float, expansion: () -> Float) {
+private fun BarPages(
+    host: ConnectHost,
+    playing: RemotePlayback?,
+    bar: BarState,
+    look: ConnectLook,
+    fling: Float,
+    expansion: () -> Float,
+) {
     val overscroll = remember(host, fling) { ListOverscroll(host.drag, fling) }
     val scroll = rememberScrollState()
     val ink = MaterialTheme.colorScheme.onSurface
@@ -450,6 +503,11 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, flin
         selectedLeadingIconColor = ink,
         selectedTrailingContentColor = look.tint.accent,
     )
+    // The playback it last showed, so the first page keeps its volume while the bar folds after playback stopped.
+    val shown = remember { mutableStateOf<RemotePlayback?>(null) }
+    SideEffect { if (playing != null) shown.value = playing }
+    val page = if (playing == null) BarPage.DEVICES else host.page
+    val motion = MaterialTheme.motionScheme
     Column(
         Modifier.fillMaxWidth()
             .graphicsLayer { alpha = ((expansion() - LIST_FADE_FROM) / LIST_FADE).coerceIn(0f, 1f) }
@@ -460,16 +518,45 @@ private fun BarDevices(host: ConnectHost, bar: BarState, look: ConnectLook, flin
             .padding(top = 4.dp, bottom = 8.dp)
             .testTag(DEVICES_TAG),
     ) {
-        ConnectPickList(
-            host.connect,
-            bar.devices,
-            bar.online,
-            bar.selected,
-            bar.cast,
-            onPick = host::collapse,
-            Modifier.fillMaxWidth(),
-            colors = colors,
-        )
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                val forward = targetState.ordinal > initialState.ordinal
+                (
+                    slideInHorizontally(motion.defaultSpatialSpec()) { if (forward) it else -it } +
+                        fadeIn(motion.defaultEffectsSpec())
+                    )
+                    .togetherWith(
+                        slideOutHorizontally(motion.defaultSpatialSpec()) { if (forward) -it / 3 else it / 3 } +
+                            fadeOut(motion.fastEffectsSpec()),
+                    )
+                    .using(SizeTransform(clip = true))
+            },
+            label = "bar-page",
+        ) { target ->
+            when (target) {
+                BarPage.MAIN -> {
+                    val main = playing ?: shown.value
+                    if (main != null) {
+                        BarMainPage(host.connect, main, bar, look, onDevices = { host.page = BarPage.DEVICES })
+                    }
+                }
+
+                BarPage.DEVICES -> Column(Modifier.fillMaxWidth()) {
+                    if (playing != null) BarPageHeader(look) { host.page = BarPage.MAIN }
+                    ConnectPickList(
+                        host.connect,
+                        bar.devices,
+                        bar.online,
+                        bar.selected,
+                        bar.cast,
+                        onPick = host::collapse,
+                        Modifier.fillMaxWidth(),
+                        colors = colors,
+                    )
+                }
+            }
+        }
     }
 }
 

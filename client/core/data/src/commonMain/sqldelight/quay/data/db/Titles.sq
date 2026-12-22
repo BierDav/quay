@@ -41,17 +41,19 @@ SELECT
 FROM titles t
 WHERE t.id = ?;
 
+-- Live playback availability is merged with these rows in memory.
 selectPlayableVideos:
-SELECT v.id, v.episode_id, s.number AS season_number, e.number AS episode_number, e.name AS episode_name
+SELECT v.id AS id, v.episode_id, s.number AS season_number, e.number AS episode_number, e.name AS episode_name,
+    0 AS live
 FROM videos v
 LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
-WHERE v.title_id = ? AND v.state = 'ready'
-ORDER BY s.number, e.number, v.id;
+WHERE v.title_id = :titleId AND v.state = 'ready'
+ORDER BY season_number, episode_number, id;
 
 selectShowEpisodes:
 SELECT e.id, s.number AS season_number, e.number AS episode_number, e.name,
-    e.still, e.air_date, e.runtime_minutes, v.id AS video_id
+    e.still, e.air_date, e.runtime_minutes, v.id AS video_id, (v.id IS NULL AND v.id IS NOT NULL) AS live
 FROM episodes e
 JOIN seasons s ON s.id = e.season_id
 LEFT JOIN videos v ON v.episode_id = e.id AND v.title_id = e.title_id AND v.state = 'ready'

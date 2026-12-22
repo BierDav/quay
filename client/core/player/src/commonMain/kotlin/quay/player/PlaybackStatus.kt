@@ -14,7 +14,10 @@ enum class PlaybackPhase {
     /** Played to the end. */
     ENDED,
 
-    /** Playback failed. */
+    /**
+     * Playback stopped on an error and tries again on its own ([PlaybackRecovery]) for as long as the player stays
+     * open; it still wants to play ([PlaybackStatus.playWhenReady]) unless paused meanwhile.
+     */
     FAILED,
 }
 
@@ -39,11 +42,17 @@ data class PlaybackStatus(
     /** Waiting for the stream: shows the spinner in place of the play button. */
     val loading: Boolean get() = phase == PlaybackPhase.LOADING
 
-    /** What the play/pause button and a toggle act on: pause while play is wanted, even while it loads. */
-    val showsPause: Boolean get() = playWhenReady && phase != PlaybackPhase.ENDED && phase != PlaybackPhase.FAILED
+    /**
+     * What the play/pause button and a toggle act on: pause while play is wanted, even while it loads or tries again
+     * after an error, so it resumes on its own once the stream is back unless paused meanwhile.
+     */
+    val showsPause: Boolean get() = playWhenReady && phase != PlaybackPhase.ENDED
 
-    /** Whether there is playback for a media session to control: anything but the end or a failure. */
-    val controllable: Boolean get() = phase != PlaybackPhase.ENDED && phase != PlaybackPhase.FAILED
+    /**
+     * Whether there is playback for a media session to control: anything but the end. A failure keeps it, since the
+     * player stays open and tries again.
+     */
+    val controllable: Boolean get() = phase != PlaybackPhase.ENDED
 
     /**
      * What an explicit Play (a Play button, a media key, Connect's resume) does: nothing while play is already

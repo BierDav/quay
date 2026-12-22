@@ -74,23 +74,47 @@ class ProfileSyncStore private constructor(
     val session: ProfileSession,
     val connector: QuayUploadConnector?,
 ) {
+    private val syncMutex = Mutex()
+
+    /** What [connect] last asked for; null before it, or since [disconnect]. */
+    private var syncOptions: SyncOptions? = null
+    private var paused = false
+
     /**
      * Connects PowerSync's background sync stream and automatic `ps_crud` upload loop
-     * using this store's [connector].
+     * using this store's [connector]. While [setPaused], it connects once resumed.
      */
-    suspend fun connect(options: SyncOptions = SyncOptions()) {
+    suspend fun connect(options: SyncOptions = SyncOptions()) = syncMutex.withLock {
         val activeConnector = requireNotNull(connector) {
             "ProfileSyncStore was opened in offline-only mode without a QuayUploadConnector"
         }
-        powerSync.connect(connector = activeConnector, options = options)
+        syncOptions = options
+        if (!paused) powerSync.connect(connector = activeConnector, options = options)
     }
 
     /**
      * Disconnects the active PowerSync sync session while preserving local SQLite data
      * and any queued `ps_crud` mutations for upload on the next [connect].
      */
-    suspend fun disconnect() {
+    suspend fun disconnect() = syncMutex.withLock {
+        syncOptions = null
         powerSync.disconnect()
+    }
+
+    /**
+     * Pauses the sync stream [connect] opened, such as while nobody uses the app: it closes, and the local data and
+     * the writes queued for upload stay. Resumed, it connects again with the same options and catches up on what
+     * changed meanwhile. Without a [connect] it only notes whether to connect once asked.
+     */
+    suspend fun setPaused(pause: Boolean) = syncMutex.withLock {
+        if (paused == pause) return@withLock
+        paused = pause
+        val options = syncOptions ?: return@withLock
+        if (pause) {
+            powerSync.disconnect()
+        } else {
+            powerSync.connect(connector = requireNotNull(connector), options = options)
+        }
     }
 
     /**

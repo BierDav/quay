@@ -25,12 +25,13 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -72,6 +73,7 @@ class PageStackTest {
     private val swipe = Swipe()
 
     private fun ComposeUiTest.showStack(
+        saveState: Boolean = false,
         page: @Composable (String) -> Unit = {
             Box(Modifier.fillMaxSize().testTag(it))
         },
@@ -90,7 +92,11 @@ class PageStackTest {
                             backStack = backStack,
                             onBack = { backStack.removeAt(backStack.lastIndex) },
                             forward = forward,
-                            entryDecorators = emptyList(),
+                            entryDecorators = if (saveState) {
+                                listOf(rememberSaveableStateHolderNavEntryDecorator())
+                            } else {
+                                emptyList()
+                            },
                             entryProvider = { key ->
                                 NavEntry(key) {
                                     val name = (key as Screen).name
@@ -104,6 +110,17 @@ class PageStackTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun aSecondClickOnACardOpensItsPageOnce() = runDesktopComposeUiTest {
+        // Pages keep their state under their key; the same page twice in a row would claim one key twice.
+        showStack(saveState = true)
+        openPage(backStack, Screen("title"))
+        openPage(backStack, Screen("title"))
+        waitForIdle()
+        assertEquals(listOf<NavKey>(Screen("home"), Screen("title")), backStack.toList())
+        assertEquals(mapOf("home" to 1, "title" to 1), compositions.toMap())
     }
 
     @Test

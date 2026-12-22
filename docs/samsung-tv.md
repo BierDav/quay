@@ -1,5 +1,9 @@
 # Quay on Samsung TVs (Tizen)
 
+> **No longer maintained.** The Samsung TV app stays as it is and gets no new features or fixes; Quay's TV app is
+> the Android TV app. Samsung TVs may come back one day through a Kotlin compiler for the CLR (.NET), which Tizen
+> runs natively, instead of the web app in TV mode.
+
 Samsung TVs run Tizen, whose apps are web pages packaged as a `.wgt`. Quay's TV app is a small package,
 installed once through the TV's Developer Mode, whose only page is a launcher: it checks the TV's web engine and
 shows the Quay web app from the server (`https://quay.quickme.at/` by default) in a frame over the whole screen.
@@ -127,15 +131,21 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 
 - **D-pad:** the arrows move focus between everything on screen that can be pressed (rail, hero buttons, cards,
   row headers, buttons on title pages), and **OK** presses it. A white ring with a dark halo marks the focused
-  item and glides to the next one; rows scroll to keep it in view. Up and down also leave a text field.
+  item and glides to the next one; rows jump (in one frame, rather than gliding) to keep it in view, since every
+  frame of a glide is a whole screen the TV has to draw. Up and down also leave a text field.
 - **Back** (key code 10009; Escape in a browser): closes the player's side card, takes focus from the player's
   controls back to the video, closes the player, a title page or a list, returns from Search or Account to Home,
   and on Home leaves the app.
 - **Coming back** to a page gives focus to the item that opened the page above it; a title page opens on its
   watch button.
-- **Player:** OK plays and pauses, left and right seek 10 seconds, up or down bring up the controls with focus on
-  the play button (from where the D-pad reaches every control). The media keys play, pause, stop, rewind and
-  fast-forward.
+- **Player:** OK plays and pauses, up or down bring up the controls with focus on the play button (from where the
+  D-pad reaches every control: audio and subtitles, playback settings, the time, the seeker), left or right with
+  focus on the seeker. On the seeker, left and right move the thumb, by a hundredth of the video a press (5 seconds
+  to a minute) and faster while held; the video seeks there once the remote rests, or at once on OK. The media keys
+  play, pause and stop; rewind and fast-forward move the seeker the same way. The player shows no "Play on",
+  picture in picture or full screen button.
+- **Quay Connect:** the TV is always where its remote plays, so it shows no Connect bar; phones and computers see it
+  as a TV among the profile's devices, and can play on it and control it as before.
 - **10-foot scale:** everything is laid out on a 960 dp wide screen (twice as large on a 1080p TV), with a safe
   margin at the edges. The blur behind the rail, the title header and the player's controls becomes a plain tint,
   which a TV's engine draws far more cheaply.

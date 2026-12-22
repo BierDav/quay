@@ -27,7 +27,8 @@ kotlin {
             implementation(libs.compose.material3.navigation.suite)
             implementation(libs.compose.material.icons.extended)
             implementation(libs.compose.components.resources)
-            implementation(libs.navigation3.ui)
+            // api: QuayRoute, which apps and the TV build and keep, is a NavKey.
+            api(libs.navigation3.ui)
             api(libs.lifecycle.viewmodel)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.lifecycle.viewmodel.navigation3)
@@ -40,7 +41,10 @@ kotlin {
             implementation(libs.haze.blur)
             implementation(libs.materialkolor.utilities)
             implementation(libs.coil.network.ktor3)
+            // The logos TMDB has as SVGs, which it serves as SVG at every size: without it they fall back to the name.
+            implementation(libs.coil.svg)
             implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.datetime)
             implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {
@@ -60,4 +64,9 @@ kotlin {
 // default minute. Linux CI renders on the CPU, where one tall Home frame with blur can take most of that minute.
 tasks.withType<Test>().configureEach {
     systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
+    // The render tests dominate and each mostly keeps one core busy, so spread the classes over separate test
+    // JVMs. CI runs this task in a job of its own on a 4-core runner.
+    maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+    // `./gradlew … -Dquay.screenshotDir=<dir>` reaches Gradle, not the forked test JVMs; pass it on to them.
+    providers.systemProperty("quay.screenshotDir").orNull?.let { systemProperty("quay.screenshotDir", it) }
 }

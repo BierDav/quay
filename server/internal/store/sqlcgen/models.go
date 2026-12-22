@@ -47,6 +47,20 @@ type Episode struct {
 	UpdatedAt      time.Time
 }
 
+type ImagePlaceholder struct {
+	ID        uuid.UUID
+	Path      string
+	InLibrary bool
+	Blurhash  *string
+	RetryAt   time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type LibraryImagePath struct {
+	Path string
+}
+
 type Marker struct {
 	ID      uuid.UUID
 	VideoID uuid.UUID
@@ -115,6 +129,16 @@ type Profile struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	AvatarUrl   *string
+}
+
+type ProfileImagePlaceholder struct {
+	ID        uuid.UUID
+	ProfileID uuid.UUID
+	RetryAt   time.Time
+	Path      string
+	Blurhash  *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type Progress struct {
@@ -280,6 +304,7 @@ type Video struct {
 	PackageBytes  int64
 	Crop          *model.VideoCrop
 	CropCheckedAt *time.Time
+	LivePackaging *bool
 }
 
 type VideoArchive struct {
@@ -300,14 +325,51 @@ type VideoArchiveEntry struct {
 	SizeBytes  int64
 }
 
+type VideoFallback struct {
+	VideoID        uuid.UUID
+	PackagePrefix  string
+	ArchiveFileID  string
+	SizeBytes      int64
+	MasterPlaylist []byte
+	PublishedAt    time.Time
+	WarmedAt       *time.Time
+	WarmRetryAt    *time.Time
+}
+
+type VideoFallbackEntry struct {
+	VideoID    uuid.UUID
+	Name       string
+	ByteOffset int64
+	SizeBytes  int64
+}
+
+type VideoFragmentUpload struct {
+	VideoID        uuid.UUID
+	Initialization []byte
+	Checkpoint     []byte
+}
+
 type VideoProcessing struct {
 	ID        uuid.UUID
 	TitleID   uuid.UUID
 	EpisodeID *uuid.UUID
 	// quay:type=VideoState
-	State     model.VideoState
-	Stage     *string
-	Progress  *float64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	State           model.VideoState
+	Stage           *string
+	Progress        *float64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DurationSeconds *float64
+	PlayableSeconds *float64
+}
+
+type VideoUploadChunk struct {
+	VideoID     uuid.UUID
+	StartBytes  int64
+	LengthBytes int64
+}
+
+type VideoUploadMetadatum struct {
+	VideoID  uuid.UUID
+	Metadata string
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -138,14 +137,10 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 		return s, scanErr == nil
 	}
 
-	payload := fmt.Sprintf("{\"titleId\":%q,\"fileName\":\"source.mp4\",\"size\":%d}", movie.ID.String(), len(data))
-	created := request(http.MethodPost, "/v1/uploads", strings.NewReader(payload), map[string]string{"Content-Type": "application/json"}, http.StatusCreated)
-	var video struct{ ID uuid.UUID }
-	if decodeErr := json.Unmarshal(created.Body.Bytes(), &video); decodeErr != nil {
-		t.Fatal(decodeErr)
-	}
-	request(http.MethodPatch, "/v1/uploads/"+video.ID.String(), bytes.NewReader(data),
-		map[string]string{"Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}, http.StatusNoContent)
+	created := request(http.MethodPost, "/v1/uploads", nil, tusCreationHeaders(movie.ID, len(data), "archive-fixture"), http.StatusCreated)
+	video := tusUploadVideo(t, created)
+	request(http.MethodPatch, created.Header().Get("Location"), bytes.NewReader(data),
+		map[string]string{"Tus-Resumable": "1.0.0", "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0"}, http.StatusNoContent)
 
 	// Packaging, then archiving: the package stays in S3 but no longer
 	// counts against the limit for new uploads.
@@ -194,10 +189,9 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	tight.Limit = 1
 	stop = startWorker(&tight)
 	waitFor("the package is evicted", func() bool { s, _ := state(video.ID); return s.evicted })
+	// Its files go once evicted, through the media cleanup queue.
+	waitFor("the evicted files are removed", func() bool { objects, _ := bucket.List(ctx, prefix); return len(objects) == 0 })
 	stop()
-	if objects, _ := bucket.List(ctx, prefix); len(objects) != 0 {
-		t.Fatalf("eviction left %d objects in S3", len(objects))
-	}
 
 	// Evicted, it still plays: every file comes from Drive, ranges included.
 	play := request(http.MethodPost, "/v1/videos/"+video.ID.String()+"/playback", nil, nil, http.StatusOK)

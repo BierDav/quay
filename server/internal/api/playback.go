@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
+	"net/textproto"
 	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -19,8 +22,11 @@ import (
 
 type playbackOutput struct {
 	Body struct {
-		StreamURL       string  `json:"streamUrl" format:"uri"`
-		PositionSeconds float64 `json:"positionSeconds"`
+		StreamURL       string   `json:"streamUrl" format:"uri"`
+		PositionSeconds float64  `json:"positionSeconds"`
+		DurationSeconds *float64 `json:"durationSeconds,omitempty" doc:"How long the whole video is, when known; while live, longer than what plays yet."`
+		Live            bool     `json:"live,omitempty" doc:"The package is still being made: its EVENT playlists grow until they end, and only what they list plays."`
+		PackageID       string   `json:"packageId,omitempty" doc:"The package the stream plays. Files cached of another package of the video must not be mixed with it."`
 	}
 }
 
@@ -30,6 +36,8 @@ type streamInput struct {
 }
 
 var streamFilePattern = regexp.MustCompile("^[a-zA-Z0-9_-]+[.](m3u8|mp4|m4s|vtt)$")
+
+const slowSliceThreshold = 3 * time.Second
 
 func registerPlaybackRoutes(api huma.API, service *media.Service) {
 	huma.Register(api, huma.Operation{
@@ -41,13 +49,16 @@ func registerPlaybackRoutes(api huma.API, service *media.Service) {
 		if err != nil {
 			return nil, err
 		}
-		streamURL, position, err := service.Playback(ctx, input.ID, p.ProfileID, p.TokenID)
+		start, err := service.Playback(ctx, input.ID, p.ProfileID, p.TokenID)
 		if err != nil {
 			return nil, mediaError(err)
 		}
 		out := &playbackOutput{}
-		out.Body.StreamURL = streamURL
-		out.Body.PositionSeconds = position
+		out.Body.StreamURL = start.StreamURL
+		out.Body.PositionSeconds = start.PositionSeconds
+		out.Body.DurationSeconds = start.DurationSeconds
+		out.Body.Live = start.Live
+		out.Body.PackageID = start.PackageID
 		return out, nil
 	})
 
@@ -70,15 +81,45 @@ func registerPlaybackRoutes(api huma.API, service *media.Service) {
 	})
 }
 
-// rangeStart is where a "bytes=N-..." request begins, or 0.
-func rangeStart(header string) int64 {
-	value, ok := strings.CutPrefix(header, "bytes=")
-	first, _, found := strings.Cut(value, "-")
-	start, err := strconv.ParseInt(first, 10, 64)
-	if !ok || !found || err != nil || start < 0 {
-		return 0
+// streamStart returns where http.ServeContent will begin its response to r,
+// once the file's size and modification time are known, so the file can be
+// opened there before the response headers go out. It drops a request for
+// several ranges, which ServeContent would read part by part after the
+// headers, so the whole file is served instead.
+func streamStart(r *http.Request) media.StreamStart {
+	header := r.Header.Get("Range")
+	if strings.Contains(header, ",") {
+		r.Header.Del("Range")
+		header = ""
 	}
-	return start
+	return func(size int64, modified time.Time) int64 {
+		spec, ok := strings.CutPrefix(header, "bytes=")
+		first, last, found := strings.Cut(spec, "-")
+		if !ok || !found {
+			return 0 // the whole file, or 416
+		}
+		// ServeContent sets no ETag, so only an If-Range date equal to
+		// modified keeps the range; otherwise it serves the whole file.
+		if ifRange := r.Header.Get("If-Range"); ifRange != "" {
+			at, err := http.ParseTime(ifRange)
+			if err != nil || modified.IsZero() || at.Unix() != modified.Unix() {
+				return 0
+			}
+		}
+		first, last = textproto.TrimString(first), textproto.TrimString(last)
+		if first == "" { // the last bytes of the file
+			suffix, err := strconv.ParseInt(last, 10, 64)
+			if err != nil || suffix < 0 {
+				return 0
+			}
+			return size - min(suffix, size)
+		}
+		start, err := strconv.ParseInt(first, 10, 64)
+		if err != nil || start < 0 {
+			return 0
+		}
+		return start
+	}
 }
 
 func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, func(huma.Context)) {
@@ -95,7 +136,9 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "stream file not found")
 			return
 		}
-		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file, rangeStart(r.Header.Get("Range")))
+		started := time.Now()
+		object, modified, err := service.OpenStream(r.Context(), ctx.Param("token"), file, streamStart(r))
+		opened := time.Since(started)
 		if err != nil {
 			switch {
 			case errors.Is(err, media.ErrStreamUnauthorized):
@@ -115,6 +158,46 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 		}[path.Ext(file)]
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeContent(w, r, file, modified, object)
+		w.Header().Set("Server-Timing", "quay-open;dur="+strconv.FormatInt(opened.Milliseconds(), 10))
+		if path.Ext(file) != ".m4s" {
+			http.ServeContent(w, r, file, modified, object)
+			return
+		}
+		response := &sliceResponse{ResponseWriter: w}
+		http.ServeContent(response, r, file, modified, object)
+		elapsed := time.Since(started)
+		expected, _ := strconv.ParseInt(response.Header().Get("Content-Length"), 10, 64)
+		// ServeContent does not return errors from reading the object. A
+		// short body can therefore be the only indication of an upstream failure.
+		short := r.Method != http.MethodHead && (response.status == http.StatusOK || response.status == http.StatusPartialContent) && response.bytes < expected
+		if elapsed >= slowSliceThreshold || response.writeFailed || short {
+			// Stream URLs contain private credentials. Record timings and byte
+			// counts without the URL, file name, or underlying error text.
+			slog.Warn("slow or interrupted HLS slice", "open_ms", opened.Milliseconds(), "total_ms", elapsed.Milliseconds(),
+				"status", response.status, "bytes", response.bytes, "expected_bytes", expected, "write_failed", response.writeFailed,
+				"request_canceled", r.Context().Err() != nil)
+		}
 	}
+}
+
+type sliceResponse struct {
+	http.ResponseWriter
+	status      int
+	bytes       int64
+	writeFailed bool
+}
+
+func (w *sliceResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *sliceResponse) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(body)
+	w.bytes += int64(n)
+	w.writeFailed = w.writeFailed || err != nil
+	return n, err
 }

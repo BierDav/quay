@@ -33,7 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -100,6 +100,14 @@ class ConnectContrastTest {
         }
         for ((name, cover) in listOf("phone-open-bright" to BRIGHT, "phone-open-dark" to DARK)) {
             render(name, 420, 860, wide = false, playing = true, open = true, cover = cover) { open(name) }
+        }
+        // The open bar's first page: the volume, and the device it plays on as the row to the devices.
+        for ((name, cover) in listOf("phone-main-bright" to BRIGHT, "phone-main-dark" to DARK)) {
+            render(name, 420, 860, wide = false, playing = true, open = true, page = BarPage.MAIN, cover = cover) {
+                bar(name)
+                text(name, "Watch on")
+                text(name, "Living room", nth = 1)
+            }
         }
         // The open bar with its cast section below the Quay devices: its header, each receiver and the one it casts to.
         for ((name, cover) in listOf("phone-open-cast-bright" to BRIGHT, "phone-open-cast-dark" to DARK)) {
@@ -252,14 +260,14 @@ class ConnectContrastTest {
     }
 
     /**
-     * The open bar: its header as the closed bar, the hint over the cover, and every device in the list below on the
-     * bar's own fill.
+     * The open bar: its header as the closed bar, the hint over the cover that opens the show, and every device in the
+     * list below on the bar's own fill.
      */
     private fun ComposeUiTest.open(surface: String) {
         bar(surface)
         measure(
             surface,
-            "collapse hint",
+            "open-show hint",
             onNodeWithTag(HINT_TAG, useUnmergedTree = true).fetchSemanticsNode()
                 .boundsInRoot.let { it.deflate((it.height - 24f * SCALE).coerceAtLeast(0f) / 2) },
             ICON,
@@ -290,6 +298,7 @@ class ConnectContrastTest {
         wide: Boolean,
         playing: Boolean,
         open: Boolean = false,
+        page: BarPage = BarPage.DEVICES,
         cover: ByteArray? = null,
         hover: String? = null,
         remembered: String? = null,
@@ -319,15 +328,26 @@ class ConnectContrastTest {
             Scaled {
                 // The app's content behind the overlay.
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    ConnectOverlay(host, store = null, wide = wide, barBottom = 80.dp, cast = cast, cover = { cover })
+                    ConnectOverlay(
+                        host,
+                        store = null,
+                        wide = wide,
+                        barBottom = 80.dp,
+                        cast = cast,
+                        onOpenTitle = {},
+                        cover = { cover },
+                    )
                 }
             }
         }
         waitUntil(timeoutMillis = 5_000) { connect.devices.value.size == 2 }
         if (open) {
             host.expand()
+            // The devices, behind the first page's row while something plays.
+            host.page = page
+            val shows = if (page == BarPage.MAIN && playing) MAIN_PAGE_TAG else PICK_LIST_TAG
             waitUntil(timeoutMillis = 5_000) {
-                onAllNodesWithTag(DEVICES_TAG).fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithTag(shows).fetchSemanticsNodes().isNotEmpty()
             }
         }
         waitForIdle()
@@ -349,7 +369,8 @@ class ConnectContrastTest {
             server.events.trySend(
                 ConnectEvent.Devices(
                     listOf(
-                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival).copy(receivers = listOf(DEN)),
+                        device("tv", "Living room", ConnectDevice.Kind.TV, arrival.copy(volume = 0.6))
+                            .copy(receivers = listOf(DEN)),
                         device("phone", "Pixel", ConnectDevice.Kind.PHONE),
                     ),
                 ),

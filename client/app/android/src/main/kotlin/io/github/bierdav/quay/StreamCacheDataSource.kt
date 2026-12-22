@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import kotlinx.coroutines.runBlocking
+import quay.data.download.StreamCache
 import quay.data.download.StreamSession
 import java.io.File
 import java.io.IOException
@@ -21,7 +22,11 @@ import kotlin.coroutines.cancellation.CancellationException
  * session open for it; anything else (downloads, trailers) goes to [upstream] as before.
  */
 @UnstableApi
-internal class StreamCacheDataSource(private val upstream: DataSource) : DataSource {
+internal class StreamCacheDataSource(
+    private val upstream: DataSource,
+    /** The cache whose sessions it reads through; the app's [PhoneDownloads.streamCache] unless a test passes one. */
+    private val streamCache: () -> StreamCache = { PhoneDownloads.streamCache },
+) : DataSource {
     private var direct: DataSource? = null
     private var file: RandomAccessFile? = null
     private var uri: Uri? = null
@@ -32,7 +37,7 @@ internal class StreamCacheDataSource(private val upstream: DataSource) : DataSou
 
     override fun open(dataSpec: DataSpec): Long {
         val url = dataSpec.uri.toString()
-        val session = PhoneDownloads.streamCache.sessionFor(url)
+        val session = streamCache().sessionFor(url)
         val name = session?.nameOf(url)
         if (session == null || name == null) {
             direct = upstream
@@ -97,7 +102,10 @@ internal class StreamCacheDataSource(private val upstream: DataSource) : DataSou
         }
     }
 
-    class Factory(private val upstream: DataSource.Factory) : DataSource.Factory {
-        override fun createDataSource(): DataSource = StreamCacheDataSource(upstream.createDataSource())
+    class Factory(
+        private val upstream: DataSource.Factory,
+        private val streamCache: () -> StreamCache = { PhoneDownloads.streamCache },
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource = StreamCacheDataSource(upstream.createDataSource(), streamCache)
     }
 }

@@ -10,10 +10,13 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -56,14 +62,24 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -79,22 +95,27 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlinx.coroutines.delay
+import quay.ui.shared.tv.tvShowsOwnFocus
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-internal val playerShade = Color(0xD9232323)
-internal val playerInk = Color(0xFFF7F7F7)
+/** The player's dark glass for cards and cues, and the color of its icons and text. */
+val playerShade = Color(0xD9232323)
+val playerInk = Color(0xFFF7F7F7)
 internal val playerControlBackground = Color(0x80202020)
 
 internal sealed interface PlayerCue {
     data class Seek(val millis: Long, val at: Long) : PlayerCue
     data class Volume(val level: Float, val at: Long) : PlayerCue
+    data class Zoom(val mode: VideoZoom, val at: Long) : PlayerCue
 }
 
 @Suppress("CompositionLocalAllowlist") // Every overlay samples the same player surface.
 internal val LocalPlayerBackdrop = staticCompositionLocalOf<HazeState?> { null }
 
+/** The player's glass in [shape]: the video blurred behind it where the platform affords that, tinted [tint]. */
 @Composable
-internal fun Modifier.playerBackdrop(shape: Shape, tint: Color = playerControlBackground): Modifier {
+fun Modifier.playerBackdrop(shape: Shape, tint: Color = playerControlBackground): Modifier {
     val source = LocalPlayerBackdrop.current
     val clipped = clip(shape)
     if (source == null) return clipped.background(tint)
@@ -114,8 +135,33 @@ internal fun Modifier.playerBackdrop(shape: Shape, tint: Color = playerControlBa
 /** The round play button's diameter. */
 internal val PlayPauseSize = 84.dp
 
+/** The ink on a glass control's focus fill. */
+internal val playerFocusedInk = Color(0xFF151515)
+
+/**
+ * How far the glass control [source] belongs to shows focus (a keyboard's or a TV remote's), from 0 to 1: its
+ * container fills with the ink and its content turns dark ([inkOver]), on every platform alike. On a TV the remote's
+ * ring stays off it ([tvShowsOwnFocus]).
+ */
+@Composable
+internal fun focusFill(source: InteractionSource): Float {
+    val focused by source.collectIsFocusedAsState()
+    val fill by animateFloatAsState(
+        if (focused) 1f else 0f,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "focus-fill",
+    )
+    return fill
+}
+
+/** The content's ink on a control filled [fill] of the way for focus. */
+internal fun inkOver(fill: Float): Color = lerp(playerInk, playerFocusedInk, fill)
+
 @Composable
 internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
+    val fill = focusFill(source)
+    val ink = inkOver(fill)
     val shown = rememberSteadyPlaying(playing)
     val progress by animateFloatAsState(
         if (shown.value) 1f else 0f,
@@ -129,7 +175,10 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
             onToggle()
         },
         modifier = modifier.size(PlayPauseSize).playerBackdrop(CircleShape)
+            .drawBehind { drawRect(playerInk.copy(alpha = fill)) }
+            .tvShowsOwnFocus()
             .semantics { contentDescription = label },
+        interactionSource = source,
     ) {
         Canvas(Modifier.size(42.dp)) {
             val rounding = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round)
@@ -137,8 +186,8 @@ internal fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, modifier: M
                 morphIcon(playLeft, pauseLeft, progress, size),
                 morphIcon(playRight, pauseRight, progress, size),
             )) {
-                drawPath(path, playerInk)
-                drawPath(path, playerInk, style = rounding)
+                drawPath(path, ink)
+                drawPath(path, ink, style = rounding)
             }
         }
     }
@@ -194,8 +243,12 @@ private fun morphIcon(start: List<Offset>, end: List<Offset>, progress: Float, s
 }
 
 /**
- * The mobile seeker, adapted for a pointer: hovering only grows the line and thumb, smoothly. A drag grows them
- * at once, as on touch, and shows the timestamp it would seek to above the thumb.
+ * The seeker, for touch and pointer alike: hovering only grows the line and thumb, smoothly. A drag grows them at
+ * once, ticks under the finger where the device can, and shows the timestamp it would seek to above the thumb;
+ * fainter lines show which parts of the video are on hand ([loadedMs]). A finger seeks only once it moves sideways, or
+ * on a tap, never on a swipe up from the bottom edge, which brings back the system bars. On a TV ([tv]) the remote can
+ * focus it: left and right move the thumb (see [TvSeeker]), with the time it would seek to above it, and OK seeks
+ * there at once, or plays and pauses ([onPress]) when the thumb is on the playhead.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -205,15 +258,24 @@ internal fun PlayerSeeker(
     onSeek: (Long) -> Unit,
     onScrub: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    loadedMs: List<LongRange> = emptyList(),
+    tv: TvSeeker? = null,
+    onPress: () -> Unit = {},
 ) {
     val scrubbing = rememberUpdatedState(onScrub)
+    val haptics = LocalHapticFeedback.current
+    var focused by remember { mutableStateOf(false) }
     val seek = rememberUpdatedState(onSeek)
     var drag by remember { mutableStateOf<Float?>(null) }
     var width by remember { mutableIntStateOf(0) }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val position = if (durationMs > 0) (positionMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
+    val pending = tv?.pendingMs
+    val thumbMs = pending ?: positionMs
+    val seekable = durationMs > 0
+    val position = if (seekable) (thumbMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f) else 0f
     val shown = drag ?: position
+    val loaded = loadedShares(loadedMs, durationMs)
     val inset = with(LocalDensity.current) { SeekInset.toPx() }
     val track = SeekTrack(inset, width)
     // 0 for the resting line, 1 for the grown one. Hover eases between them without overshooting, so the thumb
@@ -222,8 +284,8 @@ internal fun PlayerSeeker(
     val growSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val dragging = drag != null
     var wasDragging by remember { mutableStateOf(false) }
-    LaunchedEffect(dragging, hovered) {
-        val target = if (dragging || hovered) 1f else 0f
+    LaunchedEffect(dragging, hovered, focused) {
+        val target = if (dragging || hovered || focused) 1f else 0f
         val pressChanged = dragging != wasDragging
         wasDragging = dragging
         if (pressChanged) growth.snapTo(target) else growth.animateTo(target, growSpec)
@@ -242,40 +304,85 @@ internal fun PlayerSeeker(
             layout(constraints.maxWidth, line) { content.place(-end, line / 2 - lineCenter) }
         },
     ) {
-        val dragged = drag
-        if (dragged != null && durationMs > 0) {
-            SeekPreview(durationMs, dragged, track.xAt(dragged))
+        val previewed = drag ?: position.takeIf { pending != null }
+        if (previewed != null && durationMs > 0) {
+            SeekPreview(durationMs, previewed, track.xAt(previewed))
         }
         Canvas(
             Modifier.fillMaxWidth().padding(top = SeekPreviewRoom).height(SeekTouchHeight)
+                .then(if (tv != null) Modifier.tvSeekKeys(tv, onPress) { focused = it } else Modifier)
                 .onSizeChanged { width = it.width }
                 .hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .semantics {
-                    contentDescription = "Seek"
-                    progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
-                    setProgress {
-                        seek.value((durationMs * it.toDouble()).toLong())
-                        true
-                    }
-                }.pointerInput(durationMs, width) {
+                .seekSemantics(shown, durationMs) { seek.value(it) }
+                .pointerInput(durationMs, width, haptics) {
+                    // Until the video knows its length, a seek would land at its start, over where it resumes.
+                    if (!seekable) return@pointerInput
                     awaitEachGesture {
-                        val down = awaitFirstDown()
-                        scrubbing.value(true)
-                        try {
-                            val value = trackDrag(down, track) { drag = it }
-                            seek.value((durationMs * value.toDouble()).toLong())
-                        } finally {
-                            drag = null
-                            scrubbing.value(false)
-                        }
+                        val ticks = SeekTicks(haptics)
+                        seekGesture(
+                            track,
+                            onStart = { scrubbing.value(true) },
+                            onDrag = {
+                                drag = it
+                                ticks.update(it)
+                            },
+                            onEnd = {
+                                drag = null
+                                scrubbing.value(false)
+                            },
+                        ) { seek.value((durationMs * it.toDouble()).toLong()) }
                     }
                 },
         ) {
-            drawSeeker(shown, growth.value)
+            drawSeeker(shown, loaded, growth.value)
         }
     }
 }
+
+/**
+ * The seeker as accessibility services see it: at [fraction], and seekable once the video's length is known, as a
+ * seek before that would land at its start.
+ */
+private fun Modifier.seekSemantics(fraction: Float, durationMs: Long, seek: (Long) -> Unit): Modifier = semantics {
+    contentDescription = "Seek"
+    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+    if (durationMs > 0) {
+        setProgress {
+            seek((durationMs * it.toDouble()).toLong())
+            true
+        }
+    }
+}
+
+/**
+ * The remote on the focused seeker: left and right step the thumb, OK seeks to it or, with the thumb on the playhead,
+ * plays and pauses. Focus leaving it seeks to wherever the thumb was moved.
+ */
+private fun Modifier.tvSeekKeys(seeker: TvSeeker, onPress: () -> Unit, onFocus: (Boolean) -> Unit): Modifier =
+    focusRequester(seeker.focus)
+        .onFocusChanged {
+            onFocus(it.isFocused)
+            if (!it.isFocused) seeker.commit()
+        }
+        .onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+            when (event.key) {
+                Key.DirectionLeft -> seeker.step(forward = false, now = nowMillis())
+
+                Key.DirectionRight -> seeker.step(forward = true, now = nowMillis())
+
+                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> if (seeker.pendingMs != null) {
+                    seeker.commit()
+                } else {
+                    onPress()
+                }
+
+                else -> return@onKeyEvent false
+            }
+            true
+        }
+        .focusable()
 
 /** The seeker's line, the room its thumb needs past either end, its touch area, and room for the preview. */
 private val SeekLineHeight = 4.dp
@@ -291,24 +398,65 @@ private class SeekTrack(private val inset: Float, private val width: Int) {
     fun xAt(fraction: Float): Float = inset + fraction * span
 }
 
-/** Follows the pointer from press to release and returns the fraction it let go at. */
+/**
+ * One press on the seeker: once it starts seeking ([awaitSeekStart]), the thumb follows it ([onDrag]) between [onStart]
+ * and [onEnd], and [onSeek] gets the fraction it let go at.
+ */
+private suspend fun AwaitPointerEventScope.seekGesture(
+    track: SeekTrack,
+    onStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onEnd: () -> Unit,
+    onSeek: (Float) -> Unit,
+) {
+    val start = awaitSeekStart(awaitFirstDown()) ?: return
+    onStart()
+    try {
+        trackDrag(start, track, onDrag)?.let(onSeek)
+    } finally {
+        onEnd()
+    }
+}
+
+/**
+ * Where a press on the seeker ([down]) starts seeking from, or null for none. A mouse seeks from the press on. A finger
+ * seeks once it has moved past the touch slop more sideways than up or down, or lifts before that (a tap), from the
+ * change it did so with. Moving mostly up or down instead, or someone else taking the touch (the system's own
+ * gestures, say), leaves the touch alone: a swipe up from the bottom edge is bringing back the system bars.
+ */
+private suspend fun AwaitPointerEventScope.awaitSeekStart(down: PointerInputChange): PointerInputChange? {
+    if (down.type == PointerType.Mouse) return down
+    val slop = viewConfiguration.touchSlop
+    while (true) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+        // A cancelled touch ends as an up that something else has already consumed.
+        if (change == null || change.isConsumed) return null
+        val moved = change.position - down.position
+        if (moved.getDistance() > slop) return change.takeIf { abs(moved.x) > abs(moved.y) }
+        if (!change.pressed) return change
+    }
+}
+
+/**
+ * Follows the pointer from where it seeks from ([start]) to its release and returns the fraction it let go at, or null
+ * when the touch is cancelled instead.
+ */
 private suspend fun AwaitPointerEventScope.trackDrag(
-    down: PointerInputChange,
+    start: PointerInputChange,
     track: SeekTrack,
     onDrag: (Float) -> Unit,
-): Float {
-    down.consume()
-    var value = track.fractionAt(down.position.x)
+): Float? {
+    start.consume()
+    var value = track.fractionAt(start.position.x)
     onDrag(value)
-    var pressed = true
+    var pressed = start.pressed
     while (pressed) {
-        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-        if (change != null) {
-            value = track.fractionAt(change.position.x)
-            onDrag(value)
-            change.consume()
-        }
-        pressed = change?.pressed == true
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == start.id }
+        if (change == null || change.isConsumed) return null
+        value = track.fractionAt(change.position.x)
+        onDrag(value)
+        change.consume()
+        pressed = change.pressed
     }
     return value
 }
@@ -326,14 +474,57 @@ private fun SeekPreview(durationMs: Long, fraction: Float, x: Float) {
     )
 }
 
-/** Draws the line and thumb, [growth] of the way from their resting size to their hovered or dragged size. */
-private fun DrawScope.drawSeeker(fraction: Float, growth: Float) {
+/** The parts [loadedMs] of a video of [durationMs] as shares of it; none until its length is known. */
+private fun loadedShares(loadedMs: List<LongRange>, durationMs: Long): List<ClosedFloatingPointRange<Float>> =
+    if (durationMs <= 0) {
+        emptyList()
+    } else {
+        loadedMs.mapNotNull { range ->
+            val start = (range.first.toDouble() / durationMs).toFloat().coerceIn(0f, 1f)
+            val end = (range.last.toDouble() / durationMs).toFloat().coerceIn(0f, 1f)
+            (start..end).takeIf { end > start }
+        }
+    }
+
+/**
+ * A light tick each fiftieth of the video a drag passes, at most every [MIN_MS], so the finger feels where it goes.
+ */
+private class SeekTicks(private val haptics: HapticFeedback) {
+    private var segment: Int? = null
+    private var last = 0L
+
+    fun update(fraction: Float) {
+        val next = (fraction * STEPS).roundToInt()
+        val now = nowMillis()
+        if (next != segment && now - last >= MIN_MS) {
+            if (segment != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+            segment = next
+            last = now
+        }
+    }
+
+    private companion object {
+        const val STEPS = 50
+        const val MIN_MS = 35L
+    }
+}
+
+/**
+ * Draws the line, the parts of it on hand ([loaded]) and the thumb, [growth] of the way from their resting size to
+ * their hovered or dragged size.
+ */
+private fun DrawScope.drawSeeker(fraction: Float, loaded: List<ClosedFloatingPointRange<Float>>, growth: Float) {
     val inset = SeekInset.toPx()
     val left = Offset(inset, center.y)
     val right = Offset(size.width - inset, center.y)
-    val thumb = Offset(left.x + (right.x - left.x) * fraction, center.y)
+    fun at(share: Float) = Offset(left.x + (right.x - left.x) * share, center.y)
+    val thumb = at(fraction)
     val trackWidth = lerp(SeekLineHeight.toPx(), 6.dp.toPx(), growth)
     drawLine(playerInk.copy(alpha = .28f), left, right, trackWidth, StrokeCap.Round)
+    // What has played draws over them, so they show where they reach past it.
+    for (part in loaded) {
+        drawLine(playerInk.copy(alpha = .5f), at(part.start), at(part.endInclusive), trackWidth, StrokeCap.Round)
+    }
     if (thumb.x > left.x) drawLine(playerInk, left, thumb, trackWidth, StrokeCap.Round)
     drawCircle(playerInk, lerp(7.dp.toPx(), inset, growth), thumb)
 }
@@ -354,6 +545,7 @@ internal fun PlayerFeedback(cue: PlayerCue?, modifier: Modifier = Modifier) {
         when (val shown = cue ?: previous) {
             is PlayerCue.Seek -> SeekHud(shown, cue is PlayerCue.Seek, Modifier.fillMaxSize())
             is PlayerCue.Volume -> VolumeHud(shown, cue is PlayerCue.Volume, Modifier.align(Alignment.TopCenter))
+            is PlayerCue.Zoom -> CueLabel(shown.mode.label, cue is PlayerCue.Zoom, Modifier.align(Alignment.TopCenter))
             null -> Unit
         }
     }
@@ -400,9 +592,15 @@ private fun SeekHud(seek: PlayerCue.Seek, visible: Boolean, modifier: Modifier =
 
 @Composable
 private fun VolumeHud(volume: PlayerCue.Volume, visible: Boolean, modifier: Modifier = Modifier) {
+    CueLabel(if (volume.level <= 0f) "Muted" else "Volume ${(volume.level * 100).toInt()}%", visible, modifier)
+}
+
+/** A cue in words, under the top bar: the volume, or the video's size. */
+@Composable
+private fun CueLabel(text: String, visible: Boolean, modifier: Modifier = Modifier) {
     AnimatedVisibility(visible, modifier, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
         Text(
-            text = if (volume.level <= 0f) "Muted" else "Volume ${(volume.level * 100).toInt()}%",
+            text = text,
             modifier = Modifier.padding(top = 88.dp).playerBackdrop(CircleShape, playerShade)
                 .padding(horizontal = 18.dp, vertical = 7.dp),
             color = playerInk,

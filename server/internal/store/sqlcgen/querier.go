@@ -14,6 +14,9 @@ import (
 type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
+	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
+	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
+	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
 	// Oldest first, except that a film, or an episode of a season, with nothing
 	// ready yet goes ahead: the first episode of a new season is playable while
@@ -24,11 +27,14 @@ type Querier interface {
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
 	CountOpenPairings(ctx context.Context, clientIp string) (CountOpenPairingsRow, error)
+	CreateFragmentUpload(ctx context.Context, videoID uuid.UUID) error
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
+	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteExpiredPairings(ctx context.Context) error
+	DeleteFragmentUpload(ctx context.Context, videoID uuid.UUID) error
 	DeletePairing(ctx context.Context, id uuid.UUID) error
 	DeleteStalePairingMisses(ctx context.Context) error
 	DeleteTitleIfEmpty(ctx context.Context, id uuid.UUID) (int64, error)
@@ -38,21 +44,33 @@ type Querier interface {
 	DenyPairing(ctx context.Context, userCode string) (int64, error)
 	// What FindEvictionCandidate could free with the same arguments.
 	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
+	ExpireCatalogImages(ctx context.Context) error
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored
 	// and those played (or archived) since played_before.
 	FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error)
+	// The original must already be archived. Otherwise its archive worker could
+	// include the separately archived rendition in the original pack as well.
+	FindFallbackWarmRequest(ctx context.Context) (FindFallbackWarmRequestRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
 	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
+	FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error)
+	FinishFragmentUpload(ctx context.Context, arg FinishFragmentUploadParams) (int64, error)
 	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
 	GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams) (GetArchiveEntryRow, error)
 	GetAuthPrincipalByTokenHash(ctx context.Context, hash []byte) (GetAuthPrincipalByTokenHashRow, error)
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	GetFallbackEntry(ctx context.Context, arg GetFallbackEntryParams) (GetFallbackEntryRow, error)
+	GetFallbackMaster(ctx context.Context, arg GetFallbackMasterParams) (GetFallbackMasterRow, error)
+	GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
+	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
+	// and deletes the progress in one transaction, so reading them apart could see neither.
+	GetPlayableVideo(ctx context.Context, id uuid.UUID) (GetPlayableVideoRow, error)
 	GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, error)
 	GetProfileBySubject(ctx context.Context, oidcSubject string) (Profile, error)
 	GetProgressByID(ctx context.Context, arg GetProgressByIDParams) (Progress, error)
@@ -63,20 +81,24 @@ type Querier interface {
 	GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKind, error)
 	GetTitlePreference(ctx context.Context, arg GetTitlePreferenceParams) (TitlePreference, error)
 	GetUploadByClientKey(ctx context.Context, arg GetUploadByClientKeyParams) (Video, error)
+	GetUploadMetadata(ctx context.Context, videoID uuid.UUID) (string, error)
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
-	// Bytes in S3 now: packages not evicted or being restored, plus source and
-	// package room for every unfinished upload.
+	// Count cached and restoring packages, plus package room for unfinished
+	// uploads. Fragmented uploads stage at most 128 MiB of the source.
 	HotMediaBytes(ctx context.Context) (int64, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
+	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
+	InsertFallbackEntries(ctx context.Context, arg InsertFallbackEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	InsertVideoArchive(ctx context.Context, arg InsertVideoArchiveParams) (int64, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
 	ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, error)
-	ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]ListArchiveEntriesRow, error)
+	ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error)
 	// Ready packages to look for burned-in bars in: those never checked, or all with recheck.
 	ListCropCandidates(ctx context.Context, arg ListCropCandidatesParams) ([]Video, error)
+	ListFallbackWarmEntries(ctx context.Context, arg ListFallbackWarmEntriesParams) ([]ListFallbackWarmEntriesRow, error)
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.
 	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
@@ -87,6 +109,8 @@ type Querier interface {
 	// last_watched_at is the Unix epoch for titles the profile never played.
 	ListProfileTitleSignals(ctx context.Context, profileID uuid.UUID) ([]ListProfileTitleSignalsRow, error)
 	ListProgressByProfile(ctx context.Context, arg ListProgressByProfileParams) ([]ListProgressByProfileRow, error)
+	// Archived videos remain playable even after eviction from the S3 cache.
+	ListReadyEpisodesByIMDb(ctx context.Context, imdbID *string) ([]ListReadyEpisodesByIMDbRow, error)
 	ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) ([]ListReadyTitleVideosRow, error)
 	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
 	ListStoSlugsToIdentify(ctx context.Context, accountID uuid.UUID) ([]string, error)
@@ -96,6 +120,7 @@ type Querier interface {
 	ListTitlePreferencesByProfile(ctx context.Context, profileID uuid.UUID) ([]TitlePreference, error)
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error)
+	ListVideoProcessing(ctx context.Context) ([]ListVideoProcessingRow, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
@@ -106,48 +131,78 @@ type Querier interface {
 	LockPairingKey(ctx context.Context, lockKey string) error
 	LockProgressSlot(ctx context.Context, slotID uuid.UUID) error
 	LockStoProfile(ctx context.Context, profileID uuid.UUID) error
+	LockUpload(ctx context.Context, videoID uuid.UUID) error
 	LockVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	// Records a package without bars, unless it was replaced in the meantime.
 	MarkCropChecked(ctx context.Context, arg MarkCropCheckedParams) (int64, error)
+	MarkFallbackWarmed(ctx context.Context, arg MarkFallbackWarmedParams) (int64, error)
 	MarkPackagingFailure(ctx context.Context, arg MarkPackagingFailureParams) (int64, error)
 	MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) error
-	MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error
+	// Evicts the package FindEvictionCandidate chose, unless it was evicted or
+	// replaced since.
+	MarkVideoEvicted(ctx context.Context, arg MarkVideoEvictedParams) (int64, error)
 	// Playing keeps a cached package; an evicted one is restored.
 	MarkVideoPlayed(ctx context.Context, videoID uuid.UUID) error
 	MarkVideoRestored(ctx context.Context, videoID uuid.UUID) (int64, error)
+	NotifyPackagingProgress(ctx context.Context, payload string) error
 	PairingMisses(ctx context.Context, profileID uuid.UUID) (int32, error)
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
+	PublishCatalogImages(ctx context.Context) error
+	QueueAvatars(ctx context.Context, origin string) error
+	QueueCatalogImages(ctx context.Context) error
+	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
+	QueueLibraryImages(ctx context.Context) error
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
-	// Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
-	// its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
-	RecordPackagingProgress(ctx context.Context, arg RecordPackagingProgressParams) (int64, error)
+	RecordFragmentReadiness(ctx context.Context, arg RecordFragmentReadinessParams) error
+	// Records the first playable publication. Later extent changes travel as notifications.
+	// The trigger clears readiness when a new attempt takes over.
+	RecordLivePackage(ctx context.Context, arg RecordLivePackageParams) (int64, error)
 	RecordPairingMiss(ctx context.Context, profileID uuid.UUID) error
 	RecordStoMissingEpisode(ctx context.Context, arg RecordStoMissingEpisodeParams) error
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
+	// Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
+	// the upload is complete (requeued at once when it already is), NULL lets another worker try again.
+	ReleaseLivePackaging(ctx context.Context, arg ReleaseLivePackagingParams) (int64, error)
+	RememberCatalogImages(ctx context.Context, arg RememberCatalogImagesParams) error
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
+	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error
+	RemoveFallback(ctx context.Context, videoID uuid.UUID) error
 	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
+	RemoveOldAvatars(ctx context.Context) error
+	RemoveUnusedImages(ctx context.Context) error
 	// Swaps in a package made again from the current one (with its bars cut out).
 	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	// Archived packages do not count: the worker evicts them from S3 for room.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
+	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	SaveAvatar(ctx context.Context, arg SaveAvatarParams) error
+	SaveFragmentCheckpoint(ctx context.Context, arg SaveFragmentCheckpointParams) error
+	SaveFragmentInitialization(ctx context.Context, arg SaveFragmentInitializationParams) error
+	SaveImagePlaceholder(ctx context.Context, arg SaveImagePlaceholderParams) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
+	SaveUploadChunk(ctx context.Context, arg SaveUploadChunkParams) error
+	SaveUploadMetadata(ctx context.Context, arg SaveUploadMetadataParams) error
 	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
 	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
 	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
+	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
+	UnpublishRemovedImages(ctx context.Context) error
+	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
 	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
+	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
 	UpsertManualIntro(ctx context.Context, arg UpsertManualIntroParams) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)

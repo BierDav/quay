@@ -33,10 +33,12 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -49,14 +51,20 @@ import coil3.decode.DataSource
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.request.Options
+import kotlinx.coroutines.awaitCancellation
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
+import quay.data.db.SelectShowEpisodes
 import quay.data.model.LocalizedText
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
+import quay.ui.shared.ArtworkPreviews
+import quay.ui.shared.LocalArtwork
+import quay.ui.shared.titleArtworkUrl
+import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
 import java.io.File
 import kotlin.math.abs
@@ -67,6 +75,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import androidx.compose.foundation.layout.Row as EpisodeRow
 import coil3.Image as CoilImage
 import org.jetbrains.skia.Rect as SkiaRect
 
@@ -98,6 +107,118 @@ class MediaCardRenderTest {
 
     @AfterTest
     fun resetArtwork() = SingletonImageLoader.reset()
+
+    @Test
+    fun announcedEpisodesShowTheDateAndBlurTheShowsArtwork() {
+        for (tv in listOf(false, true)) {
+            runDesktopComposeUiTest(492, 210, testTimeout = 3.minutes) {
+                val played = mutableListOf<String>()
+                val normal = SelectShowEpisodes(
+                    id = "episode-4",
+                    season_number = 3,
+                    episode_number = 4,
+                    name = LocalizedText(en = "Episode 4"),
+                    still = "/frame.jpg",
+                    air_date = "2020-12-16",
+                    runtime_minutes = 48,
+                    video_id = "video-4",
+                    live = false,
+                )
+                val upcoming = normal.copy(
+                    id = "episode-5",
+                    episode_number = 5,
+                    name = LocalizedText(en = "A Village for Lydia"),
+                    still = null,
+                    air_date = "2099-12-23",
+                    video_id = null,
+                )
+                setContent {
+                    CompositionLocalProvider(LocalTvMode provides tv, LocalDensity provides Density(1f)) {
+                        QuayTheme {
+                            Surface(Modifier.fillMaxSize()) {
+                                EpisodeRow(
+                                    Modifier.padding(20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    for (episode in listOf(normal, upcoming)) {
+                                        EpisodeCard(
+                                            titleId = "show",
+                                            episode = episode,
+                                            epProgress = null,
+                                            epDownload = null,
+                                            language = "en",
+                                            onDownload = null,
+                                            play = { video, _, _, _ -> played += video },
+                                            showArtwork = titleArtworkUrl(sampleEntry(0).title),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                onNodeWithText("Coming Dec 23", useUnmergedTree = true).assertExists()
+                onNodeWithText("Unavailable", useUnmergedTree = true).assertDoesNotExist()
+                // The same bands are sharp on the still and softened on the fallback. Wait for both Coil requests.
+                waitUntil(timeoutMillis = 10_000) {
+                    val pixels = onRoot().captureToImage().toPixelMap()
+                    val fallbackRed = (272 until 442).maxOf { x -> pixels[x, 70].red }
+                    pixels.edgeContrast(40) > 0.34f && fallbackRed > (if (tv) 0.34f else 0.21f)
+                }
+                val frame = onRoot().captureToImage()
+                val mode = if (tv) "tv" else "desktop"
+                val png = Image.makeFromBitmap(frame.asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)
+                File(screenshots, "episode-release-$mode.png").writeBytes(requireNotNull(png).bytes)
+                val pixels = frame.toPixelMap()
+                val ratio = pixels.edgeContrast(272) / pixels.edgeContrast(40)
+                if (tv) {
+                    assertTrue(ratio in 0.4f..0.85f, "TV should only dim the image, got $ratio")
+                } else {
+                    assertTrue(ratio < 0.3f, "Expected blurred edges, got $ratio")
+                }
+                onNodeWithText("A Village for Lydia", useUnmergedTree = true).performClick()
+                onNodeWithText("Episode 4", useUnmergedTree = true).performClick()
+                waitForIdle()
+                assertEquals(listOf("video-4"), played)
+            }
+        }
+    }
+
+    /** The strongest change in red across a stripe, away from the rounded corners and the badge. */
+    private fun PixelMap.edgeContrast(start: Int): Float = (start until start + 170).maxOf { x ->
+        abs(this[x, 70].red - this[x + 2, 70].red)
+    }
+
+    @Test
+    fun loadingCardsShowDistinctBlurHashes() {
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(PlatformContext.INSTANCE).components { add(WaitingFetcher) }.build(),
+        )
+        val previews = ArtworkPreviews { path ->
+            when (path) {
+                "/still-0.jpg" -> "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+                "/still-1.jpg" -> "LiE_8|2ZwxW=r2WWjtf7g0fQfQfQ"
+                "/still-2.jpg" -> "Tx9A4tOqo1hqagfQgJfjfQjJa|fQ"
+                else -> null
+            }
+        }
+        renderRow(1f, 1f, previews = previews) {
+            waitUntil(timeoutMillis = 10_000) {
+                (0 until CARDS).all { previews.cached("/still-$it.jpg") != null }
+            }
+            waitForIdle()
+            capture("loading-blurhash")
+            val pixels = onRoot().captureToImage().toPixelMap()
+            val centers = (0 until CARDS).map { index ->
+                val bounds = onNodeWithTag("card-$index").laidOutBounds()
+                pixels[bounds.center.x.toInt(), bounds.top.toInt() + 50]
+            }
+            assertTrue(centers[0].blue > 0.4f, "expected the pale landscape preview, got $centers")
+            assertTrue(centers[1].blue > centers[1].green, "expected the purple preview, got $centers")
+            assertTrue(centers[2].green > centers[2].red, "expected the teal preview, got $centers")
+            assertEquals(CARDS, centers.distinct().size)
+        }
+    }
 
     @Test
     fun `the episode line of a Continue watching card is never cut, at any density or font scale`() {
@@ -214,6 +335,10 @@ class MediaCardRenderTest {
             val probe = Offset(next.left + 2f, y)
             val inside = Offset(middle.left + 4f, y)
             fun at(point: Offset): Color = onRoot().captureToImage().toPixelMap()[point.x.toInt(), point.y.toInt()]
+            // The artwork fades in on Coil's clock. Wait for the stills before testing their geometry.
+            waitUntil(timeoutMillis = 5_000) {
+                at(probe).blue > 0.75f && at(inside).green > 0.65f
+            }
             assertCard(2, at(probe), "at rest the next card shows")
             onNodeWithTag("card-1").performMouseInput { moveTo(center) }
             waitForIdle()
@@ -231,7 +356,13 @@ class MediaCardRenderTest {
         assertEquals(expected, nearest, "$message (pixel $actual)")
     }
 
-    private fun renderRow(density: Float, fontScale: Float, gap: Int = GAP, checks: ComposeUiTest.() -> Unit) {
+    private fun renderRow(
+        density: Float,
+        fontScale: Float,
+        gap: Int = GAP,
+        previews: ArtworkPreviews? = null,
+        checks: ComposeUiTest.() -> Unit,
+    ) {
         val widthDp = EDGE * 2 + CARD_WIDTH * CARDS + gap * (CARDS - 1)
         val heightDp = 320
         runDesktopComposeUiTest(
@@ -240,7 +371,10 @@ class MediaCardRenderTest {
             testTimeout = 3.minutes,
         ) {
             setContent {
-                CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density, fontScale),
+                    LocalArtwork provides previews,
+                ) {
                     QuayTheme { Surface(Modifier.fillMaxSize()) { Row(gap) } }
                 }
             }
@@ -362,4 +496,11 @@ private fun stripedArtwork(width: Int = 780, height: Int = 440): CoilImage {
     surface.makeImageSnapshot().readPixels(bitmap, 0, 0)
     bitmap.setImmutable()
     return bitmap.asImage()
+}
+
+/** Keep Coil in its loading state until the test disposes the row. */
+private object WaitingFetcher : Fetcher.Factory<Uri> {
+    override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
+        override suspend fun fetch(): ImageFetchResult = awaitCancellation()
+    }
 }

@@ -4,12 +4,21 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(slot_id)::uuid::text, 666
 -- name: LockMediaBudget :exec
 SELECT pg_advisory_xact_lock(66602);
 
+-- name: LockUpload :exec
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(video_id)::uuid::text, 66603));
+
+-- name: TryLockUpload :one
+SELECT pg_try_advisory_xact_lock(hashtextextended(sqlc.arg(video_id)::uuid::text, 66603));
+
 -- name: ReservedMediaBytes :one
 -- Archived packages do not count: the worker evicts them from S3 for room.
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.package_bytes
-                         WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
+                         WHEN v.state IN ('uploading','queued','packaging') THEN
+                              v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
+                                                  ELSE LEAST(v.size_bytes, 134217728) END
                          ELSE 0 END), 0)::bigint
-FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id;
+FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
+LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id;
 
 -- name: InsertUpload :one
 INSERT INTO videos (id, title_id, episode_id, state, s3_upload_id, file_name, size_bytes, uploaded_by, client_key)
@@ -26,12 +35,32 @@ SELECT * FROM videos WHERE id = $1;
 SELECT * FROM videos WHERE id = $1 FOR UPDATE;
 
 -- name: RaiseUploadOffset :one
-UPDATE videos SET received_bytes = $2, updated_at = now()
+UPDATE videos SET received_bytes = $2, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
 
 -- name: QueueCompletedUpload :one
-UPDATE videos SET state = 'queued', s3_upload_id = NULL, received_bytes = size_bytes, updated_at = now()
+-- A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
+UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > statement_timestamp() THEN 'packaging' ELSE 'queued' END,
+    s3_upload_id = NULL, received_bytes = size_bytes, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING *;
+
+-- name: ReleaseLivePackaging :execrows
+-- Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
+-- the upload is complete (requeued at once when it already is), NULL lets another worker try again.
+UPDATE videos SET state = CASE WHEN state = 'packaging' THEN 'queued' ELSE state END,
+    attempts = attempts - 1, packaging_id = NULL, lease_until = NULL,
+    live_packaging = sqlc.narg(live_packaging)::boolean, updated_at = now()
+WHERE id = sqlc.arg(id) AND packaging_id = sqlc.arg(packaging_id)::uuid AND state IN ('uploading', 'packaging');
+
+-- name: RecordLivePackage :execrows
+-- Records the first playable publication. Later extent changes travel as notifications.
+-- The trigger clears readiness when a new attempt takes over.
+UPDATE video_processing p
+SET duration_seconds = sqlc.narg(duration_seconds)::double precision,
+    playable_seconds = sqlc.arg(playable_seconds)::double precision, updated_at = now()
+WHERE p.id = sqlc.arg(id) AND EXISTS (
+    SELECT 1 FROM videos v
+    WHERE v.id = p.id AND v.packaging_id = sqlc.arg(packaging_id)::uuid AND v.state IN ('uploading', 'packaging'));
 
 -- name: ClaimVideo :one
 -- Oldest first, except that a film, or an episode of a season, with nothing
@@ -41,6 +70,9 @@ WITH job AS (
     SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
     LEFT JOIN episodes qe ON qe.id = q.episode_id
     WHERE q.state = 'queued' OR (q.state = 'packaging' AND q.lease_until <= now())
+       OR (q.state = 'uploading' AND q.received_bytes > 0 AND q.s3_upload_id IS NULL
+           AND q.live_packaging IS NOT FALSE AND (q.packaging_id IS NULL OR q.lease_until <= now())
+           AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = q.id))
     ORDER BY EXISTS (
         SELECT 1 FROM videos r LEFT JOIN episodes re ON re.id = r.episode_id
         WHERE r.title_id = q.title_id AND r.state = 'ready'
@@ -49,8 +81,10 @@ WITH job AS (
     LIMIT 1 FOR UPDATE OF q SKIP LOCKED
 )
 UPDATE videos v
-SET state = 'packaging', attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid,
-    lease_until = now() + interval '95 minutes', updated_at = now()
+SET state = CASE WHEN v.state = 'uploading' THEN v.state ELSE 'packaging' END,
+    live_packaging = CASE WHEN v.state = 'uploading' THEN true ELSE v.live_packaging END,
+    attempts = v.attempts + 1, packaging_id = sqlc.arg(packaging_id)::uuid,
+    lease_until = now() + interval '3 minutes', updated_at = now()
 FROM job WHERE v.id = job.id
 RETURNING v.*, job.old_packaging_id;
 
@@ -94,7 +128,17 @@ DELETE FROM media_cleanup WHERE object_key = $1;
 
 -- name: FindAbandonedUpload :one
 SELECT * FROM videos
-WHERE state = 'uploading' AND updated_at < now() - interval '24 hours'
+WHERE state = 'uploading' AND (lease_until IS NULL OR lease_until <= now())
+  AND (updated_at < now() - interval '24 hours' OR (
+    -- Ferry can recreate an empty reservation or resend the initialization.
+    -- Keep the normal resume window once any media has been committed.
+    updated_at < now() - interval '1 hour'
+    AND client_key ~ '^ferry-[0-9a-f]{64}(-retry)?$'
+    AND packaging_id IS NULL AND s3_prefix IS NULL AND s3_upload_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM video_processing p WHERE p.id = videos.id AND p.playable_seconds > 0)
+    AND NOT EXISTS (SELECT 1 FROM video_fragment_uploads f WHERE f.video_id = videos.id AND octet_length(f.checkpoint) > 0)
+    AND received_bytes = COALESCE((SELECT octet_length(f.initialization) FROM video_fragment_uploads f WHERE f.video_id = videos.id), 0)
+  ))
 ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED;
 
 -- name: ListReadyTitleVideos :many
@@ -106,8 +150,9 @@ WHERE v.title_id = $1 AND v.state = 'ready'
 ORDER BY s.number NULLS FIRST, e.number NULLS FIRST, v.id;
 
 -- name: ExtendPackagingLease :execrows
-UPDATE videos SET lease_until = now() + interval '95 minutes'
-WHERE id = $1 AND packaging_id = $2 AND state = 'packaging';
+UPDATE videos SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision)
+WHERE id = sqlc.arg(id) AND packaging_id = sqlc.arg(packaging_id)::uuid AND state IN ('uploading', 'packaging')
+  AND lease_until > now();
 
 -- name: ListCropCandidates :many
 -- Ready packages to look for burned-in bars in: those never checked, or all with recheck.
@@ -129,18 +174,66 @@ UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration
     video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
 
--- name: RecordPackagingProgress :execrows
--- Stores the stage a packaging attempt is in and how far along it is (NULL while unknown). Locks the video first, as
--- its trigger does, so an attempt that just lost the video (reclaimed, requeued, failed) cannot write over the next.
-WITH held AS (
-    SELECT v.id AS video_id FROM videos v
-    WHERE v.id = sqlc.arg(id) AND v.packaging_id = sqlc.arg(packaging_id)::uuid AND v.state = 'packaging'
-    FOR NO KEY UPDATE
-)
-UPDATE video_processing p
-SET stage = sqlc.arg(stage)::text, progress = sqlc.narg(progress)::double precision, updated_at = now()
-FROM held
-WHERE p.id = held.video_id;
+-- name: NotifyPackagingProgress :exec
+SELECT pg_notify('quay_packaging_progress', sqlc.arg(payload)::text);
+
+-- name: GetPlayableVideo :one
+-- A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
+-- and deletes the progress in one transaction, so reading them apart could see neither.
+SELECT sqlc.embed(v), p.duration_seconds AS live_duration_seconds, p.playable_seconds,
+    (f.video_id IS NOT NULL)::boolean AS fragmented
+FROM videos v LEFT JOIN video_processing p ON p.id = v.id
+LEFT JOIN video_fragment_uploads f ON f.video_id = v.id
+WHERE v.id = $1;
 
 -- name: GetVideoProcessing :one
 SELECT * FROM video_processing WHERE id = $1;
+
+-- name: ListVideoProcessing :many
+SELECT p.id, p.title_id, p.episode_id, p.state, p.progress, p.duration_seconds, p.playable_seconds,
+    p.created_at, v.packaging_id
+FROM video_processing p JOIN videos v ON v.id = p.id
+ORDER BY p.id;
+
+-- name: SaveUploadMetadata :exec
+INSERT INTO video_upload_metadata (video_id, metadata) VALUES ($1, $2)
+ON CONFLICT (video_id) DO NOTHING;
+
+-- name: GetUploadMetadata :one
+SELECT metadata FROM video_upload_metadata WHERE video_id = $1;
+
+-- name: SaveUploadChunk :exec
+INSERT INTO video_upload_chunks (video_id, start_bytes, length_bytes) VALUES ($1, $2, $3);
+
+-- name: FindUploadChunk :one
+SELECT start_bytes, length_bytes FROM video_upload_chunks
+WHERE video_id = $1 AND start_bytes <= sqlc.arg(position)::bigint
+ORDER BY start_bytes DESC LIMIT 1;
+
+-- name: CreateFragmentUpload :exec
+INSERT INTO video_fragment_uploads (video_id) VALUES ($1);
+
+-- name: GetFragmentUpload :one
+SELECT * FROM video_fragment_uploads WHERE video_id = $1;
+
+-- name: SaveFragmentInitialization :exec
+UPDATE video_fragment_uploads SET initialization = $2 WHERE video_id = $1;
+
+-- name: SaveFragmentCheckpoint :exec
+UPDATE video_fragment_uploads SET checkpoint = $2 WHERE video_id = $1;
+
+-- name: DeleteFragmentUpload :exec
+DELETE FROM video_fragment_uploads WHERE video_id = $1;
+
+-- name: RecordFragmentReadiness :exec
+UPDATE video_processing
+SET playable_seconds = $2, duration_seconds = $3, updated_at = now()
+WHERE id = $1;
+
+-- name: FinishFragmentUpload :execrows
+UPDATE videos
+SET state = 'ready', received_bytes = size_bytes, s3_prefix = sqlc.arg(prefix),
+    package_bytes = sqlc.arg(package_bytes), duration_seconds = sqlc.arg(duration_seconds),
+    video = sqlc.arg(video), audio = sqlc.arg(audio), subtitles = sqlc.arg(subtitles),
+    crop = sqlc.arg(crop), crop_checked_at = sqlc.arg(crop_checked_at), updated_at = now()
+WHERE id = sqlc.arg(id) AND state = 'uploading';

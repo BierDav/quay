@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,7 +73,11 @@ import quay.ui.shared.gutters
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.restore.PageItemKeys
+import quay.ui.shared.restore.pageItems
+import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.titleArtworkUrl
+import quay.ui.shared.tv.tvSnapScroll
 
 /** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
 data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
@@ -368,7 +372,9 @@ fun SharedHomeScreen(
     val language = contentLanguage()
     val langTag = tmdbLanguageTag()
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    // Home's rows, by key: the shelf it was at is found again where more shelves load in above it.
+    val itemKeys = remember { PageItemKeys() }
+    val listState = rememberPageListState(itemKeys)
 
     val continueWatching = rememberContinueWatching(store, homeState.titles, language)
     val watchlisted = rememberWatchlisted(store, homeState.titles)
@@ -406,6 +412,7 @@ fun SharedHomeScreen(
             feed = feed,
             heroVisible = heroVisible,
             listState = listState,
+            itemKeys = itemKeys,
             language = language,
             platform = platform,
             store = store,
@@ -423,6 +430,7 @@ private fun HomeScreenBody(
     feed: HomeFeedState,
     heroVisible: Boolean,
     listState: LazyListState,
+    itemKeys: PageItemKeys,
     language: String,
     platform: QuayPlatformBridge,
     store: ProfileSyncStore,
@@ -446,88 +454,90 @@ private fun HomeScreenBody(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().tvSnapScroll(listState, Orientation.Vertical),
             verticalArrangement = Arrangement.spacedBy(24.dp),
             contentPadding = PaddingValues(bottom = page.calculateBottomPadding() + 24.dp),
         ) {
-            if (feed.heroes.isNotEmpty()) {
-                item(key = "hero") {
-                    HomeHeroCarousel(
-                        items = feed.heroes,
-                        heroVisible = heroVisible,
-                        wideLayout = wide,
-                        height = heroHeight,
-                        horizontalPadding = pad,
-                        platform = platform,
-                        store = store,
-                        onOpenDetails = callbacks.onOpenHeroDetails,
-                        onPlayPreviewTitle = callbacks.onPlayHeroTitle,
-                    )
+            pageItems(itemKeys) {
+                if (feed.heroes.isNotEmpty()) {
+                    item(key = "hero") {
+                        HomeHeroCarousel(
+                            items = feed.heroes,
+                            heroVisible = heroVisible,
+                            wideLayout = wide,
+                            height = heroHeight,
+                            horizontalPadding = pad,
+                            platform = platform,
+                            store = store,
+                            onOpenDetails = callbacks.onOpenHeroDetails,
+                            onPlayPreviewTitle = callbacks.onPlayHeroTitle,
+                        )
+                    }
+                } else if (feed.heroesLoading) {
+                    item(key = "hero-loading") { HeroSkeleton(heroHeight, wide, pad) }
+                } else {
+                    item(key = "top-spacer") {
+                        Spacer(Modifier.height(page.calculateTopPadding() + 8.dp))
+                    }
                 }
-            } else if (feed.heroesLoading) {
-                item(key = "hero-loading") { HeroSkeleton(heroHeight, wide, pad) }
-            } else {
-                item(key = "top-spacer") {
-                    Spacer(Modifier.height(page.calculateTopPadding() + 8.dp))
-                }
-            }
 
-            if (continueWatching.isNotEmpty()) {
-                item(key = "continue-watching") {
-                    ContinueWatchingRow(
-                        items = continueWatching,
+                if (continueWatching.isNotEmpty()) {
+                    item(key = "continue-watching") {
+                        ContinueWatchingRow(
+                            items = continueWatching,
+                            cardWidth = cardWidth,
+                            horizontalPadding = pad,
+                            language = language,
+                            onSelect = callbacks.onSelectTitle,
+                        )
+                    }
+                }
+
+                if (watchlisted.isNotEmpty()) {
+                    item(key = "watchlist") {
+                        LibraryShelfRow(
+                            title = watchlistTitle,
+                            titles = watchlisted,
+                            cardWidth = libraryCardWidth,
+                            horizontalPadding = pad,
+                            language = language,
+                            onSelect = callbacks.onSelectTitle,
+                            onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
+                        )
+                    }
+                }
+
+                when {
+                    homeState.isLoading -> item(key = "library-loading") {
+                        SkeletonShelf(cardWidth = libraryCardWidth, aspectRatio = 16f / 10f, horizontalPadding = pad)
+                    }
+
+                    homeState.titles.isNotEmpty() -> item(key = "library") {
+                        LibraryShelfRow(
+                            title = libraryTitle,
+                            titles = homeState.titles,
+                            cardWidth = libraryCardWidth,
+                            horizontalPadding = pad,
+                            language = language,
+                            onSelect = callbacks.onSelectTitle,
+                            onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
+                        )
+                    }
+                }
+
+                items(feed.rows, key = { row -> "${row.source}|${row.title}" }) { row ->
+                    HomeFeedRow(
+                        row = row,
+                        posterWidth = posterWidth,
                         cardWidth = cardWidth,
                         horizontalPadding = pad,
-                        language = language,
-                        onSelect = callbacks.onSelectTitle,
+                        onSelect = callbacks.onOpenCatalogItem,
+                        onSeeAll = { callbacks.onOpenCategory(row.title, row.source) },
                     )
                 }
+
+                feedLoadingItems(feed, posterWidth, cardWidth, pad)
             }
-
-            if (watchlisted.isNotEmpty()) {
-                item(key = "watchlist") {
-                    LibraryShelfRow(
-                        title = watchlistTitle,
-                        titles = watchlisted,
-                        cardWidth = libraryCardWidth,
-                        horizontalPadding = pad,
-                        language = language,
-                        onSelect = callbacks.onSelectTitle,
-                        onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
-                    )
-                }
-            }
-
-            when {
-                homeState.isLoading -> item(key = "library-loading") {
-                    SkeletonShelf(cardWidth = libraryCardWidth, aspectRatio = 16f / 10f, horizontalPadding = pad)
-                }
-
-                homeState.titles.isNotEmpty() -> item(key = "library") {
-                    LibraryShelfRow(
-                        title = libraryTitle,
-                        titles = homeState.titles,
-                        cardWidth = libraryCardWidth,
-                        horizontalPadding = pad,
-                        language = language,
-                        onSelect = callbacks.onSelectTitle,
-                        onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
-                    )
-                }
-            }
-
-            items(feed.rows, key = { row -> "${row.source}|${row.title}" }) { row ->
-                HomeFeedRow(
-                    row = row,
-                    posterWidth = posterWidth,
-                    cardWidth = cardWidth,
-                    horizontalPadding = pad,
-                    onSelect = callbacks.onOpenCatalogItem,
-                    onSeeAll = { callbacks.onOpenCategory(row.title, row.source) },
-                )
-            }
-
-            feedLoadingItems(feed, posterWidth, cardWidth, pad)
         }
     }
 }

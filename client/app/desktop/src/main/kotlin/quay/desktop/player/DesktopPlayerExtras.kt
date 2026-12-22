@@ -16,6 +16,7 @@ import quay.desktop.pip.MacAirPlay
 import quay.desktop.pip.MacAirPlayTargets
 import quay.desktop.pip.MacPictureInPicture
 import quay.desktop.pip.PictureInPictureButton
+import quay.desktop.pip.PipPhase
 import quay.desktop.pip.rememberMacAirPlay
 import quay.desktop.pip.rememberMacPictureInPicture
 import quay.ui.player.ConnectPlayerPanel
@@ -25,6 +26,7 @@ import quay.ui.player.PlayerSession
 
 /** The macOS player's picture in picture, and Quay Connect with AirPlay among its receivers. */
 private class DesktopPlayerExtras(
+    private val session: PlayerSession,
     private val pip: MacPictureInPicture,
     private val airPlay: MacAirPlay,
     private val connect: DesktopConnect,
@@ -35,6 +37,13 @@ private class DesktopPlayerExtras(
             airPlay.isActive -> PlayerElsewhere("Playing on AirPlay", Icons.Rounded.Airplay)
             else -> null
         }
+
+    // In the floating panel or on a TV the video needs nothing of the window, so the app has it back meanwhile; on its
+    // way back from the panel it is the player's again.
+    override val away: Boolean get() = pip.phase == PipPhase.ACTIVE || airPlay.isActive
+
+    private val canEnterPip: Boolean
+        get() = session.status.let { it.playing || (it.loading && it.playWhenReady) }
 
     override val pinsControls: Boolean get() = airPlay.pickerOpen
 
@@ -48,16 +57,20 @@ private class DesktopPlayerExtras(
 
     @Composable
     override fun RowScope.Actions() {
-        PictureInPictureButton(pip)
+        if (pip.isActive || canEnterPip) PictureInPictureButton(pip)
     }
 }
 
-/** Publishes [session] to Now Playing and gives it picture in picture and AirPlay in [window]. */
+/**
+ * Publishes [session] to Now Playing and gives it picture in picture and AirPlay in [window]. Closing the picture in
+ * picture panel [close]s the player: the app is what the window shows meanwhile, not the player to return to.
+ */
 @Composable
 internal fun rememberDesktopPlayerExtras(
     session: PlayerSession,
     window: TaoPlayerWindow,
     connect: DesktopConnect,
+    close: () -> Unit,
 ): PlayerExtras {
     NowPlayingEffect(session)
     val player = session.player
@@ -68,12 +81,12 @@ internal fun rememberDesktopPlayerExtras(
         playing = { session.status.playing },
         onPlay = session::play,
         onPause = session::pause,
-        onStop = session::pause,
+        onStop = close,
         onSkip = { seconds -> session.seekBy((seconds * MILLIS_PER_SECOND).toLong()) },
     )
     val airPlay = rememberMacAirPlay(player, window::nsWindow)
     AirPlayWhenReady(connect.cast, airPlay)
-    return remember(pip, airPlay, connect) { DesktopPlayerExtras(pip, airPlay, connect) }
+    return remember(session, pip, airPlay, connect) { DesktopPlayerExtras(session, pip, airPlay, connect) }
 }
 
 /**

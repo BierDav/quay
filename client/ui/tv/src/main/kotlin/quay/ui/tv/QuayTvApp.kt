@@ -1,7 +1,11 @@
 package quay.ui.tv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -13,8 +17,13 @@ import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.tv.TvPlayerDock
 import quay.ui.theme.QuayPalette
 import quay.ui.theme.rememberQuayTypographyTokens
 
@@ -65,13 +74,29 @@ private fun rememberQuayTvTypography(): Typography {
     }
 }
 
-/** What the TV shows: a splash while the profile opens, sign-in, or the signed-in app. */
+/** What the TV shows: a splash while the profile opens, the profile picker, sign-in, or the signed-in app. */
 sealed interface TvAuthState {
     data object Loading : TvAuthState
 
-    data class SignedOut(val server: String, val error: String? = null) : TvAuthState
+    /** Several profiles are signed in on the TV: whoever watches picks theirs, or adds another. */
+    data class ChoosingProfile(val profiles: List<ProfileChoice>, val error: String? = null) : TvAuthState
+
+    /** [canGoBack]: other profiles are signed in here, so signing in adds one and may be left for them. */
+    data class SignedOut(val server: String, val error: String? = null, val canGoBack: Boolean = false) : TvAuthState
 
     data class SignedIn(val session: TvSession) : TvAuthState
+}
+
+/** The profiles signed in on the TV: [pick] opens one, [add] signs in another, [back] leaves that for the picker. */
+interface TvProfiles {
+    fun pick(profile: ProfileChoice)
+
+    fun add()
+
+    fun back()
+
+    /** Closes the open profile for the picker. */
+    fun switch()
 }
 
 /** The signed-in profile and the host platform the TV screens read from and play through. */
@@ -83,6 +108,10 @@ data class TvSession(
     val platform: QuayPlatformBridge,
     /** Whether phones may start playback here while Quay is in the background, or null where nothing stops them. */
     val connectAccess: TvConnectAccess? = null,
+    /** Leaves this profile for the profile picker; null where the TV has none. */
+    val onSwitchProfile: (() -> Unit)? = null,
+    /** Where the app stood when it last quit, to open there again, and keeps where it stands now. */
+    val uiState: UiStateKeeper? = null,
 )
 
 /**
@@ -96,6 +125,7 @@ class TvConnectAccess(val isAllowed: () -> Boolean, val allow: () -> Unit)
  * 10-foot Android TV root: sign-in, then Home and title pages driven by the D-pad, reusing [HomeViewModel] and the
  * shared data layer from `:ui:shared` inside Compose for TV's `androidx.tv.material3.MaterialTheme`.
  */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec
 @Composable
 fun QuayTvApp(
     auth: TvAuthState,
@@ -103,6 +133,9 @@ fun QuayTvApp(
     signIn: TvSignIn,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    profiles: TvProfiles? = null,
+    /** The player docked in a corner while the pages are browsed, which the sidebar's "Now playing" brings back. */
+    dock: TvPlayerDock? = null,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     MaterialTheme(
@@ -110,14 +143,48 @@ fun QuayTvApp(
         typography = rememberQuayTvTypography(),
     ) {
         Surface(modifier = modifier.fillMaxSize()) {
-            when (auth) {
-                TvAuthState.Loading -> TvLoadingScreen()
+            CompositionLocalProvider(LocalBringIntoViewSpec provides TvFocusScroll) {
+                QuayTvContent(auth, homeState, signIn, onSignOut, profiles, dock)
+            }
+        }
+    }
+}
 
-                is TvAuthState.SignedOut -> TvSignInScreen(auth.server, auth.error, signIn)
+/**
+ * How lists glide to the item the remote focuses: only as far as shows it, as on a phone. Android TV's own rule keeps
+ * the focused item 30% from the edge, so every press scrolled and redrew the rows on the TV's slow chip.
+ */
+private object TvFocusScroll : BringIntoViewSpec
 
-                is TvAuthState.SignedIn -> key(auth.session.store) {
-                    TvSignedInApp(auth.session, homeState, onSignOut)
-                }
+@Composable
+private fun QuayTvContent(
+    auth: TvAuthState,
+    homeState: HomeUiState,
+    signIn: TvSignIn,
+    onSignOut: () -> Unit,
+    profiles: TvProfiles?,
+    dock: TvPlayerDock?,
+) {
+    when (auth) {
+        TvAuthState.Loading -> TvLoadingScreen()
+
+        is TvAuthState.ChoosingProfile -> profiles?.let { TvProfilePicker(auth.profiles, auth.error, it) }
+
+        is TvAuthState.SignedOut ->
+            TvSignInScreen(
+                auth.server,
+                auth.error,
+                signIn,
+                onBack = profiles?.takeIf {
+                    auth.canGoBack
+                }?.let { it::back },
+            )
+
+        // Saved pages and choices belong to one server's profile: another profile signed in after Android recreated
+        // the activity starts clean instead of taking over the one before.
+        is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
+            ProvideArtwork(auth.session.store) {
+                TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
             }
         }
     }

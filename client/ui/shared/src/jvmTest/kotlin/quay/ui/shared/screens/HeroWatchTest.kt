@@ -19,6 +19,7 @@ class HeroWatchTest {
         air_date = null,
         runtime_minutes = 50,
         video_id = "v$season-$number",
+        live = false,
     )
 
     private fun progress(episodeId: String?, position: Double, duration: Double?, watched: Boolean) = SelectForTitle(

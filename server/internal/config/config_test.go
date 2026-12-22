@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/BierDav/quay/server/internal/config"
@@ -72,6 +73,39 @@ func TestLoadWorker(t *testing.T) {
 	}
 	if cfg.StorageLimit != 1073741824 {
 		t.Errorf("StorageLimit = %d, want 1073741824", cfg.StorageLimit)
+	}
+	if cfg.Role != config.WorkerRoleAll {
+		t.Errorf("Role = %q, want %q", cfg.Role, config.WorkerRoleAll)
+	}
+}
+
+func TestWorkerRole(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.LoadWorker(envMap(map[string]string{
+		"QUAY_DATABASE_URL": "postgres://localhost/quay",
+		"QUAY_WORKER_ROLE":  " package ",
+	}))
+	if err != nil || cfg.Role != config.WorkerRolePackage {
+		t.Fatalf("LoadWorker with role package = %q, %v", cfg.Role, err)
+	}
+	_, err = config.LoadWorker(envMap(map[string]string{
+		"QUAY_DATABASE_URL": "postgres://localhost/quay",
+		"QUAY_WORKER_ROLE":  "leader",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "QUAY_WORKER_ROLE") {
+		t.Fatalf("LoadWorker with an unknown role: err = %v, want one naming QUAY_WORKER_ROLE", err)
+	}
+	_, err = config.LoadWorker(envMap(map[string]string{
+		"QUAY_DATABASE_URL": "postgres://localhost/quay",
+		"QUAY_WORKER_ROLE":  " ",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "QUAY_WORKER_ROLE") {
+		t.Fatalf("LoadWorker with a blank role: err = %v, want one naming QUAY_WORKER_ROLE", err)
+	}
+	cfg, err = config.LoadWorker(envMap(map[string]string{"QUAY_DATABASE_URL": "postgres://localhost/quay"}))
+	if err != nil || cfg.Role != config.WorkerRoleAll {
+		t.Fatalf("LoadWorker without a role = %q, %v, want all", cfg.Role, err)
 	}
 }
 

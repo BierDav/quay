@@ -1,6 +1,7 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,18 +44,21 @@ import org.jetbrains.compose.resources.painterResource
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.quay_mark
+import quay.ui.resources.sign_in_back
 import quay.ui.resources.sign_in_body
 import quay.ui.resources.sign_in_continue
 import quay.ui.resources.sign_in_open_failed
 import quay.ui.resources.sign_in_server
 import quay.ui.resources.sign_in_title
 import quay.ui.resources.sign_in_waiting
+import quay.ui.shared.tv.tvSnapScroll
 
 /**
  * Server address entry plus browser-based OpenID Connect sign-in. [onSignIn] opens the browser; the screen
  * shows progress while it runs and while [waitingForBrowser] is true. The browser app signs in to the server it
  * was loaded from, so it hides the address field ([serverEditable] false). [notice] says what signing in is for,
- * such as a TV waiting to be approved.
+ * such as a TV waiting to be approved. [onBack], when other profiles are signed in here, goes back to pick one of
+ * them instead of adding this one.
  */
 @Composable
 fun SharedSignInScreen(
@@ -64,6 +69,7 @@ fun SharedSignInScreen(
     waitingForBrowser: Boolean = false,
     serverEditable: Boolean = true,
     notice: String? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     var input by rememberSaveable(server) { mutableStateOf(server) }
     var busy by remember { mutableStateOf(false) }
@@ -93,10 +99,10 @@ fun SharedSignInScreen(
             modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
             contentAlignment = Alignment.Center,
         ) {
+            val scroll = rememberScrollState()
             Column(
-                modifier = Modifier.widthIn(
-                    max = 420.dp,
-                ).fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp),
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                    .tvSnapScroll(scroll, Orientation.Vertical).verticalScroll(scroll).padding(32.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Image(
@@ -138,6 +144,11 @@ fun SharedSignInScreen(
                         }
                     } else {
                         Text(quayString(Res.string.sign_in_continue))
+                    }
+                }
+                onBack?.let {
+                    TextButton(onClick = it, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(quayString(Res.string.sign_in_back))
                     }
                 }
             }

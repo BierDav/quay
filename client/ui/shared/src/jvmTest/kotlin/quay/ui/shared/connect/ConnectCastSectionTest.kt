@@ -26,7 +26,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import kotlinx.coroutines.cancel
 import quay.api.connect.ConnectEvent
 import quay.api.generated.models.ConnectCastReceiver
@@ -68,7 +68,7 @@ internal class ConnectCastSectionTest : ConnectOverlayHarness() {
                     "Bedroom speaker",
                 ).assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
                 onNodeWithText("Kitchen TV").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
-                tapCover()
+                tapHeader()
                 awaitClosed(f)
                 waitUntil(timeoutMillis = 3_000) { cast.looking == 0 }
                 f.scope.cancel()

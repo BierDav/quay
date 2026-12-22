@@ -1,7 +1,10 @@
 package quay.ui.tv
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,16 +37,17 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import quay.ui.shared.ArtworkImage
+import quay.ui.shared.restore.PageMemory
+import quay.ui.shared.tv.tvShowWhole
 
 /** Overscan-safe margins: 5% of a 960 x 540 dp TV screen on each side. */
 internal val TvSafeHorizontal = 48.dp
@@ -63,8 +67,12 @@ internal class TvFocusMemory(initialKey: String?) {
     var focusedKey: String? = null
         private set
 
+    /** Where the focused item is kept across launches, so the page comes back to it after a restart. */
+    var page: PageMemory? = null
+
     fun onFocused(key: String) {
         focusedKey = key
+        page?.focus = key
     }
 
     /** Requests focus for the last focused item, or [fallback] when nothing on the screen had focus yet. */
@@ -93,15 +101,24 @@ internal fun Modifier.restorableFocus(memory: TvFocusMemory, key: String, track:
     return if (track) focusRequester.onFocusChanged { if (it.hasFocus) memory.onFocused(key) } else focusRequester
 }
 
-/** A titled horizontal row whose focus returns to the last focused card when D-pad moves back into it. */
+/**
+ * A titled horizontal row. Moving focus into it shows the whole row, title included. With [restoreFocus], focus
+ * returns to the last focused card when D-pad moves back into it; without, it lands on the card nearest the one it
+ * comes from, so moving up and down through rows keeps to one column.
+ * When [focus] requests a card outside the visible range, the row uses [focusKeys] to scroll it into view.
+ */
 @Composable
 internal fun TvShelf(
     title: String?,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
+    restoreFocus: Boolean = true,
+    focus: TvFocusMemory? = null,
+    focusKeys: List<String> = emptyList(),
     content: LazyListScope.() -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (focus != null) ScrollToRestoredFocus(focus, state, focusKeys)
+    Column(modifier = modifier.fillMaxWidth().tvShowWhole(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (title != null) {
             Text(
                 text = title,
@@ -112,7 +129,7 @@ internal fun TvShelf(
         }
         LazyRow(
             state = state,
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            modifier = Modifier.fillMaxWidth().then(if (restoreFocus) Modifier.focusRestorer() else Modifier),
             contentPadding = PaddingValues(horizontal = TvSafeHorizontal, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             content = content,
@@ -120,17 +137,29 @@ internal fun TvShelf(
     }
 }
 
+/** Scrolls [state] to the item of [focusKeys] that [memory] waits to focus, unless it is on screen already. */
 @Composable
-private fun cardBorder() = CardDefaults.border(
-    focusedBorder = Border(
-        border = BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
-        shape = CardShape,
-    ),
-)
+internal fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, focusKeys: List<String>) {
+    val restore = memory.restoreKey
+    LaunchedEffect(state, restore, focusKeys) {
+        val index = focusKeys.indexOf(restore)
+        if (index < 0) return@LaunchedEffect
+        // Laid out first, so what the row shows is known.
+        withFrameNanos {}
+        if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
+    }
+}
+
+/** How much a focused card grows. */
+private const val FOCUSED_CARD_SCALE = 1.06f
 
 /**
  * A 10-foot artwork card: the image scales up and gains a bright border on focus, with its caption underneath.
  * [aspectRatio] is width / height (16:9 for landscape stills, 2:3 for posters).
+ *
+ * The card grows in a few frames that only redraw its own layer; its border and z-index change at once. Compose for
+ * TV's Card animates its scale and z-index on every focus change, some 30 frames for the card that gains focus and the
+ * one that loses it, each composing and redrawing the whole screen, which a TV's chip can't keep up with.
  */
 @Composable
 internal fun TvArtworkCard(
@@ -144,15 +173,21 @@ internal fun TvArtworkCard(
     progress: Float? = null,
     dimmed: Boolean = false,
 ) {
-    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val grow = animateFocusScale(focused, FOCUSED_CARD_SCALE)
+    val ring = MaterialTheme.colorScheme.onSurface
     Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Card(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio).onFocusChanged { focused = it.hasFocus },
-            shape = CardDefaults.shape(shape = CardShape),
-            scale = CardDefaults.scale(focusedScale = 1.06f),
-            border = cardBorder(),
-            colors = CardDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(aspectRatio)
+                .zIndex(if (focused) 1f else 0f)
+                .graphicsLayer {
+                    scaleX = grow.value
+                    scaleY = grow.value
+                }
+                .clip(CardShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         ) {
             Box(Modifier.fillMaxWidth().fillMaxHeight()) {
                 TvImage(imageUrl, Modifier.fillMaxWidth().fillMaxHeight())
@@ -170,6 +205,7 @@ internal fun TvArtworkCard(
                     TvProgressBar(progress, Modifier.align(Alignment.BottomCenter).padding(10.dp))
                 }
             }
+            if (focused) Box(Modifier.matchParentSize().border(3.dp, ring, CardShape))
         }
         val captionColor = if (focused) {
             MaterialTheme.colorScheme.onSurface
@@ -205,7 +241,7 @@ internal fun TvImage(
     if (url == null) {
         Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant))
     } else {
-        AsyncImage(
+        ArtworkImage(
             model = url,
             contentDescription = null,
             contentScale = contentScale,
@@ -233,12 +269,16 @@ internal fun TvProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** A full-bleed backdrop that fades into the background towards the start and bottom edges. */
+/**
+ * A full-bleed backdrop that fades into the background towards the start and bottom edges; [overImage] shows over the
+ * image and under the fades, such as a preview.
+ */
 @Composable
-internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier) {
+internal fun TvBackdrop(url: String?, modifier: Modifier = Modifier, overImage: @Composable () -> Unit = {}) {
     val background = MaterialTheme.colorScheme.background
     Box(modifier) {
         TvImage(url, Modifier.fillMaxWidth().fillMaxHeight())
+        overImage()
         Box(
             Modifier.fillMaxWidth().fillMaxHeight().background(
                 Brush.horizontalGradient(

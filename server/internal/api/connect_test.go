@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
 	"github.com/BierDav/quay/server/internal/api"
@@ -32,6 +33,49 @@ func (a tokenAuth) Authenticate(_ context.Context, token string) (api.Principal,
 type sseEvent struct {
 	name string
 	data string
+}
+
+func TestConnectSocketAuthenticatesBeforeAnnouncingPresence(t *testing.T) {
+	t.Parallel()
+	profile := uuid.New()
+	hub := connect.NewHub()
+	handler, _ := api.New(api.Dependencies{
+		Auth: tokenAuth{"session-token": {ProfileID: profile}}, Connect: hub,
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/connect/socket?id=phone&name=Pixel&kind=phone"
+	socket, response, err := websocket.Dial(ctx, endpoint, nil)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = socket.CloseNow() }()
+	if devices := hub.Devices(profile); len(devices) != 0 {
+		t.Fatalf("device registered before authentication: %+v", devices)
+	}
+	if err := socket.Write(ctx, websocket.MessageText, []byte("session-token")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"hello", "devices"} {
+		_, data, readErr := socket.Read(ctx)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var event struct {
+			Name string `json:"event"`
+		}
+		if err := json.Unmarshal(data, &event); err != nil || event.Name != want {
+			t.Fatalf("event = %s (%v), want %q", data, err, want)
+		}
+	}
+	if devices := hub.Devices(profile); len(devices) != 1 || devices[0].ID != "phone" {
+		t.Fatalf("authenticated devices: %+v", devices)
+	}
 }
 
 // connectedDevice is one app's open event stream.

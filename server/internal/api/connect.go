@@ -9,14 +9,18 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/BierDav/quay/server/internal/connect"
+	"github.com/BierDav/quay/server/internal/media"
 )
 
 // connectEventsPath is the Server-Sent Events stream that keeps a device online. It is a plain handler
 // rather than a Huma operation, since the generated clients have no use for an event stream.
 const connectEventsPath = "/v1/connect/events"
+
+const connectSocketPath = "/v1/connect/socket"
 
 // connectHeartbeat is how often an idle event stream gets a comment, so proxies keep it open and a dead
 // client is noticed.
@@ -41,19 +45,21 @@ type listConnectDevicesOutput struct {
 type reportPlaybackInput struct {
 	DeviceID string `path:"deviceId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_-]+$"`
 	Body     struct {
-		Playback *connect.Playback `json:"playback,omitempty" doc:"What the device plays now; absent when it plays nothing."`
+		Playback   *connect.Playback `json:"playback,omitempty" doc:"What the device plays now; absent when it plays nothing."`
+		OnlyIfIdle bool              `json:"onlyIfIdle,omitempty" doc:"Claim playback only when no other device has playback loaded."`
 	}
 }
 
 type sendConnectCommandInput struct {
 	DeviceID string `path:"deviceId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_-]+$"`
 	Body     struct {
-		From            string         `json:"from,omitempty" maxLength:"64" doc:"The sending device, so it can tell its own commands apart."`
-		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop,cast,pair"`
+		From            string         `json:"from,omitempty" maxLength:"64" doc:"The sending device, one of the profile's online devices, so it can tell its own commands apart."`
+		Action          connect.Action `json:"action" enum:"play,pause,resume,seek,stop,cast,pair,volume"`
 		Media           *connect.Media `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 		PositionSeconds *float64       `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
 		ReceiverID      string         `json:"receiverId,omitempty" maxLength:"256" doc:"For cast and pair: the receiver, one of the device's receivers."`
-		Code            string         `json:"code,omitempty" maxLength:"16" doc:"For pair: the code the receiver shows; absent to give up pairing."`
+		Code            string         `json:"code,omitempty" pattern:"^[0-9]{4,8}$" doc:"For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."`
+		Volume          *float64       `json:"volume,omitempty" minimum:"0" maximum:"1" doc:"For volume: the player's new volume, 0 to 1."`
 	}
 }
 
@@ -106,6 +112,8 @@ func connectError(err error) error {
 		return huma.Error422UnprocessableEntity("that device cannot play videos")
 	case errors.Is(err, connect.ErrNothingPlays):
 		return huma.Error409Conflict("that device plays nothing")
+	case errors.Is(err, connect.ErrPlaybackOwned):
+		return huma.Error409Conflict("another device already has playback loaded")
 	case errors.Is(err, connect.ErrInvalid):
 		return huma.Error400BadRequest("invalid Connect request")
 	case errors.Is(err, connect.ErrBusy):
@@ -119,7 +127,7 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID: "listConnectDevices", Method: http.MethodGet, Path: "/v1/connect/devices",
 		Summary: "List the signed-in profile's online devices and what each plays", Tags: []string{"connect"},
-		Description: "Devices are online while their event stream (`GET " + connectEventsPath + "`, Server-Sent Events) is open.",
+		Description: "Devices are online while their WebSocket at /v1/connect/socket or legacy event stream (`GET " + connectEventsPath + "`, Server-Sent Events) is open.",
 		Security:    bearerSecurity, Errors: []int{401, 503},
 	}, func(ctx context.Context, _ *struct{}) (*listConnectDevicesOutput, error) {
 		p, ok := PrincipalFromContext(ctx)
@@ -136,9 +144,9 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 	huma.Register(api, huma.Operation{
 		OperationID: "reportConnectPlayback", Method: http.MethodPut, Path: "/v1/connect/devices/{deviceId}/playback",
 		Summary: "Report what this device plays", Tags: []string{"connect"},
-		Description:   "When the device plays, every other device of the profile that has something loaded is told to stop.",
+		Description:   "When the device plays, other devices with playback loaded are told to stop. With onlyIfIdle, the report returns a conflict if another device has playback loaded.",
 		DefaultStatus: http.StatusNoContent, MaxBodyBytes: 8192,
-		Security: bearerSecurity, Errors: []int{400, 401, 404, 503},
+		Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 503},
 	}, func(ctx context.Context, input *reportPlaybackInput) (*struct{}, error) {
 		p, ok := PrincipalFromContext(ctx)
 		if !ok {
@@ -148,7 +156,11 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 		if err != nil {
 			return nil, err
 		}
-		if err := h.Report(p.ProfileID, input.DeviceID, input.Body.Playback); err != nil {
+		report := h.Report
+		if input.Body.OnlyIfIdle {
+			report = h.Claim
+		}
+		if err := report(p.ProfileID, input.DeviceID, input.Body.Playback); err != nil {
 			return nil, connectError(err)
 		}
 		return nil, nil
@@ -192,7 +204,7 @@ func registerConnectRoutes(api huma.API, hub *connect.Hub) {
 		}
 		cmd, err := h.Send(p.ProfileID, input.DeviceID, connect.Command{
 			From: input.Body.From, Action: input.Body.Action, Media: input.Body.Media, PositionSeconds: input.Body.PositionSeconds,
-			ReceiverID: input.Body.ReceiverID, Code: input.Body.Code,
+			ReceiverID: input.Body.ReceiverID, Code: input.Body.Code, Volume: input.Body.Volume,
 		})
 		if err != nil {
 			return nil, connectError(err)
@@ -294,12 +306,12 @@ func connectEventsHandler(auth Authenticator, hub *connect.Hub, recheck time.Dur
 			again, err := auth.Authenticate(ctx, token)
 			return err == nil && again.ProfileID == principal.ProfileID
 		}
-		streamConnectEvents(w, r, hub, principal, session, recheck, valid)
+		streamConnectEvents(w, r, hub, session, recheck, valid)
 	}
 }
 
 func streamConnectEvents(
-	w http.ResponseWriter, r *http.Request, hub *connect.Hub, principal Principal, session *connect.Session,
+	w http.ResponseWriter, r *http.Request, hub *connect.Hub, session *connect.Session,
 	recheck time.Duration, valid func(context.Context) bool,
 ) {
 	flusher := http.NewResponseController(w)
@@ -331,6 +343,76 @@ func streamConnectEvents(
 		}
 		return write(fmt.Sprintf("event: %s\ndata: %s\n\n", event, payload))
 	}
+	sendEvent := func(event string, data any) bool {
+		if event == "ping" {
+			return write(": ping\n\n")
+		}
+		return send(event, data)
+	}
+	relayConnectEvents(r.Context(), hub, session, nil, recheck, valid, sendEvent)
+}
+
+// The browser WebSocket API cannot set Authorization. Authenticate the first
+// frame before registering presence or sending any profile data.
+func connectSocketHandler(auth Authenticator, hub *connect.Hub, processing *media.ProcessingFeed, recheck time.Duration) http.HandlerFunc {
+	if recheck <= 0 {
+		recheck = defaultConnectRecheck
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if auth == nil || hub == nil {
+			writeProblem(w, http.StatusServiceUnavailable, "Quay Connect is unavailable")
+			return
+		}
+		socket, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = socket.CloseNow() }()
+		socket.SetReadLimit(8192)
+		authCtx, cancel := context.WithTimeout(r.Context(), connectWriteTimeout)
+		kind, token, err := socket.Read(authCtx)
+		if err != nil || kind != websocket.MessageText || len(token) == 0 {
+			cancel()
+			return
+		}
+		principal, err := auth.Authenticate(authCtx, string(token))
+		cancel()
+		if err != nil {
+			_ = socket.Close(websocket.StatusPolicyViolation, "authentication failed")
+			return
+		}
+		query := r.URL.Query()
+		session, err := hub.Connect(principal.ProfileID, connect.Info{
+			ID: query.Get("id"), Name: query.Get("name"), Kind: connect.Kind(query.Get("kind")),
+			CanPlay: query.Get("canPlay") != "false",
+		})
+		if err != nil {
+			_ = socket.Close(websocket.StatusPolicyViolation, "device registration failed")
+			return
+		}
+		defer session.Close()
+		ctx := socket.CloseRead(r.Context())
+		valid := func(ctx context.Context) bool {
+			again, err := auth.Authenticate(ctx, string(token))
+			return err == nil && again.ProfileID == principal.ProfileID
+		}
+		send := func(event string, data any) bool {
+			payload, err := json.Marshal(map[string]any{"event": event, "data": data})
+			if err != nil {
+				return false
+			}
+			writeCtx, cancel := context.WithTimeout(ctx, connectWriteTimeout)
+			defer cancel()
+			return socket.Write(writeCtx, websocket.MessageText, payload) == nil
+		}
+		relayConnectEvents(ctx, hub, session, processing, recheck, valid, send)
+	}
+}
+
+func relayConnectEvents(
+	ctx context.Context, hub *connect.Hub, session *connect.Session, processing *media.ProcessingFeed, recheck time.Duration,
+	valid func(context.Context) bool, send func(string, any) bool,
+) {
 	heartbeat := time.NewTicker(connectHeartbeat)
 	defer heartbeat.Stop()
 	auth := time.NewTicker(recheck)
@@ -338,18 +420,31 @@ func streamConnectEvents(
 	if !send("hello", map[string]string{"deviceId": session.DeviceID()}) {
 		return
 	}
+	var processingChanged <-chan struct{}
+	sendProcessing := func() bool {
+		snapshot, changed := processing.Current()
+		processingChanged = changed
+		return send("processing", snapshot)
+	}
+	if processing != nil && !sendProcessing() {
+		return
+	}
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-processingChanged:
+			if !sendProcessing() {
+				return
+			}
+		case <-ctx.Done():
 			return
 		case <-session.Done():
 			return
 		case <-auth.C:
-			if !valid(r.Context()) {
+			if !valid(ctx) {
 				return
 			}
 		case <-session.Changed():
-			if !send("devices", connectDevicesBody{Devices: hub.Devices(principal.ProfileID)}) {
+			if !send("devices", connectDevicesBody{Devices: hub.Devices(session.ProfileID())}) {
 				return
 			}
 		case cmd := <-session.Commands():
@@ -357,7 +452,7 @@ func streamConnectEvents(
 				return
 			}
 		case <-heartbeat.C:
-			if !write(": ping\n\n") {
+			if !send("ping", nil) {
 				return
 			}
 		}

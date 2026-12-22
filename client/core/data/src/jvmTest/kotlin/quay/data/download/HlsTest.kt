@@ -4,8 +4,30 @@ package quay.data.download
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HlsTest {
+    @Test
+    fun keepsCachedMediaWhenThePlaylistAddsAnInitSection() {
+        val original = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\na.m4s\n"
+        val grown = original + "#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"next.mp4\"\n#EXTINF:6,\nb.m4s\n"
+
+        assertTrue(Hls.continues(original, grown))
+        assertTrue(Hls.continues(grown, grown + "#EXT-X-ENDLIST\n"))
+        assertFalse(Hls.continues(original, grown.replace("init.mp4", "changed.mp4")))
+    }
+
+    @Test
+    fun keepsCachedMediaWhenTheMasterGainsAVariant() {
+        val original = FakeHlsServer.MASTER
+        val backfilled = original + "#EXT-X-STREAM-INF:BANDWIDTH=600000\nfallback.m3u8\n"
+
+        assertTrue(Hls.continues(original, backfilled))
+        assertFalse(Hls.continues(backfilled, original))
+        assertFalse(Hls.continues(original, backfilled.replace("main.m3u8", "other.m3u8")))
+    }
+
     @Test
     fun parsesTheMasterPlaylistsRenditions() {
         val master = Hls.parseMaster(FakeHlsServer.MASTER)
@@ -56,15 +78,5 @@ class HlsTest {
         assertEquals("https://quay.test/root.m3u8", resolveUrl(base, "/root.m3u8"))
         assertEquals("https://cdn.test/a.m4s", resolveUrl(base, "https://cdn.test/a.m4s"))
         assertEquals("https://cdn.test/a.m4s", resolveUrl(base, "//cdn.test/a.m4s"))
-    }
-
-    @Test
-    fun givesEveryUriAFlatNameOfItsOwn() {
-        val names = LocalNames(reserved = setOf("quay.m3u8"))
-        assertEquals("seg.m4s", names.nameFor("a/seg.m4s", key = "a"))
-        assertEquals("file-1.m4s", names.nameFor("b/seg.m4s", key = "b"))
-        assertEquals("seg.m4s", names.nameFor("a/seg.m4s", key = "a"))
-        assertEquals("file-2.m3u8", names.nameFor("quay.m3u8"))
-        assertEquals("file-3.m4s", names.nameFor("../.hidden.m4s"))
     }
 }

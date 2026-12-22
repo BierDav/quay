@@ -117,11 +117,6 @@ fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
         added_atAdapter = InstantAdapter,
         updated_atAdapter = InstantAdapter,
     ),
-    video_processingAdapter = Video_processing.Adapter(
-        stateAdapter = wireEnumAdapter(VideoState::wireValue, VideoState.UNKNOWN),
-        created_atAdapter = InstantAdapter,
-        updated_atAdapter = InstantAdapter,
-    ),
     videosAdapter = Videos.Adapter(
         stateAdapter = wireEnumAdapter(VideoState::wireValue, VideoState.UNKNOWN),
         videoAdapter = videoInfoAdapter,

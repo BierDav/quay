@@ -1,93 +1,84 @@
 package io.github.bierdav.quay
 
 import android.app.Activity
-import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.isActive
-import quay.player.PlaybackStatus
-import kotlin.math.roundToLong
+import quay.player.PlaybackPhase
+import quay.ui.player.FullscreenTransition
+import quay.ui.player.PlayerElsewhere
+import quay.ui.player.PlayerExtras
+import quay.ui.player.PlayerIconButton
+import quay.ui.player.PlayerProcessingStatus
+import quay.ui.player.PlayerScaffold
+import quay.ui.player.PlayerVideoFrame
+import quay.ui.player.PlayerWindow
+import quay.ui.player.PointerActivity
+import quay.ui.player.VideoZoom
+import quay.ui.player.playerInsets
+import quay.ui.player.rememberPlayerHud
+import quay.ui.shared.NextEpisodeState
+import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.ProvideArtwork
+import quay.ui.shared.rememberNextEpisode
+import quay.ui.shared.rememberOutroStartMs
+import quay.ui.shared.tv.LocalTvRemote
+import quay.ui.shared.tv.TvRemote
+import quay.ui.shared.tv.TvRemoteScope
 
+/**
+ * The player on Android phones and TVs: the screen every platform shares ([PlayerScaffold]) over Media3's video, with
+ * what only Android has on top. The video scales itself for the HUD's video sizes, so picture in picture and the
+ * ambient glow behind it follow; a pinch picks the size, and swipes along the edges set the brightness and volume. In
+ * picture in picture only the video shows. On a TV the remote moves through the HUD as on every TV ([TvRemoteScope]);
+ * the activity's media keys ([keys]) reach the player either way.
+ */
 @Composable
 internal fun PhonePlayerScreen(
     playback: PhonePlayback,
@@ -98,170 +89,343 @@ internal fun PhonePlayerScreen(
     onVideoView: (View?) -> Unit,
     modifier: Modifier = Modifier,
     keys: Flow<PlayerKey> = emptyFlow(),
+    tv: Boolean = false,
+    /** Opens the next episode, offered in a show's credits; without it the player offers none. */
+    playNext: ((PlaybackRequest) -> Boolean)? = null,
+    onBack: () -> Unit = close,
+) {
+    val remote = remember { TvRemote() }
+    // A docked TV player cannot offer the credits controls. Advancing there would reopen it full screen.
+    val next = rememberPhoneNextEpisode(playback, enabled = playNext != null && !(tv && pip)) { following ->
+        playNext?.invoke(following) == true
+    }
+    val activity = LocalActivity.current as Activity
+    val levels = remember(activity) { PlayerLevels(activity) }
+    LaunchedEffect(levels) { levels.applyVolumeChanges() }
+    var level by remember { mutableStateOf<LevelFeedback?>(null) }
+    val hud = rememberPlayerHud(playback)
+    LaunchedEffect(remote, hud, keys) { keys.collect { key -> key.media?.let(remote::press) ?: hud.reveal() } }
+    val extras = rememberPhonePlayerExtras(playback, pip, canUsePip && !tv, enterPip)
+    val video = remember { PhoneVideoState() }
+    val displayInsets = if (pip) VideoDisplayInsets.Zero else videoDisplayInsetsPx()
+    val modeScales = remember(video.viewport, playback.videoSize, displayInsets) {
+        VideoZoom.entries.map { it to it.scale(video.viewport, playback.videoSize, displayInsets) }
+    }
+    // Edge swipes start no brightness or volume change where the system takes them, nor under a cutout.
+    val gestureInsets = WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures).asPaddingValues()
+    val screen = @Composable {
+        ProvideArtwork(playback.store) {
+            PlayerScaffold(
+                playback = playback,
+                hud = hud,
+                window = PhonePlayerWindow,
+                close = close,
+                onBack = onBack,
+                modifier = modifier.playerPinch(
+                    enabled = !pip && !tv && !hud.panelOpen,
+                    selectedZoom = hud.zoom,
+                    modeScales = modeScales,
+                    onPreview = video.zoom::preview,
+                    onRelease = { mode ->
+                        video.zoom.release()
+                        mode?.let(hud::zoomTo)
+                    },
+                ),
+                next = next,
+                extras = extras,
+                processingStatus = {
+                    val app = activity.application as QuayApplication
+                    val host by app.connect.host.collectAsStateWithLifecycle()
+                    val slot = playback.slot
+                    if (!slot.trailer) PlayerProcessingStatus(slot.videoId, host?.connect?.processing)
+                },
+                // Even with the phone's bars hidden, the system takes a swipe up from the bottom edge.
+                insets = if (tv) {
+                    WindowInsets.safeDrawing
+                } else {
+                    playerInsets(WindowInsets.safeDrawing, WindowInsets.mandatorySystemGestures)
+                },
+                gestureModifier = if (tv) {
+                    Modifier
+                } else {
+                    Modifier.padding(gestureInsets).levelGestures(levels) {
+                        level = it
+                    }
+                },
+                videoActions = if (tv) emptyList() else remember(levels) { levelActions(levels) },
+                overlay = {
+                    PlayerLevelHud(
+                        level,
+                        onChange = { target, value -> level = levels.set(target, value) },
+                        onRelease = { level = null },
+                        modifier = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues()),
+                    )
+                },
+            ) { frame, videoModifier ->
+                PhoneVideo(playback, frame, video, pip, displayInsets, onVideoView, videoModifier)
+            }
+        }
+    }
+    if (tv) {
+        // The remote's Back goes to the player as on every TV, through the remote: left to Compose, it would only move
+        // focus out of the focused control, and the TV's focus would hand it straight back. Showing only the video
+        // (docked in a corner of the TV's pages, say), it leaves the remote's focus and Back to the screens around it.
+        TvRemoteScope(
+            remote,
+            onExit = onBack,
+            modifier = Modifier.onPreviewKeyEvent { it.backTo(remote) },
+            active = !pip,
+        ) { screen() }
+    } else {
+        CompositionLocalProvider(LocalTvRemote provides remote) { screen() }
+    }
+}
+
+/** Takes the Back key for [remote], which goes back once it is let go. */
+private fun KeyEvent.backTo(remote: TvRemote): Boolean {
+    if (key != Key.Back) return false
+    if (type == KeyEventType.KeyUp) remote.back()
+    return true
+}
+
+/** What the phone adds to the shared player: picture in picture, Cast in the Connect card, and where it casts to. */
+@Composable
+private fun rememberPhonePlayerExtras(
+    playback: PhonePlayback,
+    pip: Boolean,
+    canUsePip: Boolean,
+    enterPip: () -> Unit,
+): PlayerExtras {
+    val cast = rememberCastAvailability()
+    val enter by rememberUpdatedState(enterPip)
+    return remember(playback, cast, pip, canUsePip) { PhonePlayerExtras(playback, cast, pip, canUsePip) { enter() } }
+}
+
+private class PhonePlayerExtras(
+    private val playback: PhonePlayback,
+    private val cast: CastAvailability,
+    pip: Boolean,
+    private val canUsePip: Boolean,
+    private val enterPip: () -> Unit,
+) : PlayerExtras {
+    override val videoOnly = pip
+
+    // One button for every other screen: Quay's own devices and Cast.
+    override val hasConnect: Boolean get() = true
+
+    override val connectIcon: ImageVector
+        get() = if (cast.connected) Icons.Rounded.CastConnected else Icons.Rounded.Devices
+
+    /** While a Cast device plays the stream, the player shows where, over the dimmed cover. */
+    override val elsewhere: PlayerElsewhere?
+        get() = if (cast.connected && playback.castable) {
+            PlayerElsewhere(
+                cast.deviceName?.let {
+                    "Playing on $it"
+                } ?: "Playing on a Cast device",
+                Icons.Rounded.CastConnected,
+            )
+        } else {
+            null
+        }
+
+    @Composable
+    override fun RowScope.Actions() {
+        // While casting there is no video on the phone to keep watching in a window.
+        if (canUsePip && !cast.connected && playback.status.showsPause) {
+            PlayerIconButton(Icons.Rounded.PictureInPictureAlt, "Picture in picture", enterPip)
+        }
+    }
+
+    @Composable
+    override fun ColumnScope.ConnectPanel(close: () -> Unit) {
+        PhoneConnectPanel(close)
+    }
+}
+
+/** The phone's window: the whole screen, always, with no pointer to follow or full screen to go to. */
+private object PhonePlayerWindow : PlayerWindow {
+    override val isFullscreen = true
+    override val canFullscreen = false
+    override val fullscreenTransitions: Flow<FullscreenTransition> = emptyFlow()
+    override val pointer: Flow<PointerActivity> = emptyFlow()
+
+    override fun setFullscreen(fullscreen: Boolean) = Unit
+
+    override fun hideCursorUntilMouseMoves() = Unit
+}
+
+/**
+ * The next episode in [playback]'s credits ([rememberNextEpisode]), counting down while it plays (in picture in
+ * picture too); its player starts loading ahead of the credits ([PhonePlayback.preload]). None while it casts: the
+ * Cast device has the remote's controls, and the next episode is started from them.
+ */
+@Composable
+private fun rememberPhoneNextEpisode(
+    playback: PhonePlayback,
+    enabled: Boolean,
+    advance: (PlaybackRequest) -> Boolean,
+): NextEpisodeState {
+    val store = playback.store
+    val slot = playback.slot
+    val request = remember(playback) {
+        PlaybackRequest(slot.titleId, slot.episodeId, slot.videoId, playback.title, playback.episode, slot.trailer)
+    }
+    val status = playback.status
+    val next = rememberNextEpisode(
+        store = store,
+        request = request,
+        outroStartMs = rememberOutroStartMs(store, slot.videoId),
+        positionMs = { playback.positionMs },
+        durationMs = { playback.durationMs },
+        counting = status.playing || status.phase == PlaybackPhase.ENDED,
+        enabled = enabled && !playback.isCasting,
+        advance = advance,
+    )
+    LaunchedEffect(next) {
+        snapshotFlow { next.preload }.collect { preload ->
+            val following = next.next
+            if (preload && following?.episodeId != null) {
+                playback.preload(
+                    slot.copy(
+                        titleId = following.titleId,
+                        episodeId = following.episodeId,
+                        videoId = following.videoId,
+                    ),
+                    following.title,
+                    following.subtitle,
+                )
+            }
+        }
+    }
+    return next
+}
+
+/** The video's box, which the pinch's zoom levels are worked out from, and the pinch as it goes. */
+private class PhoneVideoState {
+    var viewport by mutableStateOf(IntSize.Zero)
+    val zoom = ZoomMotion()
+}
+
+/**
+ * Media3's video, scaled for the HUD's video size ([PlayerVideoFrame.zoom]) or as the pinch goes, with the ambient
+ * glow behind it and its subtitles above the timeline; it keeps the screen on while play is wanted.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Suppress("LongParameterList") // The video, how it is scaled, and the window it may leave for picture in picture.
+@Composable
+private fun PhoneVideo(
+    playback: PhonePlayback,
+    frame: PlayerVideoFrame,
+    state: PhoneVideoState,
+    pip: Boolean,
+    displayInsets: VideoDisplayInsets,
+    onVideoView: (View?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val player = playback.player
-    val syncedIntro by playback.intro.collectAsStateWithLifecycle(null)
-    val context = LocalActivity.current as Activity
-    val levels = remember(context) { PlayerLevels(context) }
-    LaunchedEffect(levels) { levels.applyVolumeChanges() }
-    val clock = rememberPlayerClock(playback)
-    val overlay = remember(playback) { PlayerOverlay(playback) }
-    var zoom by rememberSaveable { mutableStateOf(VideoZoom.FIT) }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val displayInsets = if (pip) VideoDisplayInsets.Zero else videoDisplayInsetsPx()
-    val zoomMotion = rememberZoomMotion(zoom.scale(viewport, clock.videoSize, displayInsets), pip)
-    val videoTranslationX by animateFloatAsState(
-        targetValue = if (pip || zoomMotion.pinching) 0f else zoom.translationX(displayInsets),
+    val zoom = frame.zoom
+    val settled = zoom.scale(state.viewport, playback.videoSize, displayInsets)
+    val motion = state.zoom
+    SettleZoom(motion, settled, pip)
+    val scale = if (pip) 1f else motion.scale
+    val translationX by animateFloatAsState(
+        targetValue = if (pip || motion.pinching) 0f else zoom.translationX(displayInsets),
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "video-translation-x",
     )
-    var showRemaining by rememberSaveable { mutableStateOf(false) }
-    val intro = playback.introOverride ?: syncedIntro?.takeUnless { it.manual && playback.ignoreSyncedManualIntro }
-    val safe = symmetricPlayerInsets()
-    val gestureInsets = symmetricPlayerInsets(WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures))
-    val haze = rememberHazeState()
-    val videoModifier = if (pip) Modifier else Modifier.hazeSource(haze)
-
-    BackHandler(overlay.settings) { overlay.closeSettings() }
-    LaunchedEffect(overlay, keys) { keys.collect(overlay::onKey) }
-    PlayerOverlayEffects(overlay, clock.playing, pip)
-
-    val modeScales = remember(viewport, clock.videoSize, displayInsets) {
-        VideoZoom.entries.map { it to it.scale(viewport, clock.videoSize, displayInsets) }
-    }
-    Box(
-        modifier.fillMaxSize().clipToBounds().background(Color.Black)
-            .playerPinch(
-                enabled = !pip && !overlay.settings,
-                selectedZoom = zoom,
-                modeScales = modeScales,
-                onPreview = { liveScale -> zoomMotion.preview(liveScale) },
-                onRelease = { mode ->
-                    zoomMotion.release()
-                    mode?.let {
-                        zoom = it
-                        overlay.cue = PlayerCue.Zoom(it, SystemClock.uptimeMillis())
+    val subtitles = subtitlePadding(frame)
+    val status = playback.status
+    var glow by remember { mutableStateOf<PhoneVideoGlow?>(null) }
+    GlowSampling(glow, playback, on = !pip && zoom != VideoZoom.SCREEN)
+    Box(modifier) {
+        glow?.let { backdrop -> AndroidView(factory = { backdrop }, modifier = Modifier.matchParentSize()) }
+        AndroidView(
+            factory = { context ->
+                (LayoutInflater.from(context).inflate(R.layout.phone_player_surface, null) as PlayerView).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    this.player = player
+                    var ancestor = videoSurfaceView?.parent
+                    while (ancestor is ViewGroup && ancestor !== this) {
+                        ancestor.clipChildren = false
+                        ancestor.clipToPadding = false
+                        ancestor = ancestor.parent
                     }
-                },
-            ),
-    ) {
-        VideoSurface(
-            player,
-            clock,
-            if (pip) 1f else zoomMotion.scale,
-            videoTranslationX,
-            onVideoView,
-            ambientGlowEnabled = shouldShowAmbientGlow(pip, zoom, playback),
-            controlsVisible = !pip && overlay.fullControls,
-            onViewportSize = { viewport = it },
-            modifier = Modifier.fillMaxSize().then(videoModifier),
-        )
-        if (!pip) CastingLabel(playback, Modifier.align(Alignment.Center))
-        if (!pip) {
-            PlayerOverlayLayer(
-                haze = haze,
-                playback = playback,
-                clock = clock,
-                overlay = overlay,
-                levels = levels,
-                intro = intro,
-                zoom = zoom,
-                onZoom = { zoom = it },
-                canUsePip = canUsePip,
-                close = close,
-                enterPip = enterPip,
-                showRemaining = showRemaining,
-                toggleTime = { showRemaining = !showRemaining },
-                safe = safe,
-                gestureInsets = gestureInsets,
-            )
-        }
-    }
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.BoxScope.PlayerOverlayLayer(
-    haze: dev.chrisbanes.haze.HazeState,
-    playback: PhonePlayback,
-    clock: PlayerClock,
-    overlay: PlayerOverlay,
-    levels: PlayerLevels,
-    intro: IntroInterval?,
-    zoom: VideoZoom,
-    onZoom: (VideoZoom) -> Unit,
-    canUsePip: Boolean,
-    close: () -> Unit,
-    enterPip: () -> Unit,
-    showRemaining: Boolean,
-    toggleTime: () -> Unit,
-    safe: PlayerInsets,
-    gestureInsets: PlayerInsets,
-) {
-    CompositionLocalProvider(LocalPlayerBackdrop provides haze) {
-        PlayerGestures(
-            levels = levels,
-            toggleControls = overlay::toggle,
-            seekBy = overlay::seek,
-            feedback = overlay::setLevel,
-            modifier = Modifier.matchParentSize().padding(gestureInsets.padding),
-        )
-        PlayerStatus(playback, Modifier.align(Alignment.Center))
-        PlayerChrome(
-            playback,
-            clock,
-            overlay,
-            canUsePip,
-            close,
-            enterPip,
-            showRemaining = showRemaining,
-            toggleTime = toggleTime,
-            modifier = Modifier.matchParentSize(),
-        )
-        SkipIntro(
-            visible = overlay.fullControls,
-            interval = intro,
-            clock = clock,
-            skip = {
-                playback.player.seekTo(it)
-                overlay.reveal()
+                    glow = createPhoneVideoGlow()
+                    onVideoView(videoSurfaceView)
+                }
             },
-            modifier = Modifier.align(Alignment.BottomEnd)
-                .padding(end = safe.side + 20.dp, bottom = safe.bottom + 106.dp),
-        )
-        PlayerFeedback(
-            overlay.cue,
-            onLevelChange = { target, value -> overlay.setLevel(levels.set(target, value)) },
-            onLevelRelease = { overlay.setLevel(null) },
-        )
-        PlayerOptionsDrawer(
-            panel = overlay.panel,
-            playback = playback,
-            intro = intro,
-            zoom = zoom,
-            onZoom = onZoom,
-            onDismiss = overlay::closeSettings,
-            modifier = Modifier.matchParentSize(),
+            modifier = Modifier.fillMaxSize().onSizeChanged { state.viewport = it },
+            update = {
+                // The next episode's session brings a player of its own.
+                it.player = player
+                // Kept on while play is wanted, through stalls for media too.
+                it.keepScreenOn = status.showsPause
+                it.videoSurfaceView?.place(scale, translationX) {
+                    glow?.invalidate()
+                    onVideoView(this)
+                }
+                it.subtitleView?.setPadding(subtitles[0], subtitles[1], subtitles[2], subtitles[3])
+            },
+            onRelease = {
+                glow = null
+                onVideoView(null)
+                it.player = null
+            },
         )
     }
 }
 
-private fun shouldShowAmbientGlow(pip: Boolean, zoom: VideoZoom, playback: PhonePlayback): Boolean =
-    !pip && zoom != VideoZoom.SCREEN && !playback.loading && playback.error == null
+/** Scales and moves the video's view; [moved] runs when that changed anything. */
+private fun View.place(scale: Float, translationX: Float, moved: View.() -> Unit) {
+    if (scaleX == scale && this.translationX == translationX) return
+    scaleX = scale
+    scaleY = scale
+    this.translationX = translationX
+    moved()
+}
 
+/** The ambient glow follows the video while it plays, and once more on each pause or seek; it is cleared when off. */
 @Composable
-private fun rememberZoomMotion(targetScale: Float, pip: Boolean): ZoomMotion {
-    val motion = remember { ZoomMotion() }
+private fun GlowSampling(glow: PhoneVideoGlow?, playback: PhonePlayback, on: Boolean) {
+    val status = playback.status
+    val enabled = on && !status.loading && playback.error == null
+    val pausedPosition = if (status.playing) null else playback.positionMs
+    LaunchedEffect(glow, enabled, status.playing, pausedPosition, playback.videoSize) {
+        glow?.sampleWhilePlaying(enabled, status.playing)
+    }
+}
+
+/**
+ * Where the subtitles keep clear of, in pixels (left, top, right, bottom): the cutouts at the sides and top, and the
+ * timeline below while the HUD shows.
+ */
+@Composable
+private fun subtitlePadding(frame: PlayerVideoFrame): IntArray {
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    return with(LocalDensity.current) {
+        val side = maxOf(safe.calculateLeftPadding(direction), safe.calculateRightPadding(direction)).roundToPx()
+        intArrayOf(side, safe.calculateTopPadding().roundToPx(), side, frame.subtitleBottom.roundToPx())
+    }
+}
+
+/** Eases the video to [target] once a pinch lets go or the size changes; picture in picture shows it unscaled. */
+@Composable
+private fun SettleZoom(motion: ZoomMotion, target: Float, pip: Boolean) {
     val settleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-    LaunchedEffect(targetScale, motion.pinching, pip) {
+    LaunchedEffect(target, motion.pinching, pip) {
         if (pip) {
             motion.reset()
         } else if (!motion.pinching) {
-            motion.settle(targetScale, settleSpec)
+            motion.settle(target, settleSpec)
         }
     }
-    return motion
 }
 
+/** The video's scale: where a pinch has it ([preview]) while the fingers are down, then easing to the size picked. */
 private class ZoomMotion {
     private val settled = Animatable(1f)
     private var preview by mutableStateOf<Float?>(null)
@@ -285,479 +449,5 @@ private class ZoomMotion {
         settled.snapTo(scale)
         preview = null
         settled.animateTo(target, spec)
-    }
-}
-
-private class PlayerOverlay(private val playback: PhonePlayback) {
-    private val player: Player get() = playback.player
-    var scrubbing by mutableStateOf(false)
-    var controls by mutableStateOf(true)
-    var startedWithTitleOnly by mutableStateOf(true)
-        private set
-    var panel by mutableStateOf<PlayerPanel?>(null)
-    val settings get() = panel != null
-    val fullControls get() = controls && !settings && !startedWithTitleOnly
-    var touch by mutableLongStateOf(0)
-    var cue by mutableStateOf<PlayerCue?>(null)
-
-    fun reveal() {
-        startedWithTitleOnly = false
-        controls = true
-        touch++
-    }
-
-    fun toggle() {
-        if (controls && !startedWithTitleOnly) controls = false else reveal()
-    }
-
-    fun closeSettings() {
-        panel = null
-        reveal()
-    }
-
-    /** Remote control: OK toggles playback, left/right seek, and every key shows the controls. */
-    fun onKey(key: PlayerKey) {
-        when (key) {
-            PlayerKey.TOGGLE -> playback.togglePlay()
-            PlayerKey.PLAY -> playback.play()
-            PlayerKey.PAUSE -> playback.pause()
-            PlayerKey.SEEK_BACK -> seek(-PLAYER_KEY_SEEK_MS)
-            PlayerKey.SEEK_FORWARD -> seek(PLAYER_KEY_SEEK_MS)
-            PlayerKey.REVEAL -> Unit
-        }
-        reveal()
-    }
-
-    fun setLevel(feedback: LevelFeedback?) {
-        if (feedback != null) {
-            cue = PlayerCue.Level(feedback)
-        } else if (cue is PlayerCue.Level) {
-            cue = null
-        }
-    }
-
-    fun seek(by: Long) {
-        val duration = player.duration
-        if (duration <= 0) return
-        val next = (player.currentPosition + by).coerceIn(0, duration)
-        player.seekTo(next)
-        val now = SystemClock.uptimeMillis()
-        val previous = cue as? PlayerCue.Seek
-        val repeat = previous?.takeIf { now - it.at < 650 && (it.millis > 0) == (by > 0) }
-        cue = PlayerCue.Seek((repeat?.millis ?: 0) + by, now)
-        if (controls) touch++
-    }
-}
-
-@Composable
-private fun PlayerOverlayEffects(overlay: PlayerOverlay, playing: Boolean, pip: Boolean) {
-    LaunchedEffect(overlay.touch, playing, overlay.settings, pip, overlay.scrubbing) {
-        val canAutoHide = !overlay.settings && !pip && !overlay.scrubbing
-        if (playing && canAutoHide) {
-            delay(3_200)
-            overlay.controls = false
-        } else {
-            overlay.controls = true
-        }
-    }
-    LaunchedEffect(overlay.cue) {
-        val cue = overlay.cue
-        if (cue != null && cue !is PlayerCue.Level) {
-            delay(960)
-            overlay.cue = null
-        }
-    }
-    LaunchedEffect(pip) {
-        if (pip) {
-            overlay.panel = null
-            overlay.cue = null
-        }
-    }
-}
-
-/** The playback's shared status and the video's size, sampled for the screen. */
-private data class PlayerClock(
-    val status: PlaybackStatus = PlaybackStatus(),
-    val videoSize: VideoSize = VideoSize.UNKNOWN,
-) {
-    val position: Long get() = status.positionMs
-    val duration: Long get() = status.durationMs
-
-    /** Frames advance; a stall for media is not playing. */
-    val playing: Boolean get() = status.playing
-}
-
-@Composable
-private fun rememberPlayerClock(playback: PhonePlayback): PlayerClock {
-    var clock by remember(playback) { mutableStateOf(PlayerClock()) }
-    LaunchedEffect(playback) {
-        while (isActive) {
-            clock = PlayerClock(playback.status, playback.player.videoSize)
-            delay(160)
-        }
-    }
-    return clock
-}
-
-@androidx.annotation.OptIn(UnstableApi::class)
-@Composable
-private fun VideoSurface(
-    player: Player,
-    clock: PlayerClock,
-    scale: Float,
-    translationX: Float,
-    onVideoView: (View?) -> Unit,
-    ambientGlowEnabled: Boolean,
-    controlsVisible: Boolean,
-    onViewportSize: (IntSize) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val safe = symmetricPlayerInsets()
-    val density = LocalDensity.current
-    var glow by remember { mutableStateOf<PhoneVideoGlow?>(null) }
-    val pausedPosition = if (clock.playing) null else clock.position
-    LaunchedEffect(glow, ambientGlowEnabled, clock.playing, pausedPosition, clock.videoSize) {
-        glow?.sampleWhilePlaying(ambientGlowEnabled, clock.playing)
-    }
-    Box(modifier) {
-        glow?.let { backdrop ->
-            AndroidView(factory = { backdrop }, modifier = Modifier.matchParentSize())
-        }
-        AndroidView(
-            factory = { context ->
-                (LayoutInflater.from(context).inflate(R.layout.phone_player_surface, null) as PlayerView).apply {
-                    clipChildren = false
-                    clipToPadding = false
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    this.player = player
-                    var ancestor = videoSurfaceView?.parent
-                    while (ancestor is ViewGroup && ancestor !== this) {
-                        ancestor.clipChildren = false
-                        ancestor.clipToPadding = false
-                        ancestor = ancestor.parent
-                    }
-                    glow = createPhoneVideoGlow()
-                    onVideoView(videoSurfaceView)
-                }
-            },
-            modifier = Modifier.fillMaxSize().onSizeChanged(onViewportSize),
-            update = {
-                // Kept on while play is wanted, through stalls for media too.
-                it.keepScreenOn = clock.status.showsPause
-                it.videoSurfaceView?.apply {
-                    if (scaleX != scale || this.translationX != translationX) {
-                        scaleX = scale
-                        scaleY = scale
-                        this.translationX = translationX
-                        glow?.invalidate()
-                        onVideoView(this)
-                    }
-                }
-                it.subtitleView?.setPadding(
-                    with(density) { safe.side.roundToPx() },
-                    with(density) { safe.top.roundToPx() },
-                    with(density) { safe.side.roundToPx() },
-                    with(density) { (safe.bottom + if (controlsVisible) 102.dp else 0.dp).roundToPx() },
-                )
-            },
-            onRelease = {
-                glow = null
-                onVideoView(null)
-                it.player = null
-            },
-        )
-    }
-}
-
-@Composable
-private fun SkipIntro(
-    visible: Boolean,
-    interval: IntroInterval?,
-    clock: PlayerClock,
-    skip: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val motion = MaterialTheme.motionScheme
-    AnimatedVisibility(
-        visible = visible && interval?.contains(clock.position) == true && interval.endMs < clock.duration,
-        modifier = modifier,
-        enter = fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 3 },
-        exit = fadeOut(motion.fastEffectsSpec()),
-    ) {
-        FilledTonalButton(
-            onClick = { interval?.let { skip(it.endMs) } },
-            modifier = Modifier.playerBackdrop(CircleShape, playerShade),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = playerInk,
-            ),
-        ) { Text("Skip intro") }
-    }
-}
-
-@Composable
-private fun PlayerChrome(
-    playback: PhonePlayback,
-    clock: PlayerClock,
-    overlay: PlayerOverlay,
-    canUsePip: Boolean,
-    close: () -> Unit,
-    enterPip: () -> Unit,
-    showRemaining: Boolean,
-    toggleTime: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val player = playback.player
-    val safe = symmetricPlayerInsets()
-    val visible = overlay.controls && !overlay.settings
-    val fullControls = overlay.fullControls
-    val motion = MaterialTheme.motionScheme
-    val effects = motion.fastEffectsSpec<Float>()
-    val slide = motion.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
-    val scale = motion.fastSpatialSpec<Float>()
-    Box(modifier) {
-        AnimatedVisibility(visible, Modifier.matchParentSize(), enter = fadeIn(effects), exit = fadeOut(effects)) {
-            Box(Modifier.fillMaxSize()) {
-                val edge = Color.Black.copy(alpha = if (fullControls) .74f else .62f)
-                val middle = Color.Black.copy(alpha = if (fullControls) .28f else .22f)
-                Box(
-                    Modifier.align(Alignment.TopStart)
-                        .fillMaxWidth(if (fullControls) 1f else .65f)
-                        .fillMaxHeight(if (fullControls) .40f else .30f)
-                        .background(
-                            if (fullControls) {
-                                Brush.verticalGradient(0f to edge, .49f to middle, 1f to Color.Transparent)
-                            } else {
-                                Brush.radialGradient(
-                                    0f to edge,
-                                    .55f to middle,
-                                    1f to Color.Transparent,
-                                    center = androidx.compose.ui.geometry.Offset.Zero,
-                                )
-                            },
-                        ),
-                )
-            }
-        }
-        AnimatedVisibility(fullControls, Modifier.matchParentSize(), enter = fadeIn(effects), exit = fadeOut(effects)) {
-            Box(Modifier.fillMaxSize()) {
-                val edge = Color.Black.copy(alpha = .74f)
-                val middle = Color.Black.copy(alpha = .28f)
-                Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.46f)
-                        .background(Brush.verticalGradient(0f to Color.Transparent, .51f to middle, 1f to edge)),
-                )
-            }
-        }
-        AnimatedVisibility(
-            visible,
-            modifier = Modifier.align(Alignment.TopCenter),
-            enter = fadeIn(effects) + slideInVertically(slide) { -it / 6 },
-            exit = fadeOut(effects) + slideOutVertically(slide) { -it / 6 },
-        ) {
-            PlayerTopBar(playback, fullControls, canUsePip, close, enterPip, openPanel = { overlay.panel = it })
-        }
-        if (playback.error == null && !playback.loading) {
-            AnimatedVisibility(
-                fullControls,
-                modifier = Modifier.align(Alignment.Center),
-                enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
-                exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
-            ) {
-                PlayPauseButton(clock.status.showsPause, onToggle = {
-                    playback.togglePlay()
-                    overlay.reveal()
-                })
-            }
-        }
-        AnimatedVisibility(
-            fullControls,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(effects) + slideInVertically(slide) { it / 6 },
-            exit = fadeOut(effects) + slideOutVertically(slide) { it / 6 },
-        ) {
-            Timeline(
-                playback,
-                clock,
-                showRemaining = showRemaining,
-                toggleTime = {
-                    toggleTime()
-                    overlay.reveal()
-                },
-                onScrub = { active ->
-                    overlay.scrubbing = active
-                    if (!active) overlay.reveal()
-                },
-                modifier = Modifier.fillMaxWidth()
-                    .padding(
-                        start = safe.side + 20.dp,
-                        end = safe.side + 20.dp,
-                        top = 10.dp,
-                        bottom = safe.bottom + 24.dp,
-                    ),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerTopBar(
-    playback: PhonePlayback,
-    fullControls: Boolean,
-    canUsePip: Boolean,
-    close: () -> Unit,
-    enterPip: () -> Unit,
-    openPanel: (PlayerPanel) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val safe = symmetricPlayerInsets()
-    val cast = rememberCastAvailability()
-    Row(
-        modifier = modifier.fillMaxWidth()
-            .padding(start = safe.side + 16.dp, end = safe.side + 16.dp, top = safe.top + 16.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PlayerIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", close)
-        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(
-                playback.title,
-                color = playerInk,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            playback.episode?.let {
-                Text(
-                    it,
-                    color = playerInk.copy(alpha = 0.78f),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (fullControls) {
-            // One button for every other screen: Quay's own devices and Cast.
-            PlayerIcon(
-                if (cast.connected) Icons.Rounded.CastConnected else Icons.Rounded.Devices,
-                "Play on",
-                { openPanel(PlayerPanel.CONNECT) },
-            )
-            if (canUsePip && !cast.connected) {
-                PlayerIcon(
-                    Icons.Rounded.PictureInPictureAlt,
-                    "Picture in picture",
-                    enterPip,
-                )
-            }
-            PlayerIcon(Icons.Rounded.ClosedCaption, "Audio and subtitles", { openPanel(PlayerPanel.TRACKS) })
-            PlayerIcon(Icons.Rounded.Settings, "Playback settings", { openPanel(PlayerPanel.SETTINGS) })
-        }
-    }
-}
-
-@Composable
-private fun Timeline(
-    playback: PhonePlayback,
-    clock: PlayerClock,
-    showRemaining: Boolean,
-    toggleTime: () -> Unit,
-    onScrub: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier) {
-        PlayerSeeker(
-            playback = playback,
-            onScrub = onScrub,
-        ) { fraction ->
-            val duration = clock.duration
-            TimePill((duration * fraction.toDouble()).roundToLong(), duration, showRemaining, toggleTime)
-        }
-    }
-}
-
-@Composable
-private fun TimePill(
-    position: Long,
-    duration: Long,
-    remaining: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .playerBackdrop(CircleShape)
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        val seconds = if (remaining) "−" + timestamp(duration - position + 999) else timestamp(position)
-        Text(
-            text = seconds + " / " + timestamp(duration),
-            color = playerInk,
-            style = MaterialTheme.typography.labelMedium,
-        )
-    }
-}
-
-private fun timestamp(ms: Long): String {
-    val seconds = ms.coerceAtLeast(0) / 1_000
-    val hours = seconds / 3_600
-    val minutes = (seconds / 60 % 60).toString().padStart(2, '0')
-    val remainder = (seconds % 60).toString().padStart(2, '0')
-    return if (hours > 0) "$hours:$minutes:$remainder" else "$minutes:$remainder"
-}
-
-@Composable
-private fun PlayerIcon(
-    icon: ImageVector,
-    label: String,
-    click: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    IconButton(onClick = click, modifier = modifier, enabled = enabled) {
-        Icon(icon, contentDescription = label, tint = playerInk.copy(alpha = if (enabled) 1f else 0.45f))
-    }
-}
-
-@Composable
-private fun PlayerStatus(playback: PhonePlayback, modifier: Modifier = Modifier) {
-    val error = playback.error
-    when {
-        error != null -> PlayerRetry(error, playback::load, modifier)
-        playback.loading -> CircularProgressIndicator(modifier = modifier, color = playerInk)
-    }
-}
-
-@Composable
-private fun PlayerRetry(message: String, retry: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier.playerBackdrop(MaterialTheme.shapes.large, playerShade).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(message, color = playerInk)
-        Spacer(Modifier.height(8.dp))
-        FilledTonalButton(
-            onClick = retry,
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = playerInk, contentColor = Color.Black),
-        ) { Text("Retry") }
-    }
-}
-
-/** Where the video plays while it is on a Cast device, in place of the picture. */
-@Composable
-private fun CastingLabel(playback: PhonePlayback, modifier: Modifier = Modifier) {
-    val cast = rememberCastAvailability()
-    if (!cast.connected || !playback.castable) return
-    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Rounded.CastConnected, contentDescription = null, tint = playerInk, modifier = Modifier.size(48.dp))
-        Spacer(Modifier.height(12.dp))
-        Text(
-            cast.deviceName?.let { "Playing on $it" } ?: "Playing on a Cast device",
-            color = playerInk,
-            style = MaterialTheme.typography.titleMedium,
-        )
     }
 }

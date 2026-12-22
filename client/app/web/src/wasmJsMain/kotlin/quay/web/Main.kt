@@ -38,8 +38,13 @@ import quay.ui.shared.pairing.PairingApprovalDialog
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.SharedTvSignInScreen
 import quay.ui.shared.pairing.TvPairingRunner
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
+import quay.ui.shared.restore.uiStateKey
 import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
+import quay.ui.shared.tv.TvPlayerDockHost
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
@@ -85,6 +90,8 @@ private fun WebApp(
     val authState by auth.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val playerWindow = remember { WebPlayerWindow() }
+    val uiStateStorage = remember { LocalStorageUiStateStorage() }
+    LaunchedEffect(tv) { if (!tv) initializePlayerHistory() }
     Box(
         modifier = Modifier.fillMaxSize()
             // The player follows the mouse anywhere on the page; touches reveal it by tapping.
@@ -98,8 +105,15 @@ private fun WebApp(
         when (val state = authState) {
             WebAuthState.Starting -> SharedLoadingScreen()
 
+            is WebAuthState.ChoosingProfile -> SharedProfilePickerScreen(
+                profiles = state.profiles,
+                error = state.error,
+                onPick = { profile -> scope.launch { auth.choose(profile) } },
+                onAdd = { scope.launch { auth.addProfile() } },
+            )
+
             is WebAuthState.SignedOut -> if (tv && tvPairing != null) {
-                WebTvSignIn(auth, state.error, tvPairing, openExternal)
+                WebTvSignIn(auth, state, tvPairing, openExternal)
             } else {
                 // Opened from a TV's QR code while signed out: the code waits in the tab through the sign-in
                 // redirect, and the approval question follows once signed in.
@@ -112,36 +126,47 @@ private fun WebApp(
                     notice = pairCode?.takeIf {
                         it.isNotBlank()
                     }?.let { quayString(Res.string.pair_sign_in_first, it) },
+                    onBack = if (state.canGoBack) ({ scope.launch { auth.back() } }) else null,
                 )
             }
 
             is WebAuthState.SignedIn -> {
                 val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
-                val platform = remember(state.store) { WebPlatformBridge(auth) }
-                val connect = rememberWebConnect(platform, hostScope)
-                val playing by platform.nowPlaying.collectAsStateWithLifecycle()
+                val platform = remember(state.store) { WebPlatformBridge(auth, state.store.profileId.value) }
+                val uiState = remember(state.store) {
+                    UiStateKeeper(uiStateStorage, uiStateKey(auth.server, state.store.profileId.value))
+                }
+                SaveUiStateOnPageHide(uiState)
+                // The player open when the page went away opens again, playing only after a quick reload.
+                LaunchedEffect(uiState) { uiState.restorePlayback(state.store, platform)?.request?.let(platform::play) }
+                val connect = rememberWebConnect(platform, hostScope, tv)
                 val insets = if (tv) TvWindowInsets else WindowInsets.systemBars.union(WindowInsets.displayCutout)
-                QuayApp(
-                    homeViewModel = viewModel,
-                    session = QuaySession(
-                        name = state.name,
-                        server = auth.server,
-                        store = state.store,
-                        library = profileHost.libraryRepository,
-                        error = state.error,
-                    ),
-                    platform = platform,
-                    onSignOut = { scope.launch { auth.signOut() } },
-                    modifier = Modifier.hiddenUnderPlayer(tv && playing != null),
-                    applyTheme = false,
-                    // No traffic lights to clear: the same gap above the first item as below the last,
-                    // as the desktop rail has in fullscreen.
-                    railTopPadding = 19.5.dp,
-                    windowInsets = insets,
-                    connect = connect.host,
-                    cast = connect.cast,
-                )
-                NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect)
+                TvPlayerDockHost(
+                    dock = platform.playerDock,
+                    player = { NowPlaying(platform, state.store, auth, hostScope, playerWindow, connect, uiState) },
+                ) {
+                    QuayApp(
+                        homeViewModel = viewModel,
+                        session = QuaySession(
+                            name = state.name,
+                            server = auth.server,
+                            store = state.store,
+                            library = profileHost.libraryRepository,
+                            error = state.error,
+                            onSwitchProfile = { scope.launch { auth.switchProfile() } },
+                        ),
+                        platform = platform,
+                        onSignOut = { scope.launch { auth.signOut() } },
+                        applyTheme = false,
+                        // No traffic lights to clear: the same gap above the first item as below the last,
+                        // as the desktop rail has in fullscreen.
+                        railTopPadding = 19.5.dp,
+                        windowInsets = insets,
+                        connect = connect.host,
+                        cast = connect.cast,
+                        uiState = uiState,
+                    )
+                }
                 val pairCode by auth.pairCode.collectAsStateWithLifecycle()
                 pairCode?.let { code ->
                     PairingApprovalDialog(platform, state.name, code, onDismiss = auth::dismissPairing)
@@ -157,7 +182,12 @@ private fun WebApp(
  * going away as the TV signs in can't lose an approval the server already handed out.
  */
 @Composable
-private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunner, openExternal: ((String) -> Unit)?) {
+private fun WebTvSignIn(
+    auth: WebAuth,
+    signedOut: WebAuthState.SignedOut,
+    tvPairing: TvPairingRunner,
+    openExternal: ((String) -> Unit)?,
+) {
     val pairing = remember(auth, tvPairing) {
         tvPairing.pair(auth.server, { QuayTvPairingApi(auth.server, tvDeviceName()) }) { _, session ->
             auth.signInPaired(session)
@@ -168,8 +198,9 @@ private fun WebTvSignIn(auth: WebAuth, error: String?, tvPairing: TvPairingRunne
     val inAppSignIn = remember { tvInAppSignIn() }
     SharedTvSignInScreen(
         state,
-        error,
+        signedOut.error,
         onSignInHere = if (inAppSignIn) ({ scope.launch { auth.signIn() } }) else null,
         onOpenPairPage = openExternal,
+        onBack = if (signedOut.canGoBack) ({ scope.launch { auth.back() } }) else null,
     )
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -68,7 +69,12 @@ private val ROUND_RING_MAX = 64.dp
 /** A focused item that covers this much of the screen both ways (the player's video) gets no ring. */
 private const val FULL_SCREEN_SHARE = 0.99f
 
-/** How many frames the ring follows focus after a key press (a second at 60 Hz), and how often it looks otherwise. */
+/**
+ * After a key press the ring follows focus every frame until it has held still for [SETTLE_FRAMES] frames, for at
+ * most [AWAKE_FRAMES] (a second at 60 Hz); otherwise it looks every [IDLE_LOOK_MS]. Each frame it asks for is a frame
+ * the TV draws whole, so it asks for no more than it needs.
+ */
+private const val SETTLE_FRAMES = 6
 private const val AWAKE_FRAMES = 60
 private const val IDLE_LOOK_MS = 500L
 
@@ -76,20 +82,31 @@ private const val IDLE_LOOK_MS = 500L
 private const val RING_SPRING = Spring.StiffnessMediumLow
 
 /**
+ * What [TvSnapScrolling] gives the scrolling containers under it: they don't scroll to the focused item themselves.
+ * Compose would glide them there on a spring of a few dozen frames, each of which a TV's web engine draws the whole
+ * screen for; [tvSnapScroll] moves them there at once instead.
+ */
+internal object TvNoFocusScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
+/**
  * Runs [content] as a TV app driven by [remote]: the D-pad moves focus between whatever the screens make focusable,
  * a ring shows from across the room which item has it, and OK presses it. The remote's Back goes back one step
  * (closing the player, a page, then returning to Home) and calls [onExit] once there is nowhere left to go back to.
  * Something always holds focus, so the remote never presses keys into nothing: when the focused item goes away,
- * focus returns to the screen's first item.
+ * focus returns to the screen's first item. While not [active] (a player docked in a corner of the TV's pages, say),
+ * it neither takes focus nor answers Back, and leaves both to the screens around it.
  */
 @Composable
 fun TvRemoteScope(
     remote: TvRemote,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    active: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val owner = rememberNavigationEventDispatcherOwner()
+    val owner = rememberNavigationEventDispatcherOwner(enabled = active)
     val input = remember { TvBackInput() }
     DisposableEffect(owner, input) {
         val dispatcher = owner.navigationEventDispatcher
@@ -106,7 +123,7 @@ fun TvRemoteScope(
         LocalTvMode provides true,
         LocalTvRemote provides remote,
     ) {
-        TvFocusRoot(modifier, content)
+        TvSnapScrolling { TvFocusRoot(active, modifier, content) }
     }
 }
 
@@ -117,6 +134,15 @@ fun TvRemoteScope(
  */
 internal class TvFocusHost {
     var keyPresses = 0
+
+    /** How many focused items show focus themselves ([tvShowsOwnFocus]): while any does, the ring stays off. */
+    var ownFocus = 0
+
+    /**
+     * Tells the ring [ownFocus] changed, so it looks again at once even when no key moved focus (Back, a panel
+     * closing).
+     */
+    var onOwnFocusChanged: (() -> Unit)? = null
     var restorePage: (() -> Boolean)? = null
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
@@ -135,6 +161,28 @@ fun TvVerticalKeys(onKey: (KeyEvent) -> Boolean) {
         host.verticalFirst = handler
         onDispose { if (host.verticalFirst === handler) host.verticalFirst = null }
     }
+}
+
+/**
+ * Marks an item that shows focus itself, such as the player's glass controls, whose container fills: while it has
+ * focus on a TV, the remote's ring stays off it. Put it before the item's focus target (its `clickable`, say). Nothing
+ * off a TV.
+ */
+@Composable
+fun Modifier.tvShowsOwnFocus(): Modifier {
+    val host = LocalTvFocusHost.current ?: return this
+    var focused by remember { mutableStateOf(false) }
+    if (focused) {
+        DisposableEffect(host) {
+            host.ownFocus++
+            host.onOwnFocusChanged?.invoke()
+            onDispose {
+                host.ownFocus--
+                host.onOwnFocusChanged?.invoke()
+            }
+        }
+    }
+    return onFocusChanged { focused = it.isFocused }
 }
 
 @Suppress("CompositionLocalAllowlist") // Pages on a TV and the focus root above them coordinate who takes focus.
@@ -157,14 +205,20 @@ internal class TvBackInput : NavigationEventInput() {
 }
 
 @Composable
-private fun TvFocusRoot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val focusManager = LocalFocusManager.current
     val root = remember { FocusRequester() }
     val focus = remember { TvRootFocus() }
-    val ring = remember { FocusRing() }
     val host = remember { TvFocusHost() }
+    val ring = remember(host) {
+        FocusRing { host.ownFocus > 0 }.also { ring ->
+            host.onOwnFocusChanged =
+                { ring.wake(glide = false) }
+        }
+    }
     // Nothing focused: keys from the remote would reach no screen. The root takes focus and passes it on.
-    LaunchedEffect(focus) {
+    LaunchedEffect(focus, active) {
+        if (!active) return@LaunchedEffect
         snapshotFlow { focus.within }.collect { within ->
             if (!within) {
                 withFrameNanos {}
@@ -263,12 +317,12 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
 
 /**
  * The ring around the focused item, drawn over everything at the root, so every focusable item of the shared screens
- * shows focus the same way without drawing it itself. Compose doesn't say when the focused item moves, so the ring
- * looks every frame for a moment after each key press (gliding from item to item as the remote moves focus and
- * following the rows as they scroll), and twice a second otherwise.
+ * shows focus the same way without drawing it itself; none while the item shows focus itself ([itemShowsFocus]).
+ * Compose doesn't say when the focused item moves, so the ring looks every frame after each key press until focus has
+ * come to rest (gliding from item to item as the remote moves it), and twice a second otherwise.
  */
 @Stable
-private class FocusRing {
+private class FocusRing(private val itemShowsFocus: () -> Boolean) {
     var focusedRect: () -> Rect? = { null }
     var size: () -> Size = { Size.Zero }
     var onRoot = false
@@ -286,10 +340,18 @@ private class FocusRing {
         var glide = false
         var travel: Job? = null
         while (true) {
-            repeat(AWAKE_FRAMES) {
+            var frames = 0
+            var still = 0
+            while (frames < AWAKE_FRAMES && (still < SETTLE_FRAMES || travel?.isActive == true)) {
+                frames++
+                still++
                 val next = withFrameNanos { measure() }
-                wakes.tryReceive().getOrNull()?.let { glide = glide || it }
+                wakes.tryReceive().getOrNull()?.let {
+                    glide = glide || it
+                    still = 0
+                }
                 if (next != target) {
+                    still = 0
                     target = next
                     travel?.cancel()
                     travel = null
@@ -310,7 +372,7 @@ private class FocusRing {
     }
 
     private fun measure(): Rect? {
-        if (onRoot) return null
+        if (onRoot || itemShowsFocus()) return null
         val rect = focusedRect() ?: return null
         return rect.takeUnless { it.isEmpty || it.covers(size()) }
     }

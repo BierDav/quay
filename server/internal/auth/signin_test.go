@@ -235,3 +235,75 @@ func TestWebSignInReturnsToTheServerRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestAddingAProfileAsksTheProviderToSignInAfresh(t *testing.T) {
+	s := storetest.OpenTestStore(t)
+	ctx := t.Context()
+	signIn, err := auth.NewSignIn(ctx, config.Server{
+		OIDCIssuer: newTestIssuer(t), OIDCClientID: "test-client", OIDCClientSecret: "test-secret",
+		OIDCRole: "media", PublicURL: "https://quay.example.test", SyncEndpoint: "https://sync.example.test",
+		JWTKey: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SeedSize)),
+	}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, _ := api.New(api.Dependencies{Store: s, Auth: auth.NewTokenAuthenticator(s), SignIn: signIn})
+	digest := sha256.Sum256([]byte(strings.Repeat("X", 43)))
+	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
+	login := func(extra url.Values, status int) *url.URL {
+		query := url.Values{"redirect_uri": {"https://quay.example.test/"}, "code_challenge": {challenge}}
+		for k, v := range extra {
+			query[k] = v
+		}
+		response := request(t, router, http.MethodGet, "/auth/login?"+query.Encode(), "", "", status)
+		target, err := url.Parse(response.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return target
+	}
+	// The first sign-in lets the provider reuse the account it remembers; another profile asks it to sign in afresh.
+	if got := login(nil, http.StatusFound).Query().Get("prompt"); got != "" {
+		t.Fatalf("plain sign-in sent prompt=%q", got)
+	}
+	if got := login(url.Values{"prompt": {"login"}}, http.StatusFound).Query().Get("prompt"); got != "login" {
+		t.Fatalf("adding a profile sent prompt=%q, want login", got)
+	}
+	login(url.Values{"prompt": {"none"}}, http.StatusUnprocessableEntity)
+}
+
+func TestDeniedSignInReturnsToTheAppThatAsked(t *testing.T) {
+	for name, redirect := range map[string]string{
+		"phone":       "quay://auth",
+		"browser app": "https://quay.example.test/",
+		"Mac":         "http://127.0.0.1:53117/auth",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := storetest.OpenTestStore(t)
+			// The account lacks the role, so the provider's sign-in ends in a denial.
+			signIn, err := auth.NewSignIn(t.Context(), config.Server{
+				OIDCIssuer: newTestIssuer(t), OIDCClientID: "test-client", OIDCClientSecret: "test-secret",
+				OIDCRole: "admin", PublicURL: "https://quay.example.test", SyncEndpoint: "https://sync.example.test",
+				JWTKey: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SeedSize)),
+			}, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			router, _ := api.New(api.Dependencies{Store: s, Auth: auth.NewTokenAuthenticator(s), SignIn: signIn})
+			digest := sha256.Sum256([]byte(strings.Repeat("X", 43)))
+			start := request(t, router, http.MethodGet, "/auth/login?"+url.Values{
+				"redirect_uri": {redirect}, "code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])},
+			}.Encode(), "", "", http.StatusFound)
+			loginURL, err := url.Parse(start.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			finish := request(t, router, http.MethodGet, "/auth/callback?"+url.Values{
+				"state": {loginURL.Query().Get("state")}, "code": {loginURL.Query().Get("nonce")},
+			}.Encode(), "", "", http.StatusFound)
+			if got, want := finish.Header().Get("Location"), redirect+"?error=access_denied"; got != want {
+				t.Fatalf("denied sign-in went to %q, want %q", got, want)
+			}
+		})
+	}
+}

@@ -12,10 +12,12 @@ import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +41,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.RestoredPlayback
+import quay.ui.shared.restore.SavedPlayer
+import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.theme.QuayTheme
 
 internal data class PlaybackSlot(
@@ -52,19 +59,25 @@ internal data class PlaybackSlot(
 
 @OptIn(UnstableApi::class)
 class PhonePlaybackActivity : ComponentActivity() {
-    private var playback: PhonePlayback? = null
+    private var playback by mutableStateOf<PhonePlayback?>(null)
     private var mediaSession: MediaSession? = null
     private var videoView: View? = null
     private var lastPipParams: PipParams? = null
     private var pip by mutableStateOf(false)
     private var pipTransition by mutableStateOf(false)
     private var windowStarted = false
+
+    /** Where this profile's app stands, so a restart reopens the player; set once the player is set up. */
+    private var uiState: UiStateKeeper? = null
     private val playerKeys = MutableSharedFlow<PlayerKey>(extraBufferCapacity = 16)
     private val videoLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         // Android can lay out the fullscreen destination before reporting that PiP has ended.
         updatePip(fromVideoLayout = true)
     }
     private val supportsPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    /** A TV, whose remote moves through the player's controls instead of acting on the video at once. */
+    private val tv get() = (application as QuayApplication).connect.isTv
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +90,10 @@ class PhonePlaybackActivity : ComponentActivity() {
             return
         }
         val app = application as QuayApplication
+        // Recreated with no player before it in this process: Android ended the app in the background and brings the
+        // player back from its first intent, which may name an episode played before the one that was open.
+        val afterProcessDeath = savedInstanceState != null && !playerOpenedInProcess
+        playerOpenedInProcess = true
         lifecycleScope.launch {
             val state = app.phoneAuth.state.filterNot { it == PhoneAuthState.Starting }.first()
             val active = state as? PhoneAuthState.SignedIn
@@ -84,23 +101,53 @@ class PhonePlaybackActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
-            setup(app, active, slot)
+            val keeper = app.uiState(active.server, slot.profileId)
+            uiState = keeper
+            // Taken in any case, so the app doesn't open it a second time: once per process, whoever asks first.
+            val platform = AndroidPlatformBridge(this@PhonePlaybackActivity, app.phoneAuth, slot.profileId)
+            val restored = if (afterProcessDeath) keeper.restorePlayback(active.store, platform) else null
+            keeper.takeRestoredPlayback()
+            setup(app, active, slot, restored, afterProcessDeath)
             app.phoneAuth.state.collect { auth ->
                 if ((auth as? PhoneAuthState.SignedIn)?.store !== active.store) finish()
             }
         }
     }
 
-    private fun setup(app: QuayApplication, active: PhoneAuthState.SignedIn, slot: PlaybackSlot) {
-        val title = intent.getStringExtra("title").orEmpty()
-        val episode = intent.getStringExtra("episodeTitle")
-        val start = intent.getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
-        val session = PhonePlayback(app, active.store, slot, title, episode, lifecycleScope, start)
+    /**
+     * Opens the player. After process death it opens what the app saved last ([restored], checked to be still
+     * there), whatever episode the first intent named, and plays only if it went down playing moments ago; with
+     * nothing saved to vouch for it, the intent's video opens paused.
+     */
+    private fun setup(
+        app: QuayApplication,
+        active: PhoneAuthState.SignedIn,
+        intentSlot: PlaybackSlot,
+        restored: RestoredPlayback?,
+        afterProcessDeath: Boolean,
+    ) {
+        val keeper = uiState ?: return
+        val open = opening(intentSlot, restored, afterProcessDeath)
+        if (restored != null) intent = intent(this, open.slot, open.title, open.episode, open.start, open.paused)
+        val session = PhonePlayback(
+            app,
+            active.store,
+            open.slot,
+            open.title,
+            open.episode,
+            lifecycleScope,
+            open.start,
+            startPaused = open.paused,
+        )
         playback = session
         app.connect.bind(session, ::finish)
         lifecycleScope.launch {
             while (true) {
-                app.connect.report(session)
+                playback?.let(app.connect::report)
+                // Where it stands, every few seconds; play and pause are saved as they happen ([watch]). In the
+                // background it was paused on the way there ([onStop]), which a restart shouldn't undo, unless it
+                // plays on as sound with the screen off.
+                if (inSight()) playback?.savedPlayer()?.let(keeper::updatePlayer)
                 delay(CONNECT_REPORT_MS)
             }
         }
@@ -121,40 +168,127 @@ class PhonePlaybackActivity : ComponentActivity() {
             .setCallback(PlaybackSessionCallback)
             .build()
         mediaSession = ms
-        session.player.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                updatePip()
-                app.connect.report(session)
-            }
-        })
+        watch(app, session)
         // Follows the shared status rather than player events: a stream that fails to open never reaches the player.
         lifecycleScope.launch {
-            snapshotFlow { session.status.controllable }.distinctUntilChanged().collect { controllable ->
+            snapshotFlow { playback?.status?.controllable == true }.distinctUntilChanged().collect { controllable ->
                 if (isFinishing) return@collect
                 if (controllable) PlaybackService.show(this@PhonePlaybackActivity, ms) else PlaybackService.hide(ms)
             }
         }
+        keepScreenOnWhilePlaying { playback }
         setContent {
             QuayTheme {
-                PhonePlayerScreen(
-                    playback = session,
-                    pip = pip || pipTransition,
-                    canUsePip = supportsPip,
-                    close = ::finish,
-                    enterPip = ::enterPip,
-                    onVideoView = ::setVideoView,
-                    keys = playerKeys,
-                )
+                playback?.let { current ->
+                    PhonePlayerScreen(
+                        playback = current,
+                        pip = pip || pipTransition,
+                        canUsePip = supportsPip,
+                        close = ::finish,
+                        enterPip = { enterPip() },
+                        onVideoView = ::setVideoView,
+                        keys = playerKeys,
+                        tv = tv,
+                        playNext = if (tv) null else { next -> playNext(app, active, next) },
+                    )
+                }
             }
         }
         session.load()
+    }
+
+    /** What the player opens: the video, its names, where it starts and whether it starts paused. */
+    private class Opening(
+        val slot: PlaybackSlot,
+        val title: String,
+        val episode: String?,
+        val start: Double?,
+        val paused: Boolean,
+    )
+
+    /** [restored] if there is one, else what the intent names; see [setup]. */
+    private fun opening(intentSlot: PlaybackSlot, restored: RestoredPlayback?, afterProcessDeath: Boolean): Opening {
+        val saved = restored?.player
+        if (restored != null && saved != null) {
+            return Opening(
+                slot = intentSlot.copy(
+                    titleId = saved.titleId,
+                    episodeId = saved.episodeId,
+                    videoId = saved.videoId,
+                    trailer = false,
+                ),
+                title = saved.title,
+                episode = saved.subtitle,
+                start = saved.positionMs / 1_000.0,
+                paused = !restored.autoplay,
+            )
+        }
+        return Opening(
+            slot = intentSlot,
+            title = intent.getStringExtra("title").orEmpty(),
+            episode = intent.getStringExtra("episodeTitle"),
+            start = intent.getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 },
+            paused = afterProcessDeath || intent.startsPaused(),
+        )
+    }
+
+    /**
+     * Keeps the picture in picture window and Connect up to date with [session]'s player, and the saved player with
+     * each play and pause as it happens, so a kill right after one restores it as it was.
+     */
+    private fun watch(app: QuayApplication, session: PhonePlayback) {
+        session.player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (playback !== session) return
+                updatePip()
+                app.connect.report(session)
+                // In the background it was paused on the way there ([onStop]), which a restart shouldn't undo.
+                if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && inSight()) {
+                    session.savedPlayer()?.let { uiState?.updatePlayer(it) }
+                }
+            }
+        })
+    }
+
+    /** Whether the player is on screen or in picture in picture, or plays on as sound with the screen off. */
+    private fun inSight() = windowStarted || isInPictureInPictureMode || playback?.soundOnly == true
+
+    /**
+     * Moves on to [next], the following episode, in this window: a new session takes over the player the current
+     * one loaded ahead for it, so it starts at once, and the notification, the lock screen and Connect follow along.
+     * The current session saves where it ended and closes.
+     */
+    private fun playNext(app: QuayApplication, active: PhoneAuthState.SignedIn, next: PlaybackRequest): Boolean {
+        val current = playback ?: return false
+        val episodeId = next.episodeId ?: return false
+        current.finish()
+        val slot = current.slot.copy(titleId = next.titleId, episodeId = episodeId, videoId = next.videoId)
+        val session = PhonePlayback(
+            app,
+            active.store,
+            slot,
+            next.title,
+            next.subtitle,
+            lifecycleScope,
+            handedOver = current.takePreload(next.videoId),
+        )
+        app.connect.unbind(current)
+        playback = session
+        app.connect.bind(session, ::finish)
+        watch(app, session)
+        mediaSession?.player = session.player
+        // Opened again (after Android reclaimed the window, say), it shows this episode.
+        intent = intent(this, slot, next.title, next.subtitle)
+        current.close()
+        session.load()
+        return true
     }
 
     // Activity.dispatchKeyEvent is public API; lint trips on the @RestrictTo
     // copy in androidx.core (a known false positive).
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = event.playerKey()
+        val key = event.playerKey(tv)
         if (key == null || playback == null || pip) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) playerKeys.tryEmit(key)
         return true
@@ -166,6 +300,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         // The service may have been refused while the player was in the background; in front, it can start.
         val ms = mediaSession
         if (ms != null && playback?.status?.controllable == true) PlaybackService.show(this, ms)
+        playback?.playSoundOnly(false)
     }
 
     override fun onResume() {
@@ -178,9 +313,20 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onStop() {
         windowStarted = false
+        // Whether it played up to here, before the pause below: a restart moments from now plays on. The app notes
+        // that it went down once its last activity stops (QuayApplication).
+        playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }
         // A Cast device keeps playing while the phone's screen is off or another app is in front.
         // Through the playback, so a pause while the stream still opens sticks once it arrives.
-        if (!isInPictureInPictureMode && playback?.isCasting != true) playback?.pause()
+        when {
+            isInPictureInPictureMode || playback?.isCasting == true -> Unit
+
+            // With the screen off a video plays on as sound only, streaming no picture, until the screen comes on.
+            // A TV whose screen goes off is off.
+            !tv && !getSystemService(PowerManager::class.java).isInteractive -> playback?.playSoundOnly(true)
+
+            else -> playback?.pause()
+        }
         playback?.savePosition()
         super.onStop()
     }
@@ -188,6 +334,8 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onDestroy() {
         // Leaving the player ends playback, on a Cast device too: progress is only saved while it is open.
         if (isFinishing && playback?.isCasting == true) PhoneCast.stop(this)
+        // Closed, rather than let go of by Android: a restart doesn't open it again.
+        if (isFinishing) playback?.let { uiState?.playerClosed(it.slot.videoId) }
         setVideoView(null)
         mediaSession?.let {
             PlaybackService.hide(it)
@@ -201,7 +349,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && playback?.isCasting != true) enterPip()
+        if (Build.VERSION.SDK_INT < 31) enterPip()
     }
 
     override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
@@ -216,20 +364,6 @@ class PhonePlaybackActivity : ComponentActivity() {
         if (!pip && windowStarted) hideSystemBars()
         updatePip()
     }
-
-    /** Ten seconds back and forward beside play and pause, as in the player. */
-    private fun seekButtons(): List<CommandButton> = listOf(
-        CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
-            .setDisplayName("Back 10 seconds")
-            .setSlots(CommandButton.SLOT_BACK)
-            .build(),
-        CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
-            .setDisplayName("Forward 10 seconds")
-            .setSlots(CommandButton.SLOT_FORWARD)
-            .build(),
-    )
 
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -247,22 +381,21 @@ class PhonePlaybackActivity : ComponentActivity() {
         updatePip()
     }
 
-    private fun enterPip() {
-        // While casting there is no video on the phone to keep watching in a window.
-        if (playback?.isCasting == true) return
-        if (!supportsPip || isFinishing || isInPictureInPictureMode) return
-        val params = pipParams() ?: return
+    private fun enterPip(): Boolean {
+        if (pipTransition || isInPictureInPictureMode) return true
+        if (!supportsPip || isFinishing || playback?.canEnterPip != true) return false
+        val params = pipParams() ?: return false
         pipTransition = true
-        if (!runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)) {
-            pipTransition = false
-        }
+        val entered = runCatching { enterPictureInPictureMode(params.androidParams()) }.getOrDefault(false)
+        if (!entered) pipTransition = false
+        return entered
     }
 
     private fun updatePip(fromVideoLayout: Boolean = false) {
         if (!supportsPip || isFinishing) return
         if (isInPictureInPictureMode && !fromVideoLayout) return
         val params = pipParams() ?: return
-        if (params == lastPipParams || (params.rect == null && lastPipParams != null)) return
+        if (params == lastPipParams) return
         setPictureInPictureParams(params.androidParams())
         lastPipParams = params
     }
@@ -270,21 +403,25 @@ class PhonePlaybackActivity : ComponentActivity() {
     private fun pipParams(): PipParams? {
         val session = playback ?: return null
         val player = session.player
-        val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty }
-        return PipParams(player.videoSize.aspect(), rect, autoEnter = !session.isCasting)
+        val rect = Rect().takeIf { videoView?.getGlobalVisibleRect(it) == true && !it.isEmpty } ?: lastPipParams?.rect
+        return PipParams(player.videoSize.aspect(), rect, autoEnter = session.canEnterPip)
     }
 
     private data class PipParams(val aspect: Rational, val rect: Rect?, val autoEnter: Boolean) {
         fun androidParams(): PictureInPictureParams {
             val builder = PictureInPictureParams.Builder().setAspectRatio(aspect).setSourceRectHint(rect)
-            // While casting there is no video on the phone to keep watching in a window.
             if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
             return builder.build()
         }
     }
 
     internal companion object {
+        /** Whether this process opened a player yet: a player recreated in one that didn't comes after its death. */
+        @Volatile
+        private var playerOpenedInProcess = false
+
         private const val EXTRA_START = "startPositionSeconds"
+        private const val EXTRA_PAUSED = "startPaused"
         private const val CONNECT_REPORT_MS = 1_000L
 
         fun intent(
@@ -293,8 +430,10 @@ class PhonePlaybackActivity : ComponentActivity() {
             title: String,
             episodeTitle: String?,
             startPositionSeconds: Double? = null,
+            startPaused: Boolean = false,
         ): Intent = Intent(context, PhonePlaybackActivity::class.java)
             .putExtra(EXTRA_START, startPositionSeconds ?: -1.0)
+            .putExtra(EXTRA_PAUSED, startPaused)
             .putExtra("profile", slot.profileId)
             .putExtra("titleId", slot.titleId)
             .putExtra("episodeId", slot.episodeId)
@@ -302,6 +441,11 @@ class PhonePlaybackActivity : ComponentActivity() {
             .putExtra("trailer", slot.trailer)
             .putExtra("title", title)
             .putExtra("episodeTitle", episodeTitle)
+
+        /** Where [intent] starts playback instead of the saved position, if it says. */
+        fun Intent.startPositionSeconds(): Double? = getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
+
+        fun Intent.startsPaused(): Boolean = getBooleanExtra(EXTRA_PAUSED, false)
 
         fun Intent.playbackSlot(): PlaybackSlot? {
             val profile = getStringExtra("profile") ?: return null
@@ -314,6 +458,48 @@ class PhonePlaybackActivity : ComponentActivity() {
             if (height <= 0 || width <= 0) return Rational(16, 9)
             val ratio = (width * pixelWidthHeightRatio / height).coerceIn(0.419f, 2.39f)
             return Rational((ratio * 10_000).toInt(), 10_000)
+        }
+    }
+}
+
+/** What a restart reopens: this video, where it stands, whether it plays; null for a trailer or before it opens. */
+internal fun PhonePlayback.savedPlayer(): SavedPlayer? {
+    if (trailer || !canSavePlayer) return null
+    return SavedPlayer(
+        titleId = slot.titleId,
+        episodeId = slot.episodeId,
+        videoId = slot.videoId,
+        title = title,
+        subtitle = episode,
+        positionMs = status.positionMs / 1_000 * 1_000,
+        playing = status.showsPause,
+    )
+}
+
+/** Ten seconds back and forward beside play and pause in the media notification, as in the player. */
+@OptIn(UnstableApi::class)
+internal fun seekButtons(): List<CommandButton> = listOf(
+    CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
+        .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+        .setDisplayName("Back 10 seconds")
+        .setSlots(CommandButton.SLOT_BACK)
+        .build(),
+    CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
+        .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+        .setDisplayName("Forward 10 seconds")
+        .setSlots(CommandButton.SLOT_FORWARD)
+        .build(),
+)
+
+/** Keeps playback in front through buffering and retries while the viewer still wants it to play. */
+internal fun ComponentActivity.keepScreenOnWhilePlaying(playback: () -> PhonePlayback?) {
+    lifecycleScope.launch {
+        snapshotFlow { playback()?.status?.showsPause == true }.distinctUntilChanged().collect { awake ->
+            if (awake) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 }
