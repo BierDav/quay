@@ -3,6 +3,7 @@ package quay.ui.shared.screens
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -27,10 +30,10 @@ import kotlinx.coroutines.launch
 import quay.ui.shared.tv.tvSnapScroll
 
 /**
- * A horizontal shelf of cards that, flung by a finger, comes to rest with a card at its start: right at the
- * [contentPadding]'s start, so the first card in view lines up with the page's margin and the row's title above it.
- * A wheel or touchpad moves it freely until scrolling settles, then the nearest card lines up at the same margin.
- * A mouse drag leaves the row where it stops.
+ * A horizontal shelf of cards that, flung by a finger or a touchpad, comes to rest with a card at its start: right at
+ * the [contentPadding]'s start, so the first card in view lines up with the page's margin and the row's title above it.
+ * A wheel moves it freely until scrolling settles, then the nearest card lines up at the same margin. At its very end
+ * the row stays put instead, with the last card in full view. A mouse drag leaves the row where it stops.
  */
 @Composable
 internal fun ShelfRow(
@@ -40,8 +43,10 @@ internal fun ShelfRow(
     state: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
-    val snap = rememberSnapFlingBehavior(state, SnapPosition.Start)
-    val fling = remember(snap) { TouchSnapFling(snap) }
+    val density = LocalDensity.current
+    val layout = remember(state, density) { ShelfSnapLayout(state, with(density) { MinFlingVelocity.toPx() }) }
+    val snap = rememberSnapFlingBehavior(layout)
+    val fling = remember(snap, layout) { ShelfFling(snap, layout) }
     LazyRow(
         modifier = modifier.tvSnapScroll(state, Orientation.Horizontal).shelfInput(state, fling),
         state = state,
@@ -52,16 +57,43 @@ internal fun ShelfRow(
     )
 }
 
+/** Lines cards up at the row's start, except at the row's very end, where that would pull the last card out of view. */
+private class ShelfSnapLayout(
+    private val state: LazyListState,
+    private val minFlingVelocity: Float,
+    private val cards: SnapLayoutInfoProvider = SnapLayoutInfoProvider(state, SnapPosition.Start),
+) : SnapLayoutInfoProvider by cards {
+    /** The speed the current fling still had as it ran into either end of the row; the snap itself would drop it. */
+    var edgeVelocity = 0f
+
+    override fun calculateSnapOffset(velocity: Float): Float {
+        val atEdge = if (velocity < 0f) !state.canScrollBackward else !state.canScrollForward
+        if (atEdge) edgeVelocity = velocity
+        // Fingers easing off a stretched end move backward too, but too slowly to leave it.
+        val rests = !state.canScrollForward && velocity > -minFlingVelocity
+        return if (atEdge || rests) {
+            0f
+        } else {
+            cards.calculateSnapOffset(velocity)
+        }
+    }
+}
+
 /**
- * A finger or pen flings straight into a snap. Compose also flings at the end of a wheel burst or pan, but more
+ * A finger, pen or touchpad pan flings straight into a snap. Compose also flings at the end of a wheel burst, but more
  * deltas may still follow, so [shelfInput] waits for quiet before calling [settle] for those.
  */
-private class TouchSnapFling(private val snap: FlingBehavior) : FlingBehavior {
-    /** Whether the last input to reach the row was a finger's or a pen's, so the fling ending it may snap. */
-    var touch = false
+private class ShelfFling(private val snap: FlingBehavior, private val layout: ShelfSnapLayout) : FlingBehavior {
+    /** Whether the last input to reach the row was a finger, a pen or a sideways pan, so the fling ending it snaps. */
+    var snaps = false
 
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float =
-        if (touch) with(snap) { performFling(initialVelocity) } else 0f
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+        if (!snaps) return 0f
+        layout.edgeVelocity = 0f
+        val left = with(snap) { performFling(initialVelocity) }
+        // What an end of the row cut short is left to the overscroll.
+        return if (layout.edgeVelocity != 0f) layout.edgeVelocity else left
+    }
 
     /** With no velocity to carry the row forward, the same snap layout picks the closest card in either direction. */
     suspend fun settle(state: LazyListState) {
@@ -72,11 +104,11 @@ private class TouchSnapFling(private val snap: FlingBehavior) : FlingBehavior {
 }
 
 /**
- * Observes input before the row consumes it. A pan has no timer while the fingers rest. Nucleus ends a pan before
- * delivering a wheel event, so a fresh wheel stream can settle even if the row missed that end. Each new input
- * cancels both the wait and any snap it started. A purely vertical scroll belongs to the page around the shelf.
+ * Observes input before the row consumes it. Compose flings a pan itself once the fingers lift, at their speed. A wheel
+ * has no such end, so the row settles when it has been quiet for a while; each new input cancels both the wait and any
+ * snap it started. A purely vertical scroll belongs to the page around the shelf.
  */
-private fun Modifier.shelfInput(state: LazyListState, fling: TouchSnapFling): Modifier = pointerInput(state, fling) {
+private fun Modifier.shelfInput(state: LazyListState, fling: ShelfFling): Modifier = pointerInput(state, fling) {
     coroutineScope {
         var settling: Job? = null
         var sideways = false
@@ -85,24 +117,25 @@ private fun Modifier.shelfInput(state: LazyListState, fling: TouchSnapFling): Mo
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 when (event.type) {
                     PointerEventType.Press -> {
-                        fling.touch = event.changes.any { it.type.touchLike() }
+                        fling.snaps = event.changes.any { it.type.touchLike() }
                         sideways = false
                     }
 
                     PointerEventType.PanStart, PointerEventType.PanMove, PointerEventType.PanEnd -> {
-                        fling.touch = false
                         sideways = sideways || event.changes.any { it.panOffset.x != 0f }
+                        if (sideways) fling.snaps = true
+                        if (event.type == PointerEventType.PanEnd) sideways = false
                     }
 
                     PointerEventType.Scroll -> {
-                        fling.touch = false
+                        fling.snaps = false
                         sideways = sideways || event.changes.any { it.scrollDelta.x != 0f }
                     }
 
                     else -> continue
                 }
                 settling?.cancel()
-                if (sideways && (event.type == PointerEventType.Scroll || event.type == PointerEventType.PanEnd)) {
+                if (sideways && event.type == PointerEventType.Scroll) {
                     settling = launch {
                         delay(SHELF_IDLE_MS)
                         sideways = false
@@ -113,6 +146,9 @@ private fun Modifier.shelfInput(state: LazyListState, fling: TouchSnapFling): Mo
         }
     }
 }
+
+/** Compose's own threshold between a fling to the next card and one that settles on the closest. */
+private val MinFlingVelocity = 400.dp
 
 /** Twice Compose's longest wheel animation leaves room for gaps between smoothed ticks and momentum events. */
 private const val SHELF_IDLE_MS = 200L
