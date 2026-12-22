@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    SQLite compiled into a native program or library, from the source that eng/fetch-ports.py puts into artifacts/sqlite3.c.
+    The library for ARM in SQLitePCLRaw's package is for ARMv5 and calls helpers in the kernel's memory (0xffff0fc0), which a
+    TV's kernel may not have. Version and options are that package's.
+  -->
+  <ItemGroup>
+    <DirectPInvoke Include="e_sqlite3" />
+    <_SqliteOption Include="SQLITE_DEFAULT_FOREIGN_KEYS=1;SQLITE_ENABLE_COLUMN_METADATA;SQLITE_ENABLE_FTS3;SQLITE_ENABLE_FTS3_PARENTHESIS;SQLITE_ENABLE_FTS4;SQLITE_ENABLE_FTS5" />
+    <_SqliteOption Include="SQLITE_ENABLE_GEOPOLY;SQLITE_ENABLE_MATH_FUNCTIONS;SQLITE_ENABLE_PREUPDATE_HOOK;SQLITE_ENABLE_RTREE;SQLITE_ENABLE_SESSION;SQLITE_ENABLE_SNAPSHOT" />
+  </ItemGroup>
+  <PropertyGroup>
+    <_SqliteSource>$(MSBuildThisFileDirectory)../artifacts/sqlite3.c</_SqliteSource>
+    <_SqliteTarget Condition="'$(Armel)' == 'true'">--target=armv7l-tizen-linux-gnueabi -march=armv7-a -mfloat-abi=softfp -mfpu=vfpv3-d16 --sysroot="$(SysRoot)"</_SqliteTarget>
+  </PropertyGroup>
+  <Target Name="CompileSqlite" Inputs="$(_SqliteSource);$(MSBuildThisFileFullPath)" Outputs="$(IntermediateOutputPath)sqlite3.o">
+    <Exec Command="clang -c -O2 -fPIC -fvisibility=hidden $(_SqliteTarget) @(_SqliteOption->'-D%(Identity)', ' ') &quot;$(_SqliteSource)&quot; -o &quot;$(IntermediateOutputPath)sqlite3.o&quot;" />
+  </Target>
+  <Target Name="LinkSqlite" DependsOnTargets="CompileSqlite" BeforeTargets="SetupOSSpecificProps;LinkNative">
+    <!-- IntermediateOutputPath is only complete in a target. -->
+    <ItemGroup>
+      <NativeLibrary Include="$(IntermediateOutputPath)sqlite3.o" />
+    </ItemGroup>
+  </Target>
+  <Target Name="LeaveOutPackagedSqlite" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)libe_sqlite3.so;$(PublishDir)libe_sqlite3.dylib" />
+  </Target>
+</Project>

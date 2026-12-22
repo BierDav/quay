@@ -182,11 +182,11 @@ directly, so they would fork the shared UI.
 **Step two** is to back the façade with PowerSync's .NET SDK (`PowerSync.Common`), which loads the same Rust core
 extension as the other apps. First check that the extension exists for armel; if not, it has to be built.
 
-**SQLite on the TV.** The app compiles SQLite's own source into `libtvscene.so` (`app/library/QuayLibrary.csproj`), with the
+**SQLite on the TV.** The app compiles SQLite's own source into `libtvscene.so` (`eng/Sqlite.targets`), with the
 version and options of SQLitePCLRaw's package. That package (`lib.e_sqlite3` 2.1.14) has a `libe_sqlite3.so` for `linux-armel`
 too, but it is code for ARMv5 and calls the helpers an ARM kernel can map at `0xffff0fc0` (48 places). A kernel built without
 `CONFIG_KUSER_HELPERS` ends such a process, and QEMU always has them, so no test here would show it. The tests of the data layer
-on .NET still use the package's library.
+on .NET still use the package's library; CI also runs them as an ARM program with this SQLite, against Tizen 9.0's glibc.
 
 ## expect/actual inventory
 

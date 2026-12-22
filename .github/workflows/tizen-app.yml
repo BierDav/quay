@@ -123,13 +123,20 @@ jobs:
             || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; eng/report-errors.py build.log all; exit 1; }
           grep -E 'AotRoots:|NativeAOT:' build.log; ls -l out
           mkdir lib && cp out/*.so lib/
+          if [ ${{ matrix.rid }} = linux-armel ]; then
+            dotnet publish clrLib/tests/Aot -c Release -o data "${options[@]}" -p:OwnSqlite=true > build.log 2>&1 \
+              || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; exit 1; }
+          fi
       - name: Check that the TV can load the libraries
         if: matrix.rid == 'linux-armel'
         run: |
           cp artifacts/tls/*.so lib/
-          for l in lib/*.so; do echo "== $l"; bash artifacts/tizen-host/eng/check-armel.sh $l 2.30; done
+          for l in lib/*.so data/DataTestsAot; do echo "== $l"; bash artifacts/tizen-host/eng/check-armel.sh $l 2.30; done
       - uses: actions/upload-artifact@v4
         with: { name: "library-${{ matrix.rid }}", path: client/app/tizen/lib }
+      - uses: actions/upload-artifact@v4
+        if: matrix.rid == 'linux-armel'
+        with: { name: data-linux-armel, path: client/app/tizen/data/DataTestsAot }
       - name: Compile the test
         if: matrix.rid == 'linux-x64'
         run: |
@@ -181,7 +188,16 @@ jobs:
             python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 ca-certificates tzdata
             ls -la /tmp/tizen9/etc/ssl /tmp/tizen9/usr/share/zoneinfo | head -40
           fi
+      - uses: actions/download-artifact@v4
+        if: matrix.rid == 'linux-armel'
+        with: { name: data-linux-armel, path: client/app/tizen/data }
+      - name: Test the data layer, with the SQLite that the library contains
+        if: matrix.rid == 'linux-armel'
+        run: |
+          chmod +x qemu-arm data/DataTestsAot
+          timeout 600 ./qemu-arm -L /tmp/tizen9 data/DataTestsAot
       - name: Test
+        if: ${{ !cancelled() }}
         run: app/test/run.sh ${{ matrix.rid }} lib out-test pictures
       - uses: actions/upload-artifact@v4
         if: always()

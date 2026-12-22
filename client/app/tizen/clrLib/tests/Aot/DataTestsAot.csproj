@@ -5,6 +5,8 @@
       - It is the shape of the TV app: C# owns the process or the exports, Kotlin is referenced.
     net11.0, because the ilc of .NET 10 crashes on DotKtX.Coroutines.
       dotnet publish -c Release -r <rid>, then run the binary
+    -p:OwnSqlite=true tests the SQLite that the TV app has inside (eng/Sqlite.targets) instead of the package's. For a TV's
+    processor add the options of app/library.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -26,5 +28,7 @@
     <TrimmerRootAssembly Include="Quay.SqlDelight;Quay.Sqlite;Quay.PowerSync;Quay.DateTime;DataTests" />
   </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+  <Import Project="../../../eng/Sqlite.targets" Condition="'$(OwnSqlite)' == 'true'" />
   <Import Project="../../../eng/AotRoots.targets" />
 </Project>
