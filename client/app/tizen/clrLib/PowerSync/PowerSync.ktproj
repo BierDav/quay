@@ -1,6 +1,6 @@
 <Project Sdk="DotKt.Sdk.Mpp">
   <!-- PowerSync's own Kotlin SDK and its SQLDelight driver on .NET: upstream's sources with
-       dotkt-bugs.patch, and the logger they use (Kermit).
+       powersync.patch, and the logger they use (Kermit).
        The platform's part is in clrMain/, and common/ has the few lines of Stately that PowerSync needs. See docs/tizen-dotnet.md#powersync-and-sqldelight. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
@@ -12,7 +12,7 @@
     <_Maven>https://repo1.maven.org/maven2/</_Maven>
   </PropertyGroup>
   <ItemGroup>
-    <QuayMavenSources Include="powersync-common" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb" Patch="$(MSBuildProjectDirectory)/dotkt-bugs.patch"
+    <QuayMavenSources Include="powersync-common" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb" Patch="$(MSBuildProjectDirectory)/powersync.patch"
                       Url="$(_Maven)com/powersync/common/$(PowerSyncKtVersion)/common-$(PowerSyncKtVersion)-sources.jar"
                       Sha256="E742D4A73D5DB114AFA1CA456B8B96FCBBB957133C4F973F84D9266642FD79E6" />
     <QuayMavenSources Include="powersync-sqldelight" Version="$(PowerSyncKtVersion)"

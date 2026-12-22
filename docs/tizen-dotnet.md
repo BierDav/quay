@@ -1,11 +1,11 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
 Status: **all of Quay's shared code compiles to .NET, and its pages open there:** signing in, profiles, Home, films and series, Search,
-Account and Settings, all with the TV's remote. **It can't play anything yet, and the library stays empty,** because the player and
-the sync aren't connected ([next steps](#next-steps)). Nothing has run on a TV.
+Account and Settings, all with the TV's remote. The library and the watch progress come through PowerSync, as in the other apps.
+**It can't play anything yet,** because the player isn't connected ([next steps](#next-steps)). Nothing has run on a TV.
 
-- `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
-  generated `QuayDatabase` on Linux and macOS ([data layer](#powersync-and-sqldelight)).
+- `client/app/tizen/clrLib/` compiles SQLDelight and PowerSync's Kotlin SDK. They run Quay's own generated `QuayDatabase` and sync it
+  with a fake sync service ([data layer](#powersync-and-sqldelight)). They have never met a real one.
 - `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
   core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
 - `client/app/tizen/tests/Screens/` draws the pages into pictures and operates them with the remote's keys
@@ -30,11 +30,11 @@ today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv
 │     common:  Quay's commonMain of core/api, core/data, core/telemetry, core/player,          │
 │              core/ui, ui/shared, ui/player + Gradle-generated sources (OpenAPI, …)           │
 │     clrMain: CLR actuals + TV wiring (QuayTizenRemote, TvHost, QuayTizenApp)                 │
-│   clrLib:    SQLDelight, SQLite driver, PowerSync façade                                     │
+│   clrLib:    SQLDelight, PowerSync's Kotlin SDK, androidx.sqlite over SQLite                 │
 │   DotKtX.*:  Compose, lifecycle, navigation3, ktor, koin, coil, kotlinx.serialization, …     │
 │        │  P/Invoke                                                                           │
 │        ▼                                                                                     │
-│ libskiko.so (armel, in the TPK); SQLite is part of libtvscene.so                             │
+│ libskiko.so (armel, in the TPK); SQLite and PowerSync's core are part of libtvscene.so       │
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -147,46 +147,53 @@ another version counts as missing until it is rebuilt.
 | coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | ✅ BierDav/coil `ci-clr-dotkt` (0.1.0-bierdav.22) | `DotKtX.Coil3.*`. `clrMain/…/tizen/TizenImages.kt` adds the network fetcher and the SVG decoder, which Coil doesn't find by itself on .NET, and keeps 32 MB in memory instead of the default 77 MB. |
 | haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.6) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
 | materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.14) | `DotKtX.MaterialKolor.Utilities` |
-| powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
-| sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
+| powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | ✅ `clrLib/PowerSync`, upstream's own sources with a patch for one DotKt bug | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
+| sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight`; the driver is PowerSync's | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player` (0.1.0-bierdav.14); Quay's `PlayerSession` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player` lists what Quay uses. |
 | media3 exoplayer/-hls/-ui/-session/-cast (1.11.1), mediarouter | Android actuals only | replaced | the Tizen player (**tizen-host**) |
 | hls.js (1.7.4, npm) | browser actuals only | replaced | the Tizen player plays HLS natively |
 | Schmäh compose SDK | core/ui (Gradle plugin and `quayString` actuals) | no CLR SDK | bundled strings: Compose resources' `strings.xml`, exactly as the Wasm app does (`clrMain/.../QuayStrings.clr.kt`) |
 | androidx activity-compose, appcompat, tv-material | Android apps (`ui/tv` is Android-only) | not needed | `ui/shared`'s TV mode (`TvRemoteScope`) replaces tv-material |
-| Kermit (transitive through PowerSync) | wasm actual only | not needed | — |
+| Kermit 2.2.0 (transitive through PowerSync) | wasm actual only | ✅ compiled into `clrLib/PowerSync`, with a writer for the console | — |
+| androidx.sqlite, sqlite-async (2.7.1, transitive through PowerSync) | none | ✅ `clrLib/Sqlite`: upstream's interfaces over SQLitePCLRaw | — |
 
 ### PowerSync and SQLDelight
 
-The decision is to **keep SQLDelight, on Microsoft.Data.Sqlite's SQLite, and put PowerSync behind a CLR façade.**
-HTTP-only repositories on the TV are rejected: `ui/shared` (11 files) and `ui/player` collect `Query.asFlow()` results
-directly, so they would fork the shared UI.
+The TV app uses the same two libraries as the other apps, **SQLDelight and PowerSync's Kotlin SDK, compiled from their authors' sources.**
+`eng/MavenSources.targets` downloads the published source JARs and checks their SHA-256. `client/app/tizen/clrLib/` holds:
 
-`client/app/tizen/clrLib/` holds three libraries:
+- **`SqlDelight`**: `runtime`, `async-extensions` and `coroutines-extensions` 2.4.1. Only two actuals are ours.
+- **`Sqlite`**: androidx.sqlite's interfaces, which PowerSync's SDK opens databases through, over SQLitePCLRaw (`NativeSqlite.kt`).
+- **`PowerSync`**: the SDK's `common` and its SQLDelight driver, 1.16.3, and the logger Kermit. `clrMain/` has the platform's part,
+  such as `DatabaseDriverFactory`. `POWERSYNC_DEBUG=true` in the environment makes it log what it syncs.
+  - `powersync.patch` changes four files for one DotKt bug ([below](#dotkt-bugs-that-quays-code-runs-into)), and two so that a query
+    on a closed database is cancelled. Upstream throws, and a page that still asks while its profile closes would end the whole UI.
+  - Not compiled: attachments, and RSocket, which is for HTTP clients that can't hold back a stream. ktor's CLR engine can: while the
+    database couldn't store anything, less than half of 40 MB left the service.
 
-- **`SqlDelight`** is SQLDelight's `runtime`, `async-extensions` and `coroutines-extensions` 2.4.1, compiled unchanged.
-  `eng/MavenSources.targets` downloads the published source JARs and checks their SHA-256. Only two actuals are ours.
-- **`Sqlite`** has one connection per database (`SqliteDatabase`) and SQLDelight's `SqlDriver` over it (`SqliteDriver`).
-  - Quay generates async code (`generateAsync = true`). A statement waits for the connection without blocking a
-    thread, and a transaction keeps it from its first statement to its last. A cancelled transaction rolls back.
-  - SQLite itself reports which tables a commit changed, so `Query.asFlow()` emits once per commit, never after a
-    rollback, and also for writes that did not go through SQLDelight.
-- **`PowerSync`** has the `com.powersync` types core/data uses. `LocalPowerSyncDatabase` keeps the synced tables as plain
-  tables, and triggers write every change into the upload queue `ps_crud`.
-  - `connect()` and `disconnect()` do nothing: **there is no sync**, and the upload queue only grows.
-  - `currentStatus` says what is true: not connected, never synced. The settings screen then shows "Connecting to library", its
-    text for that state, for as long as there is no sync. Pages of titles deleted elsewhere stay open, because `UiStateKeeper`
-    waits for the first sync.
-  - It is not PowerSync's file format (JSON rows behind views). Step two starts from a new database file.
+The sync's logic is in **PowerSync's core extension for SQLite,** in Rust, which the SDK calls through SQL. On the .NET runtime it is
+upstream's library beside the program (`eng/PowerSyncCore.targets`). In a native program it is linked in, with SQLite itself
+(`eng/Sqlite.targets`, `eng/sqlite.c`), and every connection has it from the start.
 
-**Step two** is to back the façade with PowerSync's .NET SDK (`PowerSync.Common`), which loads the same Rust core
-extension as the other apps. First check that the extension exists for armel; if not, it has to be built.
+- **The TV's comes from [BierDav/powersync-sqlite-core](https://github.com/BierDav/powersync-sqlite-core/tree/tizen-armel).** Upstream's
+  library for ARMv7 is hard-float, and the TV's programs are soft-float. The fork builds upstream's unchanged 0.5.5 for
+  `armv7-unknown-linux-gnueabi`; its release `ci-armel-0.5.5-1` is pinned by SHA-256 in `eng/fetch-ports.py`.
+- **Moving to another version of the SDK** means the core that this version pins: `PowerSyncCore.targets`, `fetch-ports.py` and a
+  build in the fork, all three.
+- The core and the SDK are under the Apache License 2.0 (core: "Copyright 2023 Journey Mobile, Inc.").
 
-**SQLite on the TV.** The app compiles SQLite's own source into `libtvscene.so` (`eng/Sqlite.targets`), with the
-version and options of SQLitePCLRaw's package. That package (`lib.e_sqlite3` 2.1.14) has a `libe_sqlite3.so` for `linux-armel`
-too, but it is code for ARMv5 and calls the helpers an ARM kernel can map at `0xffff0fc0` (48 places). A kernel built without
-`CONFIG_KUSER_HELPERS` ends such a process, and QEMU always has them, so no test here would show it. The tests of the data layer
-on .NET still use the package's library; CI also runs them as an ARM program with this SQLite, against Tizen 9.0's glibc.
+**An older TV build's database is replaced.** Before the sync, this app kept plain tables in the same file, which PowerSync can't take
+over. Such a file is deleted and a new one made when it opens. Progress saved only there is lost; no such build could play anything.
+
+Two others were considered. PowerSync's .NET SDK uses Newtonsoft.Json and reflection throughout, and NativeAOT removes what only
+reflection reaches. A client of our own on the core would repeat what the Kotlin SDK does. HTTP-only repositories are out as well: `ui/shared`
+(11 files) and `ui/player` collect `Query.asFlow()` directly.
+
+**SQLite on the TV.** Native programs compile SQLite's own source, with the version and options of SQLitePCLRaw's package. That package
+(`lib.e_sqlite3` 2.1.14) has a `libe_sqlite3.so` for `linux-armel` too, but it is code for ARMv5 and calls the helpers an ARM kernel can
+map at `0xffff0fc0`. A kernel built without `CONFIG_KUSER_HELPERS` ends such a process, and QEMU always has them, so no test here would
+show it. The fork's build of the core looks for them in every way that code can get such an address (`tool/check_kernel_helpers.py`:
+literals, `movw` with `movt`, `mvn`), and finds none.
 
 ## expect/actual inventory
 
@@ -205,9 +212,9 @@ core/player and core/ui, ui/shared and ui/player compile with Quay's code; only 
 | `internal fun displayLanguage(tag: String): String` (ui/player) | `Locale.forLanguageTag(tag).displayLanguage` | same | `Intl.DisplayNames` | ✅ own table of 42 languages in English, else the tag; .NET would need ICU for it ([below](#what-the-app-takes-from-the-tv)) |
 | `@Composable internal fun ProvideTranslations(uiTag, content)` (core/ui, `i18n/QuayLocalization.kt`) | Schmäh | Schmäh | `content()` (no Schmäh wasm SDK) | ✅ `content()`, as on Wasm |
 | `@Composable fun quayString(resource, vararg args)` (core/ui) | Schmäh lookup | Schmäh lookup | `stringResource` | ✅ `stringResource` (bundled strings) |
-| `expect interface QuayConnectionFactory` (core/data, `sync/QuayConnectionFactory.kt`) | typealias `PersistentConnectionFactory` | typealias `PersistentConnectionFactory` | interface → `WebConnectionFactory` | ✅ interface holding the data directory (`Application.Current.DirectoryInfo.Data`) |
-| `internal fun openPowerSyncDatabase(...)` (core/data) | PowerSync | PowerSync | PowerSync web worker | ✅ `LocalPowerSyncDatabase`, without sync ([above](#powersync-and-sqldelight)) |
-| `internal fun powerSyncSqlDriver(db, scope): SqlDriver` (core/data) | PowerSync driver | PowerSync driver | `WebPowerSyncDriver` | ✅ `SqliteDriver` over the façade's connection |
+| `expect interface QuayConnectionFactory` (core/data, `sync/QuayConnectionFactory.kt`) | typealias `PersistentConnectionFactory` | typealias `PersistentConnectionFactory` | interface → `WebConnectionFactory` | ✅ typealias `PersistentConnectionFactory`, made with the data directory (`Application.Current.DirectoryInfo.Data`) |
+| `internal fun openPowerSyncDatabase(...)` (core/data) | PowerSync | PowerSync | PowerSync web worker | ✅ PowerSync ([above](#powersync-and-sqldelight)) |
+| `internal fun powerSyncSqlDriver(db, scope): SqlDriver` (core/data) | PowerSync driver | PowerSync driver | `WebPowerSyncDriver` | ✅ PowerSync driver |
 | `@Composable fun PreviewPlayerSurface(streamUrl, startPositionSeconds, muted, active, onFirstFrame, modifier)` (core/player) | media3 ExoPlayer | Nucleus `VideoPlayerSurface` | `<video>` | ✅/🚧 empty `Box`. `onFirstFrame` never fires, so the hero keeps its static backdrop. A muted preview can come later from a second Tizen player. |
 | Compose resources' generated `expect` resource collectors (core/ui, generated) | generated | generated | generated | ✅ Gradle's `jvmMainResourceCollectors`, read in place |
 
@@ -360,12 +367,17 @@ places in a copy that only it compiles (`WORKAROUNDS` in `eng/adapt-sources.py`,
 | function reference passed as a suspend function: `flow.onEach(writer::reconcile)` | ui/shared `screens/TitleActions.kt:127` | silent: `NotImplementedError` when it runs, on every page |
 | suspend lambda (`withContext`, `async`, `mapLatest`, …) that ends in a call or property declared `T?`, when the function around it returns another type: `fun …: Flow<T?> = map { withContext(context) { it.awaitAsOneOrNull() } }` | SQLDelight's `mapToOneOrNull` and `mapToOneNotNull`; ui/shared `connect/ConnectControls.kt:29` | silent: the result is cast to the return type of the function around it, `InvalidCastException`. Home fails once the library has a title |
 
+PowerSync's SDK meets a sixth, `nullable-body-suspend`: a suspend call with `T?` or `List<T>` of a type parameter as its type argument, as
+in `readLock { it.getOptionalAsync(…) }`, does not compile ("Unconsumed lowering fact on BirCallInstance"). `clrLib/PowerSync/powersync.patch`
+avoids it, with a remark at each place.
+
 What avoids them: a lambda in place of the reference, a `val` for the argument, and for the last one a `val` with its type for the lambda's
 result, or a suspend function of its own where that type is a type parameter.
 
-Two more are wrong and not used: `substring(n)` passed directly to a `CharSequence` parameter, as in `s.substring(2).split(' ')`
+Three more are wrong and not used: a string straight from a C# method as a `CharSequence`, as in `reader.ReadToEnd().split("\n")`
+(`EntryPointNotFoundException`; a `String` variable avoids it), `substring(n)` passed directly to a `CharSequence` parameter, as in `s.substring(2).split(' ')`
 (`EntryPointNotFoundException`), and a function value turned into a `fun interface`, `Handler(f)` (`InvalidCastException`). CI looks for
-both with `eng/find-dotkt-bugs.py`. ILVerify can't see any of the silent ones, so a page counts as working only once it has run.
+the last two with `eng/find-dotkt-bugs.py`. ILVerify can't see any of the silent ones, so a page counts as working only once it has run.
 
 **Finding a serializer by type at run time** (`serializer<T>()`) needs rooting under NativeAOT. It failed in the `aot` lane.
 In the data-layer and API tests, which root every Kotlin assembly, it works. Quay relies on such lookups here:
@@ -410,7 +422,8 @@ all requests with `api/openapi.yaml`.
 | Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
 | TV sign-in: pairing, declined and expired codes, several profiles and their photos, a default profile, restarting without the server, signing out; the server's address built in, saved, typed wrongly and changed | ✅ |
 | saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
-| uploading saved progress, retrying it after a 503, dropping it after a 422 | ✅, except on x64 with a JIT |
+| saved progress uploads by itself, comes again after a 503, 429 or 401 and is dropped after a 422; the server's version comes back | ✅, except on x64 with a JIT |
+| each profile syncs its own data; pausing, switching profiles and signing out end the stream; starting without the network | ✅, except on x64 with a JIT |
 
 Quay has no token refresh: a session that ends means signing in again. The Connect socket is not in `api/openapi.yaml`, so the
 fake follows `server/internal/api/connect.go`.
@@ -426,7 +439,7 @@ fail in another way, so that the name gets removed.
 only. It asks for a server's address, types one, shows the code, changes the address, signs in two profiles and picks one. Then it goes
 through the pages: Home with its rows, a film, the message in place of the player, a series and its episodes, Search, Account, Settings
 and a row of the feed as a page. It reads the texts and the focus from the semantics tree and saves a picture of each step. The library
-is filled by the test, because only the sync would bring it.
+comes through the sync while Home shows, from a fake sync service (`clrLib/tests/FakeSync`).
 
 It needs ARM: on x64 with a JIT, SQLDelight's driver can't be called ([clr-notes.md](clr-notes.md)).
 
@@ -472,15 +485,17 @@ client/app/tizen/
   eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases, and fetches the TV host's sources with AotRoots
   eng/report-errors.py     summarises a build log by missing library
   eng/MavenSources.targets compiles pinned source JARs from Maven Central
+  eng/Sqlite.targets, eng/sqlite.c, eng/PowerSyncCore.targets
+                           SQLite with PowerSync's core: inside native programs, and beside those on the .NET runtime
 ```
 
 To run the data-layer tests (.NET 10 SDK; .NET 11 as well for the ahead-of-time build):
 
 ```
 cd client/app/tizen
+eng/fetch-ports.py
 eng/generate-sources.sh data
 dotnet run --project clrLib/tests/DataTests.ktproj -c Release
-eng/fetch-ports.py --tizen-host
 dotnet publish clrLib/tests/Aot -c Release -r linux-x64 -o artifacts/aot && artifacts/aot/DataTestsAot
 ```
 
@@ -500,10 +515,7 @@ files of each run.
 
 ## Next steps
 
-1. **Sync.** A title's page takes its name, videos and episodes from the database that PowerSync fills, and so do Continue watching and
-   the library. The façade has only the local half, so on a TV those stay empty; only what comes from the server directly shows (Home's
-   first pictures and rows, Search, ratings). It needs PowerSync's core extension behind the façade, and `SyncStatus`.
-2. **The player:** ui/player's `PlayerScreen` on the TV host's player, in place of `PlayerMissing` in `QuayTizenApp.kt`.
-3. **Quay Connect,** so that a phone can operate the TV.
-4. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
+1. **The player:** ui/player's `PlayerScreen` on the TV host's player, in place of `PlayerMissing` in `QuayTizenApp.kt`.
+2. **Quay Connect,** so that a phone can operate the TV.
+3. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
    the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.

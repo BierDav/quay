@@ -74,7 +74,31 @@
          sql: String,
 --- a/commonNonWeb/com/powersync/db/driver/InternalConnectionPool.kt
 +++ b/commonNonWeb/com/powersync/db/driver/InternalConnectionPool.kt
-@@ -90,6 +90,8 @@
+@@ -4,8 +4,8 @@
+ import androidx.sqlite.execSQL
+ import com.powersync.ExperimentalPowerSyncAPI
+ import com.powersync.PersistentConnectionFactory
+-import com.powersync.PowerSyncException
+ import com.powersync.utils.JsonUtil
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.flow.MutableSharedFlow
+ import kotlinx.coroutines.flow.SharedFlow
+@@ -58,10 +58,9 @@
+         try {
+             return writeLockMutex.withLock {
+                 if (writeConnectionClosed) {
+-                    throw PowerSyncException(
+-                        message = "Cannot process connection pool request",
+-                        cause = null,
+-                    )
++                    // Not a DotKt bug: a page may still ask in the moment its profile closes. That ends its work, as in
++                    // ActiveProfileHost, but any other exception would end the app's whole UI.
++                    throw CancellationException("The database is closed")
+                 }
+ 
+                 withContext(dispatcher) {
+@@ -90,6 +89,8 @@
              // The write call will dispatch to the provided dispatcher
              write { writer ->
                  action(writer, readers)
@@ -83,6 +107,40 @@
              }
          }
      }
+--- a/commonNonWeb/com/powersync/db/driver/ReadPool.kt
++++ b/commonNonWeb/com/powersync/db/driver/ReadPool.kt
+@@ -2,7 +2,6 @@
+ 
+ import androidx.sqlite.SQLiteConnection
+ import com.powersync.ExperimentalPowerSyncAPI
+-import com.powersync.PowerSyncException
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.CoroutineScope
+@@ -58,10 +57,7 @@
+             try {
+                 available.receive()
+             } catch (e: PoolClosedException) {
+-                throw PowerSyncException(
+-                    message = "Cannot process connection pool request",
+-                    cause = e,
+-                )
++                throw e // As InternalConnectionPool.write does.
+             }
+ 
+         try {
+@@ -85,10 +81,7 @@
+                 try {
+                     obtainedConnections.add(available.receive())
+                 } catch (e: PoolClosedException) {
+-                    throw PowerSyncException(
+-                        message = "Cannot process connection pool request",
+-                        cause = e,
+-                    )
++                    throw e // As InternalConnectionPool.write does.
+                 }
+             }
+ 
 --- a/commonNonWeb/com/powersync/db/internal/ConnectionContext.nonWeb.kt
 +++ b/commonNonWeb/com/powersync/db/internal/ConnectionContext.nonWeb.kt
 @@ -64,6 +64,27 @@
