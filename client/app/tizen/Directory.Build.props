@@ -15,8 +15,8 @@
          Versions float to the newest -bierdav.<run> prerelease in the local feed. -->
     <QuayCiVersion Condition="'$(QuayCiVersion)' == ''">*-*</QuayCiVersion>
     <!-- DotKt has no stable binary interface: these are the builds made with the SDK in global.json. -->
-    <DotKtXCoroutinesVersion>[0.9.20-bierdav.5]</DotKtXCoroutinesVersion>
-    <DotKtXSerializationVersion>[0.1.1-bierdav.5]</DotKtXSerializationVersion>
+    <DotKtXCoroutinesVersion>[0.9.20-bierdav.6]</DotKtXCoroutinesVersion>
+    <DotKtXSerializationVersion>[0.1.1-bierdav.6]</DotKtXSerializationVersion>
     <DotKtXComposeCompilerVersion>[2.4.21]</DotKtXComposeCompilerVersion>
     <QuaySqliteVersion>2.1.14</QuaySqliteVersion>
   </PropertyGroup>

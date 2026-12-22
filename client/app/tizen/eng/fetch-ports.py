@@ -28,7 +28,7 @@ DOWNLOADS = HERE / "artifacts" / "feed-downloads"
 REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coil", "MaterialKolor", "haze"]
 # Repositories whose packages come from one release that stays. The rolling release of dotktx.compose is published even when its
 # tests fail, and keeps only the newest build.
-PINNED = {"dotktx.compose": "ci-clr-compose-ui-91"}
+PINNED = {"dotktx.compose": "ci-clr-compose-ui-94"}
 # BierDav/dotktx.compose.tizen, branch clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
 TIZEN_HOST = "c21b8bbf8bcc71b2f22afab4e7eccd7dd7f347d4"
 # The same, branch clr/aotroots-constructors: the tool that lists what NativeAOT must keep. Used until the branch above has it.
