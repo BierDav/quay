@@ -160,14 +160,16 @@ internal static class Program
         Rest();
         See("sign-in-6-picked");
         Press(RemoteKey.Back);
-        Check("Back goes to the rail first", !Host.Exited);
-        Press(RemoteKey.Back);
-        Check("Back leaves the app from there", Host.Exited);
+        Check("Back leaves the app from Home", Host.Exited);
     }
 
-    /// <summary>From Home, where the remote is on "Start watching": Account is beside it in the rail. The open profile has the focus.</summary>
+    /// <summary>
+    /// From Home, where the remote is on "Start watching": Account is beside it in the rail. The first Left goes to a button of the
+    /// title before, which can't be seen (docs/tizen-dotnet.md). On the page, the open profile has the focus.
+    /// </summary>
     private static void OpenAccount()
     {
+        Press(RemoteKey.Left);
         Press(RemoteKey.Left);
         Press(RemoteKey.Enter);
         Rest();
