@@ -58,16 +58,13 @@ static class SceneFactory
 /// </summary>
 static partial class Tls
 {
-    const int Now = 2;
-
-    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr dlopen(string name, int flags);
     [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)] private static partial int setenv(string name, string value, int overwrite);
 
     public static void Prepare(string? data, Action<string> log)
     {
         // .NET opens libssl.so.3 by that name later, and gets the one that is loaded.
-        if (dlopen("libssl.so.3", Now) != IntPtr.Zero) log("tls: the system's OpenSSL 3");
-        else if (dlopen("libquay-crypto.so", Now) != IntPtr.Zero && dlopen("libquay-ssl.so", Now) != IntPtr.Zero) log("tls: the app's own OpenSSL 3");
+        if (Load("libssl.so.3")) log("tls: the system's OpenSSL 3");
+        else if (Load("libquay-crypto.so") && Load("libquay-ssl.so")) log("tls: the app's own OpenSSL 3");
         else log("tls: no OpenSSL 3");
         if (data == null) return;
         try
@@ -86,4 +83,6 @@ static partial class Tls
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"tls: only the system's certificates: {e.GetType().Name}"); }
     }
+
+    static bool Load(string library) => NativeLibrary.TryLoad(library, out _);
 }
