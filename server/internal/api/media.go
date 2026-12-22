@@ -116,7 +116,9 @@ func mediaError(err error) huma.StatusError {
 	default:
 		// The client only sees 503; say why here. On 2026-12-17 it was S3
 		// part uploads timing out on a volume server behind a full uplink.
-		slog.Warn("media operation failed", "error", err)
+		if !errors.Is(err, context.Canceled) { // Else the client went away.
+			slog.Error("media operation failed", "error", err)
+		}
 		return huma.Error503ServiceUnavailable("media operation unavailable")
 	}
 }

@@ -12,8 +12,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
+import quay.telemetry.TelemetryAccount
+import quay.telemetry.androidTelemetry
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.SharedPreferencesLanguageStore
 import quay.ui.shared.pairing.TvPairingRunner
@@ -54,6 +57,8 @@ class QuayApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val telemetry = androidTelemetry(this, BuildConfig.VERSION_NAME, development = BuildConfig.DEBUG)
+        telemetry.startSaved()
         // The app went down once none of its activities is in sight: that's when the minute to play on starts.
         registerActivityLifecycleCallbacks(
             GoingDown { down ->
@@ -65,6 +70,7 @@ class QuayApplication : Application() {
         phoneAuth = PhoneAuth(this, profileHost, DatabaseDriverFactory(applicationContext))
         appScope.launch { phoneAuth.start() }
         appScope.launch { phoneAuth.keepAvatars() }
+        appScope.launch(Dispatchers.Main) { telemetry.follow(phoneAuth.state.map { it.account() }) }
         // Downloads the app was quit in the middle of carry on once a profile is open to fetch them as.
         appScope.launch {
             phoneAuth.state.first { it is PhoneAuthState.SignedIn }
@@ -102,6 +108,9 @@ class QuayApplication : Application() {
         val SYNC_PAUSE_AFTER = 60.seconds
     }
 }
+
+private fun PhoneAuthState.account(): TelemetryAccount? =
+    (this as? PhoneAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name) }
 
 /**
  * Tells [onChange] true as the last started activity stops (the app went to the background, and Android may end it
