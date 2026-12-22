@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 import org.jetbrains.skia.Canvas
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
@@ -15,11 +16,13 @@ import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
+import quay.tizen.emptyImageCache
 import quay.tizen.installImageLoader
 import tvscene.SceneEnvironment
 import tvscene.SceneHost
 import tvscene.SceneKey
 import tvscene.ScenePlayerState
+import tvscene.SceneTextInputState
 import tvscene.TvScene
 import tvscene.compose.ComposeContent
 import tvscene.skia.SkiaContent
@@ -44,8 +47,8 @@ private class QuayApplication(env: SceneEnvironment) {
 
     init {
         val data = checkNotNull(env.dataDir) { "The host gave no data folder" }
-        // tvscene.h has no name of the TV before version 3; TizenAuth then says "Samsung TV".
-        auth = TizenAuth(ActiveProfileHost(), QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), "")
+        TimeZone.useAsDefault(env.timeZone, env.utcOffsetMinutes)
+        auth = TizenAuth(ActiveProfileHost(), QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
         scope.launch { auth.state.collect { host.log(LOG_INFO, "quay: ${describe(it)}") } }
     }
@@ -73,7 +76,7 @@ private class QuayApplication(env: SceneEnvironment) {
 /** The Compose UI; Back and the media keys go to [QuayTizenRemote], which knows what they do in Quay. */
 private class QuayContent(env: SceneEnvironment, app: QuayApplication) : SkiaContent {
     private val remote = QuayTizenRemote({ env.host.exit() }, { env.host.openBrowser(it) })
-    private val compose = ComposeContent(env) { QuayTizenApp(remote, app.auth, app.scope) }
+    private val compose = ComposeContent(env, onLowMemory = ::emptyImageCache) { QuayTizenApp(remote, app.auth, app.scope) }
 
     override fun resize(width: Int, height: Int, density: Float) = compose.resize(width, height, density)
 
@@ -87,6 +90,10 @@ private class QuayContent(env: SceneEnvironment, app: QuayApplication) : SkiaCon
     }
 
     override fun playerState(state: ScenePlayerState) = compose.playerState(state)
+
+    override fun textInput(state: SceneTextInputState) = compose.textInput(state)
+
+    override fun appEvent(event: Int) = compose.appEvent(event)
 
     override fun dispose() = compose.dispose()
 

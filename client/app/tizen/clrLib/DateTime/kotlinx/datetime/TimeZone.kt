@@ -2,6 +2,7 @@ package kotlinx.datetime
 
 import System.DateTime
 import System.DateTimeOffset
+import System.TimeSpan
 import System.TimeZoneInfo
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -17,7 +18,21 @@ class TimeZone internal constructor(internal val info: TimeZoneInfo) {
     override fun toString(): String = id
 
     companion object {
-        fun currentSystemDefault(): TimeZone = TimeZone(TimeZoneInfo.Local)
+        private var default: TimeZone? = null
+
+        fun currentSystemDefault(): TimeZone = default ?: TimeZone(TimeZoneInfo.Local)
+
+        /**
+         * Not in kotlinx-datetime. The default from now on, for a system that .NET can't read it from: the zone called [zoneId],
+         * else one that is always [offsetMinutes] ahead of UTC, else .NET's own.
+         */
+        fun useAsDefault(zoneId: String?, offsetMinutes: Int?) {
+            val named = zoneId?.let { runCatching { of(it) }.getOrNull() }
+            default = named ?: offsetMinutes?.let {
+                val id = zoneId ?: "UTC offset $it min"
+                TimeZone(TimeZoneInfo.CreateCustomTimeZone(id, TimeSpan.FromMinutes(it.toDouble()), id, id))
+            }
+        }
 
         /** The zone called [zoneId], as in `Europe/Vienna`. */
         fun of(zoneId: String): TimeZone = TimeZone(TimeZoneInfo.FindSystemTimeZoneById(zoneId))

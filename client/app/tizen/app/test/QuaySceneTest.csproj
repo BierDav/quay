@@ -12,7 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Server/**" />
-    <Compile Include="$(_TizenHost)kotlin/SkiaSceneTest/HeadlessGl.cs;$(_TizenHost)kotlin/SkiaSceneTest/Screen.cs" LinkBase="Host" />
+    <Compile Include="$(_TizenHost)kotlin/SkiaSceneTest/HeadlessGl.cs;$(_TizenHost)kotlin/SkiaSceneTest/Screen.cs;$(_TizenHost)src/QuayTv/Host/TextInput.cs;$(_TizenHost)tests/SceneAbiTest/FakeTextField.cs" LinkBase="Host" />
     <ProjectReference Include="$(_TizenHost)src/TvScene/TvScene.csproj" />
   </ItemGroup>
 </Project>

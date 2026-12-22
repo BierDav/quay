@@ -78,7 +78,7 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
 - **Packaging.** Third parties may ship a .NET TPK with its own native `.so` files, called through P/Invoke.
   flutter-tizen and Avalonia's Tizen backend ship this way.
 - **Host contract.** The C# host owns the window, the GL context, the frame clock, the remote and the player. The C ABI
-  between it and the library is `native/include/tvscene.h` (dotktx.compose.tizen, branch `clr/perf-scene`), version 2. Quay's side is
+  between it and the library is `native/include/tvscene.h` (dotktx.compose.tizen, branch `clr/scene-v3`), version 3. Quay's side is
   in [`app/`](../client/app/tizen/app/README.md):
 
   | `tvscene.h` | Quay |
@@ -227,10 +227,10 @@ The app has no web page to sign in on, so another device approves the TV's code,
 | the screens (`SharedTvSignInScreen`, `SharedSignInScreen`, `SharedProfilePickerScreen`) | ✅ shared; drawn and operated in `tests/Screens` |
 | wiring in `QuayTizenApp` and `TizenSignIn`, as `WebApp` in app/web's `Main.kt` | ✅ the same; once signed in, a message says that films don't show yet, until `QuayApp` is wired |
 | the server's address (`ServerAddress.kt`) | ✅ tested; [below](#the-servers-address) |
-| the TV's name for the approval question | from the host, which can't pass it yet ([list](#what-the-host-still-has-to-provide)) |
+| the TV's name for the approval question | ✅ from the host ([list](#what-the-host-provides)) |
 
 - **The token is not encrypted.** Tizen keeps other apps out of the data folder. `Tizen.Security.SecureRepository` could encrypt the
-  file's key, but only the C# host can call it, so it would have to pass a key ([list](#what-the-host-still-has-to-provide)).
+  file's key; the host passes one that nothing uses yet ([list](#what-the-host-provides)).
 - **After a screen with nothing to focus, the arrow keys do nothing.** `TvRemoteScope` (ui/shared) passes focus on once. If nothing
   can take it then, as on the loading screen or while every button of `SharedTvSignInScreen` waits for the code, it stays on the
   root, from where Compose's arrow keys don't lead to a child. The TV build avoids it: `QuayTizenApp` gives focus to each new screen,
@@ -253,7 +253,7 @@ As in the Android app: the address saved on the TV, else the one built in, else 
 - **Asked for:** ui/shared's `SharedSignInScreen` has the address field. The screen with the code, `SharedTvSignInScreen`, has
   neither a field nor a button to change the address, so `TizenSignIn` puts a button below it; the remote's Back returns to the
   code. Android TV has both on one screen (ui/tv `TvSignIn.kt`), which isn't shared.
-- **Typing needs the host:** until `tvscene.h` passes text, only a built-in address works.
+- **Typing** uses the TV's keyboard ([below](#what-the-host-provides)). Go on the keyboard continues with the address.
 - Each profile keeps its own server, so no session is ever sent to another one.
 
 ### What the app takes from the TV
@@ -267,83 +267,38 @@ in Tizen's own .NET under QEMU: with nothing but Tizen's .NET, and with Tizen's 
 | certificates | `/etc/ssl` | Mozilla's (2026-12-03), and the TV's as well if they can be read | 0.2 MB |
 | ICU | 74 (35 MB) | not used: `InvariantGlobalization`, and own tables for the short date of an episode (English, German) and the names of 42 languages (English) | nothing |
 | SQLite | not used | 3.54.0, compiled into `libtvscene.so` | about 1.5 MB |
-| time zones | `/usr/share/zoneinfo`, `/etc/localtime` | only the TV's; without them UTC, so an episode counts as unreleased for as many hours too long as the TV is ahead of UTC | nothing |
+| time zones | `/usr/share/zoneinfo`, `/etc/localtime` | the zone from the host, with the TV's rules for it, else a fixed offset from UTC until the next start | nothing |
 
-## What the host still has to provide
+**`dlopen` is not in `libc.so.6` before glibc 2.34**, and the TV has 2.30: `DllImport("libc")` finds it on a PC and not on the TV.
+`NativeLibrary.TryLoad` works on both.
 
-What Quay needs that version 2 of `tvscene.h` (dotktx.compose.tizen, `clr/perf-scene`) doesn't have, meant as one version 3. The
-Tizen APIs named here are in Tizen.NET's reference assemblies; none of them has been tried on a TV.
+**.NET misses the skipped midnight in Chile** (2026-09-06) with Tizen's time zone files, which only have the rule for it, and is an hour
+off for that day. With a PC's files, which list every change, it is right. An episode may come an hour early there; nothing else.
 
-| | Needed for | Without it | Host's source |
+**Under QEMU**, with nothing but Tizen's .NET 6.0.9 and at 960 × 540, all parts of `app/test` pass, and so they do with Tizen's OpenSSL,
+certificates and time zones: typing the server's address, signing in two profiles over HTTPS with the remote, choosing one, a refused and a public certificate, a lost GL context, starting
+again. At rest no frame is drawn, and the process has about 400 MB, of which 124 MB are there before the library is loaded; both
+include QEMU and Mesa's software renderer. It is a measure of growth, not of what a TV will show.
+
+## What the host provides
+
+Version 3 of `tvscene.h` (dotktx.compose.tizen, `clr/scene-v3`; its `docs/clr-notes.md` describes the text input) was made from Quay's
+list. The Tizen APIs behind it compile, and the host's logic is tested without them; none of them has been tried on a TV.
+
+| | Quay's use | Without it | Host's source |
 |---|---|---|---|
-| **1. TV's name** | the approval question on the phone, and the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else `http://tizen.org/system/model_name` |
-| **2. text input** | the server's address, and Search | neither can be typed; signing in needs a built-in address | a hidden `TextField` or `InputMethodContext`, which bring up the TV's keyboard |
-| **3. app hidden, shown, low memory** | pausing the player and saving where it stands, stopping Home's animations, emptying the image cache | playback goes on or breaks when the TV switches apps; up to the last saving interval is lost | `OnPause`, `OnResume`, `OnLowMemory` |
-| 4. time zone | when an episode stops being announced as coming | .NET's own lookup (`TZ`, `/etc/localtime`), which may give UTC on a TV | `SystemSettings.LocaleTimeZone` |
-| 5. key for the saved sessions (optional) | encrypting `profiles.json` | the file is only protected by its folder | 32 random bytes kept in `SecureRepository.DataManager` |
+| TV's name | the approval question on the phone; later the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else the model |
+| text input | the server's address; later Search | nothing can be typed | a hidden `TextField`, which brings up the TV's keyboard |
+| hidden, shown, low memory | low memory empties the image cache; the UI's lifecycle goes to CREATED and back, for the player to pause and save by | | `OnPause`, `OnResume`, `OnLowMemory` |
+| time zone, offset from UTC | when an episode stops being announced as coming (`TimeZone.useAsDefault`) | .NET's own lookup, which may give UTC on a TV | `SystemSettings.LocaleTimeZone` |
+| key for the saved sessions | not used yet; could encrypt `profiles.json` | the file is only protected by its folder | 32 random bytes in `SecureRepository.DataManager` |
 
-1 to 3 are needed; 4 and 5 are cheap to add in the same version. Proposed, in the header's own rules (new members at the end, whole
-strings, no floats by value):
+- **OK opens the keyboard, focus alone doesn't:** it takes the arrow keys, so nobody could get past a field. Back closes the keyboard only.
+- **A key that is missing at one start may be back at the next,** so data that can't be decrypted must not be deleted.
+- **After "hidden" the system may end the app** without another call. What must be saved starts before the call returns.
 
-```c
-/* tvs_init_params, after locale. 64 bytes on ARM, 96 on 64-bit. */
-const char *device_name;     /* since 3: what the owner calls the TV, else its model; NULL if unknown */
-const char *time_zone;       /* since 3: IANA name, e.g. "Europe/Vienna"; NULL: the scene looks it up */
-const uint8_t *storage_key;  /* since 3: a secret of this installation, the same at every start; NULL: none */
-int32_t storage_key_size;
-uint32_t reserved2;
-
-/* tvs_host_callbacks, after video_rect. 36 and 64 bytes. */
-void (*text_input)(void *ctx, const tvs_text_input *request); /* since 3 */
-
-typedef enum { TVS_TEXT_PLAIN = 0, TVS_TEXT_URL = 1, TVS_TEXT_PASSWORD = 2, TVS_TEXT_NUMBER = 3 } tvs_text_layout;
-typedef enum { TVS_ACTION_DONE = 0, TVS_ACTION_GO = 1, TVS_ACTION_SEARCH = 2, TVS_ACTION_NEXT = 3 } tvs_text_action;
-
-/* Shows the TV's keyboard for a text field, changes its text, or hides it. 36 and 40 bytes. */
-typedef struct {
-    uint32_t struct_size;
-    int32_t session_id;   /* the field, counted up from 1; 0 hides the keyboard */
-    int32_t revision;     /* counts the requests of a session: again with the same session_id when the app changed the text */
-    int32_t layout;       /* tvs_text_layout */
-    int32_t action;       /* tvs_text_action: what the keyboard's action key says */
-    int32_t selection_start, selection_end; /* in UTF-16 units, as in C# and Kotlin */
-    uint32_t reserved;
-    const char *text;     /* the whole text */
-} tvs_text_input;
-
-typedef enum { TVS_TEXT_CHANGED = 0, TVS_TEXT_ACTION = 1, TVS_TEXT_CLOSED = 2 } tvs_text_event;
-
-/* 36 and 40 bytes. */
-typedef struct {
-    uint32_t struct_size;
-    int32_t session_id;
-    int32_t revision;     /* the newest request it includes; the scene drops older ones */
-    int32_t event;        /* tvs_text_event: also pressed the action key, or closed the keyboard */
-    int32_t selection_start, selection_end;
-    int32_t composing_start, composing_end; /* the word still being typed; both -1: none */
-    const char *text;     /* the whole text */
-} tvs_text_input_state;
-
-/* GL thread, before a frame. States between two frames may be skipped, except those with an ACTION or CLOSED event. While
- * the keyboard shows, it gets the remote's keys, not tvs_key_event_received. */
-TVS_EXPORT int32_t tvs_text_input_changed(tvs_scene *scene, const tvs_text_input_state *state);
-
-typedef enum { TVS_APP_HIDDEN = 1, TVS_APP_SHOWN = 2, TVS_APP_LOW_MEMORY = 3 } tvs_app_event_type;
-
-/* Any thread, unlike the others, because the GL thread may stop while the app is hidden. Returns at once. The host calls it
- * from OnPause before the window stops drawing. After HIDDEN the system may end the app without tvs_dispose. */
-TVS_EXPORT int32_t tvs_app_event(tvs_scene *scene, int32_t type);
-```
-
-A host of version 3 must not look for the two new functions in a scene of version 2.
-
-**Already there:** `cache_dir`. `installImageLoader` gets a folder of its own in it (`<cache_dir>/images`).
-
-**The host can do these without a new field:**
-
-- keep the screen on while a video plays, from the player state it has itself, if the TV's player doesn't do so. Android's
-  app asks for it;
-- treat `open_browser` as the way to approve a sign-in on the TV itself ("Sign in on this TV").
+**The host can do these without a new field:** keep the screen on while a video plays, from the player state it has itself, if the
+TV's player doesn't do so. Android's app asks for it.
 
 **Not needed:** the network's state (only downloads ask whether it is metered, and the TV has none), the app's version (no screen
 shows it), a safe area (`TvWindowInsets` is fixed), links into the app, and a second player for the muted previews on Home (their
@@ -605,8 +560,7 @@ errors; the run's page shows a warning. The summary also lists where DotKt's bug
    progress.
 2. **`tests/Screens` in CI,** once a DotKt release compiles all seven modules every time.
 3. **Home:** the first page, in `tests/Screens`, once composable lambdas for navigation are fixed.
-4. **`tvscene.h` version 3:** [what the host still lacks](#what-the-host-still-has-to-provide), text input first.
-5. **Platform:** a `TizenPlatformBridge`, then `QuayApp(windowInsets = TvWindowInsets)` in place of the message in `QuayTizenApp`.
-6. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
+4. **Platform:** a `TizenPlatformBridge`, then `QuayApp(windowInsets = TvWindowInsets)` in place of the message in `QuayTizenApp`.
+5. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
    the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.
-7. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.
+6. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.

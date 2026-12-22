@@ -9,6 +9,7 @@ using Quay.FakeServer;
 //   address.txt        its HTTPS address
 //   certificates/      the authority that signed its certificate
 //   polls.txt          how often an app has asked whether its code was approved
+//   pairing.txt        what the app sent when it last asked for a code
 // and it takes from answers.txt, line by line as they come, what the next such question gets (FakeQuay.AnswerNextPoll).
 var folder = Path.GetFullPath(args[0]);
 Directory.CreateDirectory(Path.Combine(folder, "certificates"));
@@ -52,6 +53,7 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     if (polls != quay.RequestCount("pollPairing"))
     {
         polls = quay.RequestCount("pollPairing");
+        File.WriteAllText(Path.Combine(folder, "pairing.txt"), quay.Last("startPairing", "body", ""));
         File.WriteAllText(Path.Combine(folder, "polls.new"), $"{polls}");
         File.Move(Path.Combine(folder, "polls.new"), Path.Combine(folder, "polls.txt"), true);
     }
