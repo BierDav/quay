@@ -1,13 +1,23 @@
 import Quay.FakeSync.FakeSync
+import com.powersync.DatabaseDriverFactory
 import com.powersync.PowerSyncDatabase
 import com.powersync.connectors.PowerSyncBackendConnector
 import com.powersync.connectors.PowerSyncCredentials
+import com.powersync.sync.SyncClientConfiguration
 import com.powersync.sync.SyncOptions
 import com.powersync.sync.SyncStatusData
+import io.ktor.client.plugins.HttpTimeout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import quay.data.repository.OfflineFirstLibraryRepository
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 private val QUICK = SyncOptions(crudThrottle = 20.milliseconds, retryDelay = 100.milliseconds)
 
@@ -57,7 +67,10 @@ private suspend fun until(what: String, met: suspend () -> Boolean) {
 private suspend fun PowerSyncDatabase.names(): String =
     getAll("SELECT name FROM people ORDER BY id") { it.getString(0).orEmpty() }.joinToString(",")
 
-private suspend fun PowerSyncDatabase.status(met: (SyncStatusData) -> Boolean): SyncStatusData = currentStatus.asFlow().first(met)
+private suspend fun PowerSyncDatabase.status(what: String, met: (SyncStatusData) -> Boolean): SyncStatusData {
+    val status = withTimeoutOrNull(10.seconds) { currentStatus.asFlow().first(met) }
+    return status ?: throw AssertionError("Not within 10 s: $what, but $currentStatus")
+}
 
 private fun FakeSync.person(id: String, name: String, bucket: String = "library") = Put(bucket, "people", id, """{"name":"$name"}""")
 
@@ -71,7 +84,7 @@ internal fun syncTests() {
                 db.connect(connector, QUICK)
                 db.waitForFirstSync()
                 assertEquals(250L, db.count("people"))
-                val status = db.status { it.connected && !it.downloading }
+                val status = db.status("connected") { it.connected && !it.downloading }
                 assertEquals(true, status.hasSynced)
                 assertEquals(true, status.lastSyncedAt != null)
 
@@ -115,13 +128,13 @@ internal fun syncTests() {
                 val connector = Connector(sync, "ann")
                 connector.refuseUploads = 1
                 db.connect(connector, QUICK)
-                db.status { it.uploadError != null }
+                db.status("the refused upload") { it.uploadError != null }
                 until("the upload") { connector.uploaded.size == 1 }
                 db.execute("INSERT INTO people(id, name) VALUES ('b', 'online')")
                 until("the second upload") { connector.uploaded.size == 2 }
                 assertEquals(listOf("PUT people/a", "PUT people/b"), connector.uploaded)
                 until("the write checkpoint") { sync.WriteCheckpoints >= 1 && db.count("ps_crud") == 0L }
-                db.status { it.uploadError == null && !it.uploading }
+                db.status("uploaded") { it.uploadError == null && !it.uploading }
 
                 sync.person("a", "from the server", "profile:ann")
                 until("the server's version") { db.names() == "from the server,online" }
@@ -160,10 +173,10 @@ internal fun syncTests() {
                 val connector = Connector(sync, "ann")
                 db.connect(connector, QUICK)
                 db.waitForFirstSync()
-                db.status { it.connected }
+                db.status("connected") { it.connected }
 
                 sync.Offline = true
-                db.status { !it.connected && it.downloadError != null }
+                db.status("offline") { !it.connected && it.downloadError != null }
                 sync.person("q", "meanwhile")
                 db.execute("INSERT INTO people(id, name) VALUES ('w', 'written offline')")
                 delay(300.milliseconds)
@@ -171,7 +184,7 @@ internal fun syncTests() {
 
                 sync.Offline = false
                 until("catching up") { db.count("people") == 22L && connector.uploaded.size == 1 }
-                db.status { it.connected && it.downloadError == null }
+                db.status("online again") { it.connected && it.downloadError == null }
                 until("the upload's return") { sync.SentOperations == 22L }
             }
             // The next start resumes too.
@@ -226,6 +239,72 @@ internal fun syncTests() {
                 db.disconnectAndClear()
                 assertEquals("", db.names())
                 assertEquals(false, db.currentStatus.hasSynced)
+            }
+        }
+    }
+
+    test("notices that nothing arrives any more, although the connection stays open") { dir ->
+        withSync { sync ->
+            sync.person("a", "one")
+            // 40 s by default, which stays below the service's own sign of life every 20 s.
+            val options = SyncOptions(
+                crudThrottle = 20.milliseconds,
+                retryDelay = 100.milliseconds,
+                clientConfiguration = SyncClientConfiguration.ExtendedConfig { install(HttpTimeout) { socketTimeoutMillis = 1500 } },
+            )
+            withPowerSync(dir) { db ->
+                db.connect(Connector(sync, "ann"), options)
+                db.waitForFirstSync()
+                delay(2.seconds)
+                assertEquals(1, sync.StreamCount, "streams, as the service shows that it is there")
+                sync.Silent = true
+                db.status("the timeout") { !it.connected && it.downloadError != null }
+                sync.person("b", "two")
+                sync.Silent = false
+                until("catching up") { db.names() == "one,two" }
+                db.status("connected") { it.connected && it.downloadError == null }
+            }
+        }
+    }
+
+    test("takes a large stream only as fast as it stores it") { dir ->
+        withSync { sync ->
+            withPowerSync(dir) { db ->
+                db.connect(Connector(sync, "ann"), QUICK)
+                db.waitForFirstSync()
+                val text = "x".repeat(256 * 1024)
+                val total = 160L * text.length
+                db.writeLock { // Nothing can be stored now.
+                    repeat(160) { sync.person("p$it", text) }
+                    var sent = -1L
+                    runBlocking {
+                        until("a pause in the stream") { delay(300.milliseconds); (sync.SentBytes == sent).also { sent = sync.SentBytes } }
+                    }
+                    assertEquals(true, sent < total / 2, "$sent of $total bytes left the service")
+                }
+                until("everything") { db.count("people") == 160L }
+                assertEquals(total, db.get("SELECT sum(length(name)) FROM people") { it.getLong(0) ?: 0L })
+                assertEquals(1, sync.StreamCount, "streams")
+            }
+        }
+    }
+
+    test("the end of the app's scope ends the stream, and the database opens again") { dir ->
+        withSync { sync ->
+            sync.person("a", "one")
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val left = PowerSyncDatabase(DatabaseDriverFactory(dir), QUAY_SCHEMA, "quay_local.db", scope)
+            left.connect(Connector(sync, "ann"), QUICK)
+            left.waitForFirstSync()
+            until("a stream") { sync.OpenStreams == 1 }
+            scope.cancel()
+            until("the stream's end") { sync.OpenStreams == 0 }
+            left.close()
+            sync.person("b", "two")
+            withPowerSync(dir) { db ->
+                assertEquals("one", db.names())
+                db.connect(Connector(sync, "ann"), QUICK)
+                until("catching up") { db.names() == "one,two" }
             }
         }
     }

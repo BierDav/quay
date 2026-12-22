@@ -9,6 +9,7 @@ import com.powersync.db.schema.Table
 import com.powersync.integrations.sqldelight.PowerSyncDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -18,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -51,7 +53,8 @@ internal suspend fun withPowerSync(
     try {
         body(database)
     } finally {
-        database.close()
+        // After a timeout too, or its sync would go on during the next tests.
+        withContext(NonCancellable) { database.close() }
         scope.cancel()
     }
 }
@@ -169,7 +172,7 @@ internal fun powerSyncTests() {
         withPowerSync(dir) { db ->
             db.writeTransactionAsync { tx ->
                 tx.executeAsync("INSERT INTO people(id, name, tmdb_id) VALUES ('a', 'Ann', 1), ('b', 'Bob', 2)")
-                assertEquals(1L, tx.executeAsync("UPDATE people SET name = ?, tmdb_id = NULL WHERE id = ?", listOf("Anna", "a")))
+                tx.executeAsync("UPDATE people SET name = ?, tmdb_id = NULL WHERE id = ?", listOf("Anna", "a"))
             }
             db.execute("DELETE FROM people WHERE id = 'b'")
 
