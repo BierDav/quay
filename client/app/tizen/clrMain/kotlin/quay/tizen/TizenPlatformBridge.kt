@@ -6,6 +6,7 @@ import System.IO.File
 import System.IO.Path
 import System.Security.Cryptography.SHA256
 import System.Text.Encoding
+import System.Threading.Monitor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,12 +70,16 @@ class FileUiStateStorage(dataDirectory: String) : UiStateStorage {
 
     override fun read(key: String): String? = file(key).let { if (File.Exists(it)) File.ReadAllText(it) else null }
 
-    override fun write(key: String, value: String, sequence: Long) = synchronized(lock) {
-        val last = written[key]
-        if (last == null || sequence > last) {
+    override fun write(key: String, value: String, sequence: Long) {
+        Monitor.Enter(lock)
+        try {
+            val last = written[key]
+            if (last != null && sequence <= last) return
             Directory.CreateDirectory(folder)
             replacePrivately(file(key), value)
             written[key] = sequence
+        } finally {
+            Monitor.Exit(lock)
         }
     }
 
