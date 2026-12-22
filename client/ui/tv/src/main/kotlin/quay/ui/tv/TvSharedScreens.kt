@@ -1,5 +1,6 @@
 package quay.ui.tv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +24,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,8 +45,10 @@ import quay.ui.resources.connect_tv_allowed
 import quay.ui.resources.connect_tv_background
 import quay.ui.resources.connect_tv_background_body
 import quay.ui.shared.QuaySession
-import quay.ui.shared.screens.SharedAccountScreen
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.SettingsGroup
 import quay.ui.shared.screens.SharedSearchScreen
+import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.theme.QuayTheme
 import androidx.tv.material3.Text as TvText
 
@@ -74,25 +77,79 @@ internal fun TvSearchScreen(
     }
 }
 
-/** The account page, reusing the phone and desktop screen: profile, sync status, watch sync and sign-out. */
+/**
+ * Who's watching, with the open profile marked: picking it goes [toHome], and picking another opens that one. Its
+ * settings button opens the [settings] over it, and Back closes them.
+ */
 @Composable
 internal fun TvAccountScreen(
     session: TvSession,
     focus: TvFocusMemory,
-    onSignOut: () -> Unit,
-    modifier: Modifier = Modifier,
+    settings: Boolean,
+    onSettings: (Boolean) -> Unit,
+    toHome: () -> Unit,
 ) {
+    val show = { shown: Boolean ->
+        onSettings(shown)
+        focus.restoreKey = TV_CONTENT_FOCUS
+    }
+    BackHandler(enabled = settings) { show(false) }
     val shared = QuaySession(
         session.name,
         session.server,
         session.store,
         session.library,
-        onSwitchProfile = session.onSwitchProfile,
+        session.error,
+        session.profiles,
     )
-    TvSharedScreen(focus, modifier) {
-        SharedAccountScreen(session = shared, platform = session.platform, onSignOut = onSignOut, signInTvs = false) {
-            session.connectAccess?.let { TvConnectSection(it) }
+    if (settings) {
+        TvSharedScreen(focus) {
+            SharedSettingsScreen(
+                profiles = session.profiles,
+                onBack = { show(false) },
+                session = shared,
+                platform = session.platform,
+                signInTvs = false,
+            ) {
+                session.connectAccess?.let { access -> SettingsGroup { TvConnectSection(access) } }
+            }
         }
+    } else {
+        TvProfilePicker(
+            profiles = session.profiles.choices,
+            error = null,
+            onPick = { if (it == shared.open) toHome() else session.profiles.actions.pick(it) },
+            onAdd = session.profiles.actions::add,
+            onSettings = { show(true) },
+            open = shared.open,
+            initialFocusModifier = Modifier.restorableFocus(focus, TV_CONTENT_FOCUS, track = false),
+        )
+    }
+}
+
+/** What shows while no profile is open: the picker, and the settings its button opens, with Back between them. */
+@Composable
+internal fun TvProfileGate(profiles: DeviceProfiles, error: String?) {
+    var settings by rememberSaveable { mutableStateOf(false) }
+    val focus = remember { TvFocusMemory(TV_CONTENT_FOCUS) }
+    val show = { shown: Boolean ->
+        settings = shown
+        focus.restoreKey = TV_CONTENT_FOCUS
+    }
+    BackHandler(enabled = settings) { show(false) }
+    if (settings) {
+        TvSharedScreen(focus, Modifier.padding(start = TvSafeHorizontal)) {
+            SharedSettingsScreen(profiles, onBack = { show(false) }, error = error, signInTvs = false)
+        }
+    } else {
+        TvProfilePicker(
+            profiles = profiles.choices,
+            error = error,
+            onPick = profiles.actions::pick,
+            onAdd = profiles.actions::add,
+            onSettings = { show(true) },
+            initialFocusModifier = Modifier.restorableFocus(focus, TV_CONTENT_FOCUS, track = false),
+        )
     }
 }
 
@@ -106,7 +163,6 @@ private fun TvConnectSection(access: TvConnectAccess) {
         onPauseOrDispose {}
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        HorizontalDivider()
         Text(quayString(Res.string.connect_open), style = MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 16.dp)) {

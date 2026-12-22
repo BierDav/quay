@@ -2,11 +2,13 @@ package quay.web
 
 import com.powersync.connectors.PowerSyncCredentials
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
@@ -22,8 +24,9 @@ import quay.data.profiles.refreshAvatars
 import quay.data.profiles.savedAvatar
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.QuayConnectionFactory
+import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
-import quay.ui.shared.screens.toChoice
+import quay.ui.shared.screens.toChoices
 
 internal sealed interface WebAuthState {
     data object Starting : WebAuthState
@@ -43,8 +46,8 @@ internal class WebApiException(message: String) : IllegalStateException(message)
  * Signs in to the Quay server this page was loaded from, through the same quickme.at OpenID Connect flow as the
  * apps: `/auth/login` sends the browser to the identity provider, which returns to this page with a one-time code
  * that is exchanged (with the PKCE verifier kept in `sessionStorage`) for a Quay session token kept in
- * `localStorage`. Several profiles may be signed in this way, each with its own token; with several, the page asks at
- * every start which one to open, and only that one reaches the server.
+ * `localStorage`. Several profiles may be signed in this way, each with its own token; with several and no
+ * default among them, the page asks at every start which one to open, and only that one reaches the server.
  */
 internal class WebAuth(
     private val host: ActiveProfileHost,
@@ -54,6 +57,10 @@ internal class WebAuth(
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<WebAuthState>(WebAuthState.Starting)
     val state = mutableState.asStateFlow()
+    private val mutableProfiles = MutableStateFlow<List<ProfileChoice>>(emptyList())
+
+    /** The profiles signed in here, the open one among them. */
+    val profiles = mutableProfiles.asStateFlow()
     private var currentSession: SavedProfile? = null
 
     private val mutablePairCode = MutableStateFlow<String?>(null)
@@ -78,6 +85,7 @@ internal class WebAuth(
         val verifier = sessionGet(KEY_VERIFIER)
         sessionRemove(KEY_VERIFIER)
         val profiles = loadProfiles()
+        mutableProfiles.value = profiles.toChoices()
         val canGoBack = profiles.profiles.isNotEmpty()
         val only = profiles.atStartup()
         mutableState.value = when {
@@ -93,7 +101,7 @@ internal class WebAuth(
                 connect(session)
             }
 
-            only != null -> recover(WebAuthState.SignedOut("Could not open your profile.")) { connect(only) }
+            only != null -> recover(notOpened(profiles, only)) { connect(only) }
 
             canGoBack -> choosing(profiles)
 
@@ -128,31 +136,57 @@ internal class WebAuth(
         }
     }
 
-    /** Opens [choice], one of the profiles signed in here, with its own session. */
+    /** What the screens do with the profiles signed in here, each in [scope]. */
+    fun actions(scope: CoroutineScope) = object : ProfileActions {
+        override fun pick(profile: ProfileChoice) {
+            scope.launch { choose(profile) }
+        }
+
+        override fun add() {
+            scope.launch { addProfile() }
+        }
+
+        override fun setDefault(profile: ProfileChoice?) {
+            scope.launch { openAtStartup(profile) }
+        }
+
+        override fun signOut(profile: ProfileChoice) {
+            scope.launch { this@WebAuth.signOut(profile) }
+        }
+    }
+
+    /** Whether a profile is open or being picked, rather than one opening or signing in just now. */
+    private fun canLeaveProfile() =
+        mutableState.value is WebAuthState.ChoosingProfile || mutableState.value is WebAuthState.SignedIn
+
+    /** Opens [choice], one of the profiles signed in here, with its own session, closing the one open. */
     suspend fun choose(choice: ProfileChoice) = mutex.withLock {
-        if (mutableState.value !is WebAuthState.ChoosingProfile) return@withLock
+        if (!canLeaveProfile()) return@withLock
         val profiles = loadProfiles()
         val profile = profiles.find(choice.server, choice.id) ?: return@withLock
+        if (currentSession?.sameAs(profile) == true) return@withLock
         mutableState.value = WebAuthState.Starting
         mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
-            connect(profile).also { saveProfiles(profiles.using(profile)) }
+            closeProfile()
+            openKept(profile, profiles.using(profile))
         }
     }
 
-    /** Closes the open profile, everything of it, and asks which profile to open. */
-    suspend fun switchProfile() = mutex.withLock {
-        if (mutableState.value !is WebAuthState.SignedIn) return@withLock
-        mutableState.value = WebAuthState.Starting
-        closeProfile()
-        mutableState.value = choosing(loadProfiles())
+    /** Opens [choice] at startup from now on, without asking who is watching; null asks again. */
+    suspend fun openAtStartup(choice: ProfileChoice?) = mutex.withLock {
+        val profiles = loadProfiles()
+        val kept = profiles.withDefault(choice?.let { profiles.find(it.server, it.id) })
+        // Not kept, it shows as it was.
+        if (runCatching { saveProfiles(kept) }.isFailure) return@withLock
+        val picker = mutableState.value as? WebAuthState.ChoosingProfile
+        if (picker != null) mutableState.value = choosing(kept, picker.error)
     }
 
-    /** Signs in another profile, beside those signed in here. */
+    /** Signs in another profile, beside those signed in here; the one open closes for it. */
     suspend fun addProfile() = mutex.withLock {
-        if (mutableState.value is WebAuthState.ChoosingProfile) {
-            mutableState.value =
-                WebAuthState.SignedOut(canGoBack = true)
-        }
+        if (!canLeaveProfile()) return@withLock
+        closeProfile()
+        mutableState.value = WebAuthState.SignedOut(canGoBack = true)
     }
 
     /** Leaves signing in another profile for the profiles signed in here. */
@@ -176,7 +210,7 @@ internal class WebAuth(
         val paired = session.toSavedProfile()
         // The session is kept only once its profile opened, so a failure leaves nothing behind to retry it with.
         mutableState.value = recover(WebAuthState.SignedOut("Sign-in failed. Try again.", signedOut.canGoBack)) {
-            connect(paired).also { saveProfiles(loadProfiles().signedIn(paired)) }
+            openKept(paired, loadProfiles().signedIn(paired))
         }
         mutableState.value is WebAuthState.SignedIn
     }
@@ -194,21 +228,33 @@ internal class WebAuth(
         )
     }
 
-    /** Signs the open profile out of this browser; the other profiles signed in here stay. */
-    suspend fun signOut() = mutex.withLock {
-        val active = mutableState.value as? WebAuthState.SignedIn ?: return@withLock
-        val session = currentSession ?: return@withLock
-        mutableState.value = recover(active.copy(error = "Could not sign out.")) {
+    /** Signs [choice] out of this browser, open or not; the other profiles signed in here stay. */
+    suspend fun signOut(choice: ProfileChoice) = mutex.withLock {
+        val before = mutableState.value
+        val profiles = loadProfiles()
+        val session = profiles.find(choice.server, choice.id) ?: return@withLock
+        val open = currentSession?.sameAs(session) == true
+        val failed = when (before) {
+            is WebAuthState.SignedIn -> before.copy(error = "Could not sign out. Try again when online.")
+            is WebAuthState.ChoosingProfile -> before.copy(error = "Could not sign out. Try again when online.")
+            else -> return@withLock
+        }
+        mutableState.value = recover(failed) {
             withApi(session.token) { client ->
                 val response = client.auth.revokeSession()
                 if (!response.success && response.status != HTTP_UNAUTHORIZED) {
                     throw WebApiException("Session revocation failed")
                 }
             }
+            // Read again: another tab may have changed them meanwhile.
             val left = loadProfiles().signedOut(session)
             saveProfiles(left)
-            closeProfile()
-            if (left.profiles.isEmpty()) WebAuthState.SignedOut() else choosing(left)
+            if (open) closeProfile()
+            when {
+                !open && before is WebAuthState.SignedIn -> before.copy(error = null)
+                left.profiles.isEmpty() -> WebAuthState.SignedOut()
+                else -> choosing(left)
+            }
         }
     }
 
@@ -229,9 +275,16 @@ internal class WebAuth(
         return withApi(session.token, block)
     }
 
+    /** What shows when [only] couldn't open at startup: the picker, if there are others to open instead. */
+    private fun notOpened(profiles: SavedProfiles, only: SavedProfile): WebAuthState = if (profiles.profiles.size > 1) {
+        choosing(profiles, "Could not open ${only.name}'s profile.")
+    } else {
+        WebAuthState.SignedOut("Could not open your profile.")
+    }
+
     /** The profiles signed in here, as the picker shows them, and [error] if opening one failed. */
     private fun choosing(profiles: SavedProfiles, error: String? = null) = WebAuthState.ChoosingProfile(
-        profiles.profiles.map { it.toChoice() },
+        profiles.toChoices(),
         error,
     )
 
@@ -240,6 +293,19 @@ internal class WebAuth(
         if (currentSession == null) return
         currentSession = null
         host.signOut(connections, clearPersistedSession = false)
+    }
+
+    /**
+     * Opens [session] and keeps [profiles]; when keeping them fails, the profile closes again, so what shows as
+     * failed is not open behind it.
+     */
+    private suspend fun openKept(session: SavedProfile, profiles: SavedProfiles): WebAuthState.SignedIn {
+        val signedIn = connect(session)
+        runCatching { saveProfiles(profiles) }.onFailure {
+            closeProfile()
+            throw it
+        }
+        return signedIn
     }
 
     private suspend fun connect(session: SavedProfile): WebAuthState.SignedIn {
@@ -318,6 +384,7 @@ internal class WebAuth(
         localSet(KEY_PROFILES, profiles.encode())
         // The single session kept before goes: from now on the list is all there is.
         listOf(KEY_PROFILE, KEY_NAME, KEY_TOKEN).forEach(::localRemove)
+        mutableProfiles.value = profiles.toChoices()
     }
 
     private suspend fun recover(fallback: WebAuthState, block: suspend () -> WebAuthState): WebAuthState = try {

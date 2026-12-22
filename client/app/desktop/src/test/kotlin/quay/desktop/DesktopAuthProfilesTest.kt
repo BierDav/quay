@@ -2,7 +2,6 @@ package quay.desktop
 
 import com.powersync.DatabaseDriverFactory
 import com.sun.net.httpserver.HttpServer
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -27,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -88,7 +88,7 @@ class DesktopAuthProfilesTest {
     }
 
     @Test
-    fun `with several profiles it asks at start, opens only the one picked, and switches back to the picker`() =
+    fun `with several profiles it asks at start, opens only the one picked, and switches to another`() =
         runBlocking<Unit> {
             prefs.put("profiles", SavedProfiles().signedIn(ada).signedIn(grace).encode())
             auth.start()
@@ -103,17 +103,57 @@ class DesktopAuthProfilesTest {
             // Only Grace reaches the server now; what Ada left running gets no answer with Grace's session.
             assertFailsWith<IOException> { auth.withSignedInApi(ada.profileId) { } }
 
-            auth.switchProfile()
-            assertIs<DesktopAuthState.ChoosingProfile>(auth.state.value)
+            // Picking another closes the one open; picking the one open leaves it as it is.
+            auth.choose(ProfileChoice(ada.profileId, ada.name, origin))
+            assertEquals(ada.profileId, assertIs<DesktopAuthState.SignedIn>(auth.state.value).store.profileId.value)
             assertFailsWith<IOException> { auth.withSignedInApi(grace.profileId) { } }
+            val store = assertIs<DesktopAuthState.SignedIn>(auth.state.value).store
+            auth.choose(ProfileChoice(ada.profileId, ada.name, origin))
+            assertSame(store, assertIs<DesktopAuthState.SignedIn>(auth.state.value).store)
         }
+
+    @Test
+    fun `the default profile opens at startup without asking, and another can still be picked`() = runBlocking<Unit> {
+        prefs.put("profiles", SavedProfiles().signedIn(ada).signedIn(grace).encode())
+        auth.start()
+        auth.openAtStartup(ProfileChoice(grace.profileId, grace.name, origin))
+        val picker = assertIs<DesktopAuthState.ChoosingProfile>(auth.state.value)
+        assertEquals(listOf(false, true), picker.profiles.map { it.default })
+
+        val restarted = DesktopAuth(host, DatabaseDriverFactory(), prefs, dbDir)
+        restarted.start()
+        assertEquals("Grace", assertIs<DesktopAuthState.SignedIn>(restarted.state.value).name)
+        restarted.choose(ProfileChoice(ada.profileId, ada.name, origin))
+        assertEquals("Ada", assertIs<DesktopAuthState.SignedIn>(restarted.state.value).name)
+        assertEquals(listOf(false, true), restarted.profiles.value.map { it.default })
+    }
+
+    @Test
+    fun `signing out a profile that isn't open leaves the open one as it is`() = runBlocking<Unit> {
+        prefs.put("profiles", SavedProfiles().signedIn(ada).signedIn(grace).encode())
+        auth.start()
+        auth.choose(ProfileChoice(ada.profileId, ada.name, origin))
+        val store = assertIs<DesktopAuthState.SignedIn>(auth.state.value).store
+        auth.signOut(ProfileChoice(grace.profileId, grace.name, origin))
+
+        assertTrue(calls.any { it == "DELETE /v1/auth/session Bearer token-grace" }, "calls: $calls")
+        assertTrue(calls.none { it == "DELETE /v1/auth/session Bearer token-ada" }, "calls: $calls")
+        assertSame(store, assertIs<DesktopAuthState.SignedIn>(auth.state.value).store)
+        assertEquals(listOf("Ada"), auth.profiles.value.map { it.name })
+        assertEquals(
+            listOf(ada.profileId),
+            SavedProfiles.decode(prefs.get("profiles", null)).profiles.map {
+                it.profileId
+            },
+        )
+    }
 
     @Test
     fun `signing one profile out keeps the others, and adding one can go back to the picker`() = runBlocking<Unit> {
         prefs.put("profiles", SavedProfiles().signedIn(ada).signedIn(grace).encode())
         auth.start()
         auth.choose(ProfileChoice(ada.profileId, ada.name, origin))
-        auth.signOut()
+        auth.signOut(ProfileChoice(ada.profileId, ada.name, origin))
 
         // The server heard Ada's sign-out, with her token and nobody else's.
         assertTrue(calls.any { it == "DELETE /v1/auth/session Bearer token-ada" }, "calls: $calls")
@@ -151,13 +191,9 @@ class DesktopAuthProfilesTest {
             assertTrue(calls.none { it.endsWith("token-grace") }, "calls: $calls")
 
             auth.choose(ProfileChoice(grace.profileId, grace.name, origin))
-            withTimeout(10.seconds) {
-                while (SavedProfiles.decode(prefs.get("profiles", null)).profiles.last().avatar?.blurHash == null) {
-                    delay(20)
-                }
-            }
-            auth.switchProfile()
-            pickerWith("https://id.example/ada.png", "https://id.example/grace-2.png")
+            val shown = listOf("https://id.example/ada.png", "https://id.example/grace-2.png")
+            withTimeout(10.seconds) { auth.profiles.first { all -> all.map { it.avatarUrl } == shown } }
+            assertEquals("hash", SavedProfiles.decode(prefs.get("profiles", null)).profiles.last().avatar?.blurHash)
             keeping.cancel()
         }
 

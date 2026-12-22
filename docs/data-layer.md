@@ -183,8 +183,9 @@ core/api
 
 Build a debug APK with `cd client && ./gradlew :app:android:assembleDebug`.
 Install it on an Android phone, enter the HTTPS address of a deployed Quay
-server, and sign in through its configured OIDC provider. In Account, the app
-shows the active profile and whether the initial library sync has completed.
+server, and sign in through its configured OIDC provider. In Account, the
+settings button opens a page that shows the active profile and whether the
+initial library sync has completed.
 Restart the app to verify that the session and offline library survive, then
 sign out to revoke the session and clear the local profile database.
 
