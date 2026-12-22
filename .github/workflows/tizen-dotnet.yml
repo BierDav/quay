@@ -142,7 +142,9 @@ jobs:
         run: dotnet build tests/Api $BUILD -o artifacts/api
       - name: Compile with NativeAOT
         if: matrix.mode == 'NativeAOT'
-        run: dotnet publish tests/Api/Aot $BUILD -r ${{ matrix.rid }} -o artifacts/api
+        run: |
+          dotnet publish tests/Api/Aot $BUILD -r ${{ matrix.rid }} -o artifacts/api
+          ls -l artifacts/api/ApiTestsAot
       - name: Test
         timeout-minutes: 5
         run: ${{ matrix.mode == 'NativeAOT' && 'artifacts/api/ApiTestsAot' || 'dotnet artifacts/api/ApiTests.dll' }}
