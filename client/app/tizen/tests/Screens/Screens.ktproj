@@ -1,9 +1,9 @@
 <Project Sdk="DotKt.Sdk">
   <!--
-    The TV app's screens: signing in, typing the server's address, picking a profile, and all pages. Drawn into pictures, operated
+    The TV app's screens: signing in, typing the server's address, picking a profile, all pages, the player and the error page. Drawn into pictures, operated
     with the remote's keys, against the fake server of ../Api. Aot/ compiles it ahead of time.
     Needs libskiko (ci-clr-native-desktop of BierDav/skiko) next to the program:
-      Screens <folder for the pictures>
+      Screens <folder for the pictures> [height of the pictures]
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -17,8 +17,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Quay.Tizen.ktproj" />
+    <ProjectReference Include="../../app/scene/QuayScene.ktproj" />
     <ProjectReference Include="../Api/FakeServer/FakeServer.csproj" />
     <ProjectReference Include="../../clrLib/tests/FakeSync/FakeSync.csproj" />
+    <PackageReference Include="DotKtX.Compose.Tizen.SceneApi" Version="$(QuayCiVersion)" />
+    <PackageReference Include="DotKtX.Compose.Tizen.Player.Kt" Version="$(QuayCiVersion)" />
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
   </ItemGroup>

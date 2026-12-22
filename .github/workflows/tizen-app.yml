@@ -146,6 +146,50 @@ jobs:
         if: matrix.rid == 'linux-x64'
         with: { name: test, path: client/app/tizen/out-test }
 
+  # tests/Screens as a program for the TV's processor: Quay's pages and the player, with the remote's keys.
+  pages:
+    name: Pages (linux-armel)
+    needs: tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "25" }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x\n11.0.x" }
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - uses: actions/download-artifact@v4
+        with: { name: tools, path: client/app/tizen }
+      - name: Install the linker
+        run: sudo apt-get update -q && sudo apt-get install -yq lld llvm clang libarchive-tools >/dev/null
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py && eng/fetch-ports.py --app
+      - name: Generate sources
+        run: eng/generate-sources.sh all
+      - name: Compile
+        run: |
+          mkdir build pack && tar -xzf rootfs-build.tar.gz -C build
+          gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
+          dotnet publish tests/Screens/Aot -c Release -o screens -r linux-arm -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build \
+            -p:SkikoDir=$PWD/artifacts/skiko/linux-armel -p:QuayOnlyAvailablePackages=true > build.log 2>&1 \
+            || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; eng/report-errors.py build.log all; exit 1; }
+          cp artifacts/skiko/linux-armel/libskiko.so screens/ && ls -l screens
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "quay-tizen9-armel-${{ hashFiles('client/app/tizen/eng/fetch-ports.py') }}" }
+      - name: Test
+        run: |
+          artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
+          chmod +x qemu-arm && mkdir pictures
+          timeout 3000 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pages-linux-armel, path: client/app/tizen/pictures }
+
   test:
     name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }})
     needs: library

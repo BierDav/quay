@@ -1,0 +1,99 @@
+import dotktx.compose.tizen.player.TvPlayers
+import tvscene.SceneHost
+import tvscene.ScenePlayerCommand
+import tvscene.ScenePlayerState
+import tvscene.SceneTextInput
+import tvscene.SceneTrack
+
+private const val DURATION_MS = 7_200_000L
+
+/** The TV host with a player that has no video: a clock which runs while it plays, two audio and two subtitle tracks. */
+internal class FakePlayer : SceneHost {
+    /** What the app asked for, such as "seek 90000". */
+    val asked = ArrayList<String>()
+
+    /** Where the video shows: "x y width height", or "" while it is hidden. */
+    var place = ""
+        private set
+    var left = false
+        private set
+    var positionMs = 0L
+        private set
+    var playing = false
+        private set
+    private var request = 0
+    private var command = 0L
+    private var seek = 0L
+    private var audio = 0
+    private var subtitle = -1
+    private var ticks = 0
+
+    val isOpen: Boolean get() = request != 0
+
+    override fun player(command: ScenePlayerCommand) {
+        this.command = command.commandId
+        when (command.type) {
+            1 -> {
+                asked.add("open ${command.url}")
+                request = command.requestId
+                positionMs = command.positionMs
+                playing = command.flag
+                seek = 0
+                audio = 0
+                subtitle = -1
+            }
+            2 -> {
+                asked.add("close")
+                request = 0
+                playing = false
+            }
+            3 -> {
+                asked.add("play")
+                playing = true
+            }
+            4 -> {
+                asked.add("pause")
+                playing = false
+            }
+            5 -> {
+                asked.add("seek ${command.positionMs}")
+                positionMs = command.positionMs
+                seek = command.commandId
+            }
+            6 -> audio = command.track
+            7 -> subtitle = command.track
+        }
+    }
+
+    /** Once a frame. The TV says how it stands a few times a second. */
+    fun frame(milliseconds: Int) {
+        if (request == 0) return
+        if (playing) positionMs += milliseconds
+        ticks++
+        if (ticks % 6 != 0) return
+        TvPlayers.deliver(
+            ScenePlayerState(
+                requestId = request, phase = 2, playWhenReady = playing, buffering = false, videoWidth = 1920, videoHeight = 800,
+                selectedAudio = audio, selectedSubtitle = subtitle, volume = 1f, rate = 1f, positionMs = positionMs, durationMs = DURATION_MS,
+                audioTracks = arrayOf(SceneTrack(0, "en", "Stereo"), SceneTrack(1, "de", "Stereo")),
+                subtitleTracks = arrayOf(SceneTrack(0, "en", null), SceneTrack(1, "de", null)),
+                cue = if (subtitle >= 0) "A subtitle\nin two lines" else null, error = null, errorKind = 0, commandId = command, seekId = seek,
+                bufferedStartMs = 0, bufferedEndMs = positionMs + 30_000, isLive = false, seekableStartMs = 0, seekableEndMs = 0,
+            ),
+        )
+    }
+
+    override fun videoRect(mode: Int, x: Int, y: Int, width: Int, height: Int) {
+        place = if (mode == 2) "" else "$x $y $width $height"
+    }
+
+    override fun log(level: Int, message: String) = println("      log $level: $message")
+
+    override fun exit() {
+        left = true
+    }
+
+    override fun openBrowser(url: String) = Unit
+
+    override fun textInput(request: SceneTextInput) = Unit
+}
