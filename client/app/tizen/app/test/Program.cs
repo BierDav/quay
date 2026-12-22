@@ -89,7 +89,7 @@ internal static class Program
         Host.Field!.Type("http://quay.example.test");
         Remote("Return");
         Check("Go closes it", !Host.TextInput.IsOpen);
-        Rest();
+        Rest(5);
         See("ask-2-refused");
         Remote("Return");
         Check("the address is still there", Host.Field.Opened is { Text: "http://quay.example.test" });
@@ -102,7 +102,7 @@ internal static class Program
     private static void SignIn(long before)
     {
         Shows("asking for the server");
-        Rest();
+        Rest(5);
         Remote("Return");
         Check("OK on the address opens the keyboard", Host.Field is { Shown: true });
         Host.Field!.Type(File.ReadAllText(Path.Combine(_server, "address.txt")));
@@ -226,10 +226,11 @@ internal static class Program
     private static void Shows(string state) => Check($"it is {state}", Wait(() => Host.State == state));
 
     /// <summary>Until nothing is drawn for a while: the focus ring looks twice a second where to go.</summary>
-    private static void Rest()
+    /// <param name="calls">fewer where a text field has the focus: its cursor blinks</param>
+    private static void Rest(int calls = 20)
     {
         var quiet = 0;
-        Check("it comes to rest", Wait(() => (quiet = Frame() ? 0 : quiet + 1) > 20));
+        Check("it comes to rest", Wait(() => (quiet = Frame() ? 0 : quiet + 1) > calls));
     }
 
     private static void Press(RemoteKey key)
