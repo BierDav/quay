@@ -15,8 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Quay.Tizen.ktproj" />
-    <!-- Takes the place of the player package's own copy, which may be older than the files above. -->
-    <ProjectReference Include="$(_TizenKotlin)SceneApi/SceneApi.ktproj" />
+    <PackageReference Include="DotKtX.Compose.Tizen.SceneApi" Version="$(QuayCiVersion)" />
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
   </ItemGroup>

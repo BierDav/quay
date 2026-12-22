@@ -21,6 +21,7 @@ import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
 import quay.data.profiles.refreshAvatars
 import quay.data.profiles.savedAvatar
+import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.QuayConnectionFactory
 import quay.ui.shared.pairing.QuayTvPairingApi
@@ -73,6 +74,9 @@ class TizenAuth(
     /** The profiles signed in here, the open one among them. */
     val profiles: StateFlow<List<ProfileChoice>> = mutableProfiles.asStateFlow()
     private var currentSession: SavedProfile? = null
+
+    /** The open profile's library. */
+    val library: LibraryRepository get() = host.libraryRepository
 
     /** Opens the default or only profile kept here, or asks which one or to sign in. Works without the server. */
     suspend fun start() = mutex.withLock {

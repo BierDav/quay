@@ -240,7 +240,7 @@ private fun progressTests() {
         }
     }
 
-    test("uploads saved progress, and again after a failure", DotKtBugs.X64_TYPESPEC ?: DotKtBugs.NULLABLE_ELVIS) { dir ->
+    test("uploads saved progress, and again after a failure", DotKtBugs.X64_TYPESPEC) { dir ->
         withQuay { quay ->
             quay.signIn()
             withProfile(quay, dir) { host ->
@@ -264,7 +264,7 @@ private fun progressTests() {
         }
     }
 
-    test("drops progress the server refuses for good", DotKtBugs.X64_TYPESPEC ?: DotKtBugs.NULLABLE_ELVIS) { dir ->
+    test("drops progress the server refuses for good", DotKtBugs.X64_TYPESPEC) { dir ->
         withQuay { quay ->
             quay.signIn()
             val rejected = mutableListOf<Int>()

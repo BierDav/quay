@@ -6,6 +6,7 @@ name: Tizen .NET (DotKt)
 # - api runs core/api, core/data and signing in on the TV against a fake server on the same machine and compares what they
 #   exchange with api/openapi.yaml.
 # Both must pass. Tests that a DotKt bug breaks are marked with its name, and fail once they pass (clrLib/tests/Harness.kt).
+# - screens draws every page of Quay and signing in, operated with the remote, against the same server. Must pass.
 # - compile builds Quay's own modules against the CLR ports from the BierDav forks. core/* must compile. All seven modules may
 #   fail: DotKt 0.9.41 mixes up local variables of different files, so any change to a source can break or repair that build
 #   (docs/clr-notes.md). The job summary lists the places where DotKt's known bugs make the compiled code wrong.
@@ -74,6 +75,8 @@ jobs:
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
           key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Download DotKt, and the tool that lists what NativeAOT must keep
+        run: eng/fetch-ports.py ${{ matrix.mode == 'NativeAOT' && '--tizen-host' || '--sdk' }}
       - name: Generate the SQLDelight database
         run: eng/generate-sources.sh data
       - name: Test on the .NET runtime
@@ -84,9 +87,6 @@ jobs:
       - name: Verify the compiled code
         if: matrix.mode == 'runtime'
         run: eng/check-il.py artifacts/data/{DataTests,Quay.*}.dll
-      - name: Download the tool that lists what NativeAOT must keep
-        if: matrix.mode == 'NativeAOT'
-        run: eng/fetch-ports.py --tizen-host
       - name: Compile with NativeAOT
         if: matrix.mode == 'NativeAOT'
         run: dotnet publish clrLib/tests/Aot -c Release -r ${{ matrix.rid }} -o artifacts/aot
@@ -229,3 +229,48 @@ jobs:
           path: |
             client/app/tizen/build.log
             client/app/tizen/artifacts-ports.md
+
+  screens:
+    # On ARM: on x64 with a JIT SQLDelight's driver can't be called (docs/clr-notes.md), and the pages need the database.
+    name: Screens and pages (linux-arm64, runtime)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py
+      - name: Generate sources
+        run: eng/generate-sources.sh all
+      - name: Compile
+        run: |
+          dotnet build tests/Screens -c Debug -o artifacts/screens > build.log 2>&1 \
+            || { grep -E 'error' build.log | sort -u | cut -c1-600 | head -40; exit 1; }
+          gh release download ci-clr-native-desktop -R BierDav/skiko -p libskiko-linux-arm64.so -O artifacts/screens/libskiko.so
+      - name: Test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 libfontconfig1 >/dev/null
+          mkdir pictures && timeout 600 dotnet artifacts/screens/Screens.dll pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens-linux-arm64, path: client/app/tizen/pictures }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens-program
+          retention-days: 3
+          path: |
+            client/app/tizen/artifacts/screens
+            !client/app/tizen/artifacts/screens/libskiko.so

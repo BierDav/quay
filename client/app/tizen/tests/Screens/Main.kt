@@ -19,6 +19,7 @@ import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.NativeReleaseQueue
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
+import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
 import quay.tizen.installImageLoader
@@ -97,7 +98,7 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     private val host = ClrComposeHost({ work.post(it) }, WIDTH, HEIGHT, 1f, platform)
 
     init {
-        host.setContent { QuayTizenApp(tizen, auth, scope) }
+        host.setContent { QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope) }
     }
 
     fun frames(count: Int) {
@@ -163,7 +164,7 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
 
     /** Presses [keys] in turn until the remote is on the element with [text]: where it starts depends on how fast the code came. */
     fun goTo(text: String, keys: List<Key>) {
-        for (i in 0..5) if (text !in focused()) press(keys[i % keys.size])
+        for (i in 0..11) if (text !in focused()) press(keys[i % keys.size])
         check(text in focused()) { "The remote doesn't reach \"$text\", it is on ${focused()}" }
     }
 
@@ -219,6 +220,49 @@ private fun withTv(builtIn: String, dir: String, pictures: String, body: (Tv) ->
 
 private fun expect(expected: Any?, actual: Any?, what: String) =
     check(expected == actual) { "$what: expected $expected, was $actual" }
+
+/** Every page of Quay, one after the other in the same run, each reached with the remote. */
+private fun pages(tv: Tv) {
+    screen("Home opens for the profile") {
+        tv.waitForText("Bob")
+        tv.goTo("Bob", listOf(Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("Matrix")
+        tv.waitForText("Im Trend")
+        tv.picture("8-home")
+    }
+    screen("a title opens from Home, and Back returns") {
+        tv.goTo("More", listOf(Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("Overview")
+        tv.picture("9-title")
+        tv.back()
+        tv.waitForText("Im Trend")
+        expect(false, tv.left, "left the app")
+    }
+    screen("Search opens and finds something") {
+        tv.goTo("Search", listOf(Key.DirectionLeft, Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitForText("Search movies and shows")
+        tv.picture("10-search")
+        tv.goTo("[]", listOf(Key.DirectionRight, Key.DirectionUp))
+        tv.type("matrix")
+        tv.waitForText("Results")
+        tv.picture("11-results")
+    }
+    screen("Account opens") {
+        tv.goTo("Account", listOf(Key.DirectionLeft, Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitForText("Alice Ö.")
+        tv.picture("12-account")
+    }
+    screen("Settings open") {
+        tv.goTo("Settings", listOf(Key.DirectionRight, Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitForText("Settings")
+        tv.picture("13-settings")
+    }
+}
 
 fun main(args: Array<String>) {
     val pictures = args[0]
@@ -291,13 +335,9 @@ fun main(args: Array<String>) {
             tv.goTo("Bob", listOf(Key.DirectionRight))
             tv.press(Key.Enter)
             tv.waitFor("Bob's profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
-            tv.waitForText("Signed in as Bob")
-            tv.picture("8-signed-in")
-            check("Profiles" in tv.focused()) { "The remote is on ${tv.focused()}" }
-            tv.press(Key.Enter)
-            tv.waitForText("Who’s watching?")
         }
     }
+    withTv(server.Url, data, pictures) { tv -> pages(tv) }
     server.Dispose()
     println(if (failed == 0) "All passed" else "$failed failed")
     if (failed > 0) System.Environment.Exit(1)
