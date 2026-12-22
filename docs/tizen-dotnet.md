@@ -127,10 +127,10 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 | ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.17) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
 | ktor-client-okhttp / cio / js | engines for the other targets | replaced | the CLR engine in `DotKtX.Io.Ktor.Client` |
 | ktor-client-mock, turbine, kotlinx-coroutines-test | tests | not needed | — |
-| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.10) | `DotKtX.Koin.*` |
-| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | 🟡 BierDav/coil `ci-clr-dotkt` has `DotKtX.Okio`, `DotKtX.Coil3`, `.Network`, `.Singleton` (0.1.0-bierdav.15); ❌ `.Compose`, `.Network.Ktor3` and `.Svg`. Image decoding goes through skiko's `Image.makeFromEncoded`, as on desktop. | `DotKtX.Coil3.*` |
-| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ❌ unowned. Blur uses skiko `RuntimeEffect`/`ImageFilter`. | `DotKtX.ChrisBanes.Haze`. Fallback: a no-blur `hazeEffect` shim, which the TV can afford to lose. |
-| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.11) | `DotKtX.MaterialKolor.Utilities` |
+| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.12) | `DotKtX.Koin.*` |
+| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | 🟡 BierDav/coil `ci-clr-dotkt` has `DotKtX.Okio`, `DotKtX.Coil3`, `.Network`, `.Singleton` (0.1.0-bierdav.16; decoding images needs .18 or newer); ❌ `.Compose`, `.Network.Ktor3` and `.Svg`. The app has to add `KtorNetworkFetcherFactory()` and `SvgDecoder.Factory()` to the `ImageLoader` itself. Image decoding goes through skiko's `Image.makeFromEncoded`, as on desktop. | `DotKtX.Coil3.*` |
+| haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ✅ BierDav/haze `ci-clr-dotkt` (0.1.0-bierdav.2) | `DotKtX.Haze`, `DotKtX.Haze.Blur` |
+| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.12) | `DotKtX.MaterialKolor.Utilities` |
 | powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player` (0.1.0-bierdav.14); Quay's `PlayerSession` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player` lists what Quay uses. |
@@ -348,14 +348,13 @@ fail in another way, so that the name gets removed.
 
 **core/player** compiles. **core/ui** compiles without `theme/QuayTheme.kt`, which needs Material 3 and the resources' `Font`.
 
-**All six modules:** 2,331 errors, all but four because of a missing library:
+**All six modules:** 2,252 errors, all but four because of a missing library:
 
 | Missing | Imports | Uses |
 |---|---|---|
 | Compose Foundation | 64 | 202 |
 | Compose Material 3 | 45 | 193 |
 | Compose Material icons | 54 | 102 |
-| haze | 8 | 23 |
 | coil (Compose, ktor and SVG parts) | 4 | 10 |
 | kotlinx-datetime | 4 | 5 |
 | Compose resources: `Font`, `painterResource` | 2 | 3 |
@@ -411,7 +410,7 @@ report above. It does not fail when Quay does not compile.
    maps kills the native program, and the loop bug hits downloads, the stream cache and saving progress.
 2. **Compose Foundation, Material 3 and the icons,** then `Font` and `painterResource` in the resources package. They
    finish core/ui and open the way to ui/shared.
-3. **haze, kotlinx-datetime, navigation3's UI and Coil's Compose part** for ui/shared and ui/player.
+3. **kotlinx-datetime, navigation3's UI and Coil's Compose part** for ui/shared and ui/player.
 4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
    armel.
 5. **Sign-in and platform:** `TizenAuth` (pairing from a phone, as `WebTvSignIn` does) and a `TizenPlatformBridge`, then
