@@ -436,10 +436,12 @@ dotnet build tests/Screens -o artifacts/screens
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
 
-What the pages showed about the shared code. All three are the same on the JVM, so they are not the port's, and stay as they are here:
+What the pages showed about the shared code. All four are the same on the JVM, so they are not the port's, and stay as they are here:
 
 - **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
   of it. Beside the rail it works.
+- **Left from "Start watching" goes to a button that can't be seen,** that of the title before. OK opens that title. Only the next Left
+  reaches the rail.
 - **When the player closes over a page, the rail gets the focus,** not the button that opened it.
 - **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
 
