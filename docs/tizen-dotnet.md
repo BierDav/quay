@@ -1,6 +1,6 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
-Status: **all of Quay's shared code compiles to .NET. core/api, core/data and signing in work there; the screens don't yet,**
+Status: **Quay's shared code compiles to .NET, though not reliably yet. core/api, core/data and signing in work there; the screens don't yet,**
 because of [DotKt bugs](#dotkt-bugs-that-quays-code-runs-into). Nothing has run on a TV.
 
 - `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
@@ -263,12 +263,14 @@ The shared code stays as it is: the fixes should go into DotKt. The sites are fr
 `find-dotkt-bugs.py` scans the compiler's own output and `check-il.py` verifies the compiled assembly with ILVerify; CI runs both on
 all six modules. Loops and mixed widths need the first, wrong values the second.
 
-**The two that matter most:**
+**The three that matter most:**
 
 - **No page opens.** `entry<QuayRoute.Home> { … }` in ui/shared `QuayApp.kt` hands navigation3 a `ComposableLambda` where a .NET
   delegate is needed: "Object of type 'ComposableLambdaImpl' cannot be converted to type 'System.Func`4'". A program with nothing but
   an `entryProvider` fails the same way. A `val` for the lambda, `addEntryProvider` and an own inline function don't help, so this
   needs a fix in DotKt or the Compose port.
+- **Compiling all six modules is a matter of luck.** The compiler mixes up local variables of different files
+  ([clr-notes.md](clr-notes.md)), so a harmless source change can stop the build. core/* alone compiles.
 - **`a ?: b` makes 12 methods invalid,** the only ones of 13,220 that .NET's JIT refuses. They include `heroWatch`,
   `PlayerScaffold`, opening a video and `QuayUploadConnector.uploadTransaction`, so **saved progress cannot be uploaded yet**.
 
@@ -283,6 +285,7 @@ NativeAOT's compiler crashes; the three function references passed as a `fun int
 | `a ?: b` with two nullable numbers or Booleans | 14 | `InvalidProgramException` |
 | composable lambda passed to a generic member of another library (`entry<T> { … }`) | 6, all pages | `ArgumentException` |
 | default argument that reads another library's internal object | 4 | `FieldAccessException` with a JIT; fine with NativeAOT |
+| `f.takeIf { … }` on a function value | 2 | `InvalidCastException` |
 | function value passed as a `fun interface` | 3 | does not compile; worked around |
 | suspend lambda in the arguments of `this(…)` or `super(…)` | 1 | does not compile; worked around |
 | mixed-width arithmetic compared directly | up to 4 | `InvalidCastException` |
@@ -290,6 +293,7 @@ NativeAOT's compiler crashes; the three function references passed as a `fun int
 | `a?.b()` giving a nullable number or Boolean from generic code | 1 | wrong values, or `InvalidProgramException`; NativeAOT may not compile it; worked around |
 | composable with a nullable enum parameter, or an enum with a default | 0 | silent: not redrawn when only that enum changes |
 | in a suspend function, `for` over a range or array, or `repeat`, that doesn't suspend itself and has an expression that can leave it (`?: return`, `!!`, `require(…)`) | 0 | silent: evaluated once, before the loop; does not compile if it uses the loop variable |
+| in a suspend function, `f(a(), b() ?: return)`, `a() + b.filter { … }` and the like | 6, all harmless | silent: `b` runs before `a()`. The worst: `download/StreamCache.kt:868` may retry a failed file early |
 | `level!!.ordinal`, or comparing `level!!` with `<`, `>` or `compareTo`, on a nullable enum | 0 | silent: wrong value |
 | lambda passed as a `fun interface` with a `@Composable` method, such as `BasicTextField`'s `decorator` | 0 | `InvalidCastException`; `object : TextFieldDecorator { … }` works |
 | `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
@@ -331,6 +335,9 @@ and Compose never skips those. So Quay has none.
 check that (tried with a small C# program), so the TV build should not be affected, but the screens can't be tried on desktop .NET. 4 places: `darkColorScheme(…)` in
 core/ui `theme/QuayTheme.kt:75`, which every screen needs, and `SizeTransform(…)` in ui/shared `connect/ConnectBar.kt` (2) and
 `connect/ConnectOverlay.kt` (1).
+
+**`takeIf` on a function value** always throws `InvalidCastException`. 2 places, both in ui/shared: `screens/SharedSettingsScreen.kt:217`,
+so the settings don't open, and `screens/SharedTitleScreen.kt:1127`, the episodes of a show.
 
 **Arithmetic compared directly, when its left operand is the narrower type** (`int * float >= x`), throws
 `InvalidCastException`. Swapping the operands or using a `val` avoids it. 4 candidates: ui/shared `screens/LogoInk.kt:76`
@@ -393,7 +400,7 @@ fake follows `server/internal/api/connect.go`.
 Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
 fail in another way, so that the name gets removed.
 
-**All six modules** compile, with the TV wiring in `clrMain`. No screen has run: see
+**All six modules** have compiled, with the TV wiring in `clrMain`, but not after every change to the sources. No screen has run: see
 [the DotKt bugs](#dotkt-bugs-that-quays-code-runs-into).
 
 ## Layout
@@ -441,8 +448,8 @@ dotnet artifacts/api/ApiTests.dll && eng/check-contract.py artifacts/api/request
 After `fetch-ports.py` finds newer packages, build once with `--force`: NuGet otherwise keeps the versions it had.
 
 `.github/workflows/tizen-dotnet.yml` (push to `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
-and both test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`, which must work, and lists
-in its summary where DotKt's bugs hit.
+and both test programs must pass. Another job compiles Quay with `QuayModules=data` and `core`, which must work, and `all`, which may
+fail. Its summary lists where DotKt's bugs hit.
 
 ## Next steps
 

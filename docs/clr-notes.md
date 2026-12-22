@@ -46,6 +46,12 @@ These are findings from building Quay's shared code with DotKt in `.github/workf
   element", "load unknown var"). A separate statement `if (x == null) return` is right, except in an inlined lambda such as
   `repeat`'s. `while`, `for` over a list and a loop that suspends itself are right too. `check-il.py` doesn't see it; Quay had none
   on 2026-12-22.
+- **"cannot bind exact foreign star member `kotlin.collections.List.startReplaceGroup`"** and the like in a large project: `bir2cir`
+  remembers the types of local variables by generated name (`dotkt$local541`) for the whole compilation, but those names repeat from
+  file to file (`_dependentLocalTypes` in `ForeignStarProjectionBinding`). A variable then gets the type of another file's, so any
+  source change can cause the error or make it go away. Clearing the names after each file fixes it. To build with a patched
+  compiler: `-p:DotKtBir2Cir=…/bir2cir.dll`.
+- **`f.takeIf { … }` on a function value** throws `InvalidCastException`, whatever its type. `if (…) f else null` works.
 - **`level!!` on a nullable enum:** `level!!.ordinal` is always 1, and `<`, `>` and `compareTo` are wrong. `level?.ordinal`, smart
   casts, `level!!.name` and `when (level!!)` are right.
 - **`map == otherMap` in a NativeAOT program** ends it with SIGTRAP when ilc 11.0.0 compiled it. That is a .NET bug
