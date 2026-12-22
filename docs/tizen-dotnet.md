@@ -1,14 +1,13 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
-Status: **core/api and core/data work on desktop .NET, core/player and most of core/ui compile, the screens do not yet.**
-Nothing has run on a TV.
+Status: **all of Quay's shared code compiles to .NET. core/api, core/data and signing in work there; the screens don't yet,**
+because of [DotKt bugs](#dotkt-bugs-that-quays-code-runs-into). Nothing has run on a TV.
 
 - `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
   generated `QuayDatabase` on Linux and macOS ([data layer](#powersync-and-sqldelight)).
 - `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
   core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
-- The screens wait for Compose Material 3, the last of the CLR ports, which are being written in the BierDav forks.
-  `.github/workflows/tizen-dotnet.yml` compiles Quay against what they have published and reports what is missing.
+- Every library Quay needs has a CLR port in the BierDav forks. `.github/workflows/tizen-dotnet.yml` compiles Quay against them.
 - The Gradle build and the other apps are unchanged.
 
 This route runs the shared Compose UI natively on the TV. Kotlin is compiled to .NET IL by DotKt (0.9.41), Compose
@@ -112,10 +111,10 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 |---|---|---|---|
 | kotlin stdlib (2.5.0) | everything | DotKt 0.9.41; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
 | kotlinx-coroutines-core (1.11.0) | everything; since the merge also `channels.ReceiveChannel` and `Flow.debounce` | ✅ published upstream (0.9.19) | `DotKtX.Coroutines` |
-| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.82); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
+| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.83); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
 | compose-ui (1.13.0) | core/ui, core/player, ui/* | ✅ **dotktx.compose**, with text and skiko. skiko's native library must be armel. | `DotKtX.AndroidX.Compose.Ui`, `DotKtX.JetBrains.Skiko` |
 | compose-animation, compose-foundation (1.13.0) | ui/* | ✅ **dotktx.compose** | `DotKtX.AndroidX.Compose.Animation`, `…Foundation` |
-| compose-material3 (1.13.0) | core/ui, ui/* (39 files) | ❌ **dotktx.compose** has not published it | `DotKtX.AndroidX.Compose.Material3` |
+| compose-material3 (1.13.0) | core/ui, ui/* (39 files) | ✅ **dotktx.compose**, since build 83 | `DotKtX.AndroidX.Compose.Material3` |
 | compose-material-icons-extended (1.7.3) | ui/shared (19 files), ui/player (3); 53 icons | ✅ taken from upstream: `eng/material-icons.py` copies the icons the shared code imports from Google's sources (Apache 2.0) and fails if one is missing | none; compiled into the app |
 | compose-material3-adaptive (+layout, +navigation), navigation-suite (1.3.0 / 1.13.0) | declared on ui/shared, but **no commonMain imports** | not needed | drop from the TV build |
 | compose-components-resources (1.13.0) | core/ui (`Res`, strings, fonts, drawables), ui/shared | ✅ **dotktx.compose** | `DotKtX.JetBrains.Compose.Components.Resources`. The generated `Res` comes from Gradle in CI, and the JVM resource collectors serve as the CLR actuals. Resource files must be readable from the TPK's `res/`. |
@@ -177,7 +176,7 @@ which is within the TV's 2.30.
 
 Every `expect` in Quay's client modules (`grep -rn 'expect ' client --include='*.kt'`), with its actuals and the
 CLR decision. The CLR actuals live in `client/app/tizen/clrMain/kotlin/` (✅ written, 🚧 stub). Those of core/data,
-core/player and core/ui compile with Quay's code; those of ui/shared and ui/player have not been compiled yet.
+core/player and core/ui, ui/shared and ui/player compile with Quay's code; only those of core/data have run.
 
 | expect (module, file) | Android | JVM (macOS) | Wasm (browser) | CLR (Tizen) |
 |---|---|---|---|---|
@@ -207,9 +206,9 @@ The app has no web page to sign in on, so another device approves the TV's code,
 | Part | State |
 |---|---|
 | codes, polling, new codes after a declined or expired one, retrying (`TvPairing`, `TvPairingRunner` in ui/shared) | ✅ shared code, tested on .NET |
-| which profile is signed in; several profiles, switching, signing out (`clrMain/…/tizen/auth/TizenAuth.kt`, WebAuth's counterpart) | ✅ tested against the fake server |
+| which profile is signed in; several profiles and their photos, switching, signing out (`clrMain/…/tizen/auth/TizenAuth.kt`, WebAuth's counterpart) | ✅ tested against the fake server |
 | keeping the sessions (`ProfileStore.kt`) | ✅ `profiles.json` in the app's data folder, readable by the app only, replaced in one step |
-| the screens (`SharedTvSignInScreen`, `SharedProfilePickerScreen`) | shared; need Compose Material 3 |
+| the screens (`SharedTvSignInScreen`, `SharedProfilePickerScreen`) | shared; they compile |
 | wiring in `QuayTizenApp`, as `WebApp` in app/web's `Main.kt` | to do, with the screens |
 | the server's address | **to decide.** `TizenAuth` takes it as a parameter. The old launcher had it built in (`QUAY_TV_URL`), Android TV lets people type it. |
 | the TV's name for the approval question | from the host; Tizen has `http://tizen.org/feature/platform.model_name`. `tvscene.h` has no field for it yet. |
@@ -261,26 +260,36 @@ JSON is not affected: kotlinx.serialization writes `true` and `90.0`.
 ### DotKt bugs that Quay's code runs into
 
 The shared code stays as it is: the fixes should go into DotKt. The sites are from a source search on 2026-12-22.
-`find-dotkt-bugs.py`, which scans the compiler's own output, finds the same sites in core/api, core/data, core/player and
-core/ui, and nothing in `clrLib` and its tests. It can't scan ui/shared and ui/player until they compile.
+`find-dotkt-bugs.py` scans the compiler's own output and `check-il.py` verifies the compiled assembly with ILVerify; CI runs both on
+all six modules. Loops and mixed widths need the first, wrong values the second.
 
-`check-il.py` verifies the compiled assemblies with ILVerify. In core/api, core/data, core/player and core/ui (without
-`QuayTheme.kt`) it finds `QuayUploadConnector.uploadTransaction`, a `?:` site, so **saved progress cannot be uploaded yet**,
-and `StreamCache.save`. Neither tool sees everything: loops and mixed widths need the first, wrong values the second. CI runs both.
+**The two that matter most:**
+
+- **No page opens.** `entry<QuayRoute.Home> { … }` in ui/shared `QuayApp.kt` hands navigation3 a `ComposableLambda` where a .NET
+  delegate is needed: "Object of type 'ComposableLambdaImpl' cannot be converted to type 'System.Func`4'". A program with nothing but
+  an `entryProvider` fails the same way. A `val` for the lambda, `addEntryProvider` and an own inline function don't help, so this
+  needs a fix in DotKt or the Compose port.
+- **`a ?: b` makes 12 methods invalid,** the only ones of 13,220 that .NET's JIT refuses. They include `heroWatch`,
+  `PlayerScaffold`, opening a video and `QuayUploadConnector.uploadTransaction`, so **saved progress cannot be uploaded yet**.
 
 Only a bug that stops the build is worked around, in a copy that only the TV build compiles (`WORKAROUNDS` in
-`eng/adapt-sources.py`). Today that is `containsAll` in core/data `download/Hls.kt:104` and `:105`, and
-`download/StreamCache.kt:209`, on which NativeAOT's compiler crashes.
+`eng/adapt-sources.py`): `containsAll` in core/data `download/Hls.kt:104` and `:105`; `download/StreamCache.kt:209`, on which
+NativeAOT's compiler crashes; the three function references passed as a `fun interface`; and ui/shared
+`connect/ConnectServer.kt:43`, a suspend lambda in the arguments of `this(…)`.
 
 | Pattern | Sites | What happens |
 |---|---|---|
 | suspend call inside `try` in a loop | 9 | silent: runs only once |
 | `a ?: b` with two nullable numbers or Booleans | 14 | `InvalidProgramException` |
-| function value passed as a `fun interface` | 3 | does not compile |
-| mixed-width arithmetic compared directly | up to 3 | `InvalidCastException` |
-| `containsAll` with a computed argument, on a computed list | 2 | does not compile |
-| `a?.b()` giving a nullable number or Boolean from generic code | 1 | wrong values, or `InvalidProgramException`; NativeAOT may not compile it |
-| composable with a nullable enum parameter, or an enum with a default | 1 | silent: not redrawn when only that enum changes |
+| composable lambda passed to a generic member of another library (`entry<T> { … }`) | 6, all pages | `ArgumentException` |
+| default argument that reads another library's internal object | 4 | `FieldAccessException` with a JIT; fine with NativeAOT |
+| function value passed as a `fun interface` | 3 | does not compile; worked around |
+| suspend lambda in the arguments of `this(…)` or `super(…)` | 1 | does not compile; worked around |
+| mixed-width arithmetic compared directly | up to 4 | `InvalidCastException` |
+| `containsAll` with a computed argument, on a computed list | 2 | does not compile; worked around |
+| `a?.b()` giving a nullable number or Boolean from generic code | 1 | wrong values, or `InvalidProgramException`; NativeAOT may not compile it; worked around |
+| composable with a nullable enum parameter, or an enum with a default | 0 | silent: not redrawn when only that enum changes |
+| in a suspend function, `for` over a range or array, or `repeat`, that doesn't suspend itself and has an expression that can leave it (`?: return`, `!!`, `require(…)`) | 0 | silent: evaluated once, before the loop; does not compile if it uses the loop variable |
 | `level!!.ordinal`, or comparing `level!!` with `<`, `>` or `compareTo`, on a nullable enum | 0 | silent: wrong value |
 | `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
 
@@ -310,18 +319,21 @@ a single `?: 0` are fine. In a chain like `a ?: b ?: 0`, the first `?:` is one o
 **`a?.b()` that gives a nullable number or Boolean from generic code,** such as `map?.get(key)` on a `Map<String, Long>?` or
 `list?.firstOrNull()`, gives wrong values or invalid code. If `a` is a parameter or a local `val`, only comparing the result with
 `==` or `!=` is right. If `a` is anything else (a property, a `var`, a call), only the result of an inlined lambda is wrong.
-`if (map == null) null else map.get(key)` works; putting the result in a `val` does not. 1 place: core/data `download/StreamCache.kt:209`, which the TV build works around. ILVerify finds no other in
-core/api, core/data, core/player and core/ui. In ui/shared and ui/player no `?.` call has this shape, by a source search and a test
-program with the shapes that come close.
+`if (map == null) null else map.get(key)` works; putting the result in a `val` does not. 1 place: core/data `download/StreamCache.kt:209`, which the TV build works around. ILVerify finds no other.
 
 **A composable with a nullable enum parameter, or an enum parameter with a default,** is not drawn again when only that enum
-changes. 1 place: ui/player `PlayerOptions.kt:102`, `PlayerOptionsDrawer(panel: PlayerPanel?)`. The player's side card for audio
-and subtitles, settings or "Play on" would not open, switch or close until something else about it changes. `titleLength` in
-ui/shared (`screens/SharedTitleScreen.kt:621`) has such a parameter too, but returns a value, and Compose never skips those.
+changes. This only concerns enums that become .NET enums. One whose entries have properties becomes a class and is fine, such as
+`PlayerPanel` in ui/player `PlayerOptions.kt:102`. `titleLength` in ui/shared (`screens/SharedTitleScreen.kt:621`) returns a value,
+and Compose never skips those. So Quay has none.
+
+**A default argument that reads another library's internal object** throws `FieldAccessException` on ordinary .NET. NativeAOT doesn't
+check that (tried with a small C# program), so the TV build should not be affected, but the screens can't be tried on desktop .NET. 4 places: `darkColorScheme(…)` in
+core/ui `theme/QuayTheme.kt:75`, which every screen needs, and `SizeTransform(…)` in ui/shared `connect/ConnectBar.kt` (2) and
+`connect/ConnectOverlay.kt` (1).
 
 **Arithmetic compared directly, when its left operand is the narrower type** (`int * float >= x`), throws
-`InvalidCastException`. Swapping the operands or using a `val` avoids it. 3 candidates: ui/shared `screens/LogoInk.kt:76`
-and `:79`, ui/player `PlayerSession.kt:804`.
+`InvalidCastException`. Swapping the operands or using a `val` avoids it. 4 candidates: ui/shared `screens/LogoInk.kt:76`
+and `:79`, ui/player `PlayerSession.kt:804` and `PlayerScaffold.kt:597` (a double tap, so never with a remote).
 
 **A function value passed as a `fun interface`**, whether a variable or a reference like `keeper::setStack`, stops the build when
 the interface is in another assembly ("SAM conversion has no projected CLR delegate target or operand"). In the same
@@ -370,7 +382,7 @@ all requests with `api/openapi.yaml`.
 | home page, title, ratings, library, search | ✅ |
 | reading and writing progress, and a sync transaction, over the API | ✅ |
 | Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
-| TV sign-in: pairing, declined and expired codes, several profiles, restarting without the server, signing out | ✅ |
+| TV sign-in: pairing, declined and expired codes, several profiles and their photos, restarting without the server, signing out | ✅ |
 | saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
 | uploading saved progress, retrying it after a 503, dropping it after a 422 | ❌ known: `?:` in `QuayUploadConnector.kt:84` |
 
@@ -380,10 +392,8 @@ fake follows `server/internal/api/connect.go`.
 Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
 fail in another way, so that the name gets removed.
 
-**core/player** compiles. **core/ui** compiles without `theme/QuayTheme.kt`, which needs Material 3.
-
-**All six modules:** 1,205 errors, all in files that import Compose Material 3 (45 different imports in 193 places), the last
-library that is missing.
+**All six modules** compile, with the TV wiring in `clrMain`. No screen has run: see
+[the DotKt bugs](#dotkt-bugs-that-quays-code-runs-into).
 
 ## Layout
 
@@ -430,15 +440,16 @@ dotnet artifacts/api/ApiTests.dll && eng/check-contract.py artifacts/api/request
 After `fetch-ports.py` finds newer packages, build once with `--force`: NuGet otherwise keeps the versions it had.
 
 `.github/workflows/tizen-dotnet.yml` (push to `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
-and both test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`, and writes the
-report above. It does not fail when Quay does not compile.
+and both test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`, which must work, and lists
+in its summary where DotKt's bugs hit.
 
 ## Next steps
 
-1. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): `?:` stops uploading progress, and the loop bug
-   hits downloads, the stream cache and saving progress.
-2. **Compose Material 3,** the last missing library.
-3. **ui/shared and ui/player,** which then have every library they need, and wiring `TizenAuth` to the sign-in screens.
+1. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): composable lambdas for navigation, without which no
+   page opens; `?:`, which breaks the player, Home and uploading progress; and the loop bug in downloads, the stream cache and saving
+   progress.
+2. **Drawing the first screen,** without a TV: `QuayTizenApp` as a native program that renders into a bitmap.
+3. **Wiring `TizenAuth`** to the sign-in screens.
 4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
    armel.
 5. **Platform:** a `TizenPlatformBridge`, [what sign-in still lacks](#signing-in-on-the-tv), and a call to `installImageLoader`

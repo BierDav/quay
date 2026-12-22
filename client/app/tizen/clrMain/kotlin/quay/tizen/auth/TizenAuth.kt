@@ -5,6 +5,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.api.QuayApiClient
@@ -14,12 +17,15 @@ import quay.data.di.QuaySessionConfig
 import quay.data.model.ProfileId
 import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
+import quay.data.profiles.refreshAvatars
+import quay.data.profiles.savedAvatar
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.QuayConnectionFactory
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.TvPairing
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.screens.ProfileChoice
+import quay.ui.shared.screens.toChoice
 
 sealed interface TizenAuthState {
     data object Starting : TizenAuthState
@@ -78,11 +84,40 @@ class TizenAuth(
             profileId = session.profile.id,
             name = session.profile.displayName ?: session.profile.username,
             token = session.token,
+            avatar = session.profile.savedAvatar(),
         )
         // Kept only once its profile opened, so a failure leaves nothing behind.
         val failed = TizenAuthState.SignedOut("Sign-in failed. Try again.", signedOut.canGoBack)
         mutableState.value = recover(failed) { connect(paired).also { profiles.save(load().signedIn(paired)) } }
         mutableState.value is TizenAuthState.SignedIn
+    }
+
+    /**
+     * Keeps the photos the picker shows, for as long as it runs: the open profile's is asked for each time it opens,
+     * and on the picker only those never asked for, so a profile that isn't open stays quiet otherwise.
+     */
+    suspend fun keepAvatars() {
+        state.map {
+            when (it) {
+                is TizenAuthState.ChoosingProfile -> it::class
+                is TizenAuthState.SignedIn -> it.store
+                else -> null
+            }
+        }.distinctUntilChanged().collectLatest { showing ->
+            if (showing == null) return@collectLatest
+            val asked = mutex.withLock {
+                val open = currentSession
+                if (open != null) listOf(open) else load().profiles.filter { it.avatar == null }
+            }
+            refreshAvatars(asked, ask = { profile, block -> withApi(profile.token, block) }) { profile, avatar ->
+                mutex.withLock {
+                    val kept = load().withAvatar(profile, avatar)
+                    profiles.save(kept)
+                    val picker = mutableState.value as? TizenAuthState.ChoosingProfile
+                    if (picker != null) mutableState.value = choosing(kept, picker.error)
+                }
+            }
+        }
     }
 
     /** Opens [choice], one of the profiles signed in here, with its own session. */
@@ -152,7 +187,7 @@ class TizenAuth(
     }
 
     private fun choosing(kept: SavedProfiles, error: String? = null) =
-        TizenAuthState.ChoosingProfile(kept.profiles.map { ProfileChoice(it.profileId, it.name, it.server) }, error)
+        TizenAuthState.ChoosingProfile(kept.profiles.map { it.toChoice() }, error)
 
     private suspend fun closeProfile() {
         if (currentSession == null) return

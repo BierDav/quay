@@ -6,7 +6,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
 import quay.tizen.auth.ProfileStore
@@ -33,6 +36,8 @@ private class Tv(server: FakeQuay, dir: String) {
         auth.pair(runner)
         return auth.state.first { it is TizenAuthState.SignedIn } as TizenAuthState.SignedIn
     }
+
+    fun keepAvatars() = scope.launch { auth.keepAvatars() }
 
     suspend fun close() {
         scope.cancel()
@@ -127,6 +132,31 @@ fun tizenAuthTests() {
                 tv.auth.signOut()
                 assertEquals("Bearer session-1", quay.server.Last("revokeSession", "headers", "Authorization"))
                 assertEquals(listOf(BOB), tv.auth.choosing().profiles.map { it.id })
+            }
+        }
+    }
+
+    test("TV: keeps the profiles' photos for the picker") { dir ->
+        withQuay { quay ->
+            withTv(quay.server, dir) { tv ->
+                val store = ProfileStore(dir)
+                tv.auth.start()
+                quay.server.AnswerNextPoll("approved")
+                tv.signInByPhone()
+                assertEquals(null, store.load().profiles.single().avatar?.url)
+                tv.keepAvatars()
+                withTimeout(10_000) { while (store.load().profiles.single().avatar?.url == null) delay(20) }
+
+                // As a version without photos kept it.
+                val kept = store.load()
+                store.save(kept.copy(profiles = kept.profiles.map { it.copy(avatar = null) }))
+                tv.auth.switchProfile()
+                val shown = withTimeout(10_000) {
+                    tv.auth.state.first { it is TizenAuthState.ChoosingProfile && it.profiles.single().avatarUrl != null }
+                } as TizenAuthState.ChoosingProfile
+                assertEquals("https://photos.example.com/alice.jpg", shown.profiles.single().avatarUrl)
+                assertEquals("LEHV6nWB2yk8pyo0adR*.7kCMdnj", shown.profiles.single().avatarBlurHash)
+                assertEquals("session-1", store.load().profiles.single().token)
             }
         }
     }
