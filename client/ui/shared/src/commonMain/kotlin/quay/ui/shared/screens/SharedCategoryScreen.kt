@@ -85,7 +85,7 @@ fun SharedCategoryScreen(
                 .fillMaxSize()
                 .padding(pagePadding()),
         ) {
-            CategoryTopBar(title = title, onBack = onBack)
+            PageTopBar(title, onBack, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
             if (isLocal) {
                 LocalCategoryGrid(
                     source = source,
@@ -108,9 +108,9 @@ fun SharedCategoryScreen(
 }
 
 @Composable
-private fun CategoryTopBar(title: String, onBack: () -> Unit) {
+internal fun PageTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -23,23 +23,42 @@ data class SavedProfile(
     fun sameAs(other: SavedProfile): Boolean = server == other.server && profileId == other.profileId
 }
 
+/** Which profile is meant, whatever its session: [profileId] on [server]. */
+@Serializable
+data class ProfileKey(val server: String, val profileId: String)
+
 /**
- * The profiles signed in on this device, in the order they were added, and the one in use last. Each comes from its
+ * The profiles signed in on this device, in the order they were added, the one in use last, and the one to open at
+ * startup without asking ([default]), if any. Each comes from its
  * own sign-in and keeps its own token, so one profile never reaches another's data: switching opens the other
  * profile's session, never this one's under another name.
  */
 @Serializable
-data class SavedProfiles(val profiles: List<SavedProfile> = emptyList(), val last: String? = null) {
+data class SavedProfiles(
+    val profiles: List<SavedProfile> = emptyList(),
+    val last: String? = null,
+    val default: ProfileKey? = null,
+) {
     /** [profile] signed in (again): kept, in place of an older session of the same profile, and the one in use. */
     fun signedIn(profile: SavedProfile): SavedProfiles {
         val index = profiles.indexOfFirst { it.sameAs(profile) }
         val kept = if (index < 0) profiles + profile else profiles.toMutableList().also { it[index] = profile }
-        return SavedProfiles(kept, profile.profileId)
+        return copy(profiles = kept, last = profile.profileId)
     }
 
     /** [profile] signed out: its session is forgotten, and no profile is in use until one is picked. */
-    fun signedOut(profile: SavedProfile): SavedProfiles =
-        SavedProfiles(profiles.filterNot { it.sameAs(profile) }, last.takeUnless { it == profile.profileId })
+    fun signedOut(profile: SavedProfile): SavedProfiles = SavedProfiles(
+        profiles.filterNot { it.sameAs(profile) },
+        last.takeUnless { it == profile.profileId },
+        default.takeUnless { isDefault(profile) },
+    )
+
+    /** [profile] opened at startup from now on, without asking; null to ask again. */
+    fun withDefault(profile: SavedProfile?): SavedProfiles =
+        copy(default = profile?.let { ProfileKey(it.server, it.profileId) })
+
+    /** Whether [profile] opens at startup without asking. */
+    fun isDefault(profile: SavedProfile): Boolean = default == ProfileKey(profile.server, profile.profileId)
 
     /** [profile] in use from now on. */
     fun using(profile: SavedProfile): SavedProfiles = copy(last = profile.profileId)
@@ -56,10 +75,10 @@ data class SavedProfiles(val profiles: List<SavedProfile> = emptyList(), val las
         profiles.firstOrNull { it.server == server && it.profileId == profileId }
 
     /**
-     * What the app opens on its own as it starts: the only profile signed in. With several, whoever starts the app
-     * is asked which one is theirs; with none, to sign in.
+     * What the app opens on its own as it starts: the default profile, or the only one signed in. With several and no
+     * default, whoever starts the app is asked which one is theirs; with none, to sign in.
      */
-    fun atStartup(): SavedProfile? = profiles.singleOrNull()
+    fun atStartup(): SavedProfile? = profiles.firstOrNull(::isDefault) ?: profiles.singleOrNull()
 
     fun encode(): String = json.encodeToString(serializer(), this)
 

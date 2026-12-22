@@ -7,12 +7,14 @@ import android.util.Base64
 import com.powersync.DatabaseDriverFactory
 import com.powersync.connectors.PowerSyncCredentials
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,8 +34,9 @@ import quay.data.profiles.savedAvatar
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.data.sync.profileDatabaseFilename
+import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
-import quay.ui.shared.screens.toChoice
+import quay.ui.shared.screens.toChoices
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -55,8 +58,8 @@ internal sealed interface PhoneAuthState {
 
 /**
  * The phone's or TV's sign-in: the profiles signed in on it, each with the session its own sign-in gave it, and the
- * one open now. With several, it asks at every start which one to open; only the one open reaches the server, with its
- * own token, so one profile never sees another's data.
+ * one open now. With several and no default among them, it asks at every start which one to open. Only the one open
+ * reaches the server, with its own token, so one profile never sees another's data.
  */
 internal class PhoneAuth(
     private val app: Application,
@@ -67,15 +70,20 @@ internal class PhoneAuth(
     private val prefs = app.getSharedPreferences("quay_phone", Application.MODE_PRIVATE)
     private val mutableState = MutableStateFlow<PhoneAuthState>(PhoneAuthState.Starting)
     val state = mutableState.asStateFlow()
+    private val mutableProfiles = MutableStateFlow<List<ProfileChoice>>(emptyList())
+
+    /** The profiles signed in here, the open one among them. */
+    val profiles = mutableProfiles.asStateFlow()
     private var currentSession: SavedProfile? = null
 
     suspend fun start() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (mutableState.value != PhoneAuthState.Starting) return@withLock
             val profiles = loadProfiles()
+            mutableProfiles.value = profiles.toChoices()
             val only = profiles.atStartup()
             mutableState.value = when {
-                only != null -> recover(PhoneAuthState.SignedOut(only.server, "Could not open your profile.")) {
+                only != null -> recover(notOpened(profiles, only)) {
                     connect(only)
                 }
 
@@ -121,33 +129,63 @@ internal class PhoneAuth(
         }
     }
 
-    /** Opens [choice], one of the profiles signed in here, with its own session. */
+    /** What the screens do with the profiles signed in here, each in [scope]. */
+    fun actions(scope: CoroutineScope) = object : ProfileActions {
+        override fun pick(profile: ProfileChoice) {
+            scope.launch { choose(profile) }
+        }
+
+        override fun add() {
+            scope.launch { addProfile() }
+        }
+
+        override fun setDefault(profile: ProfileChoice?) {
+            scope.launch { openAtStartup(profile) }
+        }
+
+        override fun signOut(profile: ProfileChoice) {
+            scope.launch { this@PhoneAuth.signOut(profile) }
+        }
+    }
+
+    /** Whether a profile is open or being picked, rather than one opening or signing in just now. */
+    private fun canLeaveProfile() =
+        mutableState.value is PhoneAuthState.ChoosingProfile || mutableState.value is PhoneAuthState.SignedIn
+
+    /** Opens [choice], one of the profiles signed in here, with its own session, closing the one open. */
     suspend fun choose(choice: ProfileChoice) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (mutableState.value !is PhoneAuthState.ChoosingProfile) return@withLock
+            if (!canLeaveProfile()) return@withLock
             val profiles = loadProfiles()
             val profile = profiles.find(choice.server, choice.id) ?: return@withLock
+            if (currentSession?.sameAs(profile) == true) return@withLock
             mutableState.value = PhoneAuthState.Starting
             mutableState.value = recover(choosing(profiles, "Could not open ${profile.name}'s profile.")) {
+                closeProfile()
                 connect(profile).also { saveProfiles(profiles.using(profile)) }
             }
         }
     }
 
-    /** Closes the open profile, everything of it, and asks which profile to open. */
-    suspend fun switchProfile() = withContext(Dispatchers.IO) {
+    /** Opens [choice] at startup from now on, without asking who is watching; null asks again. */
+    suspend fun openAtStartup(choice: ProfileChoice?) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (mutableState.value !is PhoneAuthState.SignedIn) return@withLock
-            mutableState.value = PhoneAuthState.Starting
-            closeProfile()
-            mutableState.value = choosing(loadProfiles())
+            val profiles = loadProfiles()
+            val kept = profiles.withDefault(choice?.let { profiles.find(it.server, it.id) })
+            // Not kept, it shows as it was.
+            if (runCatching { saveProfiles(kept) }.isFailure) return@withLock
+            val picker = mutableState.value as? PhoneAuthState.ChoosingProfile
+            if (picker != null) mutableState.value = choosing(kept, picker.error)
         }
     }
 
-    /** Signs in another profile, beside those signed in here. */
-    suspend fun addProfile() = mutex.withLock {
-        if (mutableState.value !is PhoneAuthState.ChoosingProfile) return@withLock
-        mutableState.value = PhoneAuthState.SignedOut(server(), canGoBack = true)
+    /** Signs in another profile, beside those signed in here; the one open closes for it. */
+    suspend fun addProfile() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (!canLeaveProfile()) return@withLock
+            closeProfile()
+            mutableState.value = PhoneAuthState.SignedOut(server(), canGoBack = true)
+        }
     }
 
     /**
@@ -273,26 +311,39 @@ internal class PhoneAuth(
         }
     }
 
-    /** Signs the open profile out of this device, and deletes its data here; the other profiles signed in stay. */
-    suspend fun signOut() = withContext(Dispatchers.IO) {
+    /** Signs [choice] out of this device, open or not, and deletes its data here; the other profiles stay. */
+    suspend fun signOut(choice: ProfileChoice) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val active = mutableState.value as? PhoneAuthState.SignedIn ?: return@withLock
-            val session = currentSession ?: return@withLock
-            mutableState.value = recover(active.copy(error = "Could not sign out. Try again when online.")) {
+            val before = mutableState.value
+            val profiles = loadProfiles()
+            val session = profiles.find(choice.server, choice.id) ?: return@withLock
+            val open = currentSession?.sameAs(session) == true
+            val failed = when (before) {
+                is PhoneAuthState.SignedIn -> before.copy(error = "Could not sign out. Try again when online.")
+                is PhoneAuthState.ChoosingProfile -> before.copy(error = "Could not sign out. Try again when online.")
+                else -> return@withLock
+            }
+            mutableState.value = recover(failed) {
                 withApi(session.server, session.token) { client ->
                     val response = client.auth.revokeSession()
                     if (!response.success && response.status != 401) throw IOException("Session revocation failed")
                 }
-                val left = loadProfiles().signedOut(session)
+                val left = profiles.signedOut(session)
                 saveProfiles(left)
-                checkSaved(
-                    prefs.edit().remove(VERIFIER).putLong(CLEAR_EPOCH, prefs.getLong(CLEAR_EPOCH, 0) + 1).commit(),
-                )
-                closeProfile()
+                if (open) {
+                    checkSaved(
+                        prefs.edit().remove(VERIFIER).putLong(CLEAR_EPOCH, prefs.getLong(CLEAR_EPOCH, 0) + 1).commit(),
+                    )
+                    closeProfile()
+                }
                 SQLiteDatabase.deleteDatabase(
                     File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
                 )
-                if (left.profiles.isEmpty()) PhoneAuthState.SignedOut(session.server) else choosing(left)
+                when {
+                    !open && before is PhoneAuthState.SignedIn -> before.copy(error = null)
+                    left.profiles.isEmpty() -> PhoneAuthState.SignedOut(session.server)
+                    else -> choosing(left)
+                }
             }
         }
     }
@@ -337,9 +388,18 @@ internal class PhoneAuth(
             withApi(session.server, session.token, block)
         }
 
+    /** What shows when [only] couldn't open at startup: the picker, if there are others to open instead. */
+    private fun notOpened(profiles: SavedProfiles, only: SavedProfile): PhoneAuthState = if (profiles.profiles.size >
+        1
+    ) {
+        choosing(profiles, "Could not open ${only.name}'s profile.")
+    } else {
+        PhoneAuthState.SignedOut(only.server, "Could not open your profile.")
+    }
+
     /** The profiles signed in here, as the picker shows them, and [error] if opening one failed. */
     private fun choosing(profiles: SavedProfiles, error: String? = null) = PhoneAuthState.ChoosingProfile(
-        profiles.profiles.map { it.toChoice() },
+        profiles.toChoices(),
         error,
     )
 
@@ -404,10 +464,13 @@ internal class PhoneAuth(
     }
 
     /** Keeps [profiles], durably; the single session kept before goes, as the list is all there is now. */
-    private fun saveProfiles(profiles: SavedProfiles) = checkSaved(
-        prefs.edit().putString(PROFILES, profiles.encode())
-            .remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER).commit(),
-    )
+    private fun saveProfiles(profiles: SavedProfiles) {
+        checkSaved(
+            prefs.edit().putString(PROFILES, profiles.encode())
+                .remove(PROFILE).remove(NAME).remove(TOKEN).remove(SESSION_SERVER).commit(),
+        )
+        mutableProfiles.value = profiles.toChoices()
+    }
 
     /**
      * The server the kept session belongs to. Installs from before it was stored kept the session's server as the

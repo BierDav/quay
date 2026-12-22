@@ -10,8 +10,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -19,6 +24,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.Image
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -41,12 +47,19 @@ import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.ADD_PROFILE_TAG
+import quay.ui.shared.screens.CONFIRM_SIGN_OUT_TAG
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
-import quay.ui.shared.screens.SharedAccountScreen
+import quay.ui.shared.screens.ProfileGate
 import quay.ui.shared.screens.SharedProfilePickerScreen
+import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedSignInScreen
+import quay.ui.shared.screens.defaultTag
 import quay.ui.shared.screens.profileTileTag
+import quay.ui.shared.screens.signOutTag
 import quay.ui.theme.QuayTheme
 import java.io.File
 import java.nio.file.Files
@@ -102,7 +115,7 @@ class ProfilePickerTest {
         val picked = mutableListOf<ProfileChoice>()
         var added = 0
         render("profile-picker", 900, 700, waitFor = "Who’s watching?", content = {
-            SharedProfilePickerScreen(profiles, onPick = { picked += it }, onAdd = { added++ })
+            SharedProfilePickerScreen(profiles, onPick = { picked += it }, onAdd = { added++ }, onSettings = {})
         }) {
             expect("Who’s watching?", "Ada", "Grace", "Add profile")
             onNodeWithTag(profileTileTag(profiles[1])).performClick()
@@ -119,7 +132,7 @@ class ProfilePickerTest {
         for ((width, fontScale) in listOf(360 to 1f, 360 to 1.15f, 900 to 1f)) {
             render("profile-long-name", width, 700, waitFor = profile.name, content = {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
-                    SharedProfilePickerScreen(listOf(profile), onPick = {}, onAdd = {})
+                    SharedProfilePickerScreen(listOf(profile), onPick = {}, onAdd = {}, onSettings = {})
                 }
             }) {
                 val layouts = mutableListOf<TextLayoutResult>()
@@ -157,7 +170,7 @@ class ProfilePickerTest {
             ProfileChoice(it, it, "https://quay.test", "https://id.test/$it.png", "000036")
         }
         render("profile-photos", 900, 700, waitFor = "Who’s watching?", content = {
-            SharedProfilePickerScreen(profiles, onPick = {}, onAdd = {})
+            SharedProfilePickerScreen(profiles, onPick = {}, onAdd = {}, onSettings = {})
         }) {
             fun face(index: Int): Color {
                 val tile = onNodeWithTag(profileTileTag(profiles[index])).captureToImage()
@@ -180,30 +193,116 @@ class ProfilePickerTest {
         }
     }
 
+    private class Actions : ProfileActions {
+        val calls = mutableListOf<String>()
+
+        override fun pick(profile: ProfileChoice) {
+            calls += "pick ${profile.name}"
+        }
+
+        override fun add() {
+            calls += "add"
+        }
+
+        override fun setDefault(profile: ProfileChoice?) {
+            calls += "default ${profile?.name}"
+        }
+
+        override fun signOut(profile: ProfileChoice) {
+            calls += "sign out ${profile.name}"
+        }
+    }
+
+    private val ada = ProfileChoice("p-1", "Ada", "https://quay.test")
+    private val grace = ProfileChoice("p-2", "Grace", "https://quay.test")
+
     @Test
-    fun `the account screen switches profile, and signing in another one can go back`() {
-        var switched = 0
-        var back = 0
-        render("account-switch", 412, 1400, waitFor = "Switch profile", content = {
-            SharedAccountScreen(session.copy(onSwitchProfile = { switched++ }), platform, onSignOut = {})
+    fun `Account asks who's watching, and its settings button opens the settings`() {
+        val actions = Actions()
+        val session = session.copy(profiles = DeviceProfiles(listOf(ada, grace), actions))
+        render("account-picker", 1200, 900, waitFor = "Account", content = {
+            QuayApp(viewModel { HomeViewModel(session.library) }, session, platform, applyTheme = false)
         }) {
-            onNodeWithText("Switch profile").performClick()
+            onNodeWithText("Account", useUnmergedTree = true).performClick()
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithTag(profileTileTag(ada)).fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithTag(profileTileTag(ada)).assertIsSelected()
+            onNodeWithTag(profileTileTag(grace)).performClick()
+            onNodeWithContentDescription("Settings").performClick()
+            waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("This device").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithContentDescription("Back").performClick()
+            waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("This device").fetchSemanticsNodes().isEmpty() }
+            // The open one is only gone back to.
+            onNodeWithTag(profileTileTag(ada)).performClick()
+            waitUntil(timeoutMillis = 15_000) { onAllNodesWithTag(profileTileTag(ada)).fetchSemanticsNodes().isEmpty() }
+        }
+        assertEquals(listOf("pick Grace"), actions.calls)
+    }
+
+    @Test
+    fun `the settings sign out the profile chosen, once confirmed, and add another`() {
+        val actions = Actions()
+        val profiles = DeviceProfiles(listOf(ada, grace), actions)
+        render("settings", 412, 2200, waitFor = "Settings", content = {
+            SharedSettingsScreen(profiles, onBack = {
+            }, session = session.copy(profiles = profiles), platform = platform)
+        }) {
+            onNodeWithTag(signOutTag(grace)).performClick()
+            onNodeWithText("Cancel").performClick()
+            onNodeWithTag(signOutTag(grace)).performClick()
+            expect("Sign out Grace?")
+            onNodeWithTag(CONFIRM_SIGN_OUT_TAG).performClick()
+            onNodeWithText("Add profile").performClick()
             waitForIdle()
         }
+        assertEquals(listOf("sign out Grace", "add"), actions.calls)
+    }
+
+    @Test
+    fun `the star picks who opens at startup, and marks them in the picker`() {
+        val actions = Actions()
+        val starred = grace.copy(default = true)
+        for (choices in listOf(listOf(ada, grace), listOf(ada, starred))) {
+            render("default-profile", 412, 1400, waitFor = "Who’s watching?", content = {
+                ProfileGate(DeviceProfiles(choices, actions), error = null)
+            }) {
+                val stars = onAllNodesWithContentDescription("Opens at startup", useUnmergedTree = true)
+                stars.assertCountEquals(choices.count { it.default })
+                onNodeWithContentDescription("Settings").performClick()
+                waitForIdle()
+                onNodeWithTag(defaultTag(grace)).performClick()
+                waitForIdle()
+            }
+        }
+        assertEquals(listOf("default Grace", "default null"), actions.calls)
+    }
+
+    @Test
+    fun `while nobody is watching yet, the picker's settings manage the profiles alone`() {
+        render("gate", 412, 1400, waitFor = "Who’s watching?", content = {
+            ProfileGate(DeviceProfiles(listOf(ada, grace), Actions()), error = null)
+        }) {
+            onNodeWithContentDescription("Settings").performClick()
+            waitForIdle()
+            expect("Profiles", "Ada", "Grace", "This device")
+            assertTrue(onAllNodesWithText("SerienStream (s.to)").fetchSemanticsNodes().isEmpty())
+            onNodeWithContentDescription("Back").performClick()
+            waitForIdle()
+            expect("Who’s watching?")
+        }
+    }
+
+    @Test
+    fun `signing in another profile can go back`() {
+        var back = 0
         render("sign-in-another", 412, 900, waitFor = "Back to profiles", content = {
             SharedSignInScreen("https://quay.test", error = null, onSignIn = {}, onBack = { back++ })
         }) {
             onNodeWithText("Back to profiles").performClick()
             waitForIdle()
         }
-        assertEquals(1, switched)
         assertEquals(1, back)
-        // Without anywhere to switch to, neither shows.
-        render("account-single", 412, 1400, waitFor = "Sign out", content = {
-            SharedAccountScreen(session, platform, onSignOut = {})
-        }) {
-            assertTrue(onAllNodesWithText("Switch profile").fetchSemanticsNodes().isEmpty())
-        }
     }
 
     private fun render(

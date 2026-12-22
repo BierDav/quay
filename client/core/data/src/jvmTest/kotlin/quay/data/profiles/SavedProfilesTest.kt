@@ -16,6 +16,19 @@ class SavedProfilesTest {
     }
 
     @Test
+    fun `the default profile opens by itself among several, until it signs out or none is`() {
+        val profiles = SavedProfiles().signedIn(alex).signedIn(sam).withDefault(alex)
+        assertEquals(alex, profiles.atStartup())
+        assertEquals(profiles, SavedProfiles.decode(profiles.encode()))
+        // Opening or signing in another, or signing in again, keeps it.
+        val third = SavedProfile("https://other.example", "p-1", "Kim", "token-3")
+        val again = alex.copy(token = "token-4")
+        assertEquals(again, profiles.using(sam).signedIn(third).signedIn(again).atStartup())
+        assertNull(profiles.signedIn(third).signedOut(alex).atStartup())
+        assertNull(profiles.withDefault(null).atStartup())
+    }
+
+    @Test
     fun `signing in again replaces that profile's session only`() {
         val again = alex.copy(token = "token-3", name = "Alex B")
         val profiles = SavedProfiles().signedIn(alex).signedIn(sam).signedIn(again)

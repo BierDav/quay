@@ -144,7 +144,6 @@ private const val RESTORED_FOCUS_TIMEOUT_MS = 5_000L
 internal fun TvSignedInApp(
     session: TvSession,
     homeState: HomeUiState,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     dock: TvPlayerDock? = null,
 ) {
@@ -214,8 +213,13 @@ internal fun TvSignedInApp(
             TvPage(keeper, tab.route, focus) {
                 when (tab) {
                     TvTab.HOME -> TvHomeScreen(homeState, session, focus, open)
+
                     TvTab.SEARCH -> TvSearchScreen(session, focus, searchFocusRequest, open)
-                    TvTab.ACCOUNT -> TvAccountScreen(session, focus, onSignOut)
+
+                    TvTab.ACCOUNT -> TvAccountScreen(session, focus) {
+                        tab = TvTab.HOME
+                        tabFocus.getValue(TvTab.HOME).restore(fallback = HOME_INITIAL_FOCUS)
+                    }
                 }
             }
         }

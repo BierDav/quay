@@ -156,7 +156,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   pointer for the identity provider's pages. The TV shows a code (`XXXX-XXXX`) and a QR code; scanning it opens
   `/pair?code=…` in the browser app, which asks **Sign in on your TV?**. Signed out there, it says a TV is waiting,
   signs in through the identity provider as usual, keeps the code in the tab through that redirect and then asks.
-  The Quay app's **Account › Sign in a TV** takes the code typed in instead. **Sign in on this TV** opens that same
+  The Quay app's **Account › Settings › Sign in a TV** takes the code typed in instead. **Sign in on this TV** opens that same
   `/pair` page in the TV's own browser (`openInTvBrowser`), where the remote has a pointer; the TV app keeps waiting
   behind it. It shows only when the launcher hosts the page (`canOpenInTvBrowser()`; `tvExternalOpener` in
   `TvWeb.kt`), since opening the page in the app's own view would stop the TV waiting. The TV app then signs in by

@@ -1,6 +1,6 @@
 # SerienStream watch sync
 
-Open **Account → SerienStream (s.to)** in the Android app to link an account.
+Open **Account → Settings → SerienStream (s.to)** in the app to link an account.
 Each Quay profile has its own link, history, and sync status. Quay reads new
 watches about every ten minutes and refreshes the full, paginated history
 every three hours. It keeps its place in PostgreSQL if a full scan spans
