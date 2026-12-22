@@ -65,7 +65,7 @@ internal fun powerSyncTests() {
         }
     }
 
-    test("progress saves queue whole-row PUTs that keep the known duration") { dir ->
+    test("progress saves queue whole-row PUTs that keep the known duration", DotKtBugs.X64_TYPESPEC) { dir ->
         val first = Instant.parse("2026-12-13T04:00:00Z")
         val second = Instant.parse("2026-12-13T04:05:00Z")
         val slot = progressSlotId(PROFILE, TITLE, null)
@@ -150,7 +150,7 @@ internal fun powerSyncTests() {
         }
     }
 
-    test("SQLDelight flows see writes made through PowerSync") { dir ->
+    test("SQLDelight flows see writes made through PowerSync", DotKtBugs.X64_TYPESPEC) { dir ->
         withPowerSync(dir) { db ->
             val library = OfflineFirstLibraryRepository(db.quay())
             coroutineScope {
@@ -172,7 +172,7 @@ internal fun powerSyncTests() {
         }
     }
 
-    test("progress saves alongside screen queries") { dir ->
+    test("progress saves alongside screen queries", DotKtBugs.X64_TYPESPEC) { dir ->
         withPowerSync(dir) { db ->
             val database = db.quay()
             val now = Instant.parse("2026-12-17T08:00:00Z")

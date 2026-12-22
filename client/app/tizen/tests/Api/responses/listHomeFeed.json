@@ -1,0 +1,36 @@
+{
+  "nextPage": 2,
+  "rows": [
+    {
+      "source": "trending",
+      "style": "top10",
+      "title": "Im Trend",
+      "items": [
+        {
+          "kind": "movie",
+          "tmdbId": 1,
+          "name": "Film 1",
+          "originalTitle": "Movie 1",
+          "overview": "",
+          "voteAverage": 7,
+          "year": 2024,
+          "poster": "https://image.example.test/1.jpg"
+        },
+        {
+          "kind": "movie",
+          "tmdbId": 2,
+          "name": "Film 2",
+          "originalTitle": "Movie 2",
+          "overview": "",
+          "voteAverage": 6.45
+        }
+      ]
+    },
+    {
+      "source": "new",
+      "style": "poster",
+      "title": "Neu",
+      "items": []
+    }
+  ]
+}

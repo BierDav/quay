@@ -64,7 +64,7 @@ internal suspend fun insertTitle(id: String, execute: suspend (String) -> Unit) 
 
 @Suppress("LongMethod") // One test after the other.
 internal fun sqlDelightTests() {
-    test("creates the schema and reads back typed rows") { dir ->
+    test("creates the schema and reads back typed rows", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, driver ->
             insertTitle("t1") { driver.await(null, it, 0) }
             val title = db.titlesQueries.selectById("t1").awaitAsOne()
@@ -86,7 +86,7 @@ internal fun sqlDelightTests() {
         }
     }
 
-    test("binds and reads every column type, and null") { dir ->
+    test("binds and reads every column type, and null", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { _, driver ->
             driver.await(null, "CREATE TABLE v(l INTEGER, d REAL, s TEXT, b BLOB, f INTEGER)", 0)
             val bytes = byteArrayOf(0, 1, -1, 127, -128)
@@ -116,7 +116,7 @@ internal fun sqlDelightTests() {
         }
     }
 
-    test("commits, rolls back and nests transactions") { dir ->
+    test("commits, rolls back and nests transactions", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, _ ->
             val hooks = mutableListOf<String>()
             db.transaction {
@@ -163,7 +163,7 @@ internal fun sqlDelightTests() {
         }
     }
 
-    test("keeps other coroutines out of an open transaction") { dir ->
+    test("keeps other coroutines out of an open transaction", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, _ ->
             coroutineScope {
                 val inside = CompletableDeferred<Unit>()
@@ -183,7 +183,7 @@ internal fun sqlDelightTests() {
         }
     }
 
-    test("a cancelled transaction rolls back and frees the connection") { dir ->
+    test("a cancelled transaction rolls back and frees the connection", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, _ ->
             coroutineScope {
                 val inside = CompletableDeferred<Unit>()
@@ -203,7 +203,7 @@ internal fun sqlDelightTests() {
         }
     }
 
-    test("a failing statement reports SQLite's message and leaves the connection usable") { dir ->
+    test("a failing statement reports SQLite's message and leaves the connection usable", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, driver ->
             val failure = assertFails { driver.await(null, "INSERT INTO nowhere VALUES (1)", 0) }
             assertEquals(true, failure.message?.contains("no such table: nowhere"), "message ${failure.message}")
@@ -216,7 +216,7 @@ internal fun sqlDelightTests() {
         }
     }
 
-    test("Query.asFlow() emits again after a write, and only then") { dir ->
+    test("Query.asFlow() emits again after a write, and only then", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, driver ->
             coroutineScope {
                 val seen = Channel<List<String>>(Channel.UNLIMITED)

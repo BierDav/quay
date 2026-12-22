@@ -1,0 +1,6 @@
+{
+  "id": "command-1",
+  "action": "seek",
+  "from": "phone",
+  "positionSeconds": 90
+}

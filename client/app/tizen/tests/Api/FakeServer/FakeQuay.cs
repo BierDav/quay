@@ -1,0 +1,233 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Quay.FakeServer;
+
+/// <summary>
+/// Answers with the files in responses/ (named after the operation in api/openapi.yaml) and keeps every request, which
+/// eng/check-contract.py compares with api/openapi.yaml. Sessions work as on the real server: a token is valid until it
+/// expires, and the answer is then 401.
+/// </summary>
+public sealed class FakeQuay : IDisposable
+{
+    // Method, path and operation, and whether it works without a session.
+    static readonly (string Method, string Path, string Operation, bool Public)[] Routes =
+    [
+        ("GET", "/livez", "getLivez", true),
+        ("POST", "/v1/auth/pairings", "startPairing", true),
+        ("POST", "/v1/auth/pairings/poll", "pollPairing", true),
+        ("POST", "/v1/auth/token", "exchangeLoginCode", true),
+        ("POST", "/v1/auth/sync-token", "issueSyncToken", false),
+        ("GET", "/v1/me", "getMe", false),
+        ("GET", "/v1/home/hero", "listHomeHero", false),
+        ("GET", "/v1/home/feed", "listHomeFeed", false),
+        ("GET", "/v1/titles", "listTitles", false),
+        ("GET", "/v1/titles/{titleId}", "getTitle", false),
+        ("GET", "/v1/catalog/titles/{titleId}/ratings", "getTitleRatings", false),
+        ("GET", "/v1/catalog/search", "searchCatalog", false),
+        ("GET", "/v1/progress", "listProgress", false),
+        ("PUT", "/v1/progress", "putProgress", false),
+        ("POST", "/v1/sync/upload", "uploadSyncTransaction", false),
+        ("POST", "/v1/connect/devices/{deviceId}/commands", "sendConnectCommand", false),
+    ];
+
+    readonly HttpListener listener = new();
+    readonly string responses;
+    readonly string recordFile;
+    readonly CancellationTokenSource stop = new();
+    readonly ConcurrentQueue<JsonObject> requests = new();
+    readonly ConcurrentDictionary<string, bool> sessions = new();
+    readonly ConcurrentQueue<int> failures = new();
+    readonly ConcurrentDictionary<WebSocket, bool> sockets = new();
+    int polls, sessionCount, syncTokens;
+
+    public string Url { get; }
+
+    public FakeQuay(string responses, string recordFile)
+    {
+        this.responses = responses;
+        this.recordFile = recordFile;
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        Url = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
+        probe.Stop();
+        listener.Prefixes.Add(Url + "/");
+        listener.Start();
+        _ = Task.Run(Accept);
+    }
+
+    /// <summary>Every session so far ends: the next request with one of their tokens gets a 401.</summary>
+    public void ExpireSessions() => sessions.Clear();
+
+    /// <summary>The next upload gets <paramref name="status"/>. Several calls line up.</summary>
+    public void FailNextUpload(int status) => failures.Enqueue(status);
+
+    /// <summary>Closes every open Connect socket as the server does when it shuts down.</summary>
+    public void CloseSockets()
+    {
+        foreach (var socket in sockets.Keys)
+            socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    public int RequestCount(string operation) => requests.Count(r => (string)r["operation"] == operation);
+
+    /// <summary>What the latest request for <paramref name="operation"/> held: a header, a query parameter or "body"; null without it.</summary>
+    public string Last(string operation, string part, string name)
+    {
+        var request = requests.LastOrDefault(r => (string)r["operation"] == operation);
+        return part == "body" ? (string)request?["body"] : (string)request?[part]?[name];
+    }
+
+    /// <summary>The path of the latest request for <paramref name="operation"/>, as it was sent.</summary>
+    public string LastPath(string operation) => (string)requests.LastOrDefault(r => (string)r["operation"] == operation)?["path"];
+
+    async Task Accept()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            HttpListenerContext context;
+            try { context = await listener.GetContextAsync(); }
+            catch (Exception) when (stop.IsCancellationRequested) { return; }
+            _ = Task.Run(async () =>
+            {
+                try { await Handle(context); }
+                catch (WebSocketException e) when (e.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely) { }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine("Fake server: " + e.Message);
+                    context.Response.Abort();
+                }
+            });
+        }
+    }
+
+    async Task Handle(HttpListenerContext context)
+    {
+        var path = context.Request.Url!.AbsolutePath;
+        if (path == "/v1/connect/socket") { await Socket(context); return; }
+
+        var route = Routes.FirstOrDefault(r => r.Method == context.Request.HttpMethod && Matches(r.Path, path));
+        var token = context.Request.Headers["Authorization"];
+        await Record(context, route.Operation ?? "unknown");
+        if (route.Operation == null) { await Problem(context, 404); return; }
+        if (!route.Public && !(token?.StartsWith("Bearer ") == true && sessions.ContainsKey(token[7..]))) { await Problem(context, 401); return; }
+
+        switch (route.Operation)
+        {
+            case "startPairing":
+                await Reply(context, 201, Response("startPairing"));
+                break;
+            case "pollPairing":
+                await Reply(context, 200, Interlocked.Increment(ref polls) == 1 ? Response("pollPairing.pending") : NewSession("pollPairing.approved"));
+                break;
+            case "exchangeLoginCode":
+                await Reply(context, 200, NewSession("exchangeLoginCode"));
+                break;
+            case "issueSyncToken":
+                await Reply(context, 200, Response("issueSyncToken").Replace("sync-token", $"sync-token-{Interlocked.Increment(ref syncTokens)}"));
+                break;
+            case "uploadSyncTransaction":
+            case "putProgress":
+                if (failures.TryDequeue(out var status)) await Problem(context, status);
+                else await Reply(context, 204, null);
+                break;
+            case "sendConnectCommand":
+                await Reply(context, 202, Response("sendConnectCommand"));
+                break;
+            case "getTitle" when !path.EndsWith("000000000101"):
+                await Problem(context, 404);
+                break;
+            default:
+                await Reply(context, 200, Response(route.Operation));
+                break;
+        }
+    }
+
+    /// <summary>As server/internal/api/connect.go does it: the first message is the token, then events follow.</summary>
+    async Task Socket(HttpListenerContext context)
+    {
+        // A short keep-alive interval, so that the client has to answer pings during the test.
+        var socket = (await context.AcceptWebSocketAsync(null, 16384, TimeSpan.FromMilliseconds(100))).WebSocket;
+        var buffer = new byte[8192];
+        var first = await socket.ReceiveAsync(buffer, stop.Token);
+        var token = Encoding.UTF8.GetString(buffer, 0, first.Count);
+        await Record(context, "connectSocket");
+        if (first.MessageType != WebSocketMessageType.Text || !sessions.ContainsKey(token))
+        {
+            await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "authentication failed", stop.Token);
+            return;
+        }
+        sockets[socket] = true;
+        foreach (var line in File.ReadLines(Path.Combine(responses, "connectSocket.jsonl")))
+            await socket.SendAsync(Encoding.UTF8.GetBytes(line), WebSocketMessageType.Text, true, stop.Token);
+        while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+        {
+            var message = await socket.ReceiveAsync(buffer, stop.Token);
+            if (message.MessageType != WebSocketMessageType.Close) continue;
+            if (socket.State == WebSocketState.CloseReceived)
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop.Token);
+            break;
+        }
+        sockets.TryRemove(socket, out _);
+    }
+
+    string Response(string name) => File.ReadAllText(Path.Combine(responses, name + ".json"));
+
+    string NewSession(string response)
+    {
+        var token = $"session-{Interlocked.Increment(ref sessionCount)}";
+        sessions[token] = true;
+        return Response(response).Replace("session-token", token);
+    }
+
+    async Task Record(HttpListenerContext context, string operation)
+    {
+        var request = context.Request;
+        var query = new JsonObject();
+        foreach (var key in request.QueryString.AllKeys) query[key ?? ""] = request.QueryString[key];
+        var headers = new JsonObject();
+        foreach (var key in request.Headers.AllKeys) headers[key!] = request.Headers[key];
+        string body = null;
+        if (request.HasEntityBody) body = await new StreamReader(request.InputStream, Encoding.UTF8).ReadToEndAsync();
+        // RawUrl, because Url has its escapes normalised.
+        requests.Enqueue(new JsonObject
+        {
+            ["operation"] = operation, ["method"] = request.HttpMethod, ["path"] = request.RawUrl!.Split('?')[0],
+            ["query"] = query, ["headers"] = headers, ["body"] = body,
+        });
+    }
+
+    static bool Matches(string template, string path)
+    {
+        string[] a = template.Split('/'), b = path.Split('/');
+        return a.Length == b.Length && a.Zip(b).All(p => p.First.StartsWith('{') || p.First == p.Second);
+    }
+
+    Task Problem(HttpListenerContext context, int status) => Reply(context, status,
+        new JsonObject { ["title"] = ((HttpStatusCode)status).ToString(), ["status"] = status, ["detail"] = "From the fake server" }.ToJsonString(),
+        "application/problem+json");
+
+    static async Task Reply(HttpListenerContext context, int status, string json, string type = "application/json")
+    {
+        context.Response.StatusCode = status;
+        if (json != null)
+        {
+            var bytes = Encoding.UTF8.GetBytes(json);
+            context.Response.ContentType = type;
+            context.Response.ContentLength64 = bytes.Length;
+            await context.Response.OutputStream.WriteAsync(bytes);
+        }
+        context.Response.Close();
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        listener.Close();
+        File.AppendAllLines(recordFile, requests.Select(r => r.ToJsonString()));
+    }
+}

@@ -14,6 +14,7 @@
     <_CoreData>$(QuayClientDir)core/data/</_CoreData>
   </PropertyGroup>
   <ItemGroup>
+    <KotlinCompile Remove="Aot/**" />
     <KotlinCompile Include="$(_CoreData)build/generated/sqldelight/code/QuayDatabase/commonMain/**/*.kt" />
     <!-- What of core/data needs neither ktor, koin nor core/api. -->
     <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/db/*.kt" />

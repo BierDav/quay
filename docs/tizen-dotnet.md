@@ -1,10 +1,13 @@
 # Quay on Samsung TVs through Tizen .NET (DotKt)
 
-Status: **the data layer works on desktop .NET; the app does not compile yet.** Nothing has run on a TV.
+Status: **core/api and core/data work on desktop .NET, core/player and most of core/ui compile, the screens do not yet.**
+Nothing has run on a TV.
 
 - `client/app/tizen/clrLib/` has SQLDelight, a SQLite driver and a local-only PowerSync façade. They run Quay's own
   generated `QuayDatabase` on Linux and macOS ([data layer](#powersync-and-sqldelight)).
-- Quay's modules need CLR ports of ktor, Compose and others, which are being written in the BierDav forks.
+- `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
+  core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
+- The screens need more CLR ports, above all Compose Foundation and Material 3, which are being written in the BierDav forks.
   `.github/workflows/tizen-dotnet.yml` compiles Quay against what they have published and reports what is missing.
 - The Gradle build and the other apps are unchanged.
 
@@ -104,31 +107,31 @@ summary of each CI run lists the packages that exist and the DotKt version they 
 |---|---|---|---|
 | kotlin stdlib (2.5.0) | everything | DotKt 0.9.41; its frontend is Kotlin 2.4.21 | DotKt.Stdlib (implicit) |
 | kotlinx-coroutines-core (1.11.0) | everything; since the merge also `channels.ReceiveChannel` and `Flow.debounce` | ✅ published upstream (0.9.19) | `DotKtX.Coroutines` |
-| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.77); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
-| compose-ui (1.13.0) | core/ui, core/player, ui/* | 🟡 **dotktx.compose** has `.Graphics`, `.Unit`, `.Util`, `.Geometry` and skiko; ❌ `Compose.Ui` itself. skiko's native library must be armel. | `DotKtX.AndroidX.Compose.Ui`, `DotKtX.JetBrains.Skiko` |
-| compose-animation, compose-foundation (1.13.0) | core/ui, ui/* (animation: 19 files) | ❌ **dotktx.compose** has not published them | `DotKtX.AndroidX.Compose.Animation`, `…Foundation` |
+| compose-runtime (1.13.0) | everything UI | ✅ **dotktx.compose** (0.2.0-bierdav.81); compiler plugin 2.4.21 from upstream | `DotKtX.AndroidX.Compose.Runtime`, `….Compose.Compiler` |
+| compose-ui (1.13.0) | core/ui, core/player, ui/* | ✅ **dotktx.compose**, with text and skiko. skiko's native library must be armel. | `DotKtX.AndroidX.Compose.Ui`, `DotKtX.JetBrains.Skiko` |
+| compose-animation, compose-foundation (1.13.0) | ui/* (animation: 19 files) | 🟡 **dotktx.compose** has animation and foundation-layout; ❌ foundation | `DotKtX.AndroidX.Compose.Animation`, `…Foundation` |
 | compose-material3 (1.13.0) | core/ui, ui/* (39 files) | ❌ **dotktx.compose** has not published it | `DotKtX.AndroidX.Compose.Material3` |
 | compose-material-icons-extended (1.7.3) | ui/shared (19 files), ui/player (3); 54 different imports | unowned | `DotKtX.AndroidX.Compose.Material.Icons.Extended`. The full set is huge, so the CLR port should vendor only the icons Quay uses as ImageVector sources (`clrMain/icons/`). |
 | compose-material3-adaptive (+layout, +navigation), navigation-suite (1.3.0 / 1.13.0) | declared on ui/shared, but **no commonMain imports** | not needed | drop from the TV build |
-| compose-components-resources (1.13.0) | core/ui (`Res`, strings, fonts, drawables), ui/shared | ✅ **dotktx.compose** | `DotKtX.JetBrains.Compose.Components.Resources`. The generated `Res` comes from Gradle in CI, and the JVM resource collectors serve as the CLR actuals. Resource files must be readable from the TPK's `res/`. |
+| compose-components-resources (1.13.0) | core/ui (`Res`, strings, fonts, drawables), ui/shared | 🟡 **dotktx.compose**; ❌ `Font` (core/ui, ui/shared) and `painterResource` (4 files) are missing from the package | `DotKtX.JetBrains.Compose.Components.Resources`. The generated `Res` comes from Gradle in CI, and the JVM resource collectors serve as the CLR actuals. Resource files must be readable from the TPK's `res/`. |
 | compose-ui-test, compose-ui-tooling-preview, compose-desktop-jvm | tests / JVM only | not needed | — |
 | navigation3-ui (1.2.0) (+ navigation3-runtime, transitive) | ui/shared (5 files) | ❌ **dotktx.compose** has not published it | `DotKtX.AndroidX.Navigation3.Ui` (+ `.Runtime`) |
 | androidx.savedstate (transitive, through lifecycle/navigation3) | ui/shared (`androidx.savedstate.serialization`, 1 import) | ✅ **dotktx.compose** | `DotKtX.AndroidX.SavedState` |
-| kotlinx-io (transitive, through ktor) | core/data downloads and caches (3 files: `SystemFileSystem`, `Path`, `buffered`) | 🟡 BierDav/ktor `ci-clr-dotkt`, built with 0.9.37 | `DotKtX.Kotlinx.Io`, `.Io.Bytestring` |
+| kotlinx-io (transitive, through ktor) | core/data downloads and caches (3 files: `SystemFileSystem`, `Path`, `buffered`) | ✅ BierDav/ktor `ci-clr-dotkt` (0.9.3-clr.0.1.0-bierdav.17). `atomicMove` only renames, which suits Quay: a download's `.part` file is beside the final one. | `DotKtX.Kotlinx.Io`, `.Io.Bytestring` |
 | navigationevent-compose (1.1.1) | ui/shared (6 files), ui/player (1), TV Back | ✅ **dotktx.compose** | `DotKtX.AndroidX.NavigationEvent.Compose` |
-| lifecycle-viewmodel, -viewmodel-compose, -runtime-compose, -viewmodel-navigation3 (2.11.0) | ui/shared (14 files), ui/player (2) | 🟡 **dotktx.compose** has all but `.ViewModel.Navigation3` | `DotKtX.AndroidX.Lifecycle.*` |
+| lifecycle-viewmodel, -viewmodel-compose, -runtime-compose, -viewmodel-navigation3 (2.11.0) | ui/shared (14 files), ui/player (2) | ✅ **dotktx.compose** | `DotKtX.AndroidX.Lifecycle.*` |
 | kotlinx-serialization-json (1.13.0) + compiler plugin | core/api (also `JsonElement`), core/data, ui/shared (routes: polymorphic `NavKey`) | ✅ published upstream (0.1.0; Core brings the compiler plugin). The fork's packages are no longer used. | `DotKtX.Serialization.Core`, `.Json` |
 | kotlinx-datetime (0.8.0) | ui/shared `EpisodeRelease.kt` (`LocalDate`, `TimeZone`, `atStartOfDayIn`, `todayIn`); everything else uses `kotlin.time` | ❌ no package yet | `DotKtX.Kotlinx.DateTime` |
-| ktor-client-core, content-negotiation, auth, logging, websockets, serialization-kotlinx-json (3.6.2) | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | 🟡 BierDav/ktor `ci-clr-dotkt` has the I/O layer and an HTTP transport, built with 0.9.37; ❌ no client. **This is what blocks core/api and core/data.** | `DotKtX.Io.Ktor.Client.*` (expected ids; the WebSockets plugin is part of client-core). Needs a **CLR engine** on `System.Net.Http.HttpClient` that also does WebSockets: `HttpClient { }` with no engine argument (core/data `hlsHttpClient`) must find it as the default engine. |
-| ktor-client-okhttp / cio / js | engines for the other targets | replaced | the ktor-client workstream's CLR engine |
+| ktor-client-core, content-negotiation, websockets, serialization-kotlinx-json (3.6.2); auth and logging for the generated client | core/api (WebSockets for Quay Connect), core/data (HLS downloads), the generated OpenAPI client | ✅ BierDav/ktor `ci-clr-dotkt` (3.6.2-clr.0.1.0-bierdav.17) | `DotKtX.Io.Ktor.Client` (with the WebSockets plugin and a CLR engine that `HttpClient { }` finds by itself), `….Client.Plugins.Contentnegotiation`, `….Serialization.Kotlinx.Json`. The engine has no WebSocket `pingInterval`; Quay sets none. |
+| ktor-client-okhttp / cio / js | engines for the other targets | replaced | the CLR engine in `DotKtX.Io.Ktor.Client` |
 | ktor-client-mock, turbine, kotlinx-coroutines-test | tests | not needed | — |
-| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ Core and Compose on BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.7); ❌ Compose.ViewModel | `DotKtX.Koin.*` |
-| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | 🟡 BierDav/coil `ci-clr-dotkt` has `DotKtX.Okio`, `DotKtX.Coil3`, `.Network`, `.Singleton` (0.1.0-bierdav.13); ❌ `.Compose`, `.Network.Ktor3` and `.Svg` wait on Compose UI, ktor and skiko. Image decoding goes through skiko's `Image.makeFromEncoded`, as on desktop. | `DotKtX.Coil3.*` |
+| koin-core, koin-compose, koin-compose-viewmodel (4.2.2) | core/data (2 files), ui/shared (1) | ✅ BierDav/koin `ci-clr-dotkt` (0.1.0-bierdav.10) | `DotKtX.Koin.*` |
+| coil-compose, coil-network-ktor3, coil-svg (3.7.0) | ui/shared (5 files) | 🟡 BierDav/coil `ci-clr-dotkt` has `DotKtX.Okio`, `DotKtX.Coil3`, `.Network`, `.Singleton` (0.1.0-bierdav.15); ❌ `.Compose`, `.Network.Ktor3` and `.Svg`. Image decoding goes through skiko's `Image.makeFromEncoded`, as on desktop. | `DotKtX.Coil3.*` |
 | haze, haze-blur (2.2.0) | ui/shared (3 files), ui/player (2) | ❌ unowned. Blur uses skiko `RuntimeEffect`/`ImageFilter`. | `DotKtX.ChrisBanes.Haze`. Fallback: a no-blur `hazeEffect` shim, which the TV can afford to lose. |
-| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.9) | `DotKtX.MaterialKolor.Utilities` |
+| materialkolor material-color-utilities (6.0.0) | ui/shared (1 file) | ✅ BierDav/MaterialKolor `ci-clr-dotkt` (6.0.0-bierdav.11) | `DotKtX.MaterialKolor.Utilities` |
 | powersync-core, powersync-sqldelight (1.16.3) | core/data (5 files: schema, connector, `ProfileSyncStore`, `ActiveProfileHost`) | 🟡 local-only façade in `clrLib/PowerSync`, no sync | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
 | sqldelight runtime, coroutines-extensions (2.4.1) | core/data (6 files), ui/shared (11), ui/player (1) | ✅ `clrLib/SqlDelight` and the driver in `clrLib/Sqlite` | [PowerSync and SQLDelight](#powersync-and-sqldelight) |
-| nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | **unowned**; the player itself belongs to **tizen-host** | `DotKtX.Nucleus.MediaPlayer`: a CLR actual of Nucleus' common player API over the Tizen player (`Tizen.Multimedia.Player` or AVPlay), which plays HLS natively |
+| nucleus media-player, media-hls (3.0.6) | ui/player commonMain (`VideoPlayerState`, `createVideoPlayerState`, `MediaTrack`, `TrackType`, `InitialPlayerState`) | ✅ dotktx.compose.tizen `ci-clr-player` (0.1.0-bierdav.14); Quay's `PlayerSession` runs on it with a fake player | `DotKtX.Nucleus.MediaPlayer`: Nucleus' common player API over the Tizen player, which plays HLS natively. `docs/player.md` on its branch `clr/player` lists what Quay uses. |
 | media3 exoplayer/-hls/-ui/-session/-cast (1.11.1), mediarouter | Android actuals only | replaced | the Tizen player (**tizen-host**) |
 | hls.js (1.7.4, npm) | browser actuals only | replaced | the Tizen player plays HLS natively |
 | Schmäh compose SDK | core/ui (Gradle plugin and `quayString` actuals) | no CLR SDK | bundled strings: Compose resources' `strings.xml`, exactly as the Wasm app does (`clrMain/.../QuayStrings.clr.kt`) |
@@ -166,8 +169,8 @@ which is within the TV's 2.30.
 ## expect/actual inventory
 
 Every `expect` in Quay's client modules (`grep -rn 'expect ' client --include='*.kt'`), with its actuals and the
-CLR decision. The CLR actuals live in `client/app/tizen/clrMain/kotlin/` (✅ written, 🚧 stub). None has been compiled
-together with Quay's code yet, because the ports are missing.
+CLR decision. The CLR actuals live in `client/app/tizen/clrMain/kotlin/` (✅ written, 🚧 stub). Those of core/data,
+core/player and core/ui compile with Quay's code; those of ui/shared and ui/player have not been compiled yet.
 
 | expect (module, file) | Android | JVM (macOS) | Wasm (browser) | CLR (Tizen) |
 |---|---|---|---|---|
@@ -175,7 +178,7 @@ together with Quay's code yet, because the ports are missing.
 | `internal fun ImageRequest.Builder.readablePixels()` (ui/shared, `connect/ConnectTint.kt`) | `allowHardware(false)` | `this` | `this` | ✅ `this` (Skia bitmaps are readable) |
 | `internal fun formatEpisodeDate(date: LocalDate, tag: String): String` (ui/shared, `screens/EpisodeRelease.kt`) | `DateFormat` best pattern | `ofLocalizedPattern("MMMd")` | `Intl.DateTimeFormat` | ✅ .NET's month-and-day pattern of the language. Like `displayLanguage`, it needs ICU for anything but English. |
 | `internal val wheelStep: Dp` (ui/shared, `connect/WheelStep.kt`) | 64 dp | 10 dp on macOS, 32 dp elsewhere | 1 dp | ✅ 32 dp (only a USB mouse scrolls on a TV) |
-| `@Composable internal fun PlayerVideoSurface(player, contentScale, modifier)` (ui/player, `PlayerVideoSurface.kt`) | Nucleus `VideoPlayerSurface` (Nucleus plays through media3 there) | Nucleus texture view (`TextureView`) | `<video>` → WebGL texture | 🚧 empty `Box`. Target: the Tizen player renders on its video plane under the GL window (punch-through); the Box reports its bounds to the host (`player.setDisplayRoi`) and Compose leaves the area transparent. |
+| `@Composable internal fun PlayerVideoSurface(player, contentScale, modifier)` (ui/player, `PlayerVideoSurface.kt`) | Nucleus `VideoPlayerSurface` (Nucleus plays through media3 there) | Nucleus texture view (`TextureView`) | `<video>` → WebGL texture | 🚧 empty `Box`. Target: `TvVideoOutput.place(…)` and `hide()` of the player port. The Tizen player renders on its video plane under the GL window (punch-through); the Box reports its bounds to the host (`player.setDisplayRoi`) and Compose leaves the area transparent. |
 | `internal val playerOwnsSubtitles: Boolean` (ui/player) | false | `textureSink != null` | true | ✅ true (Compose draws subtitles over the HUD) |
 | `internal fun displayLanguage(tag: String): String` (ui/player) | `Locale.forLanguageTag(tag).displayLanguage` | same | `Intl.DisplayNames` | ✅ `System.Globalization.CultureInfo.GetCultureInfo(tag).DisplayName`, falling back to the tag. This needs ICU, or `InvariantGlobalization=false` with ICU in the TPK. |
 | `@Composable internal fun ProvideTranslations(uiTag, content)` (core/ui, `i18n/QuayLocalization.kt`) | Schmäh | Schmäh | `content()` (no Schmäh wasm SDK) | ✅ `content()`, as on Wasm |
@@ -199,27 +202,52 @@ Checked against `docs/user/supported-features.md` and `docs/user/kotlin-on-clr-d
 | `kotlin.concurrent.atomics` (`AtomicBoolean`, `AtomicLong`, `incrementAndFetch`) | ui/shared | not listed | unverified until ui/shared compiles |
 | `kotlin.uuid.Uuid` (`@OptIn(ExperimentalUuidApi)`) | core/data `ProgressSlotId.kt`, `ProfileSyncStore.kt` | not listed | **Resolves**, and works in the data-layer tests. |
 | `@kotlin.concurrent.Volatile` | core/data `StreamCache.kt`, ui/shared `QuayConnect.kt` | not listed | **Resolves** (CI run 3). Whether it emits the CLR volatile modifier is unverified. |
-| `KClass.simpleName` (`failure::class.simpleName`) | core/data `HlsHttp.kt` (timeout detection by exception class name) | reflection not listed | **Resolves** (CI run 3). It only matches if DotKt keeps ktor's Kotlin class names; switching the check to `is HttpRequestTimeoutException` is more robust. |
+| `KClass.simpleName` (`failure::class.simpleName`) | core/data `HlsHttp.kt` (timeout detection by exception class name) | reflection not listed | **Resolves** (CI run 3). It only matches if DotKt keeps ktor's Kotlin class names; untested, switching the check to `is HttpRequestTimeoutException` is more robust. |
 | `::class` in kotlinx.serialization `polymorphic(NavKey::class) { subclass(...) }` | ui/shared `QuayApp.kt` | class literals ✅ (generics are reified) | Depends on the serialization port's `KClass` support. |
 | `@JvmInline value class` | core/data `model/Types.kt` (6 ids) | ✅ "value class is a real class", `@JvmInline` not required | Ids are boxed objects on the CLR. That costs allocation, not correctness, and `@JvmInline` must still resolve as an annotation. |
-| `Double`/`Float` → `String` (`toString()`, templates) | 17 files (durations, sizes, progress) | ⚠️ .NET formatting: `4.0` prints as `4` | Visible text such as sizes and progress may change; snapshot the strings in a CLR smoke test. |
+| `Double`/`Float`/`Boolean` → `String` (`toString()`, templates) | see [below](#booleans-and-decimals-as-text) | ⚠️ .NET formatting: `4.0` prints as `4`, `true` as `True` | One request parameter, fixed for the TV build, and one label. |
 | `String.format` (Java `%d` style) | **none** in commonMain (tests only) | ⚠️ .NET composite format | No impact. |
 | `Regex` | 6 files | ✅, with documented option differences | Check the patterns used for HLS playlist parsing (`core/data/download`). |
 | User `CharSequence`/`Appendable` implementations | none | ❌ | No impact. |
 | `internal` across modules | 6 modules in one assembly | `internal` = assembly | No impact: everything compiles into one assembly. |
 | Flat MPP (no intermediate source sets) | Quay uses `commonMain` + per-platform sets only | ✅ flat split only | No impact (no `nonWebMain`-style intermediate sets in these modules). |
 
+### Booleans and decimals as text
+
+DotKt prints `true` as `True` and `2.0` as `2`, by design. A search of the compiled code of all six modules (JVM bytecode, where
+every conversion names its type, boxed values included) found two places outside logs and `toString()` of data classes:
+
+- **`CatalogApi.listTitles`** in the generated client sent `available=True`. The server's Go parser happens to accept
+  that, but `api/openapi.yaml` only allows `true` and `false`. `eng/adapt-sources.py`
+  makes the TV build's own copy of the client, which writes `true` or `false`. The other apps compile the client Gradle
+  generates. The script fails if a new API brings another such parameter.
+- **`PlayerOptions.kt:355`** (ui/player) shows the speed as `"$rate×"`: `2×` instead of `2.0×`, which is harmless.
+
+JSON is not affected: kotlinx.serialization writes `true` and `90.0`.
+
 ### DotKt bugs that Quay's code runs into
 
-The shared code stays as it is: the fixes should go into DotKt. The sites are from a source search on 2026-12-22. Once the
-modules compile, `find-dotkt-bugs.py` can scan the compiler's own output; it finds nothing in `clrLib` and its tests.
+The shared code stays as it is: the fixes should go into DotKt. The sites are from a source search on 2026-12-22.
+`find-dotkt-bugs.py`, which scans the compiler's own output, finds the same sites in core/api, core/data, core/player and
+core/ui, and nothing in `clrLib` and its tests. It can't scan ui/shared and ui/player until they compile.
+
+Having .NET compile every method of core/api, core/data, core/player and core/ui (without `QuayTheme.kt`) found two with
+invalid code: `QuayUploadConnector.uploadTransaction`, a `?:` site, so **saved progress cannot be uploaded yet**, and
+`StreamCache.save`.
+
+Only a bug that stops the build is worked around, in a copy that only the TV build compiles (`WORKAROUNDS` in
+`eng/adapt-sources.py`). Today that is `containsAll` in core/data `download/Hls.kt:104` and `:105`, and
+`download/StreamCache.kt:209`, on which NativeAOT's compiler crashes.
 
 | Pattern | Sites | What happens |
 |---|---|---|
 | suspend call inside `try` in a loop | 9 | silent: runs only once |
-| `a ?: b` with two nullable numbers or Booleans | 11 | `InvalidProgramException` |
+| `a ?: b` with two nullable numbers or Booleans | 14 | `InvalidProgramException` |
 | function value passed as a `fun interface` | 3 | does not compile |
 | mixed-width arithmetic compared directly | up to 3 | `InvalidCastException` |
+| comparing two maps, in a native build | at least 12 | kills the process |
+| `containsAll` with a computed argument, on a computed list | 2 | does not compile |
+| `a?.b()` giving a nullable number as the result of `withLock` | 1 | `InvalidProgramException`; NativeAOT does not compile it |
 | `substring(n)` passed directly to a `CharSequence` parameter | 0 | `EntryPointNotFoundException` |
 
 **A suspend call inside `try`, `runCatching` or `withLock` inside a loop** runs only once, without an error. The workaround is to
@@ -237,13 +265,24 @@ move the whole `try` into its own suspend function. 9 sites:
 | ui/shared `screens/SharedDownloadsScreen.kt:158` | looking up the title of each download |
 | ui/shared `screens/SharedHomeScreen.kt:256` | looking up the episodes of each show in Continue watching |
 
+**Comparing two maps with `==`** kills a program compiled by NativeAOT (SIGTRAP, no exception); on the .NET runtime it works.
+`MutableStateFlow.update` compares the old value with the new one, so every flow that holds a map is a site. All 12 are
+on the way of features the TV needs, and rooting does not help ([clr-notes.md](clr-notes.md)):
+
+- core/data `download/HlsDownloads.kt:100`, `:101`, `:102` and `:105` (downloads)
+- core/data `download/StreamCache.kt:82`, `:94`, `:526`, `:529`, `:532` and `:538` (the stream cache)
+- ui/shared `connect/QuayConnect.kt:133` and `:347` (Quay Connect)
+
+The data classes with a map in core/data `download/DownloadGate.kt:84` and ui/shared `screens/SharedTitleScreen.kt:193` do the
+same when they are compared.
+
 **`a ?: b` where both are nullable numbers or Booleans** throws `InvalidProgramException`. `?: return`, `?: throw` and
-`?: 0` are fine. 11 places:
+a single `?: 0` are fine. In a chain like `a ?: b ?: 0`, the first `?:` is one of these. 14 places:
 
 - core/data `sync/QuayUploadConnector.kt:84`
 - ui/shared `screens/HeroWatch.kt:60`, `screens/SharedTitleScreen.kt:1013` and `:1111`, `restore/PageScroll.kt:260`,
-  `connect/ConnectOverlay.kt:961`
-- ui/player `PlayerControls.kt:307`, `PlayerScaffold.kt:331`, `PlayerSession.kt:531`, `:532` and `:675`
+  `connect/ConnectOverlay.kt:961`, `connect/QuayConnect.kt:535` and `:536`
+- ui/player `PlayerControls.kt:307`, `PlayerScaffold.kt:331`, `PlayerSession.kt:531`, `:532`, `:580` and `:675`
 
 **Arithmetic compared directly, when its left operand is the narrower type** (`int * float >= x`), throws
 `InvalidCastException`. Swapping the operands or using a `val` avoids it. 3 candidates: ui/shared `screens/LogoInk.kt:76`
@@ -256,8 +295,7 @@ look for this one. All 3 places pass a reference to `Flow.collect`: ui/shared `r
 `ConnectPlayerReceiver.kt:116` and `PlayerRestore.kt:27`.
 
 **Finding a serializer by type at run time** (`serializer<T>()`) needs rooting under NativeAOT. It failed in the `aot` lane.
-In the data-layer tests, which root the serialization libraries and the assembly with the classes, it works for a class and
-for a `List` of one. Looking it up by an object's class is untested. Quay relies on such lookups here:
+In the data-layer and API tests, which root every Kotlin assembly, it works. Quay relies on such lookups here:
 
 - **every typed API response:** all 54 operations of the generated client read their body through `typeInfo<T>()`;
 - **request bodies** of the generated client: `setBody(body)` with a body typed `Any?`, so ktor looks up the serializer of the
@@ -287,33 +325,56 @@ Runs of 2026-12-22 with DotKt 0.9.41.
 
 The x64 failure is a DotKt bug that only matters with a JIT, so not on the TV ([clr-notes.md](clr-notes.md)).
 
-**core/api and core/data** do not compile yet: 491 errors, every one in a file that imports a missing library.
+**core/api and core/data** compile, and `tests/Api` runs them against a fake server, on real sockets, through ktor's CLR engine.
+The server is C#, so that DotKt can't make the same mistake on both ends. `eng/check-contract.py` then compares its answers and
+all requests with `api/openapi.yaml`.
+
+| Test | Result |
+|---|---|
+| pairing sign-in; an expired session (401) and signing in again; sync tokens | ✅ |
+| home page, title, ratings, library, search | ✅ |
+| reading and writing progress, and a sync transaction, over the API | ✅ |
+| Connect: events, pings, the server closing, a refused token (401), leaving and reconnecting, commands | ✅ |
+| saving progress in the profile's database and watching it | ✅, except on x64 with a JIT, as above |
+| uploading saved progress, retrying it after a 503, dropping it after a 422 | ❌ known: `?:` in `QuayUploadConnector.kt:84` |
+
+Quay has no token refresh: a session that ends means signing in again. The Connect socket is not in `api/openapi.yaml`, so the
+fake follows `server/internal/api/connect.go`.
+
+Tests that a DotKt bug breaks carry its name (`clrLib/tests/Harness.kt`). They fail the run once they pass, so that the
+name gets removed.
+
+**core/player** compiles. **core/ui** compiles without `theme/QuayTheme.kt`, which needs Material 3 and the resources' `Font`.
+
+**All six modules:** 2,331 errors, all but four because of a missing library:
 
 | Missing | Imports | Uses |
 |---|---|---|
-| ktor (client, WebSockets, content negotiation, auth, logging) | 37 | 117 |
-| kotlinx-io | 5 | 9 |
+| Compose Foundation | 64 | 202 |
+| Compose Material 3 | 45 | 193 |
+| Compose Material icons | 54 | 102 |
+| haze | 8 | 23 |
+| coil (Compose, ktor and SVG parts) | 4 | 10 |
+| kotlinx-datetime | 4 | 5 |
+| Compose resources: `Font`, `painterResource` | 2 | 3 |
 
-SQLDelight, the PowerSync façade, koin, coroutines and serialization all resolve. No error points at a Kotlin feature DotKt
-lacks, but kotc stops before DotKt's own compiler runs, so more can turn up there.
-
-**All six modules:** 8,235 errors. Compose UI causes most of them. Also missing: ktor, haze, navigation3, Nucleus,
-kotlinx-io, kotlinx-datetime, Coil's Compose part and koin's ViewModel part. The published `androidx.compose.ui.text.intl.Locale`
-has no `toLanguageTag()`, which core/ui needs.
-
+The other four are `currentStatus`, which the PowerSync façade lacks.
 
 ## Layout
 
 ```
 client/app/tizen/
   Quay.Tizen.ktproj        DotKt.Sdk.Mpp; Quay's commonMain + generated sources + clrMain.
-                           -p:QuayModules=data builds core/api and core/data only
+                           -p:QuayModules=data builds core/api and core/data only, core adds core/player and core/ui
   Directory.Build.props    versions, and the ports Quay needs (QuayClrPackage)
   global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins
   NuGet.config             artifacts/feed (ports from the forks), dotkt.utatane.dev, nuget.org
   clrMain/kotlin/quay/…    CLR actuals (table above); quay/tizen/ is the TV wiring
   clrLib/                  SqlDelight, Sqlite, PowerSync, and tests/ (tests/Aot compiles them ahead of time)
-  eng/generate-sources.sh  the Gradle tasks that generate sources
+  tests/Api/               core/api and core/data against a fake server (Aot/ compiles them ahead of time)
+  eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
+  eng/adapt-sources.py     the TV build's copies: the API client, and shared files with a workaround for a DotKt bug
+  eng/check-contract.py    compares what the API tests exchanged with api/openapi.yaml
   eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases
   eng/report-errors.py     summarises a build log by missing library
   eng/MavenSources.targets compiles pinned source JARs from Maven Central
@@ -328,18 +389,27 @@ dotnet run --project clrLib/tests/DataTests.ktproj -c Release
 dotnet publish clrLib/tests/Aot -c Release -r linux-x64 -o artifacts/aot && artifacts/aot/DataTestsAot
 ```
 
+The API tests need the ports as well (`gh`), and the contract check needs `pyyaml` and `jsonschema`:
+
+```
+eng/fetch-ports.py
+dotnet build tests/Api -c Release -p:QuayModules=data -p:QuayOnlyAvailablePackages=true -o artifacts/api
+dotnet artifacts/api/ApiTests.dll && eng/check-contract.py artifacts/api/requests.jsonl
+```
+
+After `fetch-ports.py` finds newer packages, build once with `--force`: NuGet otherwise keeps the versions it had.
+
 `.github/workflows/tizen-dotnet.yml` (push to `t3/tizen-dotnet`, `workflow_dispatch`) does the same on Linux and macOS,
-and that must pass. A second job compiles Quay, once with `QuayModules=data` and once with everything, and writes the
+and both test programs must pass. Another job compiles Quay with `QuayModules=data`, `core` and `all`, and writes the
 report above. It does not fail when Quay does not compile.
 
 ## Next steps
 
-1. **ktor client** with a CLR engine, and the forks' other packages rebuilt with DotKt 0.9.41. Then core/api and core/data
-   can compile.
-2. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): the loop bug hits downloads, the stream cache
-   and saving progress.
-3. **Compose and the rest,** module by module: core/ui, ui/shared, then ui/player, which needs Nucleus' player API over
-   the Tizen player.
+1. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): `?:` stops uploading progress, comparing
+   maps kills the native program, and the loop bug hits downloads, the stream cache and saving progress.
+2. **Compose Foundation, Material 3 and the icons,** then `Font` and `painterResource` in the resources package. They
+   finish core/ui and open the way to ui/shared.
+3. **haze, kotlinx-datetime, navigation3's UI and Coil's Compose part** for ui/shared and ui/player.
 4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
    armel.
 5. **Sign-in and platform:** `TizenAuth` (pairing from a phone, as `WebTvSignIn` does) and a `TizenPlatformBridge`, then
