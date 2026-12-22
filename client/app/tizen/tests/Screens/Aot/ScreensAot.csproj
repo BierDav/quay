@@ -19,5 +19,6 @@
     <TrimmerRootAssembly Include="Screens;Quay.Tizen" />
   </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../eng/Sqlite.targets" />
   <Import Project="../../../eng/AotRoots.targets" />
 </Project>
