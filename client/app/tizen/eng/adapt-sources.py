@@ -20,14 +20,6 @@ FUN_INTERFACE = "function reference passed as a fun interface: bir2cir \"SAM con
 
 # (file, bug, old, new)
 WORKAROUNDS = [
-    ("core/data/src/commonMain/kotlin/quay/data/download/Hls.kt", "containsAll with a computed argument: ilemit \"unscoped CIR type 'System.Type'\"",
-     """            return after.variants.map { it.uri }.containsAll(before.variants.map { it.uri }) &&
-                after.renditions.map { it.uri }.containsAll(before.renditions.map { it.uri })
-""",
-     """            val variants = before.variants.map { it.uri }
-            val renditions = before.renditions.map { it.uri }
-            return after.variants.map { it.uri }.containsAll(variants) && after.renditions.map { it.uri }.containsAll(renditions)
-"""),
     ("core/player/src/commonMain/kotlin/quay/player/PlaybackTelemetry.kt", FUN_INTERFACE,
      ".collect(meter::update)", ".collect { meter.update(it) }"),
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
