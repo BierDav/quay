@@ -8,6 +8,7 @@
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <KotlinProgram>DataTests</KotlinProgram>
     <TargetFramework>net11.0</TargetFramework>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -25,4 +26,5 @@
     <TrimmerRootAssembly Include="Quay.SqlDelight;Quay.Sqlite;Quay.PowerSync;Quay.DateTime;DataTests" />
   </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
+  <Import Project="../../../eng/AotRoots.targets" />
 </Project>

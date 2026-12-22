@@ -1,1 +1,1 @@
-MainKt.main();
+MissingMembers.Run(() => MainKt.main());

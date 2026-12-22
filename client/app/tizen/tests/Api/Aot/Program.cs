@@ -1,1 +1,1 @@
-ApiTestsKt.main();
+MissingMembers.Run(() => ApiTestsKt.main());
