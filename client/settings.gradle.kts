@@ -105,6 +105,7 @@ include(
     ":core:api",
     ":core:data",
     ":core:player",
+    ":core:telemetry",
     ":core:ui",
     ":core:youtube",
     ":ui:shared",

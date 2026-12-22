@@ -47,6 +47,8 @@ import quay.ui.shared.restore.SavedPlayer
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.theme.QuayTheme
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 internal data class PlaybackSlot(
     val profileId: String,
@@ -67,6 +69,9 @@ class PhonePlaybackActivity : ComponentActivity() {
     private var pipTransition by mutableStateOf(false)
     private var windowStarted = false
 
+    /** When this activity opened, for how long its video took to start. */
+    private var openedAt: TimeMark = TimeSource.Monotonic.markNow()
+
     /** Where this profile's app stands, so a restart reopens the player; set once the player is set up. */
     private var uiState: UiStateKeeper? = null
     private val playerKeys = MutableSharedFlow<PlayerKey>(extraBufferCapacity = 16)
@@ -80,6 +85,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     private val tv get() = (application as QuayApplication).connect.isTv
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        openedAt = TimeSource.Monotonic.markNow()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         volumeControlStream = AudioManager.STREAM_MUSIC
@@ -138,6 +144,7 @@ class PhonePlaybackActivity : ComponentActivity() {
             lifecycleScope,
             open.start,
             startPaused = open.paused,
+            askedAt = openedAt,
         )
         playback = session
         app.connect.bind(session, ::finish)

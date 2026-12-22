@@ -1,0 +1,86 @@
+# Telemetry
+
+The apps and the server report to a [Sentry](https://sentry.io) of the
+operator's choice: bugs, how long streams take to start, every time playback
+stalls, and session replays. Without a Sentry nothing is recorded or sent.
+
+## Where it goes
+
+The apps are public and work with any Quay server, so no Sentry project is built
+into them. They ask their server (`GET /v1/client-config`, public) and remember
+its answer, so the next start reports from its first moment. An app that moves
+to another server stops reporting to the first one's Sentry at once.
+
+| Variable | Reports |
+| --- | --- |
+| `QUAY_SENTRY_DSN` | errors of the server and workers (set it on both) |
+| `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN` | the apps (set them on the server) |
+| `QUAY_SENTRY_ENVIRONMENT` | the environment they all report as; `production` by default. Development builds of the apps say `development` |
+
+Each is a project's public DSN. The Sentry needs session replay and application
+metrics.
+
+## Playback
+
+`PlaybackMeter` (`client/core/player`) times every wait of a viewing. The
+Android player and the shared one (macOS, browser) feed it what they show, so
+their numbers compare.
+
+| Metric | Measures |
+| --- | --- |
+| `playback.startup` | from opening the player to the first picture, in ms. `link_ms` of it went into getting the stream's link from the server |
+| `playback.stall` | how long playback stood still after it had started, in ms, from 250 ms on |
+
+Both carry `user.id`, `user.name`, `video.id`, `video.title` and:
+
+- `source`: `stream`, `download`, `preloaded` (the next episode, loaded during
+  the credits) or `trailer`
+- `outcome`: `played`, `paused`, or `left`: the user gave up waiting
+- `failures`: how often the stream failed meanwhile
+- `slow`: whether it was bad enough to be an issue too, see below
+- `cause` (stalls): `rebuffer` (the stream didn't keep up), `seek`, `track`, or
+  `live_edge` (all of a video still uploading had played)
+- `position_s` (stalls): where in the video
+
+In Sentry, under Explore → Metrics:
+
+- streams that took over 3 s to start: `playback.startup`, filter `value:>3000`
+- one user's stalls: `playback.stall`, filter `user.name:… cause:rebuffer`
+
+A start of 3 s or more, a `rebuffer` of 1 s or more, and a wait of 3 s or more
+after a seek also become the issues *Stream was slow to start* and *Playback
+stalled*. Their events link to the user's replay. *Playback failed* is an error
+that stopped the stream; the player then retries on its own.
+
+Android times playback on a Cast device too. The browser and the Mac don't: there
+the receiver plays on its own.
+
+## Server
+
+Everything the server and workers log as an error is an issue, with a panic of
+theirs. What fixes itself on the next try is a warning in the log only.
+
+## Replays
+
+A replay records while the user touches, types, scrolls or moves the pointer, and
+for 5 seconds after (`ReplayWindow`). The rest is left out, such as the film
+someone watches: only the seconds around a touch of the controls show it. A
+break of 5 minutes starts a new replay.
+
+- **Android**: Sentry's own recorder.
+- **macOS**: Sentry has no recorder for it, so `ReplayRecorder` makes one: a
+  picture of the window a second, sent as a web page with one image. Menus and
+  dialogs, which Compose draws outside the window's content, are missing.
+- **Browser**: Sentry's recorder, given a picture of Compose's canvas a second.
+  A browser's first visit has no replay: the page has to know about Sentry before
+  it makes the canvas.
+
+Text and artwork are not masked. A password field shows dots, and signing in
+happens on the identity provider's page.
+
+## Secrets
+
+A stream's URL contains the token that opens it, and errors like to quote URLs.
+`redacted` takes these tokens and sign-in codes out of everything reported
+(`Redact.kt`, `telemetry.mjs`, `server/internal/telemetry`); change all three
+together.

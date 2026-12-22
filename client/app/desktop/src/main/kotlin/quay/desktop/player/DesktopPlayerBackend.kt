@@ -39,7 +39,7 @@ internal class DesktopPlayerBackend(
 ) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
         val local = withContext(Dispatchers.IO) { LocalHlsServer.playlistUrl(videoId) }
-        if (local != null) return PlayerStream(local)
+        if (local != null) return PlayerStream(local, downloaded = true)
         val hold = DesktopDownloads.gate.holdForStream()
         val remote = runCatching { auth.startPlayback(videoId, profile) }.onFailure { hold.release() }.getOrThrow()
         val session = DesktopDownloads.streamCache.open(
