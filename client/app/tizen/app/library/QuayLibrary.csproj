@@ -17,6 +17,8 @@
     <NativeLib>Shared</NativeLib>
     <!-- Else .NET needs ICU, which is not known to be on every TV and has 35 MB. -->
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- So that the TV's language still has a name, which decides between Quay's German and English texts. -->
+    <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <!-- In a Debug build too, which can use the one Quay.Tizen that is there. -->
     <Optimize>true</Optimize>
@@ -36,26 +38,33 @@
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../artifacts/tls/cacert.pem" LogicalName="cacert.pem" />
   </ItemGroup>
 
-  <!-- Linked directly, so a function they lack fails the build and not the TV. The loader finds them beside this library. -->
-  <PropertyGroup>
-    <_SqliteRid>$(RuntimeIdentifier)</_SqliteRid>
-    <_SqliteRid Condition="'$(Armel)' == 'true'">linux-armel</_SqliteRid>
-  </PropertyGroup>
+  <!-- Linked directly, so a function they lack fails the build and not the TV. The loader finds libskiko.so beside this library.
+       SQLite is compiled in: the library for ARM in SQLitePCLRaw's package calls helpers for ARMv5 in the kernel's memory
+       (0xffff0fc0), which a TV's kernel may not have. The options are that package's. -->
   <ItemGroup>
     <DirectPInvoke Include="skiko;e_sqlite3" />
     <NativeLibrary Include="$(SkikoDir)/libskiko.so" />
     <LinkerArg Include="-Wl,-rpath,'$ORIGIN'" />
+    <_SqliteOption Include="SQLITE_DEFAULT_FOREIGN_KEYS=1;SQLITE_ENABLE_COLUMN_METADATA;SQLITE_ENABLE_FTS3;SQLITE_ENABLE_FTS3_PARENTHESIS;SQLITE_ENABLE_FTS4;SQLITE_ENABLE_FTS5" />
+    <_SqliteOption Include="SQLITE_ENABLE_GEOPOLY;SQLITE_ENABLE_MATH_FUNCTIONS;SQLITE_ENABLE_PREUPDATE_HOOK;SQLITE_ENABLE_RTREE;SQLITE_ENABLE_SESSION;SQLITE_ENABLE_SNAPSHOT" />
   </ItemGroup>
-  <Target Name="LinkSqlite" BeforeTargets="SetupOSSpecificProps;LinkNative" DependsOnTargets="ResolvePackageAssets">
-    <PropertyGroup>
-      <_Sqlite>$(NuGetPackageRoot)sqlitepclraw.lib.e_sqlite3/$(QuaySqliteVersion)/runtimes/$(_SqliteRid)/native/libe_sqlite3.so</_Sqlite>
-    </PropertyGroup>
-    <Error Condition="!Exists('$(_Sqlite)')" Text="No $(_Sqlite)" />
+  <PropertyGroup Condition="'$(Armel)' == 'true'">
+    <_SqliteTarget>--target=armv7l-tizen-linux-gnueabi -march=armv7-a -mfloat-abi=softfp -mfpu=vfpv3-d16 --sysroot="$(SysRoot)"</_SqliteTarget>
+  </PropertyGroup>
+  <Target Name="CompileSqlite" Inputs="$(MSBuildThisFileDirectory)../../artifacts/sqlite3.c;$(MSBuildThisFileFullPath)" Outputs="$(IntermediateOutputPath)sqlite3.o">
     <Error Condition="!Exists('$(SkikoDir)/libskiko.so')" Text="SkikoDir must have the libskiko.so to link with: '$(SkikoDir)'" />
+    <Exec Command="clang -c -O2 -fPIC -fvisibility=hidden $(_SqliteTarget) @(_SqliteOption->'-D%(Identity)', ' ') &quot;$(MSBuildThisFileDirectory)../../artifacts/sqlite3.c&quot; -o &quot;$(IntermediateOutputPath)sqlite3.o&quot;" />
+  </Target>
+  <Target Name="LinkSqlite" DependsOnTargets="CompileSqlite" BeforeTargets="SetupOSSpecificProps;LinkNative">
+    <!-- IntermediateOutputPath is only complete in a target. -->
     <ItemGroup>
-      <NativeLibrary Include="$(_Sqlite)" />
+      <NativeLibrary Include="$(IntermediateOutputPath)sqlite3.o" />
     </ItemGroup>
-    <Copy SourceFiles="$(_Sqlite);$(SkikoDir)/libskiko.so" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="ShipSkiko" AfterTargets="Publish">
+    <Copy SourceFiles="$(SkikoDir)/libskiko.so" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <!-- The package's, which nothing loads. -->
+    <Delete Files="$(PublishDir)libe_sqlite3.so" />
   </Target>
 
   <Import Project="$(_TizenHost)eng/NativeAotVersion.targets" />

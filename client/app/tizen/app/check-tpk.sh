@@ -5,7 +5,7 @@ set -euo pipefail
 tpk=$1; expected=${2:-}
 unzip -l "$tpk"
 for f in bin/Quay.dll bin/DotKtX.Compose.Tizen.Scene.dll bin/DotKtX.Compose.Tizen.Player.dll bin/DotKtX.Compose.Tizen.Player.Core.dll \
-    lib/libtvscene.so lib/libskiko.so lib/libe_sqlite3.so lib/libquay-ssl.so lib/libquay-crypto.so res/openssl-license.txt shared/res/Quay.png tizen-manifest.xml; do
+    lib/libtvscene.so lib/libskiko.so lib/libquay-ssl.so lib/libquay-crypto.so res/openssl-license.txt shared/res/Quay.png tizen-manifest.xml; do
   unzip -l "$tpk" | grep -q " $f$" || { echo "$f is missing"; exit 1; }
 done
 [ "$(unzip -l "$tpk" | grep -c '\.dll$')" = 4 ] || { echo "other assemblies than expected"; exit 1; }
@@ -20,7 +20,7 @@ found = {}
 for file in (p for p in folder.rglob("*") if p.is_file()):
     data = file.read_bytes()
     for text in (data.decode("latin-1"), data.decode("utf-16-le", "ignore"), data[1:].decode("utf-16-le", "ignore")):
-        for address in re.findall(r"https?://[A-Za-z0-9.-]+|/(?:home|Users)/[A-Za-z0-9._-]+", text):
+        for address in re.findall(r"https?://[A-Za-z0-9.-]+|(?<![\w.-])/(?:home|Users)/[A-Za-z0-9._-]+", text):
             found.setdefault(address, set()).add(file.name)
 known = Path("app/known-addresses.txt").read_text().split()
 unknown = {a: sorted(f) for a, f in found.items() if a not in known and a != expected}

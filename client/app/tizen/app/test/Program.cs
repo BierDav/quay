@@ -214,12 +214,12 @@ internal static class Program
         _scene.OnKey(new RemoteKeyEvent(RemoteKey.Info, RemoteKeyAction.Down, true, "XF86Info", 0, 0)); // collects garbage
         for (var i = 0; i < 5; i++) Frame();
         var now = Memory();
-        Console.WriteLine($"     memory at rest, {when}: {now / 1024} MB in this process, {before / 1024} MB of it before the library was loaded");
+        Console.WriteLine($"     memory at rest, {when}: {now / 1024} MB in this process, {before / 1024} MB of it before the library was loaded ({Memory("RssAnon") / 1024} MB data, {Memory("RssFile") / 1024} MB files)");
     }
 
     /// <summary>In KB, with the emulator's own under QEMU.</summary>
-    private static long Memory() =>
-        long.Parse(File.ReadLines("/proc/self/status").First(l => l.StartsWith("VmRSS")).Split(' ', StringSplitOptions.RemoveEmptyEntries)[^2]);
+    private static long Memory(string part = "VmRSS") =>
+        long.Parse(File.ReadLines("/proc/self/status").First(l => l.StartsWith(part)).Split(' ', StringSplitOptions.RemoveEmptyEntries)[^2]);
 
     // ---- the server ----
 

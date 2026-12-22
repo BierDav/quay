@@ -34,7 +34,7 @@ today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv
 │   DotKtX.*:  Compose, lifecycle, navigation3, ktor, koin, coil, kotlinx.serialization, …     │
 │        │  P/Invoke                                                                           │
 │        ▼                                                                                     │
-│ libskiko.so, libe_sqlite3.so (armel, in the TPK)                                             │
+│ libskiko.so (armel, in the TPK); SQLite is part of libtvscene.so                             │
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -61,9 +61,9 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
   (dotktx.compose.tizen, branch `clr/aot`) lists the helpers and the members of collection interfaces in an rd.xml. Without it,
   opening a profile's database fails with "Missing projected member Contains", and `sortedBy`, `last { … }`, `removeAll { … }` and
   many more throw too, all only in the native program.
-  - `eng/AotRoots.targets` runs the tool for all three native test programs. **The TV's library must import it as well**; there is no
-    project for that yet. It names Quay's own assemblies and kotlinx.serialization's, whose enums and value classes then get code of
-    their own in lists and maps. Naming all libraries only makes the program bigger.
+  - `eng/AotRoots.targets` runs the tool for the TV's library and all three native test programs. It names Quay's own assemblies and
+    kotlinx.serialization's, whose enums and value classes then get code of their own in lists and maps. Naming all libraries only
+    makes the program bigger.
   - `eng/MissingMembers.cs` ends a native test program with an error on any "Missing … member" and "missing native code" message,
     also when the code caught the exception.
   - **Sizes on Linux x64:** `ScreensAot`, which has all of Quay and Compose, is 68.4 MB (debug build). With the tool before
@@ -78,15 +78,15 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
 - **Packaging.** Third parties may ship a .NET TPK with its own native `.so` files, called through P/Invoke.
   flutter-tizen and Avalonia's Tizen backend ship this way.
 - **Host contract.** The C# host owns the window, the GL context, the frame clock, the remote and the player. The C ABI
-  between it and the library is `native/include/tvscene.h` (dotktx.compose.tizen, branch `clr/host`). Quay's side of it is
-  not written yet; the public Kotlin entry points in `clrMain/kotlin/quay/tizen/` fit it like this:
+  between it and the library is `native/include/tvscene.h` (dotktx.compose.tizen, branch `clr/perf-scene`), version 2. Quay's side is
+  in [`app/`](../client/app/tizen/app/README.md):
 
   | `tvscene.h` | Quay |
   |---|---|
-  | `tvs_init` (`data_dir`, `cache_dir`, `locale`, `density`, callbacks) | builds `QuayTizenRemote(exitApp, openInBrowser)` from the `exit` and `open_browser` callbacks and a `TizenAuth`, and shows `QuayTizenApp(remote, auth, scope)`; `data_dir` goes to `QuayConnectionFactory`, `ProfileStore` and `ServerAddress`, `cache_dir` to `installImageLoader` |
-  | `tvs_key_event_received` | `QuayTizenRemote.onKey(platform_name)`, then Compose; returns 1 if either used the key |
+  | `tvs_init` (`data_dir`, `cache_dir`, `locale`, `density`, callbacks) | `QuayScene.kt`: `QuayTizenRemote(exitApp, openInBrowser)` from the `exit` and `open_browser` callbacks, a `TizenAuth` that outlives the GL context, and `QuayTizenApp(remote, auth, scope)`; `data_dir` goes to `QuayConnectionFactory`, `ProfileStore` and `ServerAddress`, `cache_dir` to `installImageLoader` |
+  | `tvs_key_event_received` | Back and the media keys: `QuayTizenRemote.onKey`; all others: Compose |
   | `tvs_frame`, `tvs_resize`, `tvs_dispose` | the `ComposeScene` |
-  | `player_command`, `video_rect`, `tvs_player_state_changed` | the Nucleus player API and `PlayerVideoSurface` |
+  | `player_command`, `video_rect`, `tvs_player_state_changed` | the Nucleus player API (`TvPlayers`); `PlayerVideoSurface` doesn't place the video yet |
 
   All `tvs_*` calls come on the GL thread, so they must not wait for the database or the network.
 
@@ -182,9 +182,11 @@ directly, so they would fork the shared UI.
 **Step two** is to back the façade with PowerSync's .NET SDK (`PowerSync.Common`), which loads the same Rust core
 extension as the other apps. First check that the extension exists for armel; if not, it has to be built.
 
-**SQLite on the TV.** SQLitePCLRaw's `lib.e_sqlite3` 2.1.14 ships `libe_sqlite3.so` for `linux-armel` (soft-float) as well
-as `linux-arm` (hard-float), so SQLite needs no build of our own. The TPK takes the `linux-armel` one. It needs glibc 2.28,
-which is within the TV's 2.30.
+**SQLite on the TV.** The app compiles SQLite's own source into `libtvscene.so` (`app/library/QuayLibrary.csproj`), with the
+version and options of SQLitePCLRaw's package. That package (`lib.e_sqlite3` 2.1.14) has a `libe_sqlite3.so` for `linux-armel`
+too, but it is code for ARMv5 and calls the helpers an ARM kernel can map at `0xffff0fc0` (48 places). A kernel built without
+`CONFIG_KUSER_HELPERS` ends such a process, and QEMU always has them, so no test here would show it. The tests of the data layer
+on .NET still use the package's library.
 
 ## expect/actual inventory
 
@@ -196,11 +198,11 @@ core/player and core/ui, ui/shared and ui/player compile with Quay's code; only 
 |---|---|---|---|---|
 | `val IoDispatcher: CoroutineDispatcher` (ui/shared, `IoDispatcher.kt`) | `Dispatchers.IO` | `Dispatchers.IO` | `Dispatchers.Default` | ✅ `Dispatchers.Default` (thread pool; switch to `IO` if DotKtX.Coroutines adds it) |
 | `internal fun ImageRequest.Builder.readablePixels()` (ui/shared, `connect/ConnectTint.kt`) | `allowHardware(false)` | `this` | `this` | ✅ `this` (Skia bitmaps are readable) |
-| `internal fun formatEpisodeDate(date: LocalDate, tag: String): String` (ui/shared, `screens/EpisodeRelease.kt`) | `DateFormat` best pattern | `ofLocalizedPattern("MMMd")` | `Intl.DateTimeFormat` | ✅ .NET's month-and-day pattern of the language. Like `displayLanguage`, it needs ICU for anything but English. |
+| `internal fun formatEpisodeDate(date: LocalDate, tag: String): String` (ui/shared, `screens/EpisodeRelease.kt`) | `DateFormat` best pattern | `ofLocalizedPattern("MMMd")` | `Intl.DateTimeFormat` | ✅ own English and German patterns, English for any other language ([below](#what-the-app-takes-from-the-tv)) |
 | `internal val wheelStep: Dp` (ui/shared, `connect/WheelStep.kt`) | 64 dp | 10 dp on macOS, 32 dp elsewhere | 1 dp | ✅ 32 dp (only a USB mouse scrolls on a TV) |
 | `@Composable internal fun PlayerVideoSurface(player, contentScale, modifier)` (ui/player, `PlayerVideoSurface.kt`) | Nucleus `VideoPlayerSurface` (Nucleus plays through media3 there) | Nucleus texture view (`TextureView`) | `<video>` → WebGL texture | 🚧 empty `Box`. Target: `TvVideoOutput.place(…)` and `hide()` of the player port. The Tizen player renders on its video plane under the GL window (punch-through); the Box reports its bounds to the host (`player.setDisplayRoi`) and Compose leaves the area transparent. |
 | `internal val playerOwnsSubtitles: Boolean` (ui/player) | false | `textureSink != null` | true | ✅ true (Compose draws subtitles over the HUD) |
-| `internal fun displayLanguage(tag: String): String` (ui/player) | `Locale.forLanguageTag(tag).displayLanguage` | same | `Intl.DisplayNames` | ✅ `System.Globalization.CultureInfo.GetCultureInfo(tag).DisplayName`, falling back to the tag. This needs ICU, or `InvariantGlobalization=false` with ICU in the TPK. |
+| `internal fun displayLanguage(tag: String): String` (ui/player) | `Locale.forLanguageTag(tag).displayLanguage` | same | `Intl.DisplayNames` | ✅ own table of 42 languages in English, else the tag; .NET would need ICU for it ([below](#what-the-app-takes-from-the-tv)) |
 | `@Composable internal fun ProvideTranslations(uiTag, content)` (core/ui, `i18n/QuayLocalization.kt`) | Schmäh | Schmäh | `content()` (no Schmäh wasm SDK) | ✅ `content()`, as on Wasm |
 | `@Composable fun quayString(resource, vararg args)` (core/ui) | Schmäh lookup | Schmäh lookup | `stringResource` | ✅ `stringResource` (bundled strings) |
 | `expect interface QuayConnectionFactory` (core/data, `sync/QuayConnectionFactory.kt`) | typealias `PersistentConnectionFactory` | typealias `PersistentConnectionFactory` | interface → `WebConnectionFactory` | ✅ interface holding the data directory (`Application.Current.DirectoryInfo.Data`) |
@@ -223,7 +225,7 @@ The app has no web page to sign in on, so another device approves the TV's code,
 | which profile is signed in; several profiles and their photos, a default one, switching, signing any of them out (`clrMain/…/tizen/auth/TizenAuth.kt`, WebAuth's counterpart) | ✅ tested against the fake server |
 | keeping the sessions (`ProfileStore.kt`) | ✅ `profiles.json` in the app's data folder, readable by the app only, replaced in one step |
 | the screens (`SharedTvSignInScreen`, `SharedSignInScreen`, `SharedProfilePickerScreen`) | ✅ shared; drawn and operated in `tests/Screens` |
-| wiring in `QuayTizenApp` and `TizenSignIn`, as `WebApp` in app/web's `Main.kt` | ✅ the same; ends at the loading screen once signed in, until `QuayApp` is wired |
+| wiring in `QuayTizenApp` and `TizenSignIn`, as `WebApp` in app/web's `Main.kt` | ✅ the same; once signed in, a message says that films don't show yet, until `QuayApp` is wired |
 | the server's address (`ServerAddress.kt`) | ✅ tested; [below](#the-servers-address) |
 | the TV's name for the approval question | from the host, which can't pass it yet ([list](#what-the-host-still-has-to-provide)) |
 
@@ -236,8 +238,7 @@ The app has no web page to sign in on, so another device approves the TV's code,
   TV"; nobody has tried that yet.
 - **There is no token refresh.** A session ended on the server shows as failing requests, as in the browser app. Signing out
   still works then.
-- **HTTPS and hashing use the TV's OpenSSL.** .NET loads `libssl` from the system: 1.1.1 or 3.x. The host's .NET 6 needs it too, so
-  Tizen most likely has it, but nobody has checked. Without it, the first HTTPS request ends the program.
+- **HTTPS** works without anything from the TV ([below](#what-the-app-takes-from-the-tv)).
 - **Starting needs no server:** a TV with one profile opens it from the file.
 
 ### The server's address
@@ -254,6 +255,19 @@ As in the Android app: the address saved on the TV, else the one built in, else 
   code. Android TV has both on one screen (ui/tv `TvSignIn.kt`), which isn't shared.
 - **Typing needs the host:** until `tvscene.h` passes text, only a built-in address works.
 - Each profile keeps its own server, so no session is ever sent to another one.
+
+### What the app takes from the TV
+
+Tizen 9.0's public packages have all of this, but Samsung's build may differ, so the app works without it. CI runs it both ways,
+in Tizen's own .NET under QEMU: with nothing but Tizen's .NET, and with Tizen's OpenSSL, certificates and time zones.
+
+| | On Tizen 9.0 | In the app | Costs |
+|---|---|---|---|
+| OpenSSL | 3.0.13, which Tizen's .NET links with | the TV's if it has version 3, else its own copy (Tizen's package) | 2.9 MB |
+| certificates | `/etc/ssl` | Mozilla's (2026-12-03), and the TV's as well if they can be read | 0.2 MB |
+| ICU | 74 (35 MB) | not used: `InvariantGlobalization`, and own tables for the short date of an episode (English, German) and the names of 42 languages (English) | nothing |
+| SQLite | not used | 3.54.0, compiled into `libtvscene.so` | about 1.5 MB |
+| time zones | `/usr/share/zoneinfo`, `/etc/localtime` | only the TV's; without them UTC, so an episode counts as unreleased for as many hours too long as the TV is ahead of UTC | nothing |
 
 ## What the host still has to provide
 
@@ -330,9 +344,6 @@ A host of version 3 must not look for the two new functions in a scene of versio
 - keep the screen on while a video plays, from the player state it has itself, if the TV's player doesn't do so. Android's
   app asks for it;
 - treat `open_browser` as the way to approve a sign-in on the TV itself ("Sign in on this TV").
-
-**To check on a TV,** because the library depends on it and no field helps: OpenSSL 1.1.1 or 3 and its certificates (HTTPS), ICU
-(German dates and language names), and `/usr/share/zoneinfo` (every time zone but UTC).
 
 **Not needed:** the network's state (only downloads ask whether it is metered, and the TV has none), the app's version (no screen
 shows it), a safe area (`TvWindowInsets` is fixed), links into the app, and a second player for the muted previews on Home (their
@@ -545,6 +556,7 @@ client/app/tizen/
   clrMain/kotlin/quay/…    CLR actuals (table above); quay/tizen/ is the TV wiring
   clrLib/                  SqlDelight, Sqlite, PowerSync, DateTime, and tests/ (tests/Aot compiles them ahead of time)
   tests/Api/               core/api, core/data and signing in against a fake server (Aot/ compiles them ahead of time)
+  app/                     the TV app: library, C# host, TPK, and its tests (app/README.md)
   tests/Screens/           draws and operates signing in and the profile picker (Aot/ compiles them ahead of time)
   tests/Ui/                builds every Material icon, and checks the image loader's setup
   eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
@@ -556,7 +568,7 @@ client/app/tizen/
   eng/check-contract.py    compares what the API tests exchanged with api/openapi.yaml
   eng/AotRoots.targets, eng/MissingMembers.cs
                            for native programs: keep what only reflection reaches, and fail when something is missing
-  eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases, and fetches AotRoots
+  eng/fetch-ports.py       fills artifacts/feed from the forks' ci-* releases, and fetches the TV host's sources with AotRoots
   eng/report-errors.py     summarises a build log by missing library
   eng/MavenSources.targets compiles pinned source JARs from Maven Central
 ```
@@ -593,12 +605,8 @@ errors; the run's page shows a warning. The summary also lists where DotKt's bug
    progress.
 2. **`tests/Screens` in CI,** once a DotKt release compiles all seven modules every time.
 3. **Home:** the first page, in `tests/Screens`, once composable lambdas for navigation are fixed.
-4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
-   armel.
-5. **Platform:** a `TizenPlatformBridge`, [what the host still lacks](#what-the-host-still-has-to-provide), and a call to `installImageLoader`
-   at the start with a folder in the host's `cache_dir`.
-   Then swap `SharedLoadingScreen` in `QuayTizenApp` for `QuayApp(windowInsets = TvWindowInsets)`.
+4. **`tvscene.h` version 3:** [what the host still lacks](#what-the-host-still-has-to-provide), text input first.
+5. **Platform:** a `TizenPlatformBridge`, then `QuayApp(windowInsets = TvWindowInsets)` in place of the message in `QuayTizenApp`.
 6. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
    the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.
 7. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.
-8. **TPK packaging job** (`tizen package -t tpk`, signed with the Samsung certificate).
