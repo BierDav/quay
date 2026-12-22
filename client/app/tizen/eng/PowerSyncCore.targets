@@ -1,0 +1,30 @@
+<Project>
+  <!--
+    PowerSync's core extension for SQLite (Apache 2.0) beside a program that runs on .NET, as PowerSync publishes it. The version is
+    the one that PowerSync's Kotlin SDK pins (clrLib/PowerSync). A native program has it inside instead: eng/Sqlite.targets.
+  -->
+  <PropertyGroup>
+    <PowerSyncCoreVersion>0.5.5</PowerSyncCoreVersion>
+    <_PsArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant().Replace('arm64', 'aarch64'))</_PsArch>
+    <_PsSystem Condition="$([MSBuild]::IsOSPlatform('OSX'))">macos.dylib</_PsSystem>
+    <_PsSystem Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux.so</_PsSystem>
+    <_PsFile>libpowersync_$(_PsArch).$(_PsSystem)</_PsFile>
+    <_PsDir>$(MSBuildThisFileDirectory)../artifacts/powersync-core/$(PowerSyncCoreVersion)/</_PsDir>
+    <_PsLibrary>libpowersync$([System.IO.Path]::GetExtension('$(_PsFile)'))</_PsLibrary>
+  </PropertyGroup>
+  <ItemGroup>
+    <_PsHash Include="libpowersync_x64.linux.so" Sha256="9593A7F67A7C7291891EFD7DDEA24E400112AC68AA514092C3DF4867B245BDFA" />
+    <_PsHash Include="libpowersync_aarch64.linux.so" Sha256="351731768E7F65748192D57D8006BC0D24E128D1016E1283804C99581DA4345D" />
+    <_PsHash Include="libpowersync_x64.macos.dylib" Sha256="773E58D74F5E10020919B312184A47F683FA5F1425EF135087B3DCD890E72688" />
+    <_PsHash Include="libpowersync_aarch64.macos.dylib" Sha256="D4E83235FE5136B345AD942A56097C58AA4A86D28949C5A89D458AED4D6929AB" />
+    <_PsThis Include="@(_PsHash->WithMetadataValue('Identity', '$(_PsFile)'))" />
+  </ItemGroup>
+  <Target Name="FetchPowerSyncCore" BeforeTargets="AssignTargetPaths">
+    <DownloadFile Condition="!Exists('$(_PsDir)$(_PsFile)')" DestinationFolder="$(_PsDir)" Retries="4" RetryDelayMilliseconds="10000"
+                  SourceUrl="https://github.com/powersync-ja/powersync-sqlite-core/releases/download/v$(PowerSyncCoreVersion)/$(_PsFile)" />
+    <VerifyFileHash File="$(_PsDir)$(_PsFile)" Algorithm="SHA256" Hash="@(_PsThis->'%(Sha256)')" />
+    <ItemGroup>
+      <None Include="$(_PsDir)$(_PsFile)" Link="$(_PsLibrary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    </ItemGroup>
+  </Target>
+</Project>
