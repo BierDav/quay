@@ -74,6 +74,7 @@ jobs:
         run: dotnet publish clrLib/tests/Aot -c Release -r ${{ matrix.rid }} -o artifacts/aot
       - name: Test the native program
         if: matrix.mode == 'NativeAOT'
+        timeout-minutes: 3
         run: |
           ls -l artifacts/aot
           artifacts/aot/DataTestsAot
