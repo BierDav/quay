@@ -194,9 +194,9 @@ jobs:
       - name: Verify the compiled code
         if: matrix.modules == 'core'
         run: |
-          # The bug the upload tests are marked with, and Material 3's internal colour tokens (docs/tizen-dotnet.md).
+          # The one finding is the bug the upload tests are marked with.
           eng/check-il.py artifacts/bin/Quay.Tizen/Debug/net10.0/Quay.Tizen.dll | tee il.txt || [ "${PIPESTATUS[0]}" = 1 ]
-          ! grep -E '^(WRONG VALUE|NOT LOADABLE|OTHER|NOT CHECKED)' il.txt | grep -vE 'QuayUploadConnector_uploadTransaction|QuayThemeKt::\.cctor'
+          ! grep -E '^(WRONG VALUE|NOT LOADABLE|OTHER|NOT CHECKED)' il.txt | grep -v 'QuayUploadConnector_uploadTransaction'
       - name: Test the Material icons and the image loader
         if: matrix.modules == 'core'
         run: dotnet run --project tests/Ui -c Release
