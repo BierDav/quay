@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Fills artifacts/feed with the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
+"""Fills artifacts/feed with DotKt and the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
 artifacts/missing-packages.props with the packages Quay needs that nobody has published yet. Also fetches the
-TV host's sources, which have the tool that lists what NativeAOT must keep; with --tizen-host only those, with --app those and
-what else the app in app/ needs.
+TV host's sources, which have the tool that lists what NativeAOT must keep. --sdk: only DotKt. --tizen-host: DotKt and those
+sources. --app: these two and what else the app in app/ needs.
 
 DotKt has no stable binary interface, so only packages built with the DotKt version in global.json count, and of those
 the newest of each. Prints a Markdown table of what it found.
@@ -28,10 +28,11 @@ DOWNLOADS = HERE / "artifacts" / "feed-downloads"
 REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coil", "MaterialKolor", "haze"]
 # Repositories whose packages come from one release that stays. The rolling release of dotktx.compose is published even when its
 # tests fail, and keeps only the newest build.
-PINNED = {"dotktx.compose": "ci-clr-compose-ui-88"}
-# BierDav/dotktx.compose.tizen, branch clr/scene-v3: the TV host in C#, the library's C functions, the scene that draws Compose, and
-# the tool that lists what NativeAOT must keep (AotRoots).
+PINNED = {"dotktx.compose": "ci-clr-compose-ui-91"}
+# BierDav/dotktx.compose.tizen, branch clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
 TIZEN_HOST = "c21b8bbf8bcc71b2f22afab4e7eccd7dd7f347d4"
+# The same, branch clr/aotroots-constructors: the tool that lists what NativeAOT must keep. Used until the branch above has it.
+AOT_ROOTS = "9c15b8bb5004f76f75e7184e3796375952db73f0"
 # Mozilla's certificates, for a TV whose own the app can't read.
 CERTIFICATES = ("https://curl.se/ca/cacert-2026-12-03.pem",
                 "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12")
@@ -94,8 +95,19 @@ def built_with(package):
     return match and match.group(1)
 
 
+def fetch_sdk():
+    """DotKt with its fixes, and tmyt's libraries built with it. All packages of one build end in its number."""
+    build = SDK[SDK.index("-"):]
+    for url, name, _ in assets("dotkt"):
+        if name.endswith(f"{build}.nupkg"):
+            target = DOWNLOADS / "dotkt" / name
+            if not target.exists():
+                download(url, target)
+            (FEED / name).write_bytes(target.read_bytes())
+
+
 def fetch(repo):
-    rows, seen = [], set()
+    rows, seen, shown = [], set(), set()
     for url, name, _ in assets(repo):
         package_id = re.match(r"(.+?)\.\d+\.\d+\.\d+", name).group(1)
         if package_id in seen:
@@ -108,18 +120,10 @@ def fetch(repo):
             seen.add(package_id)
             (FEED / name).write_bytes(target.read_bytes())
         # Else on to an older build: the ports are also published for the next SDK, before this build moves to it.
-        rows.append((repo, name, sdk or "none", "yes" if sdk in (None, SDK) else "no"))
+        if package_id in seen or package_id not in shown:
+            rows.append((repo, name, sdk or "none", "yes" if sdk in (None, SDK) else "no"))
+        shown.add(package_id)
     return rows
-
-
-def on_dotkt_feed(package_id):
-    url = f"https://dotkt.utatane.dev/nuget/flat/{package_id.lower()}/index.json"
-    try:
-        # The feed refuses unknown user agents.
-        urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "NuGet Client V3/6.12.0"}), timeout=30)
-        return True
-    except OSError:
-        return False
 
 
 def checked(url, sha256):
@@ -133,19 +137,20 @@ def checked(url, sha256):
 
 
 def fetch_tizen_host():
-    """The sources at TIZEN_HOST, in artifacts/tizen-host. The commit's hash is what the archive is checked by, in its folder's name."""
-    target = HERE / "artifacts" / "tizen-host"
-    done = target / "commit.txt"
-    if done.exists() and done.read_text() == TIZEN_HOST:
-        return
-    shutil.rmtree(target, ignore_errors=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-        archive = Path(folder) / "host.tar.gz"
-        download(f"https://github.com/BierDav/dotktx.compose.tizen/archive/{TIZEN_HOST}.tar.gz", archive)
-        with tarfile.open(archive) as tar:
-            tar.extractall(folder, filter="data")
-        (Path(folder) / f"dotktx.compose.tizen-{TIZEN_HOST}").rename(target)
-    done.write_text(TIZEN_HOST)
+    """The sources at TIZEN_HOST and AOT_ROOTS, in artifacts/. The commit's hash is what an archive is checked by, in its folder's name."""
+    for name, commit in (("tizen-host", TIZEN_HOST), ("aot-roots", AOT_ROOTS)):
+        target = HERE / "artifacts" / name
+        done = target / "commit.txt"
+        if done.exists() and done.read_text() == commit:
+            continue
+        shutil.rmtree(target, ignore_errors=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            archive = Path(folder) / "host.tar.gz"
+            download(f"https://github.com/BierDav/dotktx.compose.tizen/archive/{commit}.tar.gz", archive)
+            with tarfile.open(archive) as tar:
+                tar.extractall(folder, filter="data")
+            (Path(folder) / f"dotktx.compose.tizen-{commit}").rename(target)
+        done.write_text(commit)
 
 
 def unpacked(package, name):
@@ -172,14 +177,18 @@ def fetch_app():
 
 # NuGet.config names it.
 FEED.mkdir(parents=True, exist_ok=True)
+if not sys.argv[1:]:
+    for old in FEED.glob("*.nupkg"):
+        old.unlink()
+fetch_sdk()
+if sys.argv[1:] == ["--sdk"]:
+    sys.exit()
 fetch_tizen_host()
 if sys.argv[1:] == ["--tizen-host"]:
     sys.exit()
 if sys.argv[1:] == ["--app"]:
     fetch_app()
     sys.exit()
-for old in FEED.glob("*.nupkg"):
-    old.unlink()
 with ThreadPoolExecutor(8) as pool:
     print(f"| Repository | Package | Built with DotKt | Used (needs {SDK}) |\n|---|---|---|---|")
     for rows in pool.map(fetch, REPOS):
@@ -187,8 +196,7 @@ with ThreadPoolExecutor(8) as pool:
             print("| " + " | ".join(row) + " |")
     wanted = re.findall(r'<QuayClrPackage Include="([^"]+)"', (HERE / "Directory.Build.props").read_text())
     have = {re.match(r"(.+?)\.\d+\.\d+\.\d+", p.name).group(1).lower() for p in FEED.glob("*.nupkg")}
-    rest = [p for p in wanted if p.lower() not in have]
-    missing = [p for p, there in zip(rest, pool.map(on_dotkt_feed, rest)) if not there]
+    missing = [p for p in wanted if p.lower() not in have]
 (HERE / "artifacts" / "missing-packages.props").write_text(
     "<Project>\n  <ItemGroup>\n" + "".join(f'    <QuayClrPackage Remove="{p}" />\n' for p in missing)
     + "  </ItemGroup>\n</Project>\n")

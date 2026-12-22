@@ -10,6 +10,7 @@ import kotlinx.datetime.TimeZone
 import org.jetbrains.skia.Canvas
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
+import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
 import quay.tizen.auth.ProfileStore
@@ -44,11 +45,13 @@ private class QuayApplication(env: SceneEnvironment) {
     @Volatile
     var host: SceneHost = env.host
     val auth: TizenAuth
+    val uiStates: FileUiStateStorage
 
     init {
         val data = checkNotNull(env.dataDir) { "The host gave no data folder" }
         TimeZone.useAsDefault(env.timeZone, env.utcOffsetMinutes)
         auth = TizenAuth(ActiveProfileHost(), QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
+        uiStates = FileUiStateStorage(data)
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
         scope.launch { auth.state.collect { host.log(LOG_INFO, "quay: ${describe(it)}") } }
     }
@@ -76,7 +79,7 @@ private class QuayApplication(env: SceneEnvironment) {
 /** The Compose UI; Back and the media keys go to [QuayTizenRemote], which knows what they do in Quay. */
 private class QuayContent(env: SceneEnvironment, app: QuayApplication) : SkiaContent {
     private val remote = QuayTizenRemote({ env.host.exit() }, { env.host.openBrowser(it) })
-    private val compose = ComposeContent(env, onLowMemory = ::emptyImageCache) { QuayTizenApp(remote, app.auth, app.scope) }
+    private val compose = ComposeContent(env, onLowMemory = ::emptyImageCache) { QuayTizenApp(remote, app.auth, app.uiStates, app.scope) }
 
     override fun resize(width: Int, height: Int, density: Float) = compose.resize(width, height, density)
 

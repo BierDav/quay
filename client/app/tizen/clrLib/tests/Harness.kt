@@ -11,9 +11,6 @@ private var failures = 0
 internal class DotKtBug(val name: String, val error: String)
 
 internal object DotKtBugs {
-    /** docs/tizen-dotnet.md: `a ?: b` with two nullable numbers, in core/data's QuayUploadConnector. */
-    val NULLABLE_ELVIS = DotKtBug("nullable-primitive-elvis", "InvalidProgramException")
-
     /** docs/clr-notes.md: SQLDelight's driver can't be called on x64 with a JIT. */
     val X64_TYPESPEC: DotKtBug? = DotKtBug("x64-typespec-modopt", "Could not load TypeSpec")
         .takeIf { RuntimeFeature.IsDynamicCodeSupported && RuntimeInformation.ProcessArchitecture == Architecture.X64 }
