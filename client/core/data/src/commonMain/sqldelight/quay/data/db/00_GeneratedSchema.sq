@@ -32,6 +32,12 @@ CREATE TABLE episodes (
     updated_at TEXT AS kotlin.time.Instant NOT NULL
 );
 
+CREATE TABLE image_placeholders (
+    id TEXT NOT NULL PRIMARY KEY,
+    path TEXT NOT NULL,
+    blurhash TEXT
+);
+
 CREATE TABLE markers (
     id TEXT NOT NULL PRIMARY KEY,
     video_id TEXT NOT NULL,
@@ -50,6 +56,12 @@ CREATE TABLE people (
     profile_image TEXT,
     fetched_at TEXT AS kotlin.time.Instant NOT NULL,
     updated_at TEXT AS kotlin.time.Instant NOT NULL
+);
+
+CREATE TABLE profile_image_placeholders (
+    id TEXT NOT NULL PRIMARY KEY,
+    path TEXT NOT NULL,
+    blurhash TEXT
 );
 
 CREATE TABLE profiles (
@@ -126,17 +138,6 @@ CREATE TABLE tokens (
     created_at TEXT AS kotlin.time.Instant NOT NULL,
     last_used_at TEXT AS kotlin.time.Instant,
     expires_at TEXT AS kotlin.time.Instant
-);
-
-CREATE TABLE video_processing (
-    id TEXT NOT NULL PRIMARY KEY,
-    title_id TEXT NOT NULL,
-    episode_id TEXT,
-    state TEXT AS quay.data.model.VideoState NOT NULL,
-    stage TEXT,
-    progress REAL,
-    created_at TEXT AS kotlin.time.Instant NOT NULL,
-    updated_at TEXT AS kotlin.time.Instant NOT NULL
 );
 
 CREATE TABLE videos (

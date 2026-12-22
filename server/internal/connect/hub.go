@@ -54,12 +54,13 @@ const (
 	ActionStop   Action = "stop"
 	ActionCast   Action = "cast"
 	ActionPair   Action = "pair"
+	ActionVolume Action = "volume"
 )
 
 // Valid reports whether a is one of the known actions.
 func (a Action) Valid() bool {
 	switch a {
-	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast, ActionPair:
+	case ActionPlay, ActionPause, ActionResume, ActionSeek, ActionStop, ActionCast, ActionPair, ActionVolume:
 		return true
 	}
 	return false
@@ -91,7 +92,7 @@ type CastReceiver struct {
 // with a pair command.
 type Pairing struct {
 	ReceiverID string `json:"receiverId" minLength:"1" maxLength:"256" doc:"The receiver that waits for its code, one of the device's receivers."`
-	For        string `json:"for,omitempty" maxLength:"64" doc:"The device whose pick needs the code, which asks its user for it; absent when the device asks itself."`
+	For        string `json:"for,omitempty" maxLength:"64" doc:"The device whose pick needs the code, which asks its user for it: one of the profile's online devices; absent when the device asks itself."`
 	Failed     bool   `json:"failed,omitempty" doc:"Whether the last code sent was wrong; the receiver shows a new one."`
 	Attempt    int    `json:"attempt,omitempty" minimum:"0" maximum:"1000" doc:"Counts the codes the receiver showed for this pairing, so each new one is told apart even when two wrong codes come in a row."`
 }
@@ -141,11 +142,12 @@ type Device struct {
 type Command struct {
 	ID              string   `json:"id" doc:"Unique per command."`
 	From            string   `json:"from,omitempty" doc:"The device that sent it, if it said."`
-	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast,pair"`
+	Action          Action   `json:"action" enum:"play,pause,resume,seek,stop,cast,pair,volume"`
 	Media           *Media   `json:"media,omitempty" doc:"For play: what to play. For cast: what to play on the receiver, if anything yet."`
 	PositionSeconds *float64 `json:"positionSeconds,omitempty" minimum:"0" doc:"For play and cast: where to start; for seek: where to go."`
 	ReceiverID      string   `json:"receiverId,omitempty" doc:"For cast and pair: the receiver, one of the device's receivers."`
-	Code            string   `json:"code,omitempty" doc:"For pair: the code the receiver shows; absent to give up pairing."`
+	Code            string   `json:"code,omitempty" doc:"For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."`
+	Volume          *float64 `json:"volume,omitempty" minimum:"0" maximum:"1" doc:"For volume: the player's new volume, 0 to 1."`
 }
 
 // Errors the hub returns.
@@ -158,6 +160,9 @@ var (
 	ErrBusy          = errors.New("the device is not taking commands")
 	ErrClosed        = errors.New("connect is shutting down")
 )
+
+// ErrPlaybackOwned means another device already has playback loaded.
+var ErrPlaybackOwned = errors.New("another device already has playback loaded")
 
 // commandBuffer is how many commands may wait for a device's stream before the hub refuses more.
 const commandBuffer = 16
@@ -214,6 +219,9 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 
 // DeviceID is the device's identifier.
 func (s *Session) DeviceID() string { return s.device.ID }
+
+// ProfileID is the profile that owns the connection.
+func (s *Session) ProfileID() uuid.UUID { return s.profile }
 
 // Close takes the device offline.
 func (s *Session) Close() {
@@ -312,6 +320,15 @@ func (h *Hub) Devices(profile uuid.UUID) []Device {
 // active one, and every other device that still has something loaded is told to stop, so only one plays at
 // a time. The active device that stops playing is active no more.
 func (h *Hub) Report(profile uuid.UUID, deviceID string, playback *Playback) error {
+	return h.report(profile, deviceID, playback, false)
+}
+
+// Claim advertises local playback only when no other device has playback loaded.
+func (h *Hub) Claim(profile uuid.UUID, deviceID string, playback *Playback) error {
+	return h.report(profile, deviceID, playback, true)
+}
+
+func (h *Hub) report(profile uuid.UUID, deviceID string, playback *Playback, onlyIfIdle bool) error {
 	if playback != nil {
 		if err := validatePlayback(playback); err != nil {
 			return err
@@ -324,6 +341,13 @@ func (h *Hub) Report(profile uuid.UUID, deviceID string, playback *Playback) err
 		return ErrUnknownDevice
 	}
 	state := h.profiles[profile]
+	if onlyIfIdle && playback != nil {
+		for id, other := range state.devices {
+			if id != deviceID && other.device.Playback != nil {
+				return ErrPlaybackOwned
+			}
+		}
+	}
 	if s.stopping {
 		if playback != nil {
 			// Sent before the device took its stop: playback has moved on without it.
@@ -377,6 +401,10 @@ func (h *Hub) Send(profile uuid.UUID, target string, cmd Command) (Command, erro
 	defer h.mu.Unlock()
 	s := h.sessionLocked(profile, target)
 	if s == nil {
+		return Command{}, ErrUnknownDevice
+	}
+	// A sender names one of the profile's own online devices, never one elsewhere.
+	if cmd.From != "" && h.sessionLocked(profile, cmd.From) == nil {
 		return Command{}, ErrUnknownDevice
 	}
 	if (cmd.Action == ActionCast || cmd.Action == ActionPair) && !s.reaches(cmd.ReceiverID) {
@@ -438,6 +466,10 @@ func (h *Hub) Receivers(profile uuid.UUID, deviceID string, receivers []CastRece
 	defer h.mu.Unlock()
 	s := h.sessionLocked(profile, deviceID)
 	if s == nil {
+		return ErrUnknownDevice
+	}
+	// Only one of the profile's own online devices may be asked for a code, never one of another profile.
+	if pairing != nil && pairing.For != "" && h.sessionLocked(profile, pairing.For) == nil {
 		return ErrUnknownDevice
 	}
 	if casting == s.device.Casting && slices.Equal(receivers, s.device.Receivers) &&
@@ -568,7 +600,8 @@ const (
 	maxIDLength         = 64
 	maxNameLength       = 80
 	maxReceiverIDLength = 256
-	maxCodeLength       = 16
+	minCodeLength       = 4
+	maxCodeLength       = 8
 )
 
 func validateInfo(info Info) error {
@@ -632,6 +665,22 @@ func validatePlayback(p *Playback) error {
 	return nil
 }
 
+// pairingCode reports whether code is one a receiver shows: 4 to 8 digits, as the apps ask for, or none to give up.
+func pairingCode(code string) bool {
+	if code == "" {
+		return true
+	}
+	if len(code) < minCodeLength || len(code) > maxCodeLength {
+		return false
+	}
+	for _, c := range code {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func validateCommand(cmd Command) error {
 	if !cmd.Action.Valid() {
 		return ErrInvalid
@@ -654,7 +703,7 @@ func validateCommand(cmd Command) error {
 			return ErrInvalid
 		}
 	case ActionPair:
-		if cmd.ReceiverID == "" || len(cmd.ReceiverID) > maxReceiverIDLength || len(cmd.Code) > maxCodeLength ||
+		if cmd.ReceiverID == "" || len(cmd.ReceiverID) > maxReceiverIDLength || !pairingCode(cmd.Code) ||
 			cmd.Media != nil || cmd.PositionSeconds != nil {
 			return ErrInvalid
 		}
@@ -662,7 +711,14 @@ func validateCommand(cmd Command) error {
 		if cmd.PositionSeconds == nil {
 			return ErrInvalid
 		}
+	case ActionVolume:
+		if cmd.Volume == nil || !finiteNonNegative(*cmd.Volume) || *cmd.Volume > 1 {
+			return ErrInvalid
+		}
 	case ActionPause, ActionResume, ActionStop:
+	}
+	if cmd.Action != ActionVolume && cmd.Volume != nil {
+		return ErrInvalid
 	}
 	if cmd.Action != ActionCast && cmd.Action != ActionPair && cmd.ReceiverID != "" {
 		return ErrInvalid

@@ -10,8 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -61,19 +59,6 @@ internal fun TvHost(remote: TvRemote, content: @Composable () -> Unit) {
     val density = remember(width, fontScale) { Density(width.coerceAtLeast(1) / TV_WIDTH_DP, fontScale) }
     CompositionLocalProvider(LocalDensity provides density, LocalUriHandler provides TvUriHandler) {
         TvRemoteScope(remote, onExit = ::exitTvApp) { content() }
-    }
-}
-
-/**
- * Under the full-window player on a TV, the app is laid out but not placed: the remote's focus can't wander onto it
- * behind the video, and the TV doesn't draw what nobody sees.
- */
-internal fun Modifier.hiddenUnderPlayer(hidden: Boolean): Modifier = if (!hidden) {
-    this
-} else {
-    layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        layout(placeable.width, placeable.height) {}
     }
 }
 

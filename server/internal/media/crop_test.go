@@ -147,6 +147,21 @@ func TestDecideCropIgnoresAFewFramesInsideTheBars(t *testing.T) {
 	}
 }
 
+func TestHeadCropRejectsOneWiderPictureBeforeAlignment(t *testing.T) {
+	t.Parallel()
+	frames := make([]barEdges, 20)
+	for i := range frames {
+		frames[i] = barEdges{top: 23, bottom: 23}
+	}
+	if crop, ok := decideHeadCrop(testWidth, testHeight, frames); !ok || crop == nil || crop.Y != 24 || crop.Height != 132 {
+		t.Fatalf("consistent odd bars: %+v, confident %v", crop, ok)
+	}
+	frames[0].top = 22
+	if crop, ok := decideHeadCrop(testWidth, testHeight, frames); ok || crop != nil {
+		t.Fatalf("accepted a wider picture: %+v, confident %v", crop, ok)
+	}
+}
+
 func TestDecideCropNeedsConsistentBars(t *testing.T) {
 	t.Parallel()
 	// Part letterboxed, part full frame (a programme that changes shape): no crop.

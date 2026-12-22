@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +59,7 @@ import quay.ui.resources.account_pause_metered_body
 import quay.ui.resources.account_sign_out
 import quay.ui.resources.account_stream_cache
 import quay.ui.resources.account_stream_cache_body
+import quay.ui.resources.account_switch_profile
 import quay.ui.resources.account_title
 import quay.ui.resources.action_retry
 import quay.ui.resources.attribution_data
@@ -89,7 +90,9 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.QuaySession
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pairing.SignInTvSection
+import quay.ui.shared.restore.rememberPageScrollState
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvSnapScroll
 
 @Composable
 fun SharedAccountScreen(
@@ -104,10 +107,12 @@ fun SharedAccountScreen(
     val powerSync = session.store.powerSync
     val sync by powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(initialValue = powerSync.currentStatus)
     val pauseOnMetered by platform.pauseOnMetered.collectAsStateWithLifecycle()
+    val scroll = rememberPageScrollState()
     Column(
         modifier = modifier.fillMaxSize()
             .padding(pagePadding())
-            .verticalScroll(rememberScrollState())
+            .tvSnapScroll(scroll, Orientation.Vertical)
+            .verticalScroll(scroll)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -159,7 +164,12 @@ fun SharedAccountScreen(
             LanguageSection()
             WatchSyncSection(platform)
             session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            OutlinedButton(onClick = onSignOut) { Text(quayString(Res.string.account_sign_out)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                session.onSwitchProfile?.let { switch ->
+                    OutlinedButton(onClick = switch) { Text(quayString(Res.string.account_switch_profile)) }
+                }
+                OutlinedButton(onClick = onSignOut) { Text(quayString(Res.string.account_sign_out)) }
+            }
             Text(
                 text = quayString(Res.string.attribution_data),
                 style = MaterialTheme.typography.bodySmall,

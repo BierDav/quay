@@ -19,7 +19,7 @@ features under active build.
 | [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
 | [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
-| [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app: building, installing, TV mode |
+| [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app, no longer maintained: building, installing, TV mode |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
 | [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |
 
@@ -30,7 +30,7 @@ api/       Generated OpenAPI 3.1 contract (code-first from Go Huma handlers)
 sync/      PowerSync edition 3 sync streams (sync-config.yaml)
 server/    Go server & worker (`quay server | worker | migrate | openapi`), sqlc, schemagen
 client/    Kotlin Multiplatform + Compose Multiplatform (Android phone, Android TV, macOS Nucleus, browser Wasm)
-tizen/     Samsung TV (Tizen) launcher packaged as Quay.wgt; opens the hosted web app in TV mode
+tizen/     Samsung TV (Tizen) launcher packaged as Quay.wgt; opens the hosted web app in TV mode (no longer maintained)
 docs/      Architecture, data layer, and metadata specifications
 ```
 
@@ -43,6 +43,52 @@ make check           # Drift checks, golangci-lint, squawk, Spotless, Detekt, Go
 
 See [docs/data-layer.md](docs/data-layer.md) for the entity, sync, offline
 write, and testing conventions enforced across `server/` and `client/`.
+
+### Testing without a device
+
+Player and TV UI changes can be proved on the JVM, without an Android emulator or a
+device. Run these from `client/`:
+
+```bash
+# The shared player screen (ui/player) on a fake Nucleus player: playing,
+# paused, buffering, failed, controls shown and hidden, and seeking, at phone
+# (915×412) and TV (960×540) sizes, with the TV remote's D-pad and Back.
+./gradlew :ui:player:jvmTest --tests 'quay.ui.player.PlayerOverlayTest'
+
+# The rest of the shared UI headless: screens, TV focus and D-pad, Connect.
+./gradlew :ui:shared:jvmTest
+
+# ExoPlayer (Media3) as the Android app builds it, under Robolectric with
+# Media3's fake clock and renderers: HLS through the stream cache, 404 segments
+# ending in a playback error, and a package still being made that waits on its
+# playlist instead of failing.
+./gradlew :app:android:testDebugUnitTest
+```
+
+The player tests save a PNG of each state to
+`client/ui/player/build/screenshots/player/` (`phone-playing.png`,
+`tv-controls-shown.png`, `tv-seeking.png`, …), and `:ui:shared:jvmTest` saves its
+own to `client/ui/shared/build/screenshots/`. Add `-Dquay.screenshotDir=<absolute dir>`
+to either Gradle command to save them elsewhere. Look at them: a test that passes can
+still draw the wrong thing.
+
+The shared player screen is the one the macOS and browser apps play on. Android's
+own player screen (`client/app/android`, `PhonePlayerScreen`) is not covered by
+these until it moves onto the shared one; only its Media3 wiring is.
+
+To drive the player in a test of your own, pass a `FakePlayer`'s `newPlayer` to
+`PlayerScreen(newPlayer = …)` and play the decoder's part through its session
+(`ready`, `buffering`, `fail`, `advance`, `end`); `showPlayer` in
+`client/ui/player/src/jvmTest/kotlin/quay/ui/player/PlayerOverlayTest.kt` shows how.
+
+These still need a real device (or, last, an emulator) as a final smoke check:
+
+- hardware decoding: codecs, HDR, HEVC and the decoders' limits
+  (the fakes take samples without decoding them)
+- audio focus, media sessions, picture in picture, Cast and other system services
+- Android View focus quirks: the TV's real key dispatch, `AndroidView` and
+  Media3's `PlayerView` focus, the system Back gesture
+- smoothness: frame pacing, scrolling and animation jank, startup time
 
 ## Data & Licences
 

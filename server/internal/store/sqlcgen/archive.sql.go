@@ -38,8 +38,9 @@ func (q *Queries) DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) err
 }
 
 const evictableMediaBytes = `-- name: EvictableMediaBytes :one
-SELECT COALESCE(sum(v.package_bytes), 0)::bigint FROM video_archives a
+SELECT COALESCE(sum(v.package_bytes + COALESCE(f.size_bytes, 0)), 0)::bigint FROM video_archives a
 JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
 `
@@ -58,8 +59,9 @@ func (q *Queries) EvictableMediaBytes(ctx context.Context, arg EvictableMediaByt
 }
 
 const findEvictionCandidate = `-- name: FindEvictionCandidate :one
-SELECT v.id, v.s3_prefix, v.package_bytes FROM video_archives a
+SELECT v.id, v.s3_prefix, (v.package_bytes + COALESCE(f.size_bytes, 0))::bigint AS package_bytes, a.archive_file_id FROM video_archives a
 JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE v.state = 'ready' AND a.evicted_at IS NULL AND v.id <> $1::uuid
   AND COALESCE(a.last_played_at, a.archived_at) < $2::timestamptz
 ORDER BY COALESCE(a.last_played_at, a.archived_at), v.id
@@ -72,9 +74,10 @@ type FindEvictionCandidateParams struct {
 }
 
 type FindEvictionCandidateRow struct {
-	ID           uuid.UUID
-	S3Prefix     *string
-	PackageBytes int64
+	ID            uuid.UUID
+	S3Prefix      *string
+	PackageBytes  int64
+	ArchiveFileID string
 }
 
 // The archived package played longest ago, other than the one being restored
@@ -82,14 +85,23 @@ type FindEvictionCandidateRow struct {
 func (q *Queries) FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error) {
 	row := q.db.QueryRow(ctx, findEvictionCandidate, arg.Keep, arg.PlayedBefore)
 	var i FindEvictionCandidateRow
-	err := row.Scan(&i.ID, &i.S3Prefix, &i.PackageBytes)
+	err := row.Scan(
+		&i.ID,
+		&i.S3Prefix,
+		&i.PackageBytes,
+		&i.ArchiveFileID,
+	)
 	return i, err
 }
 
 const findRestoreRequest = `-- name: FindRestoreRequest :one
-SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix, v.package_bytes
+SELECT a.video_id, a.archive_file_id, a.restore_requested_at, a.restore_started_at, v.s3_prefix,
+       (v.package_bytes + COALESCE(f.size_bytes, 0))::bigint AS package_bytes
 FROM video_archives a JOIN videos v ON v.id = a.video_id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 WHERE a.evicted_at IS NOT NULL AND a.restore_requested_at IS NOT NULL AND v.state = 'ready'
+  -- Restore into a prefix only once its eviction's cleanup has removed it.
+  AND NOT EXISTS (SELECT 1 FROM media_cleanup c WHERE c.object_key = v.s3_prefix)
 ORDER BY a.restore_requested_at DESC
 LIMIT 1
 `
@@ -118,7 +130,7 @@ func (q *Queries) FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow
 }
 
 const findUnarchivedVideo = `-- name: FindUnarchivedVideo :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at FROM videos v
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging FROM videos v
 WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM video_archives a WHERE a.video_id = v.id)
   AND NOT (v.id = ANY(COALESCE($1::uuid[], '{}')))
@@ -154,6 +166,7 @@ func (q *Queries) FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Vi
 		&i.PackageBytes,
 		&i.Crop,
 		&i.CropCheckedAt,
+		&i.LivePackaging,
 	)
 	return i, err
 }
@@ -180,32 +193,42 @@ func (q *Queries) GetArchiveEntry(ctx context.Context, arg GetArchiveEntryParams
 }
 
 const getStreamArchive = `-- name: GetStreamArchive :one
-SELECT archive_file_id, evicted_at, archived_at FROM video_archives WHERE video_id = $1
+SELECT archive_file_id, evicted_at, archived_at, restore_started_at FROM video_archives WHERE video_id = $1
 `
 
 type GetStreamArchiveRow struct {
-	ArchiveFileID string
-	EvictedAt     *time.Time
-	ArchivedAt    time.Time
+	ArchiveFileID    string
+	EvictedAt        *time.Time
+	ArchivedAt       time.Time
+	RestoreStartedAt *time.Time
 }
 
 func (q *Queries) GetStreamArchive(ctx context.Context, videoID uuid.UUID) (GetStreamArchiveRow, error) {
 	row := q.db.QueryRow(ctx, getStreamArchive, videoID)
 	var i GetStreamArchiveRow
-	err := row.Scan(&i.ArchiveFileID, &i.EvictedAt, &i.ArchivedAt)
+	err := row.Scan(
+		&i.ArchiveFileID,
+		&i.EvictedAt,
+		&i.ArchivedAt,
+		&i.RestoreStartedAt,
+	)
 	return i, err
 }
 
 const hotMediaBytes = `-- name: HotMediaBytes :one
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND (a.evicted_at IS NULL OR a.restore_started_at IS NOT NULL)
-                         THEN v.package_bytes
-                         WHEN v.state IN ('uploading','queued','packaging') THEN v.size_bytes * 2
+                         THEN v.package_bytes + COALESCE(f.size_bytes, 0)
+                         WHEN v.state IN ('uploading','queued','packaging') THEN
+                              v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
+                                                  ELSE LEAST(v.size_bytes, 134217728) END
                          ELSE 0 END), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
+LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id
+LEFT JOIN video_fallbacks f ON f.video_id = v.id AND f.package_prefix = v.s3_prefix
 `
 
-// Bytes in S3 now: packages not evicted or being restored, plus source and
-// package room for every unfinished upload.
+// Count cached and restoring packages, plus package room for unfinished
+// uploads. Fragmented uploads stage at most 128 MiB of the source.
 func (q *Queries) HotMediaBytes(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, hotMediaBytes)
 	var column_1 int64
@@ -281,17 +304,33 @@ func (q *Queries) ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, err
 }
 
 const listArchiveEntries = `-- name: ListArchiveEntries :many
-SELECT name, byte_offset, size_bytes FROM video_archive_entries WHERE video_id = $1 ORDER BY name
+SELECT e.name, e.byte_offset, e.size_bytes, a.archive_file_id
+FROM video_archive_entries e JOIN video_archives a USING (video_id)
+WHERE e.video_id = $1 AND a.archive_file_id = $2
+UNION ALL
+SELECT e.name, e.byte_offset, e.size_bytes, f.archive_file_id
+FROM video_fallback_entries e JOIN video_fallbacks f USING (video_id)
+JOIN video_archives a USING (video_id)
+WHERE e.video_id = $1 AND a.archive_file_id = $2
+  AND f.package_prefix = $3
+ORDER BY name
 `
 
-type ListArchiveEntriesRow struct {
-	Name       string
-	ByteOffset int64
-	SizeBytes  int64
+type ListArchiveEntriesParams struct {
+	VideoID       uuid.UUID
+	ArchiveFileID string
+	PackagePrefix string
 }
 
-func (q *Queries) ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]ListArchiveEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listArchiveEntries, videoID)
+type ListArchiveEntriesRow struct {
+	Name          string
+	ByteOffset    int64
+	SizeBytes     int64
+	ArchiveFileID string
+}
+
+func (q *Queries) ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listArchiveEntries, arg.VideoID, arg.ArchiveFileID, arg.PackagePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +338,12 @@ func (q *Queries) ListArchiveEntries(ctx context.Context, videoID uuid.UUID) ([]
 	items := []ListArchiveEntriesRow{}
 	for rows.Next() {
 		var i ListArchiveEntriesRow
-		if err := rows.Scan(&i.Name, &i.ByteOffset, &i.SizeBytes); err != nil {
+		if err := rows.Scan(
+			&i.Name,
+			&i.ByteOffset,
+			&i.SizeBytes,
+			&i.ArchiveFileID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -319,13 +363,27 @@ func (q *Queries) MarkRestoreStarted(ctx context.Context, videoID uuid.UUID) err
 	return err
 }
 
-const markVideoEvicted = `-- name: MarkVideoEvicted :exec
-UPDATE video_archives SET evicted_at = now() WHERE video_id = $1 AND evicted_at IS NULL
+const markVideoEvicted = `-- name: MarkVideoEvicted :execrows
+UPDATE video_archives a SET evicted_at = now()
+WHERE a.video_id = $1 AND a.archive_file_id = $2 AND a.evicted_at IS NULL
+  AND EXISTS (SELECT 1 FROM videos v WHERE v.id = a.video_id AND v.state = 'ready'
+                AND v.s3_prefix IS NOT DISTINCT FROM $3::text)
 `
 
-func (q *Queries) MarkVideoEvicted(ctx context.Context, videoID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, markVideoEvicted, videoID)
-	return err
+type MarkVideoEvictedParams struct {
+	VideoID       uuid.UUID
+	ArchiveFileID string
+	S3Prefix      *string
+}
+
+// Evicts the package FindEvictionCandidate chose, unless it was evicted or
+// replaced since.
+func (q *Queries) MarkVideoEvicted(ctx context.Context, arg MarkVideoEvictedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markVideoEvicted, arg.VideoID, arg.ArchiveFileID, arg.S3Prefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markVideoPlayed = `-- name: MarkVideoPlayed :exec
@@ -372,6 +430,15 @@ DELETE FROM archive_cleanup WHERE archive_file_id = $1
 
 func (q *Queries) RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error {
 	_, err := q.db.Exec(ctx, removeArchiveCleanup, archiveFileID)
+	return err
+}
+
+const resetFallbackWarm = `-- name: ResetFallbackWarm :exec
+UPDATE video_fallbacks SET warmed_at = NULL, warm_retry_at = NULL WHERE video_id = $1
+`
+
+func (q *Queries) ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, resetFallbackWarm, videoID)
 	return err
 }
 

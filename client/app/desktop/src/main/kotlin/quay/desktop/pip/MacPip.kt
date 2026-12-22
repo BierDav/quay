@@ -26,6 +26,9 @@ internal object MacPip {
     /** Whether Nucleus session [sessionId] is known and has an AVPlayer. */
     external fun hasPlayer(sessionId: Long): Boolean
 
+    /** Temporarily prefers the smaller HLS rendition while seeking to [positionMs]. */
+    external fun prepareSeek(sessionId: Long, bandwidth: Double, positionMs: Long)
+
     /**
      * Flies session [sessionId]'s video out of [window] (an `NSWindow*`) into the picture in picture panel.
      * [x], [y], [width], [height] are where Compose draws the video, in points from the content view's top

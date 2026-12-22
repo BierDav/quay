@@ -64,6 +64,44 @@ func activeID(devices []Device) string {
 	return ""
 }
 
+func TestOfflinePlaybackClaimsAfterActivePlayerCloses(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	tv := mustConnect(t, h, profile, "tv", KindTV)
+	phone := mustConnect(t, h, profile, "phone", KindPhone)
+	laptop := mustConnect(t, h, profile, "laptop", KindDesktop)
+	if err := h.Claim(profile, tv.DeviceID(), &Playback{Media: media(), Paused: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Claim(profile, phone.DeviceID(), &Playback{Media: media()}); !errors.Is(err, ErrPlaybackOwned) {
+		t.Fatalf("claim while paused = %v, want ErrPlaybackOwned", err)
+	}
+	noCommand(t, tv)
+	if err := h.Report(profile, tv.DeviceID(), nil); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, device := range []*Session{phone, laptop} {
+		go func() {
+			<-start
+			results <- h.Claim(profile, device.DeviceID(), &Playback{Media: media()})
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if (first != nil || !errors.Is(second, ErrPlaybackOwned)) &&
+		(second != nil || !errors.Is(first, ErrPlaybackOwned)) {
+		t.Fatalf("claims = %v and %v, want one success and one conflict", first, second)
+	}
+	if active := activeID(h.Devices(profile)); active != phone.DeviceID() && active != laptop.DeviceID() {
+		t.Fatalf("active = %q, want phone or laptop", active)
+	}
+	noCommand(t, phone)
+	noCommand(t, laptop)
+}
+
 func TestDevicesAreScopedToTheirProfile(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHub()
@@ -584,6 +622,41 @@ func TestPairingShowsOnTheDeviceAndItsCodeGoesBack(t *testing.T) {
 	}
 }
 
+func TestPairingAndCommandsStayWithinTheirProfile(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile, other := uuid.New(), uuid.New()
+	mustConnect(t, h, profile, "mac", KindDesktop)
+	mustConnect(t, h, other, "phone", KindPhone)
+	tv := []CastReceiver{{ID: "02:00:00:10:86:56", Name: "bedroom-tv", Kind: ReceiverAirPlay}}
+
+	// The phone is online, but for another profile: the mac may not ask it, nor anyone offline.
+	for _, asker := range []string{"phone", "gone"} {
+		if err := h.Receivers(profile, "mac", tv, "", &Pairing{ReceiverID: tv[0].ID, For: asker}); !errors.Is(err, ErrUnknownDevice) {
+			t.Fatalf("pairing for %q: got %v, want ErrUnknownDevice", asker, err)
+		}
+	}
+	for _, d := range h.Devices(profile) {
+		if d.Pairing != nil || len(d.Receivers) != 0 {
+			t.Fatalf("a refused report changed %s: %+v", d.ID, d)
+		}
+	}
+	// Nor can a command claim to come from a device outside the profile.
+	if _, err := h.Send(profile, "mac", Command{From: "phone", Action: ActionPause}); !errors.Is(err, ErrUnknownDevice) {
+		t.Fatalf("command from another profile's device: got %v, want ErrUnknownDevice", err)
+	}
+	// The mac asking itself, or another of the profile's devices, is fine.
+	mustConnect(t, h, profile, "laptop", KindDesktop)
+	for _, asker := range []string{"", "mac", "laptop"} {
+		if err := h.Receivers(profile, "mac", tv, "", &Pairing{ReceiverID: tv[0].ID, For: asker}); err != nil {
+			t.Fatalf("pairing for %q: %v", asker, err)
+		}
+	}
+	if _, err := h.Send(profile, "mac", Command{From: "laptop", Action: ActionPause}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPairCommandsAreChecked(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHub()
@@ -598,11 +671,38 @@ func TestPairCommandsAreChecked(t *testing.T) {
 	position := 3.0
 	for name, cmd := range map[string]Command{
 		"no receiver":     {Action: ActionPair, Code: "1234"},
-		"a long code":     {Action: ActionPair, ReceiverID: "tv", Code: "12345678901234567"},
+		"a long code":     {Action: ActionPair, ReceiverID: "tv", Code: "123456789"},
+		"a short code":    {Action: ActionPair, ReceiverID: "tv", Code: "123"},
+		"letters":         {Action: ActionPair, ReceiverID: "tv", Code: "12ab"},
 		"with a position": {Action: ActionPair, ReceiverID: "tv", Code: "1234", PositionSeconds: &position},
 		"code on a pause": {Action: ActionPause, Code: "1234"},
 	} {
 		if _, err := h.Send(profile, "mac", cmd); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func TestVolumeCommandsCarryALevel(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHub()
+	profile := uuid.New()
+	tv := mustConnect(t, h, profile, "tv", KindTV)
+	level := 0.4
+	if _, err := h.Send(profile, "tv", Command{Action: ActionVolume, Volume: &level}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := nextCommand(t, tv); cmd.Action != ActionVolume || cmd.Volume == nil || *cmd.Volume != level {
+		t.Fatalf("tv got %+v", cmd)
+	}
+	loud, negative := 1.5, -0.1
+	for name, cmd := range map[string]Command{
+		"no level":         {Action: ActionVolume},
+		"above one":        {Action: ActionVolume, Volume: &loud},
+		"below zero":       {Action: ActionVolume, Volume: &negative},
+		"level on a pause": {Action: ActionPause, Volume: &level},
+	} {
+		if _, err := h.Send(profile, "tv", cmd); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
 	}

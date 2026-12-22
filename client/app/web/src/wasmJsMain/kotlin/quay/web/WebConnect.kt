@@ -12,20 +12,24 @@ import kotlin.js.js
 /**
  * This page as a Quay Connect device. Each tab plays on its own, so each page gets an ID of its own. Not kept in
  * session storage: a duplicated tab copies that, and the two tabs would keep pushing each other offline. A reload
- * loses nothing by it, since the server forgets a device's playback with its stream anyway.
+ * loses nothing by it, since the server forgets a device's playback with its stream anyway. In TV mode ([tv]) it is a
+ * TV, named as the phone that signs it in calls it.
  */
-internal fun webConnectIdentity(): ConnectIdentity =
+internal fun webConnectIdentity(tv: Boolean): ConnectIdentity = if (tv) {
+    ConnectIdentity("web-" + randomDeviceId(), connectDeviceName(tvDeviceName()), ConnectDevice.Kind.TV)
+} else {
     ConnectIdentity("web-" + randomDeviceId(), connectDeviceName(browserDeviceName()), ConnectDevice.Kind.WEB)
+}
 
 /**
- * The device this browser last watched on, in `localStorage`: unlike the tab's own ID it is the browser's choice,
- * shared by its tabs and kept across visits.
+ * The device [profile] last watched on in this browser, in `localStorage`: unlike the tab's own ID it is the browser's
+ * choice, shared by its tabs and kept across visits. Each profile has its own.
  */
-internal object WebWatchOn : ConnectDeviceStore {
-    override fun load(): String? = runCatching { storageGet(KEY_WATCH_ON) }.getOrNull()
+internal class WebWatchOn(private val profile: String) : ConnectDeviceStore {
+    override fun load(): String? = runCatching { storageGet("$KEY_WATCH_ON.$profile") }.getOrNull()
 
     override fun save(deviceId: String) {
-        runCatching { storageSet(KEY_WATCH_ON, deviceId) }
+        runCatching { storageSet("$KEY_WATCH_ON.$profile", deviceId) }
     }
 }
 

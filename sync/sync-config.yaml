@@ -7,8 +7,8 @@
 # Deployment prerequisite: PostgreSQL logical replication (`wal_level=logical`) with
 # a publication covering these synced tables (e.g.
 #   CREATE PUBLICATION powersync FOR TABLE
-#     titles, seasons, episodes, videos, video_processing, markers, people,
-#     credits, profiles, progress, title_preferences, tokens;
+#     titles, seasons, episodes, videos, markers, people, image_placeholders,
+#     credits, profiles, profile_image_placeholders, progress, title_preferences, tokens;
 # ).
 
 config:
@@ -35,11 +35,6 @@ streams:
           video, audio, subtitles, created_at, updated_at
         FROM videos
         WHERE state = 'ready'
-      # Videos on their way (uploading, waiting, packaging or failed), for the
-      # processing indicator only: playable videos stay the ready rows above.
-      - SELECT
-          id, title_id, episode_id, state, stage, progress, created_at, updated_at
-        FROM video_processing
       - SELECT
           id, video_id, kind, start_seconds, end_seconds, source, created_at, updated_at
         FROM markers
@@ -50,6 +45,7 @@ streams:
           id, person_id, title_id, episode_id, character, kind, billing_order,
           episode_count, created_at, updated_at
         FROM credits
+      - SELECT id, path, blurhash FROM image_placeholders WHERE in_library = true AND blurhash IS NOT NULL
 
   profile:
     auto_subscribe: true
@@ -58,6 +54,8 @@ streams:
           id, username, display_name, created_at, updated_at
         FROM profiles
         WHERE id = auth.user_id()
+      - SELECT id, path, blurhash FROM profile_image_placeholders
+        WHERE profile_id = auth.user_id() AND blurhash IS NOT NULL
       - SELECT
           id, profile_id, title_id, episode_id, position_seconds, duration_seconds,
           duration_updated_at, watched, created_at, updated_at

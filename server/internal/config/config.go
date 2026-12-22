@@ -30,6 +30,7 @@ type Server struct {
 	S3AccessKey      string
 	S3SecretKey      string
 	StorageLimit     int64
+	FragmentScratch  string
 	StreamKey        string
 	JWTKey           string
 	SyncEndpoint     string
@@ -94,9 +95,22 @@ func loadDrive(lookup LookupFunc) (Drive, error) {
 	return d, nil
 }
 
+// WorkerRole selects what a `quay worker` runs (QUAY_WORKER_ROLE).
+type WorkerRole string
+
+const (
+	// WorkerRoleAll packages videos and runs the archive tiers and the SkipDB
+	// sync. Exactly one worker may run with it.
+	WorkerRoleAll WorkerRole = "all"
+	// WorkerRolePackage only packages videos and cleans up S3 objects, which
+	// any number of workers can do side by side.
+	WorkerRolePackage WorkerRole = "package"
+)
+
 // Worker holds configuration for the `quay worker` packaging role.
 type Worker struct {
 	Common
+	Role         WorkerRole
 	S3Endpoint   string
 	S3Bucket     string
 	S3AccessKey  string
@@ -157,6 +171,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		S3AccessKey:      getString(lookup, "QUAY_S3_ACCESS_KEY", ""),
 		S3SecretKey:      getString(lookup, "QUAY_S3_SECRET_KEY", ""),
 		StorageLimit:     limit,
+		FragmentScratch:  getString(lookup, "QUAY_FRAGMENT_SCRATCH_DIR", os.TempDir()),
 		StreamKey:        getString(lookup, "QUAY_STREAM_KEY", ""),
 		JWTKey:           getString(lookup, "QUAY_JWT_KEY", ""),
 		SyncEndpoint:     getString(lookup, "QUAY_SYNC_ENDPOINT", ""),
@@ -217,8 +232,18 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	// Only an unset role means all: a blank one in a packaging Deployment
+	// must not start a second archiver.
+	role := WorkerRoleAll
+	if v, ok := lookup("QUAY_WORKER_ROLE"); ok {
+		role = WorkerRole(strings.TrimSpace(v))
+	}
+	if role != WorkerRoleAll && role != WorkerRolePackage {
+		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, role)
+	}
 	cfg := Worker{
 		Common:       common,
+		Role:         role,
 		S3Endpoint:   getString(lookup, "QUAY_S3_ENDPOINT", ""),
 		S3Bucket:     getString(lookup, "QUAY_S3_BUCKET", ""),
 		S3AccessKey:  getString(lookup, "QUAY_S3_ACCESS_KEY", ""),

@@ -51,7 +51,8 @@ internal fun rememberDesktopConnect(
     val connect = remember(platform) {
         val receiver = ConnectPlayerReceiver(open = platform::play)
         val identity = desktopConnectIdentity()
-        val quayConnect = QuayConnect(identity, ApiConnectServer(platform), scope, store = DesktopWatchOn)
+        val quayConnect =
+            QuayConnect(identity, ApiConnectServer(platform), scope, store = DesktopWatchOn(platform.profile))
         val relay = AirPlayRelay(
             selfId = identity.id,
             link = MacAirPlayConnector,
@@ -63,6 +64,11 @@ internal fun rememberDesktopConnect(
             report = quayConnect::report,
             takeOver = receiver::takeOver,
         )
+        // A TV picked in the Mac's own bar plays what the Mac plays next, as Connect's play commands for the Mac do;
+        // a YouTube trailer, which the TV can't fetch, still plays here.
+        platform.castsInstead = { request ->
+            (relay.active && !request.trailer).also { casts -> if (casts) relay.play(request) }
+        }
         DesktopConnect(quayConnect, receiver, relay).also {
             it.connect.receiver = relay.receiver(receiver)
         }
@@ -105,14 +111,14 @@ private fun desktopConnectIdentity(): ConnectIdentity {
     return ConnectIdentity(id, connectDeviceName(computerName() ?: "Mac"), ConnectDevice.Kind.DESKTOP)
 }
 
-/** The device this Mac last watched on, kept beside its Connect ID. */
-private object DesktopWatchOn : ConnectDeviceStore {
+/** The device [profile] last watched on from this Mac, kept beside its Connect ID: each profile has its own. */
+private class DesktopWatchOn(private val profile: String) : ConnectDeviceStore {
     private val prefs get() = Preferences.userRoot().node(CONNECT_NODE)
 
-    override fun load(): String? = prefs.get(KEY_WATCH_ON, null)
+    override fun load(): String? = prefs.get("$KEY_WATCH_ON-$profile", null)
 
     override fun save(deviceId: String) {
-        prefs.put(KEY_WATCH_ON, deviceId)
+        prefs.put("$KEY_WATCH_ON-$profile", deviceId)
         runCatching { prefs.flush() }
     }
 }

@@ -25,12 +25,31 @@ kotlin {
             implementation(libs.sqldelight.coroutines)
             implementation(libs.kotlinx.coroutines.core)
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+        }
         jvmMain.dependencies {
             implementation(libs.nucleus.window.runtime)
+        }
+        // Headless player tests: a fake Nucleus engine drives the real player screen without video or a device.
+        jvmTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.compose.ui.test)
+            implementation(libs.compose.desktop.jvm)
+            implementation(libs.powersync.core)
         }
         wasmJsMain.dependencies {
             // Registers hls.js with the browser engine; Quay's streams are HLS.
             implementation(libs.nucleus.media.hls)
         }
     }
+}
+
+// Compose's runDesktopComposeUiTest keeps kotlinx's default one-minute runTest timeout; CPU rendering on CI is slow.
+tasks.withType<Test>().configureEach {
+    systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
+    // `./gradlew … -Dquay.screenshotDir=<dir>` reaches Gradle, not the forked test JVMs; pass it on to them.
+    providers.systemProperty("quay.screenshotDir").orNull?.let { systemProperty("quay.screenshotDir", it) }
 }

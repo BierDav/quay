@@ -36,6 +36,9 @@ android {
         }
     }
 
+    // Robolectric unit tests (src/test) read the merged manifest and resources.
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
@@ -54,6 +57,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:youtube"))
     implementation(project(":ui:shared"))
+    implementation(project(":ui:player"))
     implementation(project(":ui:tv"))
     implementation(libs.androidx.activity.compose)
     // The Cast device picker and controller dialogs (androidx.mediarouter) are AppCompat dialogs.
@@ -80,4 +84,9 @@ dependencies {
     implementation(libs.powersync.core)
     implementation(libs.powersync.sqldelight)
     implementation(libs.sqldelight.coroutines)
+    // ExoPlayer on the JVM under Robolectric, with Media3's fake clock and renderers: no emulator or device.
+    testImplementation(kotlin("test"))
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.media3.test.utils)
+    testImplementation(libs.androidx.media3.test.utils.robolectric)
 }

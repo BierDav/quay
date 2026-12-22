@@ -42,6 +42,7 @@ import quay.data.model.EpisodeId
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
 import quay.data.model.progressSlotId
+import quay.data.repository.ArtworkRepository
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -66,6 +67,48 @@ class ProfileSyncStoreIntegrationTest {
     private val episodeId = EpisodeId("01950000-0000-7000-8000-000000000004")
     private val testCreds: suspend () -> PowerSyncCredentials = {
         PowerSyncCredentials(endpoint = "https://sync.example.test", token = "jwt")
+    }
+
+    @Test
+    fun artworkPreviewsReplicateIntoTheIndexedLookup() {
+        for (table in listOf("image_placeholders", "profile_image_placeholders")) {
+            withTempDir { dir ->
+                val hash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+                val row = buildJsonObject {
+                    put(
+                        "data",
+                        buildJsonObject {
+                            put("path", JsonPrimitive("/poster.jpg"))
+                            put("blurhash", JsonPrimitive(hash))
+                        },
+                    )
+                }
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val api = newCapturingClient(mutableListOf())
+                val sync = newCheckpointSyncClient(profileId, titleId.value, AtomicReference(row), table)
+                val store = openTestStore(dir, api, scope)
+                try {
+                    val artwork = ArtworkRepository(store.session.database, Dispatchers.IO)
+                    assertNull(artwork.watchPlaceholder("/poster.jpg").first())
+                    store.connect(
+                        SyncOptions(
+                            retryDelay = 50.milliseconds,
+                            clientConfiguration = SyncClientConfiguration.ExistingClient(sync),
+                        ),
+                    )
+                    val actual = withTimeout(10.seconds) {
+                        artwork.watchPlaceholder("/poster.jpg").first { it != null }
+                    }
+                    assertEquals(hash, actual)
+                    assertNull(artwork.watchPlaceholder("/missing.jpg").first())
+                } finally {
+                    store.close()
+                    scope.cancel()
+                    sync.close()
+                    api.close()
+                }
+            }
+        }
     }
 
     @Test
@@ -177,7 +220,7 @@ class ProfileSyncStoreIntegrationTest {
                 val uploadedRow = CompletableDeferred<JsonObject>()
                 val replicatedRow = AtomicReference<JsonObject?>(null)
                 val uploadClient = newRetryThenSucceedClient(uploadedOpIds, uploadedRow, replicatedRow)
-                val syncStreamClient = newCheckpointSyncClient(expectedSlotId, replicatedRow)
+                val syncStreamClient = newCheckpointSyncClient(profileId, expectedSlotId, replicatedRow)
                 val syncOptions = SyncOptions(
                     crudThrottle = 20.milliseconds,
                     retryDelay = 50.milliseconds,
@@ -450,6 +493,7 @@ class ProfileSyncStoreIntegrationTest {
             )
             val uploadedOps = mutableListOf<JsonObject>()
             val syncStreamClient = newCheckpointSyncClient(
+                profileId,
                 expectedSlotId = progressSlotId(profileId, titleId, null),
                 replicatedRow = AtomicReference(null),
             )
@@ -636,68 +680,6 @@ class ProfileSyncStoreIntegrationTest {
         )
     }
 
-    @OptIn(ExperimentalPowerSyncAPI::class)
-    private fun newCheckpointSyncClient(
-        expectedSlotId: String,
-        replicatedRow: AtomicReference<JsonObject?>,
-    ): HttpClient = HttpClient(
-        MockEngine { request ->
-            when {
-                request.url.encodedPath.endsWith("/write-checkpoint2.json") -> respond(
-                    content = """{"data":{"write_checkpoint":"1"}}""",
-                    status = HttpStatusCode.OK,
-                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                )
-
-                request.url.encodedPath.endsWith("/sync/stream") -> {
-                    val uploaded = replicatedRow.get()
-                    val ndjson = if (uploaded != null) {
-                        buildProgressCheckpointStream(
-                            bucketName = "profile:${profileId.value}",
-                            rowId = expectedSlotId,
-                            rowData = uploaded.getValue("data").jsonObject,
-                        )
-                    } else {
-                        buildEmptyCheckpointStream()
-                    }
-                    respond(
-                        content = ndjson,
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/x-ndjson"),
-                    )
-                }
-
-                else -> respond("", HttpStatusCode.NotFound)
-            }
-        },
-    ) {
-        configureSyncHttpClient()
-    }
-
-    private fun buildEmptyCheckpointStream(): String = listOf(
-        """{"checkpoint":{"last_op_id":"0","write_checkpoint":"1","buckets":[]}}""",
-        """{"checkpoint_complete":{"last_op_id":"0"}}""",
-    ).joinToString(separator = "\n", postfix = "\n")
-
-    private fun buildProgressCheckpointStream(bucketName: String, rowId: String, rowData: JsonObject): String {
-        val dataPayload = buildJsonObject {
-            put("profile_id", JsonPrimitive(profileId.value))
-            for ((key, value) in rowData) {
-                put(key, value)
-            }
-        }
-        val encodedData = Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(dataPayload.toString()))
-        val checkpointFrame = """{"checkpoint":{"last_op_id":"1","write_checkpoint":"1",""" +
-            """"buckets":[{"bucket":"$bucketName","count":1,"checksum":0,"priority":3}]}}"""
-        val dataFrame = """{"data":{"bucket":"$bucketName","data":[{"op_id":"1","op":"PUT",""" +
-            """"object_type":"progress","object_id":"$rowId","checksum":0,"data":$encodedData}]}}"""
-        return listOf(
-            checkpointFrame,
-            dataFrame,
-            """{"checkpoint_complete":{"last_op_id":"1"}}""",
-        ).joinToString(separator = "\n", postfix = "\n")
-    }
-
     private fun newCapturingClient(out: MutableList<JsonObject>): QuayApiClient {
         val engine = MockEngine { request ->
             val ops = Json.parseToJsonElement((request.body as TextContent).text)
@@ -716,4 +698,76 @@ class ProfileSyncStoreIntegrationTest {
             dir.toFile().deleteRecursively()
         }
     }
+}
+
+@OptIn(ExperimentalPowerSyncAPI::class)
+internal fun newCheckpointSyncClient(
+    profileId: ProfileId,
+    expectedSlotId: String,
+    replicatedRow: AtomicReference<JsonObject?>,
+    table: String = "progress",
+): HttpClient = HttpClient(
+    MockEngine { request ->
+        when {
+            request.url.encodedPath.endsWith("/write-checkpoint2.json") -> respond(
+                content = """{"data":{"write_checkpoint":"1"}}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+
+            request.url.encodedPath.endsWith("/sync/stream") -> {
+                val uploaded = replicatedRow.get()
+                val ndjson = if (uploaded != null) {
+                    buildCheckpointStream(
+                        profileId = profileId,
+                        table = table,
+                        bucketName = if (table == "image_placeholders") "library" else "profile:${profileId.value}",
+                        rowId = expectedSlotId,
+                        rowData = uploaded.getValue("data").jsonObject,
+                    )
+                } else {
+                    buildEmptyCheckpointStream()
+                }
+                respond(
+                    content = ndjson,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/x-ndjson"),
+                )
+            }
+
+            else -> respond("", HttpStatusCode.NotFound)
+        }
+    },
+) {
+    configureSyncHttpClient()
+}
+
+private fun buildEmptyCheckpointStream(): String = listOf(
+    """{"checkpoint":{"last_op_id":"0","write_checkpoint":"1","buckets":[]}}""",
+    """{"checkpoint_complete":{"last_op_id":"0"}}""",
+).joinToString(separator = "\n", postfix = "\n")
+
+private fun buildCheckpointStream(
+    profileId: ProfileId,
+    table: String,
+    bucketName: String,
+    rowId: String,
+    rowData: JsonObject,
+): String {
+    val dataPayload = buildJsonObject {
+        if (table == "progress") put("profile_id", JsonPrimitive(profileId.value))
+        for ((key, value) in rowData) {
+            put(key, value)
+        }
+    }
+    val encodedData = Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(dataPayload.toString()))
+    val checkpointFrame = """{"checkpoint":{"last_op_id":"1","write_checkpoint":"1",""" +
+        """"buckets":[{"bucket":"$bucketName","count":1,"checksum":0,"priority":3}]}}"""
+    val dataFrame = """{"data":{"bucket":"$bucketName","data":[{"op_id":"1","op":"PUT",""" +
+        """"object_type":"$table","object_id":"$rowId","checksum":0,"data":$encodedData}]}}"""
+    return listOf(
+        checkpointFrame,
+        dataFrame,
+        """{"checkpoint_complete":{"last_op_id":"1"}}""",
+    ).joinToString(separator = "\n", postfix = "\n")
 }

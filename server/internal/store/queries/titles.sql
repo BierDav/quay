@@ -89,7 +89,7 @@ VALUES (
     $12, $13, $14, $15, now()
 )
 ON CONFLICT (kind, tmdb_id) DO UPDATE
-SET imdb_id = EXCLUDED.imdb_id,
+SET imdb_id = coalesce(EXCLUDED.imdb_id, titles.imdb_id),
     original_title = EXCLUDED.original_title,
     original_language = EXCLUDED.original_language,
     name = EXCLUDED.name,
@@ -154,3 +154,13 @@ ON CONFLICT (season_id, number) DO UPDATE
 SET name = EXCLUDED.name, overview = EXCLUDED.overview, still = EXCLUDED.still,
     air_date = EXCLUDED.air_date, runtime_minutes = EXCLUDED.runtime_minutes, updated_at = now()
 RETURNING id;
+
+-- name: ListReadyEpisodesByIMDb :many
+-- Archived videos remain playable even after eviction from the S3 cache.
+SELECT DISTINCT s.number AS season_number, e.number AS episode_number
+FROM titles t
+JOIN seasons s ON s.title_id = t.id
+JOIN episodes e ON e.season_id = s.id
+JOIN videos v ON v.episode_id = e.id AND v.state = 'ready'
+WHERE t.kind = 'show' AND t.imdb_id = $1
+ORDER BY s.number, e.number;

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,7 +89,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
-import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -95,7 +96,6 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.TitleRatingsOutputBody
@@ -114,6 +114,7 @@ import quay.data.model.TitleSummary
 import quay.data.model.VideoProcessing
 import quay.data.model.latestBySlot
 import quay.data.model.resolvePlayablePivot
+import quay.data.model.toVideoProcessing
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
@@ -153,23 +154,28 @@ import quay.ui.resources.title_seasons
 import quay.ui.resources.title_seasons_one
 import quay.ui.resources.title_status
 import quay.ui.resources.title_trailer
-import quay.ui.resources.title_unavailable
 import quay.ui.resources.title_watch_now
 import quay.ui.resources.title_watched
 import quay.ui.resources.title_watchlist
 import quay.ui.resources.title_watchlisted
+import quay.ui.shared.ArtworkImage
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.ReportTitleSeed
 import quay.ui.shared.TitleArtwork
+import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.gutters
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
+import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvSnapScroll
 
 /** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
 internal const val SMART_DOWNLOAD_WINDOW = 5
@@ -187,15 +193,18 @@ data class TitleScreenData(
     val processing: Map<String?, VideoProcessing> = emptyMap(),
 )
 
+/** The current profile's connection for online-only library updates. */
+val LocalLibraryConnect = staticCompositionLocalOf<QuayConnect?> { null }
+
 /** Observes [TitleScreenData] for [titleId]. */
 @Composable
 fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: LibraryRepository): TitleScreenData {
     val title by remember(library, titleId) { library.watchTitle(TitleId(titleId)) }
         .collectAsStateWithLifecycle(initialValue = null)
-    val videos by remember(store, titleId) {
+    val readyVideos by remember(store, titleId) {
         store.session.database.titlesQueries.selectPlayableVideos(titleId).asFlow().mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
-    val episodes by remember(store, titleId) {
+    val readyEpisodes by remember(store, titleId) {
         store.session.database.titlesQueries.selectShowEpisodes(titleId).asFlow().mapToList(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val progress by remember(store, titleId) {
@@ -208,12 +217,40 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
             .asFlow()
             .mapToOneOrNull(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
-    val processing by remember(store, titleId) {
-        store.session.database.processingQueries.selectProcessingForTitle(titleId)
-            .asFlow()
-            .mapToList(IoDispatcher)
-            .map { it.latestBySlot() }
-    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val connect = LocalLibraryConnect.current
+    val liveState = connect?.processing?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val slots = remember(liveState, titleId) { liveState.filter { it.titleId == titleId }.latestBySlot() }
+    val processing = remember(slots) { slots.mapValues { (_, row) -> row.toVideoProcessing() } }
+    val episodes = remember(readyEpisodes, slots, processing) {
+        readyEpisodes.map { episode ->
+            val live = slots[episode.id]
+            if (episode.video_id == null && live != null && processing[episode.id]?.playable == true) {
+                episode.copy(video_id = live.id, live = true)
+            } else {
+                episode
+            }
+        }
+    }
+    val videos = remember(readyVideos, episodes, slots, processing) {
+        readyVideos?.let { ready ->
+            val film = slots[null]?.takeIf {
+                processing[null]?.playable == true && ready.none { it.episode_id == null }
+            }
+            ready + listOfNotNull(film?.let { SelectPlayableVideos(it.id, null, null, null, null, 1) }) +
+                episodes.filter { it.live }.mapNotNull { episode ->
+                    episode.video_id?.let { id ->
+                        SelectPlayableVideos(
+                            id,
+                            episode.id,
+                            episode.season_number,
+                            episode.episode_number,
+                            episode.name,
+                            1,
+                        )
+                    }
+                }
+        }
+    }
     return TitleScreenData(title, videos, episodes, progress, syncedPref, processing)
 }
 
@@ -252,9 +289,10 @@ private class TitleDownloads(
     private val onTrackedChange: (Boolean) -> Unit,
     private val platform: QuayPlatformBridge,
 ) {
+    // A video still being made plays, but has nothing to download until it is ready.
     val videoIds: List<String> = if (episodes.isNotEmpty()) {
         episodes.mapNotNull {
-            it.video_id
+            it.video_id.takeUnless { _ -> it.live }
         }
     } else {
         listOfNotNull(movieVideoId)
@@ -286,7 +324,7 @@ private class TitleDownloads(
             active.keys.forEach(platform::removeDownload)
             return
         }
-        val sorted = episodes.map { it.ref() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        val sorted = episodes.map { it.downloadRef() }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
         val start = sorted.indexOfFirst { it.episodeId == pivotEpisodeId }.coerceAtLeast(0)
         sorted.drop(start)
             .filter { it.videoId != null && episodeProgress[it.episodeId]?.watched != true }
@@ -300,7 +338,7 @@ private class TitleDownloads(
 
     fun toggleEpisode(episodeId: String) {
         val episode = episodes.firstOrNull { it.id == episodeId } ?: return
-        val videoId = episode.video_id ?: return
+        val videoId = episode.video_id?.takeUnless { episode.live } ?: return
         if (downloads[videoId] != null) {
             platform.removeDownload(videoId)
         } else {
@@ -335,14 +373,15 @@ fun SharedTitleScreen(
     val hasInProgress = remember(progress) { progress.any { it.position_seconds > 0.0 && !it.watched } }
     val artwork = title?.summary ?: summary
     val name = artwork?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
-    val movieVideoId = remember(videos) { videos?.firstOrNull { it.episode_id == null }?.id }
+    val movieVideo = remember(videos) { videos?.firstOrNull { it.episode_id == null } }
+    val movieVideoId = movieVideo?.id
     val nextEpisode = remember(episodes, episodeProgress) { resolveNextEpisode(episodes, episodeProgress) }
     var tracked by remember(titleId) { mutableStateOf(platform.isSeriesTracked(titleId)) }
     val downloads = TitleDownloads(
         titleId = titleId,
         name = name,
         episodes = episodes,
-        movieVideoId = movieVideoId,
+        movieVideoId = movieVideo?.takeIf { it.live == 0L }?.id,
         episodeProgress = episodeProgress,
         downloads = allDownloads,
         tracked = tracked,
@@ -448,12 +487,13 @@ fun SharedTitleScreen(
                 val direction = LocalLayoutDirection.current
                 val wide =
                     maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
-                val listState = rememberLazyListState()
+                val listState = rememberPageListState()
                 val hazeState = rememberHazeState()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState)),
+                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState))
+                        .tvSnapScroll(listState, Orientation.Vertical),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
                 ) {
@@ -481,7 +521,7 @@ fun SharedTitleScreen(
 
                         artwork?.kind == TitleKind.SHOW -> item {
                             SeasonEpisodes(
-                                titleId = titleId,
+                                show = artwork,
                                 episodes = episodes,
                                 nextEpisode = nextEpisode,
                                 episodeProgress = episodeProgress,
@@ -587,7 +627,7 @@ private fun titleLength(kind: TitleKind?, runtimeMinutes: Int?, seasons: Int): S
 
 /** The title's YouTube trailer as TMDB names it, once the server found one; null while loading or when none. */
 @Composable
-private fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge): TitleTrailerOutputBody? {
+fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge): TitleTrailerOutputBody? {
     var trailer by remember(titleId) { mutableStateOf<TitleTrailerOutputBody?>(null) }
     val language = tmdbLanguageTag()
     LaunchedEffect(titleId, language) {
@@ -605,7 +645,7 @@ private fun rememberTitleTrailer(titleId: String, platform: QuayPlatformBridge):
  * Plays [trailer] in Quay's own player where the platform streams YouTube itself, opens it on YouTube where it
  * cannot, and searches YouTube for the title's trailer when the server knows none.
  */
-private fun launchTrailer(
+fun launchTrailer(
     platform: QuayPlatformBridge,
     titleId: String,
     name: String,
@@ -955,7 +995,7 @@ private fun TitleImportantInfo(
 
 @Composable
 private fun SeasonEpisodes(
-    titleId: String,
+    show: TitleSummary,
     episodes: List<SelectShowEpisodes>,
     nextEpisode: SelectShowEpisodes?,
     episodeProgress: Map<String, SelectForTitle>,
@@ -967,13 +1007,15 @@ private fun SeasonEpisodes(
     modifier: Modifier = Modifier,
 ) {
     val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
-    var selected by rememberSaveable(titleId) { mutableStateOf<Long?>(null) }
+    // The season picked comes back with the page after a restart.
+    var selected by rememberPageSeason(show.id.value)
     var menuOpen by remember { mutableStateOf(false) }
     val season = selected?.takeIf { it in seasons }
         ?: nextEpisode?.season_number?.takeIf { it in seasons }
         ?: seasons.keys.firstOrNull()
         ?: return
     val seasonEpisodes = seasons.getValue(season)
+    val showArtwork = titleArtworkUrl(show)
     val rowState = rememberLazyListState()
     LaunchedEffect(season, nextEpisode?.id) {
         if (nextEpisode != null && nextEpisode.season_number == season) {
@@ -1031,13 +1073,17 @@ private fun SeasonEpisodes(
         ) {
             items(seasonEpisodes, key = { it.id }) { episode ->
                 EpisodeCard(
-                    titleId = titleId,
+                    titleId = show.id.value,
+                    showArtwork = showArtwork,
                     episode = episode,
                     epProgress = episodeProgress[episode.id],
                     processing = processing[episode.id],
                     epDownload = episode.video_id?.let { downloads[it] },
                     language = language,
-                    onDownload = onDownloadEpisode?.let { download -> { download(episode.id) } },
+                    // A video still being made has nothing to download yet.
+                    onDownload = onDownloadEpisode?.takeUnless {
+                        episode.live || episode.video_id == null
+                    }?.let { download -> { download(episode.id) } },
                     play = play,
                 )
             }
@@ -1055,6 +1101,7 @@ internal fun EpisodeCard(
     onDownload: (() -> Unit)?,
     play: (String, String?, String?, Boolean) -> Unit,
     processing: VideoProcessing? = null,
+    showArtwork: String? = null,
 ) {
     val number = episodeCode(episode.season_number, episode.episode_number).orEmpty()
     val name = episode.name.resolve(language, quayString(Res.string.title_episode, episode.episode_number))
@@ -1066,8 +1113,11 @@ internal fun EpisodeCard(
     }
     val motion = rememberCardMotion()
     val subtitle = "$number · $name"
+    val still = tmdbArtworkUrl(episode.still, "w300")
+    val artwork = still ?: showArtwork
+    val placeholder = still == null
     val menu = CardMenuContent(
-        header = CardMenuHeader(name, number, tmdbArtworkUrl(episode.still, "w300")),
+        header = CardMenuHeader(name, number, artwork, placeholder = placeholder),
         actions = episodeCardActions(
             titleId = titleId,
             episodeId = episode.id,
@@ -1086,11 +1136,11 @@ internal fun EpisodeCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                AsyncImage(
-                    model = tmdbArtworkUrl(episode.still, "w300"),
+                ArtworkImage(
+                    model = artwork,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().cardArtworkZoom(motion),
+                    modifier = Modifier.fillMaxSize().cardArtworkZoom(motion).episodePlaceholder(placeholder),
                 )
                 if (isWatched) {
                     Box(
@@ -1114,7 +1164,12 @@ internal fun EpisodeCard(
                     )
                 }
                 watchFraction?.let { WatchProgressBar(it, Modifier.align(Alignment.BottomStart), motion) }
-                EpisodeProcessingBadge(processing, Modifier.align(Alignment.BottomStart).padding(8.dp))
+                EpisodeStatusBadge(
+                    processing = processing,
+                    available = video != null,
+                    airDate = episode.air_date,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                )
             }
             Column(Modifier.padding(horizontal = 4.dp)) {
                 CardText(
@@ -1127,8 +1182,6 @@ internal fun EpisodeCard(
                 val info = listOfNotNull(
                     number,
                     episode.runtime_minutes?.let { quayString(Res.string.title_minutes, it) },
-                    // A video on its way says so on the still instead.
-                    quayString(Res.string.title_unavailable).takeIf { video == null && processing == null },
                 )
                 CardText(
                     text = info.joinToString(" · "),
@@ -1243,14 +1296,14 @@ private fun TitleStickyHeader(
 /** The sticky header's title: the logo, fitted to the bar, or the name when there is no logo or it fails. */
 @Composable
 private fun StickyHeaderTitle(name: String, logoPath: String?, modifier: Modifier = Modifier) {
-    val logoUrl = tmdbArtworkUrl(logoPath, "w300")
+    val logoUrl = tmdbLogoUrl(logoPath)
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     if (logoUrl != null && !logoFailed) {
-        AsyncImage(
-            model = logoUrl,
+        TitleLogoImage(
+            url = logoUrl,
             contentDescription = name,
-            contentScale = ContentScale.Fit,
             alignment = Alignment.CenterStart,
+            background = MaterialTheme.colorScheme.surface,
             onError = { logoFailed = true },
             modifier = modifier.height(40.dp).widthIn(max = 220.dp),
         )

@@ -1,0 +1,374 @@
+package io.github.bierdav.quay
+
+import android.app.Application
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.metadata.MetadataRenderer
+import androidx.media3.test.utils.FakeAudioRenderer
+import androidx.media3.test.utils.FakeClock
+import androidx.media3.test.utils.FakeVideoRenderer
+import androidx.media3.test.utils.TestExoPlayerBuilder
+import androidx.media3.test.utils.robolectric.TestPlayerRunHelper
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.io.files.Path
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import quay.data.download.DownloadHttpException
+import quay.data.download.StreamCache
+import quay.data.download.StreamUrl
+import java.io.File
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * ExoPlayer as the phone and TV app build it ([phoneExoPlayer]: [LivePackageMediaSourceFactory] reading through
+ * [StreamCacheDataSource]), on the JVM under
+ * Robolectric with Media3's fake clock and renderers, against a local server. No emulator or device: the renderers
+ * take the samples without decoding them.
+ *
+ * The fixture in `src/test/resources/hls` is two one-second H.264 segments at 64×36, made with
+ * `ffmpeg -f lavfi -i testsrc=size=64x36:rate=10 -t 2 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 10 -an
+ * -f hls -hls_time 1 -hls_list_size 0 -hls_playlist_type vod -hls_segment_filename 'segment%d.ts' index.m3u8`.
+ */
+@UnstableApi
+@RunWith(RobolectricTestRunner::class)
+// A plain Application, so Robolectric doesn't start QuayApplication's sync, database and Koin.
+@Config(sdk = [ROBOLECTRIC_SDK], application = Application::class)
+class PhoneExoPlayerTest {
+    private val server = FixtureServer()
+    private val root = Files.createTempDirectory("quay-stream-cache").toFile()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var player: ExoPlayer? = null
+
+    @After
+    fun tearDown() {
+        player?.release()
+        scope.cancel()
+        server.stop()
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun `plays an HLS stream through the stream cache to the end`() {
+        val cache = cache()
+        val url = server.url("index.m3u8")
+        val session = cache.open(VIDEO_ID, url) { StreamUrl(url) }
+        assertTrue(runBlocking { session.awaitReady() }, "the cache read the package")
+
+        val player = play(cache, url)
+        TestPlayerRunHelper.advance(player).untilState(Player.STATE_ENDED)
+
+        assertNull(player.playerError)
+        for (segment in listOf("segment0.ts", "segment1.ts")) {
+            assertTrue(File(root, "$VIDEO_ID/$segment").isFile, "$segment is on disk")
+            assertEquals(1, server.requests(segment), "$segment came from the server once, for the cache")
+        }
+    }
+
+    @Test
+    fun `a segment that answers 404 through the stream cache ends in a playback error`() {
+        server.missing += "segment1.ts"
+        val cache = cache()
+        val url = server.url("index.m3u8")
+        val session = cache.open(VIDEO_ID, url) { StreamUrl(url) }
+        assertTrue(runBlocking { session.awaitReady() })
+
+        val player = play(cache, url)
+        val error = TestPlayerRunHelper.advance(player).untilPlayerError()
+
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertEquals(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, error.errorCode, error.errorCodeName)
+        val cause = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<DownloadHttpException>().first()
+        assertEquals(HTTP_NOT_FOUND, cause.status)
+        assertEquals(1, server.requests("segment0.ts"), "the first segment still played")
+    }
+
+    @Test
+    fun `without a cache session a 404 segment reports the bad HTTP status`() {
+        server.missing += "segment1.ts"
+        val player = play(cache(), server.url("index.m3u8"))
+        val error = TestPlayerRunHelper.advance(player).untilPlayerError()
+
+        assertEquals(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, error.errorCode, error.errorCodeName)
+        val cause = generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().first()
+        assertEquals(HTTP_NOT_FOUND, cause.responseCode)
+        assertEquals(1, server.requests("segment0.ts"), "the player fetched the first segment itself")
+        assertEquals(0, root.walk().count { it.name.endsWith(".ts") }, "nothing went through the cache")
+    }
+
+    @Test
+    fun `a package still being made waits on a playlist that stops growing, then plays to its end`() {
+        // An EVENT playlist that has only its first segment so far, as while the upload behind it still runs.
+        server.files["live.m3u8"] = livePlaylist(segments = 1, ended = false).encodeToByteArray()
+        val clock = FakeClock(true)
+        val item = MediaItem.Builder()
+            .setUri(server.url("live.m3u8"))
+            .setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION)
+            .build()
+        val player = play(cache(), item, clock)
+        do {
+            val timeline = TestPlayerRunHelper.advance(player).untilTimelineChanges()
+        } while (timeline.getWindow(0, Timeline.Window()).isPlaceholder)
+        // Media3 has read the first playlist; it has not changed since.
+        val start = clock.elapsedRealtime()
+
+        // Stock HLS gives a playlist up as stuck when it reloads it unchanged three and a half target durations (3.5 s
+        // here) after it last changed. Media3 asks for the next reload only once it has processed the last one, so a
+        // second request past UNCHANGED_MS means it processed an unchanged reload well past that.
+        val lateReloads = AtomicInteger()
+        server.onRequest = { name ->
+            if (name == "live.m3u8" && clock.elapsedRealtime() - start >= UNCHANGED_MS) lateReloads.incrementAndGet()
+        }
+        TestPlayerRunHelper.advance(player).untilBackgroundThreadCondition { lateReloads.get() >= 2 }
+        assertNull(player.playerError, "the unchanged playlist did not stop playback")
+        assertEquals(Player.STATE_BUFFERING, player.playbackState, "it waits for more")
+
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = true).encodeToByteArray()
+        TestPlayerRunHelper.advance(player).untilState(Player.STATE_ENDED)
+        assertNull(player.playerError)
+        assertEquals(1, server.requests("segment1.ts"), "the segment that arrived later played")
+    }
+
+    @Test
+    fun `a position past what exists of a growing package lands within it, and its duration is the whole video's`() {
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = false).encodeToByteArray()
+        val item = MediaItem.Builder()
+            .setUri(server.url("live.m3u8"))
+            .setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION)
+            .build()
+        val exo = play(cache(), item)
+        val live = LivePackagePlayer(exo).apply { fullDurationMs = FULL_DURATION_MS }
+        // Until the player read the playlist, it knows nothing of what exists.
+        assertNull(live.availableMs)
+        assertNull(live.restorePositionMs(RESTORED_MS))
+        assertEquals(RESTORED_MS, live.withinAvailable(RESTORED_MS))
+        do {
+            val timeline = TestPlayerRunHelper.advance(exo).untilTimelineChanges()
+        } while (timeline.getWindow(0, Timeline.Window()).isPlaceholder)
+
+        val available = checkNotNull(live.availableMs) { "what exists of the growing package" }
+        assertTrue(available in 1..FIXTURE_MS, "available $available")
+        assertEquals(FULL_DURATION_MS, live.duration, "the seek bar spans the whole video")
+        val within = (available - LivePackagePlayer.LIVE_EDGE_MS).coerceAtLeast(0)
+        assertEquals(within, live.withinAvailable(RESTORED_MS))
+        assertEquals(within, live.restorePositionMs(RESTORED_MS))
+
+        // Where a retry resumes, past what exists so far, goes through the clamp rather than waiting there.
+        live.seekTo(RESTORED_MS)
+        assertTrue(exo.currentPosition <= available, "it stands at ${exo.currentPosition}, past $available")
+        assertNull(exo.playerError)
+
+        // Once the package is whole, it is a plain video again and seeks pass through.
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = true).encodeToByteArray()
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertNull(live.availableMs)
+        assertEquals(RESTORED_MS, live.withinAvailable(RESTORED_MS))
+    }
+
+    @Test
+    fun `a package that finishes before the first timeline clamps a restored position to its final duration`() {
+        server.files["live.m3u8"] = livePlaylist(segments = 2, ended = true).encodeToByteArray()
+        val item = MediaItem.Builder()
+            .setUri(server.url("live.m3u8"))
+            .setLiveConfiguration(LivePackagePlayer.LIVE_CONFIGURATION)
+            .build()
+        val exo = play(cache(), item)
+        val live = LivePackagePlayer(exo).apply { fullDurationMs = FULL_DURATION_MS }
+        assertNull(live.restorePositionMs(RESTORED_MS))
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_READY)
+
+        assertNull(live.availableMs)
+        assertEquals(FIXTURE_MS, live.restorePositionMs(RESTORED_MS))
+        assertEquals(1_000L, live.restorePositionMs(1_000L))
+
+        live.seekTo(checkNotNull(live.restorePositionMs(RESTORED_MS)))
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertNull(exo.playerError)
+    }
+
+    @Test
+    fun `without the picture only the sound of a package with its own audio track loads`() {
+        for (name in AUDIO_FIXTURE) {
+            server.files[name] = checkNotNull(javaClass.getResourceAsStream("/hls-audio/$name")).use { it.readBytes() }
+        }
+        val url = server.url("master.m3u8")
+        val video = listOf("main-0.m4s", "main-1.m4s")
+
+        playToEnd(url) { it }
+        assertTrue(video.all { server.requests(it) == 1 }, "the picture played")
+
+        // The ID3 track an HLS package carries with its video stays unselected with the video off, as
+        // DefaultTrackSelector picks a metadata track only with its primary track group: a custom track selector or a
+        // Media3 upgrade must keep it so, or the video loads for that track.
+        playToEnd(url, ::withoutPicture)
+        assertTrue(video.all { server.requests(it) == 1 }, "a video segment loaded without the picture")
+        assertTrue(server.requests("audio-1.m4s") == 2, "the sound played")
+    }
+
+    /**
+     * Plays [url] to its end straight from the server, with the track selection [parameters] makes. Besides the
+     * fake video and audio renderers it has the app's metadata renderer, as the app's player does.
+     */
+    private fun playToEnd(url: String, parameters: (TrackSelectionParameters) -> TrackSelectionParameters) {
+        player?.release()
+        val clock = FakeClock(true)
+        val built = TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
+            .setClock(clock)
+            .setRenderersFactory { handler, video, audio, _, metadata ->
+                arrayOf(
+                    FakeVideoRenderer(clock.createHandler(handler.looper, null), video),
+                    FakeAudioRenderer(clock.createHandler(handler.looper, null), audio),
+                    MetadataRenderer(metadata, handler.looper),
+                )
+            }
+            .build()
+        player = built
+        built.trackSelectionParameters = parameters(built.trackSelectionParameters)
+        built.setMediaItem(MediaItem.fromUri(url))
+        built.prepare()
+        built.play()
+        TestPlayerRunHelper.advance(built).untilState(Player.STATE_ENDED)
+        assertNull(built.playerError)
+    }
+
+    /** No waits between the cache's retries, so a 404 fails at once. */
+    private fun cache() = StreamCache(
+        root = Path(root.path),
+        scope = scope,
+        io = Dispatchers.IO,
+        maxBytes = MutableStateFlow(CACHE_BYTES),
+        retryDelaysMs = emptyList(),
+    )
+
+    /** Plays [item] on an ExoPlayer whose media sources are made as [phoneExoPlayer] makes them, reading [cache]. */
+    private fun play(cache: StreamCache, item: MediaItem, clock: FakeClock = FakeClock(true)): ExoPlayer {
+        val context = RuntimeEnvironment.getApplication()
+        val sources = StreamCacheDataSource.Factory(DefaultDataSource.Factory(context)) { cache }
+        return TestExoPlayerBuilder(context)
+            .setClock(clock)
+            .setMediaSourceFactory(LivePackageMediaSourceFactory(sources))
+            .build()
+            .also { built ->
+                player = built
+                built.setMediaItem(item, LivePackagePlayer.startPositionMs(item, 0))
+                built.prepare()
+                built.play()
+            }
+    }
+
+    private fun play(cache: StreamCache, url: String) = play(cache, MediaItem.fromUri(url))
+
+    /** The fixture's playlist as the server serves a package it still makes: [segments] so far, [ended] once whole. */
+    private fun livePlaylist(segments: Int, ended: Boolean) = buildString {
+        appendLine("#EXTM3U")
+        appendLine("#EXT-X-VERSION:3")
+        appendLine("#EXT-X-TARGETDURATION:1")
+        appendLine("#EXT-X-MEDIA-SEQUENCE:0")
+        appendLine("#EXT-X-PLAYLIST-TYPE:EVENT")
+        repeat(segments) { appendLine("#EXTINF:1.000000,").appendLine("segment$it.ts") }
+        if (ended) appendLine("#EXT-X-ENDLIST")
+    }
+
+    /** Serves the fixture from the test's resources on localhost, answering 404 for [missing], and counts requests. */
+    private class FixtureServer {
+        val missing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val counts = ConcurrentHashMap<String, AtomicInteger>()
+
+        /** Called with each requested file's name, on the server's thread, before it answers. */
+        @Volatile var onRequest: (String) -> Unit = {}
+
+        /** What it serves, by file name; a test may add or replace files while it runs. */
+        val files = ConcurrentHashMap(
+            listOf("index.m3u8", "segment0.ts", "segment1.ts").associateWith { name ->
+                checkNotNull(FixtureServer::class.java.getResourceAsStream("/hls/$name")) { "No fixture $name" }
+                    .use { it.readBytes() }
+            },
+        )
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/$VIDEO_ID/") { exchange ->
+                val name = exchange.requestURI.path.substringAfterLast('/')
+                counts.getOrPut(name, ::AtomicInteger).incrementAndGet()
+                onRequest(name)
+                val body = files[name]?.takeUnless { name in missing }
+                exchange.use {
+                    if (body == null) {
+                        it.sendResponseHeaders(HTTP_NOT_FOUND, -1)
+                    } else {
+                        it.sendResponseHeaders(HTTP_OK, body.size.toLong())
+                        it.responseBody.write(body)
+                    }
+                }
+            }
+            start()
+        }
+
+        fun url(name: String) = "http://127.0.0.1:${server.address.port}/$VIDEO_ID/$name"
+
+        fun requests(name: String): Int = counts[name]?.get() ?: 0
+
+        fun stop() = server.stop(0)
+    }
+
+    private companion object {
+        const val VIDEO_ID = "v1"
+
+        /**
+         * A package as the server makes one, with the sound in its own playlist: two one-second fMP4 segments of
+         * 64×36 H.264 and AAC, from `ffmpeg … -f hls -hls_segment_type fmp4 -var_stream_map …`, and a master
+         * playlist written by hand with the video as its only variant.
+         */
+        val AUDIO_FIXTURE = listOf(
+            "master.m3u8",
+            "main.m3u8",
+            "audio.m3u8",
+            "init-main.mp4",
+            "init-audio.mp4",
+            "main-0.m4s",
+            "main-1.m4s",
+            "audio-0.m4s",
+            "audio-1.m4s",
+            "audio-2.m4s",
+        )
+        const val CACHE_BYTES = 64L * 1024 * 1024
+        const val HTTP_OK = 200
+        const val HTTP_NOT_FOUND = 404
+
+        /** The fixture's length: two one-second segments. */
+        const val FIXTURE_MS = 2_000L
+
+        /** The whole video's duration, as the server's probe says while its package is still being made. */
+        const val FULL_DURATION_MS = 600_000L
+
+        /** Where a retry resumes, far past what exists of the growing fixture. */
+        const val RESTORED_MS = 60_000L
+
+        /** How long the growing playlist stays unchanged: far past stock HLS's 3.5 s, within the app's patience. */
+        const val UNCHANGED_MS = 30_000L
+    }
+}
+
+/** The newest Android SDK that Robolectric (see libs.versions.toml) runs; the app itself targets a newer one. */
+internal const val ROBOLECTRIC_SDK = 36

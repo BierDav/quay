@@ -5,8 +5,15 @@ internal data class HlsSegment(val uri: String, val startSeconds: Double, val du
     val endSeconds: Double get() = startSeconds + durationSeconds
 }
 
-/** An HLS media playlist: its init sections (`#EXT-X-MAP`) and its segments in playback order. */
-internal data class HlsMediaPlaylist(val initUris: List<String>, val segments: List<HlsSegment>)
+/**
+ * An HLS media playlist: its init sections (`#EXT-X-MAP`) and its segments in playback order. A playlist that has
+ * not [ended] (no `#EXT-X-ENDLIST`) belongs to a package still being made, and lists more segments as they exist.
+ */
+internal data class HlsMediaPlaylist(
+    val initUris: List<String>,
+    val segments: List<HlsSegment>,
+    val ended: Boolean = true,
+)
 
 /** A video variant of a master playlist (`#EXT-X-STREAM-INF`). */
 internal data class HlsVariant(
@@ -62,9 +69,12 @@ internal object Hls {
         val segments = mutableListOf<HlsSegment>()
         var start = 0.0
         var duration = 0.0
+        var ended = false
         for (raw in text.lines()) {
             val line = raw.trim()
             when {
+                line == "#EXT-X-ENDLIST" -> ended = true
+
                 line.startsWith("#EXT-X-MAP:") -> attribute(line, "URI")?.let { if (it !in inits) inits += it }
 
                 line.startsWith("#EXTINF:") ->
@@ -77,7 +87,28 @@ internal object Hls {
                 }
             }
         }
-        return HlsMediaPlaylist(inits, segments)
+        return HlsMediaPlaylist(inits, segments, ended)
+    }
+
+    /**
+     * Whether [new] is [old] as it is now: the same text, a growing playlist that lists more segments after the same
+     * ones (and may have ended since), or a master playlist that retains the existing variant and rendition URIs.
+     * A package can gain subtitles when it finishes or a smaller video variant after backfill.
+     */
+    fun continues(old: String, new: String): Boolean {
+        if (old == new) return true
+        if (isMaster(old) || isMaster(new)) {
+            if (!isMaster(old) || !isMaster(new)) return false
+            val before = parseMaster(old)
+            val after = parseMaster(new)
+            return after.variants.map { it.uri }.containsAll(before.variants.map { it.uri }) &&
+                after.renditions.map { it.uri }.containsAll(before.renditions.map { it.uri })
+        }
+        val before = parseMedia(old)
+        val after = parseMedia(new)
+        return !before.ended && before.segments.isNotEmpty() &&
+            after.initUris.take(before.initUris.size) == before.initUris &&
+            after.segments.take(before.segments.size) == before.segments
     }
 
     /** The value of attribute [name] in a tag line such as `#EXT-X-MEDIA:TYPE=AUDIO,URI="a.m3u8"`. */
@@ -149,27 +180,3 @@ private val safeName = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 /** Whether [name] can be a file in one video's folder: no path, no hidden file, nothing a shell would mangle. */
 internal fun isSafeFileName(name: String): Boolean = safeName.matches(name) && !name.endsWith(".part")
-
-/**
- * Gives each URI of a package a file name of its own in one flat folder: the URI's last path segment where that
- * is safe and still free, otherwise a numbered name with the same extension.
- */
-internal class LocalNames(private val reserved: Set<String>) {
-    private val byUri = mutableMapOf<String, String>()
-    private val taken = reserved.toMutableSet()
-
-    /** The name of [uri]; [key] tells URIs apart that look the same but sit in different playlists. */
-    fun nameFor(uri: String, key: String = uri): String = byUri.getOrPut(key) {
-        val last = uri.substringBefore('#').substringBefore('?').substringAfterLast('/')
-        val name = if (isSafeFileName(last) && last !in taken) {
-            last
-        } else {
-            val ext = last.substringAfterLast('.', "").takeIf { it.isNotEmpty() && isSafeFileName("f.$it") }
-            generateSequence(byUri.size) { it + 1 }
-                .map { if (ext != null) "file-$it.$ext" else "file-$it" }
-                .first { it !in taken }
-        }
-        taken += name
-        name
-    }
-}

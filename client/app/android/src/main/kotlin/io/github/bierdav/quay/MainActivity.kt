@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,7 +22,9 @@ import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSignInScreen
 
 class MainActivity : ComponentActivity() {
@@ -54,6 +57,13 @@ class MainActivity : ComponentActivity() {
                 when (val auth = state) {
                     PhoneAuthState.Starting -> SharedLoadingScreen()
 
+                    is PhoneAuthState.ChoosingProfile -> SharedProfilePickerScreen(
+                        profiles = auth.profiles,
+                        error = auth.error,
+                        onPick = { profile -> scope.launch { quayApp.phoneAuth.choose(profile) } },
+                        onAdd = { scope.launch { quayApp.phoneAuth.addProfile() } },
+                    )
+
                     is PhoneAuthState.SignedOut -> SharedSignInScreen(
                         server = auth.server,
                         error = auth.error,
@@ -62,14 +72,30 @@ class MainActivity : ComponentActivity() {
                                 startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
                             }
                         },
+                        onBack = if (auth.canGoBack) ({ scope.launch { quayApp.phoneAuth.back() } }) else null,
                     )
 
                     is PhoneAuthState.SignedIn -> {
                         val library = quayApp.profileHost.libraryRepository
                         val home: HomeViewModel = viewModel { HomeViewModel(library) }
-                        val session = QuaySession(auth.name, auth.server, auth.store, library, auth.error)
+                        val session = QuaySession(
+                            auth.name,
+                            auth.server,
+                            auth.store,
+                            library,
+                            auth.error,
+                            onSwitchProfile = { scope.launch { quayApp.phoneAuth.switchProfile() } },
+                        )
                         val platform = remember(auth.store) {
                             AndroidPlatformBridge(this, quayApp.phoneAuth, auth.store.profileId.value)
+                        }
+                        val uiState = remember(auth.server, auth.store) {
+                            quayApp.uiState(auth.server, auth.store.profileId.value)
+                        }
+                        // The player open when Quay went down opens again, playing only after a quick restart. Once
+                        // per process: if Android recreated the player itself, it took it first.
+                        LaunchedEffect(uiState) {
+                            uiState.restorePlayback(auth.store, platform)?.request?.let(platform::play)
                         }
                         val connect by quayApp.connect.host.collectAsStateWithLifecycle()
                         val cast = remember { PhoneCastTargets(this) }
@@ -81,6 +107,7 @@ class MainActivity : ComponentActivity() {
                             applyTheme = false,
                             connect = connect,
                             cast = cast,
+                            uiState = uiState,
                         )
                     }
                 }

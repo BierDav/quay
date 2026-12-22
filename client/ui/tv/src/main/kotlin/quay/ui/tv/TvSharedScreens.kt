@@ -16,7 +16,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +47,7 @@ import quay.ui.shared.QuaySession
 import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.theme.QuayTheme
+import androidx.tv.material3.Text as TvText
 
 /** Focus key of a reused shared screen as a whole: focusing it enters its first focusable element. */
 internal const val TV_CONTENT_FOCUS = "content"
@@ -82,7 +82,13 @@ internal fun TvAccountScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shared = QuaySession(session.name, session.server, session.store, session.library)
+    val shared = QuaySession(
+        session.name,
+        session.server,
+        session.store,
+        session.library,
+        onSwitchProfile = session.onSwitchProfile,
+    )
     TvSharedScreen(focus, modifier) {
         SharedAccountScreen(session = shared, platform = session.platform, onSignOut = onSignOut, signInTvs = false) {
             session.connectAccess?.let { TvConnectSection(it) }
@@ -120,7 +126,8 @@ private fun TvConnectSection(access: TvConnectAccess) {
                     Text(quayString(Res.string.connect_tv_allowed), style = MaterialTheme.typography.labelLarge)
                 }
             } else {
-                OutlinedButton(onClick = access.allow) { Text(quayString(Res.string.connect_tv_allow)) }
+                // Compose for TV's Text, so the label takes the button's ink.
+                TvButton(onClick = access.allow, outlined = true) { TvText(quayString(Res.string.connect_tv_allow)) }
             }
         }
     }

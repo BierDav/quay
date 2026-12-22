@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -51,6 +53,7 @@ import quay.ui.resources.processing_stage_packaging
 import quay.ui.resources.processing_stage_probing
 import quay.ui.resources.processing_stage_publishing
 import quay.ui.resources.processing_uploading
+import quay.ui.resources.title_unavailable
 
 internal const val PROCESSING_TAG = "video-processing"
 
@@ -65,7 +68,10 @@ data class ProcessingText(val headline: String, val detail: String?) {
 fun processingText(processing: VideoProcessing): ProcessingText {
     val percent = processing.progress?.let { "${(it * 100).toInt()}%" }
     return when (processing.state) {
-        VideoState.UPLOADING -> ProcessingText(quayString(Res.string.processing_uploading), percent)
+        VideoState.UPLOADING -> ProcessingText(
+            quayString(Res.string.processing_uploading),
+            listOfNotNull(percent, processing.stage?.let { stageName(it) }).joinToString(" · ").ifEmpty { null },
+        )
 
         VideoState.QUEUED -> ProcessingText(quayString(Res.string.processing_queued), null)
 
@@ -95,7 +101,7 @@ private fun VideoProcessing.icon(): ImageVector = when (state) {
     else -> Icons.Rounded.Movie
 }
 
-/** [VideoProcessing.progress], easing from one synced value to the next instead of jumping. */
+/** [VideoProcessing.progress], easing from one live update to the next instead of jumping. */
 @Composable
 private fun animatedProgress(processing: VideoProcessing): Float? {
     val target = processing.progress ?: return null
@@ -103,29 +109,46 @@ private fun animatedProgress(processing: VideoProcessing): Float? {
     return progress
 }
 
-/**
- * A compact, live label for an episode whose video is on its way, over the episode's still: a ring filling with
- * the upload or the current stage (spinning while that is unknown) and "Processing · Encoding 61%". Packaging that
- * failed shows in the error colours. Nothing shows without a video on its way.
- */
+private fun episodeBadgeIcon(processing: VideoProcessing?, release: String?): ImageVector = when {
+    processing != null -> processing.icon()
+    release != null -> Icons.Rounded.CalendarMonth
+    else -> Icons.Rounded.VideocamOff
+}
+
+/** Live processing takes precedence over the release date or the unavailable label. */
 @Composable
-internal fun EpisodeProcessingBadge(processing: VideoProcessing?, modifier: Modifier = Modifier) {
-    if (processing == null) return
-    val failed = processing.state == VideoState.FAILED
+internal fun EpisodeStatusBadge(
+    processing: VideoProcessing?,
+    available: Boolean,
+    airDate: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (available && processing == null) return
+    val release = if (processing == null) episodeReleaseLabel(airDate, available) else null
+    EpisodeBadgeContent(processing, release, modifier)
+}
+
+@Composable
+private fun EpisodeBadgeContent(processing: VideoProcessing?, release: String?, modifier: Modifier = Modifier) {
+    val failed = processing?.state == VideoState.FAILED
+    val statusModifier = if (processing == null) {
+        modifier.semantics(mergeDescendants = true) {}
+    } else {
+        modifier.testTag(PROCESSING_TAG).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+    }
     val container = if (failed) MaterialTheme.colorScheme.errorContainer else Color.Black.copy(alpha = 0.62f)
     val content = if (failed) MaterialTheme.colorScheme.onErrorContainer else Color.White
-    val progress = animatedProgress(processing)
+    val progress = processing?.let { animatedProgress(it) }
     Row(
-        modifier = modifier.testTag(PROCESSING_TAG)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+        modifier = statusModifier
             .background(container, CircleShape)
             .padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         when {
-            failed -> Icon(
-                processing.icon(),
+            processing == null || failed -> Icon(
+                episodeBadgeIcon(processing, release),
                 contentDescription = null,
                 tint = content,
                 modifier = Modifier.size(16.dp),
@@ -142,7 +165,7 @@ internal fun EpisodeProcessingBadge(processing: VideoProcessing?, modifier: Modi
             else -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = content)
         }
         Text(
-            processingText(processing).line,
+            processing?.let { processingText(it).line } ?: release ?: quayString(Res.string.title_unavailable),
             style = MaterialTheme.typography.labelMedium,
             color = content,
             maxLines = 1,

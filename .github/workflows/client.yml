@@ -18,8 +18,28 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  # One Gradle invocation used to run everything below on a single 4-core runner, where the wasm production link and
+  # the Compose render tests queued behind each other. Each part now runs on its own runner. Together the four task
+  # lists cover exactly the task graph of
+  #   ./gradlew check :app:android:assembleDebug :app:desktop:compileKotlin :app:web:wasmJsBrowserDistribution
+  # (compare with --dry-run when changing them); `verify` below fails unless all four pass.
+  gradle:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: web
+            tasks: ":app:web:wasmJsBrowserDistribution"
+          - name: ui-tests
+            tasks: ":ui:shared:jvmTest"
+          - name: checks
+            tasks: >-
+              check :app:android:assembleDebug :app:desktop:compileKotlin
+              -x :ui:shared:jvmTest -x spotlessCheck -x detekt
+          - name: lint
+            tasks: "spotlessCheck detekt"
     steps:
       - uses: actions/checkout@v4
 
@@ -32,15 +52,19 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Spotless, Detekt, unit tests, Android/Desktop compile checks and the browser build
+      - name: Run ${{ matrix.name }}
         working-directory: client
-        run: ./gradlew check :app:android:assembleDebug :app:desktop:compileKotlin :app:web:wasmJsBrowserDistribution
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          read -ra tasks <<< "$TASKS"
+          ./gradlew "${tasks[@]}"
 
       # Schmäh serves translations for the exact catalog an app was built with, so each build from main imports
       # its strings.xml catalog for translators. An import never publishes anything; the step is skipped until
       # the repository has the SCHMAEH_ADMIN_TOKEN secret.
       - name: Upload the UI string catalog to Schmäh
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.name == 'lint' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: client
         env:
           SCHMAEH_ADMIN_TOKEN: ${{ secrets.SCHMAEH_ADMIN_TOKEN }}
@@ -52,15 +76,31 @@ jobs:
           ./gradlew :core:ui:uploadSchmaehCatalog
 
       - name: Upload Android test APK
+        if: matrix.name == 'checks'
         uses: actions/upload-artifact@v4
         with:
           name: quay-android-debug
           path: client/app/android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          overwrite: true
+
+  # Branch protection and anything else watching the client checks look for `verify`. A job whose needs failed is
+  # skipped, and GitHub counts a skipped required check as passed, so this one always runs and fails itself.
+  verify:
+    needs: gradle
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every client check to pass
+        env:
+          RESULT: ${{ needs.gradle.result }}
+        run: |
+          echo "Client checks: $RESULT"
+          test "$RESULT" = success
 
   # A signed release APK with the server baked in, published next to the DMG so Obtainium can install and update it.
+  # Packaging does not wait for the checks; only publishing does.
   android-release:
-    needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
@@ -93,11 +133,11 @@ jobs:
           name: quay-android-release
           path: ${{ runner.temp }}/quay-${{ env.QUAY_VERSION }}-android.apk
           if-no-files-found: error
+          retention-days: 7
           # A rerun builds again and replaces the artifact from the attempt before.
           overwrite: true
 
-  release-macos:
-    needs: verify
+  package-macos:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     env:
@@ -123,12 +163,14 @@ jobs:
           name: quay-macos-release
           path: client/app/desktop/build/compose/binaries/main/dmg/quay-${{ env.QUAY_VERSION }}-mac-arm64.dmg
           if-no-files-found: error
+          retention-days: 7
           # A rerun builds again and replaces the artifact from the attempt before.
           overwrite: true
 
-  # The DMG and the APK build side by side; this publishes both once each is ready.
+  # The DMG and the APK build alongside the checks; this publishes both once they are ready and every check passed.
   release:
-    needs: [release-macos, android-release]
+    needs: [verify, package-macos, android-release]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write

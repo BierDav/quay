@@ -16,6 +16,11 @@
     <string name="account_stream_cache">Stream cache</string>
     <string name="account_stream_cache_body">Keeps what you stream on disk: a minute behind where you are, and as much ahead as fits, so playback does not stall. Using %1$s.</string>
     <string name="account_sign_out">Sign out</string>
+    <string name="account_switch_profile">Switch profile</string>
+    <string name="profiles_title">Who’s watching?</string>
+    <string name="profiles_body">Each profile keeps its own library, progress and devices.</string>
+    <string name="profiles_add">Add profile</string>
+    <string name="sign_in_back">Back to profiles</string>
     <string name="action_retry">Retry</string>
     <string name="watch_sync_status_failed">Could not load watch sync status.</string>
     <string name="watch_sync_rejected">SerienStream did not accept the email or password.</string>
@@ -111,6 +116,7 @@
     <string name="title_choose_season">Choose season</string>
     <string name="title_episode">Episode %1$d</string>
     <string name="title_watched">Watched</string>
+    <string name="title_coming">Coming %1$s</string>
     <string name="title_unavailable">Unavailable</string>
     <string name="title_download_episode">Download episode</string>
     <string name="processing_uploading">Uploading</string>
@@ -135,10 +141,17 @@
     <string name="connect_idle">Ready to play</string>
     <string name="connect_paused">Paused</string>
     <string name="connect_offline">Connecting to Quay…</string>
+    <string name="connect_device_offline">%1$s · Offline</string>
     <string name="connect_no_devices">Open Quay on your TV, phone, Mac or in a browser to play there.</string>
     <string name="connect_play">Play</string>
     <string name="connect_pause">Pause</string>
     <string name="connect_collapse">Collapse</string>
+    <string name="player_next_episode">Next episode</string>
+    <string name="player_watch_credits">Watch credits</string>
+    <string name="connect_volume">Volume</string>
+    <string name="connect_devices">Devices</string>
+    <string name="connect_back">Back</string>
+    <string name="connect_open_title">Open %1$s</string>
     <string name="connect_cast_header">Cast to</string>
     <string name="connect_cast_kind">Google Cast</string>
     <string name="connect_cast_any">A TV or speaker with Chromecast</string>

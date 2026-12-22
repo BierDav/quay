@@ -1,6 +1,6 @@
 package quay.ui.shared
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
@@ -70,20 +71,17 @@ object QuayRail {
     internal val MinAccountGap: Dp = 160.dp
 
     /**
-     * How far past the rail's end the scrim keeps fading out: gone before the page's own gutter ends, so it never
-     * darkens what a page puts at its start edge, like a title's back button 16dp past the rail.
+     * How far past the rail's end (or the bottom bar's top) the scrim's gradient runs on, so it can ease out without
+     * an edge: about as far as a page's gutter, where a row's first card or a title's back button starts, which it
+     * touches only lightly.
      */
-    internal val ScrimFade: Dp = 14.dp
+    internal val ScrimReach: Dp = 30.dp
 
-    /** How far before the rail's end the scrim starts fading: just past the widest label, which ends ~16dp before. */
-    internal val ScrimHold: Dp = 12.dp
-
-    /** How strongly the scrim blurs the page where it holds, before easing out with its tint. */
+    /** How strongly the scrim blurs the page at the window's edge, easing out from there to the rail's end. */
     internal val ScrimBlur: Dp = 24.dp
 
-    /** The scrim's opacity at the window edge and where the fade starts, over whatever content lies beneath. */
-    internal const val SCRIM_EDGE_ALPHA = 0.9f
-    internal const val SCRIM_HOLD_ALPHA = 0.8f
+    /** The scrim's tint at the window's edge, over whatever content lies beneath; see [scrimStrength]. */
+    internal const val SCRIM_EDGE_ALPHA = 0.95f
 }
 
 /**
@@ -117,8 +115,10 @@ internal fun gutters(gutter: Dp): PaddingValues {
 internal fun pageSides(): PaddingValues = gutters(0.dp)
 
 /**
- * A page's padding beside the rail: [insets] on every side, plus the rail's width on the start side. Read lazily,
- * so an inset that changes (rotation, the keyboard) relayouts the pages that use it without recomposing the shell.
+ * A page's padding beside the rail: [insets] on every side, plus the rail's width on the start side, and at the
+ * bottom whichever rises higher: [insets] and the Connect bar above them ([bottom]), or the keyboard ([ime]), which
+ * covers both. Read lazily, so an inset that changes (rotation, the keyboard) relayouts the pages that use it without
+ * recomposing the shell.
  */
 @Stable
 internal class RailPagePadding(
@@ -127,6 +127,7 @@ internal class RailPagePadding(
     private val rail: Dp,
     /** What the page keeps clear of below its insets: the Connect bar, while it shows. */
     private val bottom: Dp = 0.dp,
+    private val ime: WindowInsets = WindowInsets(0),
 ) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
         side(insets.getLeft(density, layoutDirection), layoutDirection == LayoutDirection.Ltr)
@@ -136,16 +137,19 @@ internal class RailPagePadding(
 
     override fun calculateTopPadding(): Dp = with(density) { insets.getTop(this).toDp() }
 
-    override fun calculateBottomPadding(): Dp = with(density) { insets.getBottom(this).toDp() } + bottom
+    override fun calculateBottomPadding(): Dp = with(density) {
+        maxOf(insets.getBottom(this).toDp() + bottom, ime.getBottom(this).toDp())
+    }
 
     private fun side(inset: Int, start: Boolean): Dp = with(density) { inset.toDp() } + if (start) rail else 0.dp
 
     override fun equals(other: Any?): Boolean =
         other is RailPagePadding && other.insets == insets && other.density == density && other.rail == rail &&
-            other.bottom == bottom
+            other.bottom == bottom && other.ime == ime
 
     override fun hashCode(): Int =
-        ((insets.hashCode() * 31 + density.hashCode()) * 31 + rail.hashCode()) * 31 + bottom.hashCode()
+        (((insets.hashCode() * 31 + density.hashCode()) * 31 + rail.hashCode()) * 31 + bottom.hashCode()) * 31 +
+            ime.hashCode()
 }
 
 /**
@@ -223,10 +227,12 @@ internal fun railLayout(
 }
 
 /**
- * Blurs and darkens whatever scrolls under the rail, so its icons and labels keep their contrast over bright artwork:
- * a live blur of [haze] (the pages) under a tint toward the page [background], both at full strength across the
- * items from the window's physical edge (under any cutout in [insets]), then easing out together past the rail's
- * end with no visible band. Where blur is unsupported, the tint alone keeps the contrast.
+ * Darkens and blurs whatever scrolls under the rail, so its icons and labels keep their contrast over bright artwork.
+ * A tint toward the page [background] runs as one gradient from the window's physical edge (under any cutout in
+ * [insets]) to [QuayRail.ScrimReach] past the rail's end, strongest at the edge and easing out along [scrimStrength]
+ * to nothing, with no band where it stops. Under it, a live blur of [haze] (the pages) eases out the same way but
+ * ends at the rail's end: a page's content starts there, and only what scrolls under the rail is blurred. The tint
+ * alone keeps the contrast, so where blur is unsupported, and on a TV, the scrim is the tint.
  */
 @Composable
 internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowInsets) {
@@ -237,81 +243,83 @@ internal fun RailScrim(haze: HazeState, background: () -> Color, insets: WindowI
     } else {
         insets.getRight(density, direction)
     }
-    val end = cutout + with(density) { QuayRail.Width.toPx() }
-    val fadeEnd = end + with(density) { QuayRail.ScrimFade.toPx() }
-    val hold = (end - with(density) { QuayRail.ScrimHold.toPx() }).coerceAtLeast(0f)
-    // Right to left, the rail and so the scrim sit at the right edge: the ramp runs the other way.
+    val rail = cutout + with(density) { QuayRail.Width.toPx() }
+    val length = rail + with(density) { QuayRail.ScrimReach.toPx() }
+    // Right to left, the rail and so the scrim sit at the right edge: the gradient runs the other way.
     val rtl = direction == LayoutDirection.Rtl
-    // A TV's web engine (32-bit ARM on a Samsung TV) can't afford the live blur: there the tint alone does it.
+    val tint = scrimTint(background(), length, edgeAtEnd = rtl, horizontal = true)
     val tv = LocalTvMode.current
-    val style = scrimStyle(background(), hold = hold, fadeEnd = fadeEnd, edgeAtEnd = rtl, horizontal = true)
-    val tint = if (tv) scrimTint(background(), hold, fadeEnd, edgeAtEnd = rtl, horizontal = true) else null
+    // The blur sits at the start, the window's edge in either direction, with the tint drawn over it.
     Box(
-        Modifier.fillMaxHeight()
-            .width(with(density) { fadeEnd.toDp() })
-            .then(if (tint != null) Modifier.background(tint) else Modifier.hazeBlur(HazeInput.Sources(haze), style)),
-    )
+        Modifier.fillMaxHeight().width(with(density) { length.toDp() }).drawWithContent {
+            drawContent()
+            drawRect(tint)
+        },
+    ) {
+        // A TV's web engine (32-bit ARM on a Samsung TV) can't afford the live blur: there the tint alone does it.
+        if (!tv) {
+            val blur = scrimBlur(background(), rail, edgeAtEnd = rtl, horizontal = true)
+            Box(Modifier.fillMaxHeight().width(with(density) { rail.toDp() }).hazeBlur(HazeInput.Sources(haze), blur))
+        }
+    }
 }
 
 /**
- * [RailScrim] turned on its side for the bottom navigation bar of phones held upright: blurs and darkens whatever
- * scrolls under the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own ramp and fade, from
- * the window's bottom edge up past the bar's top.
+ * [RailScrim] turned on its side for the bottom navigation bar of phones held upright: darkens whatever scrolls under
+ * the bar, [barHeight] tall on the bottom inset of [insets], with the rail's own gradient from the window's bottom
+ * edge to [QuayRail.ScrimReach] above the bar's top, and blurs it up to the bar's top, where a page's content ends.
  */
 @Composable
 internal fun BoxScope.BarScrim(haze: HazeState, background: () -> Color, insets: WindowInsets, barHeight: Dp) {
     val density = LocalDensity.current
-    val end = insets.getBottom(density) + with(density) { barHeight.toPx() }
-    val fadeEnd = end + with(density) { QuayRail.ScrimFade.toPx() }
-    // The bar's items start about as far below its top as the rail's labels end before its edge.
-    val hold = (end - with(density) { QuayRail.ScrimHold.toPx() }).coerceAtLeast(0f)
-    val style = scrimStyle(background(), hold = hold, fadeEnd = fadeEnd, edgeAtEnd = true, horizontal = false)
-    Box(
-        Modifier.align(Alignment.BottomCenter)
-            .fillMaxWidth()
-            .height(with(density) { fadeEnd.toDp() })
-            .hazeBlur(input = HazeInput.Sources(haze), style = style),
-    )
+    val bar = insets.getBottom(density) + with(density) { barHeight.toPx() }
+    val length = bar + with(density) { QuayRail.ScrimReach.toPx() }
+    val tint = scrimTint(background(), length, edgeAtEnd = true, horizontal = false)
+    if (!LocalTvMode.current) {
+        val blur = scrimBlur(background(), bar, edgeAtEnd = true, horizontal = false)
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(with(density) { bar.toDp() })
+                .hazeBlur(input = HazeInput.Sources(haze), style = blur),
+        )
+    }
+    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(with(density) { length.toDp() }).background(tint))
 }
 
 /**
- * The scrim's blur and tint over a strip [fadeEnd] pixels deep along its [horizontal] or vertical axis, with the
- * window's edge at its start or, [edgeAtEnd], at its end: blurred and tinted fully up to [hold] pixels from that
- * edge, then easing out by [fadeEnd], the tint along [railScrimStops].
+ * The scrim's blur, without a tint of its own, over a strip [length] pixels deep along its [horizontal] or vertical
+ * axis, with the window's edge at its start or, [edgeAtEnd], at its end: strongest at that edge, easing out along
+ * [scrimStrength] to nothing at the strip's other end.
  */
 @Composable
-private fun scrimStyle(
-    background: Color,
-    hold: Float,
-    fadeEnd: Float,
-    edgeAtEnd: Boolean,
-    horizontal: Boolean,
-): HazeBlurStyle = remember(background, hold, fadeEnd, edgeAtEnd, horizontal) {
-    val edge = if (edgeAtEnd) fadeEnd else 0f
-    val far = fadeEnd - edge
-    val holdAt = if (edgeAtEnd) fadeEnd - hold else hold
-    val tint = scrimTint(background, hold, fadeEnd, edgeAtEnd, horizontal)
-    val progressive = if (horizontal) {
-        HazeProgressive.horizontalGradient(FastOutSlowInEasing, holdAt, 1f, far, 0f)
-    } else {
-        HazeProgressive.verticalGradient(FastOutSlowInEasing, holdAt, 1f, far, 0f)
+private fun scrimBlur(background: Color, length: Float, edgeAtEnd: Boolean, horizontal: Boolean): HazeBlurStyle =
+    remember(background, length, edgeAtEnd, horizontal) {
+        val edge = if (edgeAtEnd) length else 0f
+        val far = length - edge
+        // The blur's intensity eases from 1 at the edge to 0 at the far end, 1 - easing(t) being the scrim's strength.
+        val easing = Easing { 1f - scrimStrength(it) }
+        val progressive = if (horizontal) {
+            HazeProgressive.horizontalGradient(easing, edge, 1f, far, 0f)
+        } else {
+            HazeProgressive.verticalGradient(easing, edge, 1f, far, 0f)
+        }
+        HazeBlurStyle {
+            blurRadius(QuayRail.ScrimBlur)
+            noiseFactor(0f)
+            backgroundColor(background)
+            progressive(progressive)
+            // The tint drawn over the blur does the darkening, here and where blur is unsupported.
+            colorEffects(emptyList())
+            fallbackColorEffect(HazeColorEffect.tint(Color.Transparent))
+        }
     }
-    HazeBlurStyle {
-        blurRadius(QuayRail.ScrimBlur)
-        noiseFactor(0f)
-        backgroundColor(background)
-        progressive(progressive)
-        colorEffects(listOf(HazeColorEffect.tint(tint)))
-        fallbackColorEffect(HazeColorEffect.tint(tint))
-    }
-}
 
-/** The scrim's tint toward [background] alone, without its blur; see [scrimStyle]. */
-private fun scrimTint(background: Color, hold: Float, fadeEnd: Float, edgeAtEnd: Boolean, horizontal: Boolean): Brush {
-    val edge = if (edgeAtEnd) fadeEnd else 0f
-    val far = fadeEnd - edge
-    val stops = railScrimStops(hold / fadeEnd).map { (t, alpha) -> t to background.copy(alpha = alpha) }
-        .toTypedArray()
+/** The scrim's tint toward [background], drawn over its blur: [scrimStops] along a strip [length] pixels deep. */
+private fun scrimTint(background: Color, length: Float, edgeAtEnd: Boolean, horizontal: Boolean): Brush {
+    val edge = if (edgeAtEnd) length else 0f
+    val far = length - edge
+    val stops = scrimStops().map { (t, alpha) -> t to background.copy(alpha = alpha) }.toTypedArray()
     return if (horizontal) {
         Brush.horizontalGradient(colorStops = stops, startX = edge, endX = far)
     } else {
@@ -320,17 +328,20 @@ private fun scrimTint(background: Color, hold: Float, fadeEnd: Float, edgeAtEnd:
 }
 
 /**
- * The scrim's stops along 0..1 of its width: a slight ramp from [QuayRail.SCRIM_EDGE_ALPHA] to
- * [QuayRail.SCRIM_HOLD_ALPHA] at [hold], then a smoothstep down to nothing, sampled finely enough to stay smooth.
+ * How strong the scrim is [t] of the way from the window's edge (0) to its far end (1): full at the edge, easing out
+ * to nothing with no slope left where it ends, so no line shows there. It falls slowly at first, keeping most of its
+ * strength under the rail's labels (which end two thirds of the way along) for their contrast, and fastest past them.
  */
-internal fun railScrimStops(hold: Float): List<Pair<Float, Float>> {
-    val stops = mutableListOf(0f to QuayRail.SCRIM_EDGE_ALPHA, hold to QuayRail.SCRIM_HOLD_ALPHA)
-    for (i in 1..SCRIM_FADE_STOPS) {
-        val t = i / SCRIM_FADE_STOPS.toFloat()
-        val eased = t * t * (3f - 2f * t)
-        stops += hold + (1f - hold) * t to QuayRail.SCRIM_HOLD_ALPHA * (1f - eased)
-    }
-    return stops
+internal fun scrimStrength(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    val fall = 1f - x * x * x * x * x
+    return fall * fall
 }
 
-private const val SCRIM_FADE_STOPS = 8
+/** The scrim's tint stops along 0..1 of its length: [scrimStrength] scaled to [QuayRail.SCRIM_EDGE_ALPHA]. */
+internal fun scrimStops(): List<Pair<Float, Float>> = (0..SCRIM_STOPS).map { i ->
+    val t = i / SCRIM_STOPS.toFloat()
+    t to QuayRail.SCRIM_EDGE_ALPHA * scrimStrength(t)
+}
+
+private const val SCRIM_STOPS = 16

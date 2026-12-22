@@ -14,14 +14,17 @@ import (
 
 const listIntroSlots = `-- name: ListIntroSlots :many
 SELECT v.id, t.imdb_id, coalesce(s.number, 0)::integer AS season, coalesce(e.number, 0)::integer AS episode,
-       v.duration_seconds, EXISTS (
+       v.duration_seconds, (v.episode_id IS NOT NULL)::boolean AS is_episode, EXISTS (
            SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'intro' AND m.source = 'skipdb'
-       ) AS has_community_intro
+       ) AS has_community_intro, EXISTS (
+           SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'outro' AND m.source = 'skipdb'
+       ) AS has_community_outro
 FROM videos v
 JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.state = 'ready' AND v.duration_seconds > 0 AND t.imdb_id IS NOT NULL
+ORDER BY v.id
 `
 
 type ListIntroSlotsRow struct {
@@ -30,7 +33,9 @@ type ListIntroSlotsRow struct {
 	Season            int32
 	Episode           int32
 	DurationSeconds   *float64
+	IsEpisode         bool
 	HasCommunityIntro bool
+	HasCommunityOutro bool
 }
 
 func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, error) {
@@ -48,7 +53,9 @@ func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, erro
 			&i.Season,
 			&i.Episode,
 			&i.DurationSeconds,
+			&i.IsEpisode,
 			&i.HasCommunityIntro,
+			&i.HasCommunityOutro,
 		); err != nil {
 			return nil, err
 		}
@@ -58,6 +65,15 @@ func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const removeCommunityOutro = `-- name: RemoveCommunityOutro :exec
+DELETE FROM markers WHERE video_id = $1 AND kind = 'outro' AND source = 'skipdb'
+`
+
+func (q *Queries) RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, removeCommunityOutro, videoID)
+	return err
 }
 
 const removeIntroBySource = `-- name: RemoveIntroBySource :exec
@@ -91,6 +107,26 @@ type UpsertCommunityIntroParams struct {
 
 func (q *Queries) UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error {
 	_, err := q.db.Exec(ctx, upsertCommunityIntro, arg.VideoID, arg.StartSeconds, arg.EndSeconds)
+	return err
+}
+
+const upsertCommunityOutro = `-- name: UpsertCommunityOutro :exec
+INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
+VALUES ($1, 'outro', $2, $3, 'skipdb')
+ON CONFLICT (video_id, kind) DO UPDATE
+SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, updated_at = now()
+WHERE markers.source = 'skipdb'
+  AND (markers.start_seconds, markers.end_seconds) IS DISTINCT FROM (EXCLUDED.start_seconds, EXCLUDED.end_seconds)
+`
+
+type UpsertCommunityOutroParams struct {
+	VideoID      uuid.UUID
+	StartSeconds float64
+	EndSeconds   float64
+}
+
+func (q *Queries) UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error {
+	_, err := q.db.Exec(ctx, upsertCommunityOutro, arg.VideoID, arg.StartSeconds, arg.EndSeconds)
 	return err
 }
 

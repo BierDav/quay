@@ -187,9 +187,10 @@ components:
             - stop
             - cast
             - pair
+            - volume
           type: string
         code:
-          description: "For pair: the code the receiver shows; absent to give up pairing."
+          description: "For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."
           type: string
         from:
           description: The device that sent it, if it said.
@@ -208,6 +209,12 @@ components:
         receiverId:
           description: "For cast and pair: the receiver, one of the device's receivers."
           type: string
+        volume:
+          description: "For volume: the player's new volume, 0 to 1."
+          format: double
+          maximum: 1
+          minimum: 0
+          type: number
       required:
         - id
         - action
@@ -324,7 +331,7 @@ components:
           description: Whether the last code sent was wrong; the receiver shows a new one.
           type: boolean
         for:
-          description: The device whose pick needs the code, which asks its user for it; absent when the device asks itself.
+          description: "The device whose pick needs the code, which asks its user for it: one of the profile's online devices; absent when the device asks itself."
           maxLength: 64
           type: string
         receiverId:
@@ -420,40 +427,6 @@ components:
       required:
         - info
         - token
-      type: object
-    CreateUploadInputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          examples:
-            - https://example.com/schemas/CreateUploadInputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        clientKey:
-          description: Reuse on retries to recover the existing upload.
-          maxLength: 128
-          minLength: 1
-          type: string
-        episodeId:
-          format: uuid
-          type: string
-        fileName:
-          maxLength: 512
-          minLength: 1
-          type: string
-        size:
-          format: int64
-          minimum: 1
-          type: integer
-        titleId:
-          format: uuid
-          type: string
-      required:
-        - titleId
-        - fileName
-        - size
       type: object
     ErrorDetail:
       additionalProperties: false
@@ -1001,6 +974,16 @@ components:
           format: uri
           readOnly: true
           type: string
+        durationSeconds:
+          description: How long the whole video is, when known; while live, longer than what plays yet.
+          format: double
+          type: number
+        live:
+          description: "The package is still being made: its EVENT playlists grow until they end, and only what they list plays."
+          type: boolean
+        packageId:
+          description: The package the stream plays. Files cached of another package of the video must not be mixed with it.
+          type: string
         positionSeconds:
           format: double
           type: number
@@ -1154,6 +1137,36 @@ components:
         - watchlisted
         - watched
       type: object
+    ReadyEpisode:
+      additionalProperties: false
+      properties:
+        episodeNumber:
+          format: int32
+          type: integer
+        seasonNumber:
+          format: int32
+          type: integer
+      required:
+        - seasonNumber
+        - episodeNumber
+      type: object
+    ReadyEpisodesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ReadyEpisodesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        episodes:
+          items:
+            $ref: "#/components/schemas/ReadyEpisode"
+          type: array
+      required:
+        - episodes
+      type: object
     ReportPlaybackInputBody:
       additionalProperties: false
       properties:
@@ -1164,6 +1177,9 @@ components:
           format: uri
           readOnly: true
           type: string
+        onlyIfIdle:
+          description: Claim playback only when no other device has playback loaded.
+          type: boolean
         playback:
           $ref: "#/components/schemas/ConnectPlayback"
           description: What the device plays now; absent when it plays nothing.
@@ -1259,13 +1275,14 @@ components:
             - stop
             - cast
             - pair
+            - volume
           type: string
         code:
-          description: "For pair: the code the receiver shows; absent to give up pairing."
-          maxLength: 16
+          description: "For pair: the code the receiver shows, 4 to 8 digits; absent to give up pairing."
+          pattern: ^[0-9]{4,8}$
           type: string
         from:
-          description: The sending device, so it can tell its own commands apart.
+          description: The sending device, one of the profile's online devices, so it can tell its own commands apart.
           maxLength: 64
           type: string
         media:
@@ -1280,6 +1297,12 @@ components:
           description: "For cast and pair: the receiver, one of the device's receivers."
           maxLength: 256
           type: string
+        volume:
+          description: "For volume: the player's new volume, 0 to 1."
+          format: double
+          maximum: 1
+          minimum: 0
+          type: number
       required:
         - action
       type: object
@@ -1822,6 +1845,15 @@ paths:
           schema:
             maxLength: 43
             minLength: 43
+            type: string
+        - description: login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile.
+          explode: false
+          in: query
+          name: prompt
+          schema:
+            description: login asks the identity provider to sign in afresh, so another account than the one it remembers can be added as a profile.
+            enum:
+              - login
             type: string
       responses:
         "302":
@@ -2442,6 +2474,53 @@ paths:
       summary: Exchange a one-time phone login code
       tags:
         - auth
+  /v1/catalog/episodes/ready:
+    get:
+      operationId: listReadyEpisodes
+      parameters:
+        - explode: false
+          in: query
+          name: imdbId
+          required: true
+          schema:
+            pattern: ^tt[0-9]{7,16}$
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyEpisodesOutputBody"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: List ready episodes by IMDb show ID, including archived videos
+      tags:
+        - catalog
   /v1/catalog/episodes/resolve:
     post:
       operationId: resolveShowEpisode
@@ -2927,7 +3006,7 @@ paths:
         - connect
   /v1/connect/devices:
     get:
-      description: Devices are online while their event stream (`GET /v1/connect/events`, Server-Sent Events) is open.
+      description: Devices are online while their WebSocket at /v1/connect/socket or legacy event stream (`GET /v1/connect/events`, Server-Sent Events) is open.
       operationId: listConnectDevices
       responses:
         "200":
@@ -3031,7 +3110,7 @@ paths:
         - connect
   /v1/connect/devices/{deviceId}/playback:
     put:
-      description: When the device plays, every other device of the profile that has something loaded is told to stop.
+      description: When the device plays, other devices with playback loaded are told to stop. With onlyIfIdle, the report returns a conflict if another device has playback loaded.
       operationId: reportConnectPlayback
       parameters:
         - in: path
@@ -3069,6 +3148,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
         "422":
           content:
             application/problem+json:
@@ -3827,35 +3912,55 @@ paths:
       tags:
         - catalog
   /v1/uploads:
+    options:
+      operationId: uploadOptions
+      responses:
+        "204":
+          description: No Content
+          headers:
+            Tus-Extension:
+              schema:
+                type: string
+            Tus-Max-Size:
+              schema:
+                format: int64
+                type: integer
+            Tus-Version:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: Discover supported tus upload capabilities
+      tags:
+        - videos
     post:
       operationId: createUpload
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateUploadInputBody"
-        required: true
+      parameters:
+        - in: header
+          name: Upload-Length
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+        - description: Base64-encoded titleId and filename, with optional episodeId and clientKey.
+          in: header
+          name: Upload-Metadata
+          required: true
+          schema:
+            description: Base64-encoded titleId and filename, with optional episodeId and clientKey.
+            maxLength: 4096
+            type: string
       responses:
         "201":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/VideoDTO"
           description: Created
           headers:
-            Upload-Length:
+            Location:
               schema:
-                description: Total size of the source file in bytes.
-                format: int64
-                type: integer
-            Upload-Offset:
-              schema:
-                description: Number of bytes durably stored.
-                format: int64
-                type: integer
-            Upload-State:
-              schema:
-                description: Current video state.
                 type: string
         "400":
           content:
@@ -3881,6 +3986,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Conflict
+        "412":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Precondition Failed
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
         "422":
           content:
             application/problem+json:
@@ -3924,11 +4041,17 @@ paths:
         "204":
           description: No Content
           headers:
+            Cache-Control:
+              schema:
+                type: string
             Upload-Length:
               schema:
                 description: Total size of the source file in bytes.
                 format: int64
                 type: integer
+            Upload-Metadata:
+              schema:
+                type: string
             Upload-Offset:
               schema:
                 description: Number of bytes durably stored.
@@ -3950,6 +4073,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Not Found
+        "412":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Precondition Failed
         "422":
           content:
             application/problem+json:
@@ -3994,7 +4123,7 @@ paths:
           required: true
           schema:
             format: int64
-            minimum: 1
+            minimum: 0
             type: integer
       requestBody:
         content:
@@ -4008,11 +4137,17 @@ paths:
         "204":
           description: No Content
           headers:
+            Cache-Control:
+              schema:
+                type: string
             Upload-Length:
               schema:
                 description: Total size of the source file in bytes.
                 format: int64
                 type: integer
+            Upload-Metadata:
+              schema:
+                type: string
             Upload-Offset:
               schema:
                 description: Number of bytes durably stored.
@@ -4046,6 +4181,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Conflict
+        "412":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Precondition Failed
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Request Entity Too Large
         "415":
           content:
             application/problem+json:
@@ -4072,7 +4219,7 @@ paths:
           description: Service Unavailable
       security:
         - bearer: []
-      summary: Append a 64 MiB upload chunk or the remaining bytes
+      summary: Append bytes at the current tus upload offset
       tags:
         - videos
   /v1/videos/{id}:

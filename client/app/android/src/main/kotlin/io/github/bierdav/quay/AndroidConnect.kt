@@ -39,7 +39,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The phone's or TV's Quay Connect, one per process: online while the signed-in app is in front or plays,
- * carrying out commands in [PhonePlaybackActivity], and reporting what it plays.
+ * carrying out commands in [PhonePlaybackActivity] (on a TV, [TvActivity]'s player), and reporting what it plays.
  *
  * A TV is a receiver first, like a Cast device: it stays online while its screen is on, also while the
  * screensaver or another app is in front ([ConnectPresenceService] keeps Quay running then), so a phone can pick it.
@@ -54,6 +54,14 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     /** The signed-in profile's Connect, or null while signed out. */
     val host: StateFlow<ConnectHost?> = hostState.asStateFlow()
+
+    private val inUseState = MutableStateFlow(isTv)
+
+    /**
+     * Whether Quay is in use: on a phone, while one of its activities is in front or a player is open (also playing
+     * in the background); a TV, which stays a Connect target in the background, always is.
+     */
+    val inUse: StateFlow<Boolean> = inUseState.asStateFlow()
 
     private var store: ProfileSyncStore? = null
     private var started = 0
@@ -70,27 +78,33 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     /** Commands arrive on the stream's thread; the player and activities live on the main one. */
     private val main = Handler(Looper.getMainLooper())
 
-    private val receiver = object : ConnectReceiver {
-        override fun play(request: PlaybackRequest) {
-            main.post { open(request) }
+    /**
+     * The commands [bound]'s Connect hands this device. Each runs on the main thread only while [bound] is still the
+     * open profile, and acts only on a player of that profile: a command that waited through a switch does nothing.
+     */
+    private fun receiverFor(bound: ProfileSyncStore) = object : ConnectReceiver {
+        private fun onMain(action: () -> Unit) {
+            main.post { if (store === bound) action() }
         }
 
-        override fun pause() {
-            main.post { playing?.pause() }
-        }
+        private fun player() = playing?.takeIf { it.slot.profileId == bound.profileId.value }
 
-        override fun resume() {
-            main.post { playing?.play() }
-        }
+        override fun play(request: PlaybackRequest) = onMain { open(request) }
 
-        override fun seek(positionSeconds: Double) {
-            main.post { playing?.player?.seekTo((positionSeconds * MILLIS).toLong()) }
-        }
+        override fun pause() = onMain { player()?.pause() }
 
-        override fun stop() {
-            main.post { closePlayer() }
-        }
+        override fun resume() = onMain { player()?.play() }
+
+        override fun seek(positionSeconds: Double) =
+            onMain { player()?.player?.seekTo((positionSeconds * MILLIS).toLong()) }
+
+        override fun stop() = onMain { if (player() != null) closePlayer() }
+
+        override fun volume(level: Double) = onMain { player()?.player?.volume = level.toFloat() }
     }
+
+    /** Whether [playback] belongs to the open profile, whose Connect may report it. */
+    private fun ofOpenProfile(playback: PhonePlayback) = playback.slot.profileId == store?.profileId?.value
 
     private fun open(request: PlaybackRequest) {
         val profile = store?.profileId?.value ?: return
@@ -100,15 +114,16 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
             return
         }
         closePlayer()
-        app.startActivity(
-            PhonePlaybackActivity.intent(
-                context = app,
-                slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
-                title = request.title,
-                episodeTitle = request.subtitle,
-                startPositionSeconds = request.startPositionSeconds,
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        val player = PhonePlaybackActivity.intent(
+            context = app,
+            slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
+            title = request.title,
+            episodeTitle = request.subtitle,
+            startPositionSeconds = request.startPositionSeconds,
         )
+        // A TV plays in its app's own window, which docks the player and goes into picture in picture with it.
+        if (isTv) player.setClass(app, TvActivity::class.java).addFlags(TvActivity.PLAY_FLAGS)
+        app.startActivity(player.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun init() {
@@ -146,14 +161,16 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         hostState.value?.connect?.stop()
         store = next
         hostState.value = next?.let {
+            // Bound to this profile: once another one opens, nothing of this Connect reaches the server.
+            val profile = it.profileId.value
             val connect = QuayConnect(
                 identity(),
-                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(block) },
+                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(profile, block) },
                 app.appScope,
                 alwaysPlayHere = isTv,
-                store = watchOn,
+                store = watchOn(profile),
             )
-            connect.receiver = receiver
+            connect.receiver = receiverFor(it)
             ConnectHost(connect)
         }
         updatePresence()
@@ -165,19 +182,21 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         playing = playback
         closePlayer = close
         updateOnline()
+        updateInUse()
     }
 
     fun unbind(playback: PhonePlayback) {
         if (playing !== playback) return
         playing = null
         closePlayer = {}
-        hostState.value?.connect?.report(null)
+        if (ofOpenProfile(playback)) hostState.value?.connect?.report(null)
         updateOnline()
+        updateInUse()
     }
 
     /** Reports what [playback] plays; called on its player's events and every second. */
     fun report(playback: PhonePlayback) {
-        if (playing !== playback) return
+        if (playing !== playback || !ofOpenProfile(playback)) return
         hostState.value?.connect?.report(
             PlaybackRequest(
                 playback.slot.titleId,
@@ -231,13 +250,13 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         }
     }
 
-    /** The device this phone last watched on, kept beside its Connect ID. */
-    private val watchOn = object : ConnectDeviceStore {
+    /** The device [profile] last watched on from this phone, kept beside its Connect ID: each profile has its own. */
+    private fun watchOn(profile: String) = object : ConnectDeviceStore {
         private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-        override fun load(): String? = prefs.getString(KEY_WATCH_ON, null)
+        override fun load(): String? = prefs.getString("$KEY_WATCH_ON-$profile", null)
 
-        override fun save(deviceId: String) = prefs.edit().putString(KEY_WATCH_ON, deviceId).apply()
+        override fun save(deviceId: String) = prefs.edit().putString("$KEY_WATCH_ON-$profile", deviceId).apply()
     }
 
     private fun identity(): ConnectIdentity {
@@ -259,11 +278,17 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         started++
         updatePresence()
         updateOnline()
+        updateInUse()
     }
 
     override fun onActivityStopped(activity: Activity) {
         started = (started - 1).coerceAtLeast(0)
         updateOnline()
+        updateInUse()
+    }
+
+    private fun updateInUse() {
+        inUseState.value = isTv || started > 0 || playing != null
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

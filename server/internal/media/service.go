@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	// ChunkSize is the resumable upload part size. Only the last part can be shorter.
+	// ChunkSize is the maximum size of a tus PATCH and the part size of legacy uploads.
 	ChunkSize = 64 * 1024 * 1024
-	maxUpload = 256 << 30
+	// MaxUploadSize is the largest supported source in bytes.
+	MaxUploadSize = 256 << 30
 )
 
 var (
@@ -28,13 +29,16 @@ var (
 	ErrUploadInput = errors.New("invalid video upload")
 	// ErrUploadConflict indicates a conflicting file, offset or slot.
 	ErrUploadConflict = errors.New("upload state changed or slot already has a pending upload")
+	// ErrSlotBusy means another upload currently owns this slot.
+	ErrSlotBusy = fmt.Errorf("upload slot busy: %w", ErrUploadConflict)
+	// ErrAlreadyReady indicates a conditional upload found a playable video.
+	ErrAlreadyReady = errors.New("video already available")
 	// ErrStorageLimit indicates there is insufficient capacity for the upload.
 	ErrStorageLimit = errors.New("media storage limit reached")
 )
 
 // Storage provides the private source and package object operations.
 type Storage interface {
-	Begin(ctx context.Context, key string) (string, error)
 	PutPart(ctx context.Context, key, uploadID string, part int, size int64, source io.Reader) error
 	Complete(ctx context.Context, key, uploadID string, total, chunkSize int64) error
 	Abort(ctx context.Context, key, uploadID string) error
@@ -56,20 +60,59 @@ type Service struct {
 	// Archive, when set, keeps every package on Google Drive as well; S3
 	// then holds a cache of them within Limit.
 	Archive Archive
+	// PackageOnly makes RunWorker package videos only, leaving S3 cleanup,
+	// archiving, restoring and evicting to the one worker without it: two
+	// would upload a pack twice, restore a package twice, evict one the other
+	// is restoring, or delete files a restore just wrote back.
+	PackageOnly bool
+	// FragmentScratch holds the staged opening and the current HLS output.
+	FragmentScratch string
+
+	// chunkBytes replaces ChunkSize in tests, so a live package can be made
+	// from a small video sent in several chunks.
+	chunkBytes int64
+}
+
+func (s *Service) chunkSize() int64 {
+	if s.chunkBytes > 0 {
+		return s.chunkBytes
+	}
+	return ChunkSize
 }
 
 // UploadRequest identifies one video file and its catalogue slot.
 type UploadRequest struct {
-	TitleID   uuid.UUID
-	EpisodeID *uuid.UUID
-	ProfileID uuid.UUID
-	FileName  string
-	Size      int64
-	Key       *string
+	TitleID       uuid.UUID
+	EpisodeID     *uuid.UUID
+	ProfileID     uuid.UUID
+	FileName      string
+	Size          int64
+	Key           *string
+	Metadata      string
+	Fragmented    bool
+	OnlyIfMissing bool
 }
 
+// sourceKey is where an upload made of one S3 multipart upload (before
+// uploads were stored chunk by chunk) is assembled.
 func sourceKey(id uuid.UUID) string {
 	return "uploads/" + id.String()
+}
+
+// chunkPrefix holds an upload chunk by chunk, each chunk an object of its own
+// that the worker can read as soon as it is stored. Not under sourceKey: on
+// SeaweedFS an object and a folder cannot share a name.
+func chunkPrefix(id uuid.UUID) string {
+	return "uploads/" + id.String() + ".chunks"
+}
+
+func chunkKey(id uuid.UUID, index int64) string {
+	return fmt.Sprintf("%s/%06d", chunkPrefix(id), index)
+}
+
+// offsetChunkKey keeps tus byte offsets distinct from the original aligned part indices.
+func offsetChunkKey(id uuid.UUID, offset int64) string {
+	return fmt.Sprintf("%s/offset-%012d", chunkPrefix(id), offset)
 }
 
 func videoPrefix(id uuid.UUID) string {
@@ -83,16 +126,15 @@ func slotID(titleID uuid.UUID, episodeID *uuid.UUID) uuid.UUID {
 	return titleID
 }
 
-// Create validates the slot and creates or resumes a multipart upload reservation.
+// Create validates the slot and creates or resumes an upload reservation.
 func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, error) {
 	fileName := strings.TrimSpace(in.FileName)
 	if fileName == "" || len(fileName) > 512 || strings.ContainsAny(fileName, "/\\\x00\r\n") ||
-		in.Size < 1 || in.Size > maxUpload || (in.Key != nil && (len(*in.Key) < 1 || len(*in.Key) > 128)) {
+		in.Size < 1 || in.Size > MaxUploadSize || (in.Key != nil && (len(*in.Key) < 1 || len(*in.Key) > 128)) {
 		return sqlcgen.Video{}, ErrUploadInput
 	}
 
 	id := uuid.New()
-	var uploadID string
 	var video sqlcgen.Video
 	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		if err := q.LockMediaBudget(ctx); err != nil {
@@ -109,8 +151,17 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 					existing.SizeBytes != in.Size || existing.FileName != fileName {
 					return ErrUploadConflict
 				}
+				if existing.State == model.VideoStateUploading {
+					_, modeErr := q.GetFragmentUpload(ctx, existing.ID)
+					if modeErr != nil && !store.IsNotFound(modeErr) {
+						return modeErr
+					}
+					if (modeErr == nil) != in.Fragmented {
+						return ErrUploadConflict
+					}
+				}
 				video = existing
-				return nil
+				return saveUploadMetadata(ctx, q, video.ID, in.Metadata)
 			case !store.IsNotFound(err):
 				return err
 			}
@@ -132,41 +183,61 @@ func (s *Service) Create(ctx context.Context, in UploadRequest) (sqlcgen.Video, 
 				return ErrUploadInput
 			}
 		}
+		// Resolve retries first. The slot lock serializes this check with both
+		// ordinary and fragmented publication until the reservation commits.
+		if in.OnlyIfMissing {
+			_, lookupErr := q.FindReadyVideoForSlot(ctx, sqlcgen.FindReadyVideoForSlotParams{TitleID: in.TitleID, EpisodeID: in.EpisodeID})
+			if lookupErr == nil {
+				return ErrAlreadyReady
+			}
+			if !store.IsNotFound(lookupErr) {
+				return lookupErr
+			}
+		}
 		busy, err := q.HasOtherActiveUpload(ctx, sqlcgen.HasOtherActiveUploadParams{TitleID: in.TitleID, EpisodeID: in.EpisodeID})
 		if err != nil {
 			return err
 		}
 		if busy {
-			return ErrUploadConflict
+			return ErrSlotBusy
 		}
 		if s.Limit > 0 {
 			reserved, budgetErr := q.ReservedMediaBytes(ctx)
 			if budgetErr != nil {
 				return budgetErr
 			}
-			if in.Size*2 > s.Limit-reserved {
+			// Reserve the opening alongside the package until it can be published.
+			staged := in.Size
+			if in.Fragmented {
+				staged = min(staged, maxFragmentHeadBytes)
+			}
+			need := in.Size + staged
+			if need > s.Limit-reserved {
 				return ErrStorageLimit
 			}
 		}
-		uploadID, err = s.Storage.Begin(ctx, sourceKey(id))
+		video, err = q.InsertUpload(ctx, sqlcgen.InsertUploadParams{
+			ID: id, TitleID: in.TitleID, EpisodeID: in.EpisodeID,
+			FileName: fileName, SizeBytes: in.Size, UploadedBy: &in.ProfileID, ClientKey: in.Key,
+		})
 		if err != nil {
 			return err
 		}
-		video, err = q.InsertUpload(ctx, sqlcgen.InsertUploadParams{
-			ID: id, TitleID: in.TitleID, EpisodeID: in.EpisodeID, S3UploadID: &uploadID,
-			FileName: fileName, SizeBytes: in.Size, UploadedBy: &in.ProfileID, ClientKey: in.Key,
-		})
-		return err
-	})
-	if err != nil && uploadID != "" {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		// If COMMIT succeeded but its acknowledgement was lost, preserve that upload.
-		if _, lookupErr := s.DB.Queries().GetVideo(cleanupCtx, id); store.IsNotFound(lookupErr) {
-			_ = s.Storage.Abort(cleanupCtx, sourceKey(id), uploadID)
+		if in.Fragmented {
+			if err := q.CreateFragmentUpload(ctx, video.ID); err != nil {
+				return err
+			}
 		}
-	}
+		return saveUploadMetadata(ctx, q, video.ID, in.Metadata)
+	})
 	return video, err
+}
+
+func saveUploadMetadata(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, metadata string) error {
+	if metadata == "" {
+		return nil
+	}
+	return q.SaveUploadMetadata(ctx, sqlcgen.SaveUploadMetadataParams{VideoID: id, Metadata: metadata})
 }
 
 // UploadStatus returns the durable upload offset to its uploader.
@@ -178,13 +249,32 @@ func (s *Service) UploadStatus(ctx context.Context, id, profileID uuid.UUID) (sq
 	return video, err
 }
 
-// Append writes one complete part and queues the file if the last part arrived.
+// Append stores one complete chunk and queues the file if the last chunk
+// arrived. Each chunk is an object of its own, which a worker can read (and
+// package) as soon as the offset past it is committed.
 func (s *Service) Append(
 	ctx context.Context, id, profileID uuid.UUID, offset, length int64, body io.Reader,
 ) (sqlcgen.Video, error) {
+	upload, statusErr := s.UploadStatus(ctx, id, profileID)
+	if statusErr != nil {
+		return sqlcgen.Video{}, statusErr
+	}
+	_, modeErr := s.DB.Queries().GetFragmentUpload(ctx, id)
+	if modeErr == nil {
+		return s.appendFragments(ctx, upload, offset, length, body)
+	}
+	if !store.IsNotFound(modeErr) {
+		return sqlcgen.Video{}, modeErr
+	}
 	var video sqlcgen.Video
+	chunk := s.chunkSize()
 	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
-		current, err := q.LockVideo(ctx, id)
+		// Serialize writes to the same chunk key without blocking the packager
+		// from renewing its lease while the request body streams to S3.
+		if lockErr := q.LockUpload(ctx, id); lockErr != nil {
+			return lockErr
+		}
+		current, err := q.GetVideo(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -192,36 +282,61 @@ func (s *Service) Append(
 			return pgx.ErrNoRows
 		}
 		video = current
-		if current.State != model.VideoStateUploading || current.ReceivedBytes != offset || current.S3UploadID == nil {
+		if current.State != model.VideoStateUploading || current.ReceivedBytes != offset {
 			return ErrUploadConflict
 		}
-		want := min(int64(ChunkSize), current.SizeBytes-offset)
-		if offset < 0 || offset%ChunkSize != 0 || want <= 0 || length != want {
+		remaining := current.SizeBytes - offset
+		if offset < 0 || length < 0 || length > min(chunk, remaining) {
 			return ErrUploadInput
 		}
-		uploadID := *current.S3UploadID
-		complete := offset+length == current.SizeBytes
-		if complete {
-			// A previous attempt can have committed the object but not its database state.
-			if exists := s.completedSource(ctx, current); exists {
-				video, err = q.QueueCompletedUpload(ctx, id)
-				return err
+		if length == 0 {
+			return nil
+		}
+		if current.S3UploadID != nil {
+			if offset%ChunkSize != 0 || length != min(ChunkSize, remaining) {
+				return ErrUploadInput
 			}
-		}
-		if putErr := s.Storage.PutPart(ctx, sourceKey(id), uploadID, int(offset/ChunkSize)+1, length, body); putErr != nil {
-			return putErr
-		}
-		if !complete {
-			video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: id, ReceivedBytes: offset + length})
+			video, err = s.appendPart(ctx, q, current, offset, length, body)
 			return err
 		}
-		if completeErr := s.Storage.Complete(ctx, sourceKey(id), uploadID, current.SizeBytes, ChunkSize); completeErr != nil {
-			return completeErr
+		// The range and offset commit together. Retrying an uncommitted write replaces the same object.
+		if putErr := s.Storage.Put(ctx, offsetChunkKey(id, offset), body, length, "application/octet-stream"); putErr != nil {
+			return putErr
 		}
-		video, err = q.QueueCompletedUpload(ctx, id)
+		if saveErr := q.SaveUploadChunk(ctx, sqlcgen.SaveUploadChunkParams{VideoID: id, StartBytes: offset, LengthBytes: length}); saveErr != nil {
+			return saveErr
+		}
+		if offset+length == current.SizeBytes {
+			video, err = q.QueueCompletedUpload(ctx, id)
+			return err
+		}
+		video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: id, ReceivedBytes: offset + length})
 		return err
 	})
 	return video, err
+}
+
+// appendPart continues an upload begun as one S3 multipart upload, before
+// uploads were stored chunk by chunk, the way it began.
+func (s *Service) appendPart(
+	ctx context.Context, q *sqlcgen.Queries, current sqlcgen.Video, offset, length int64, body io.Reader,
+) (sqlcgen.Video, error) {
+	id, uploadID := current.ID, *current.S3UploadID
+	complete := offset+length == current.SizeBytes
+	// A previous attempt can have committed the object but not its database state.
+	if complete && s.completedSource(ctx, current) {
+		return q.QueueCompletedUpload(ctx, id)
+	}
+	if err := s.Storage.PutPart(ctx, sourceKey(id), uploadID, int(offset/ChunkSize)+1, length, body); err != nil {
+		return current, err
+	}
+	if !complete {
+		return q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: id, ReceivedBytes: offset + length})
+	}
+	if err := s.Storage.Complete(ctx, sourceKey(id), uploadID, current.SizeBytes, ChunkSize); err != nil {
+		return current, err
+	}
+	return q.QueueCompletedUpload(ctx, id)
 }
 
 func (s *Service) completedSource(ctx context.Context, v sqlcgen.Video) bool {
@@ -243,6 +358,9 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 		if lockErr := q.LockMediaSlot(ctx, slotID(video.TitleID, video.EpisodeID)); lockErr != nil {
 			return lockErr
 		}
+		if lockErr := q.LockUpload(ctx, id); lockErr != nil {
+			return lockErr
+		}
 		video, err = q.LockVideo(ctx, id)
 		if err != nil {
 			return err
@@ -255,13 +373,23 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 func scheduleDelete(ctx context.Context, q *sqlcgen.Queries, video sqlcgen.Video) error {
+	if err := q.RemoveFallback(ctx, video.ID); err != nil {
+		return fmt.Errorf("schedule fallback cleanup: %w", err)
+	}
 	if err := q.ScheduleArchiveCleanup(ctx, video.ID); err != nil {
 		return fmt.Errorf("schedule archive cleanup: %w", err)
 	}
-	if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{
-		ObjectKey: sourceKey(video.ID), UploadID: video.S3UploadID,
-	}); err != nil {
+	if err := scheduleSourceCleanup(ctx, q, video.ID, video.S3UploadID); err != nil {
 		return fmt.Errorf("schedule source cleanup: %w", err)
 	}
 	return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: videoPrefix(video.ID), Prefix: true})
+}
+
+// scheduleSourceCleanup removes an upload: its chunks, or the multipart upload
+// (uploadID, while unfinished) and object of one begun before chunks.
+func scheduleSourceCleanup(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, uploadID *string) error {
+	if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: sourceKey(id), UploadID: uploadID}); err != nil {
+		return err
+	}
+	return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: chunkPrefix(id), Prefix: true})
 }

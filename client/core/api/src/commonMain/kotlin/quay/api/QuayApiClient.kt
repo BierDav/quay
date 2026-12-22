@@ -6,6 +6,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
@@ -45,14 +46,15 @@ fun interface TokenProvider {
  * All DTOs and HTTP operations are generated from `api/openapi.yaml`; this wrapper only
  * configures the shared Ktor engine, timeouts, JSON codec, base URL, and scoped bearer auth.
  */
-class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpClientEngine? = null) {
+class QuayApiClient(baseUrl: String, private val tokenProvider: TokenProvider, engine: HttpClientEngine? = null) {
+    internal val connectToken: String? get() = tokenProvider.currentToken()
     private val normalizedBaseUrl = baseUrl.trimEnd('/')
     private val basePathPrefix = Url(normalizedBaseUrl).encodedPath.trimEnd('/')
 
     private val bearerAuthPlugin = createClientPlugin("QuayBearerAuth") {
         onRequest { request, _ ->
             val relativePath = normalizeRelativePath(request.url.encodedPath, basePathPrefix)
-            if (isPublicPath(relativePath)) return@onRequest
+            if (isPublicPath(relativePath) || relativePath == CONNECT_SOCKET_PATH) return@onRequest
             if (request.headers.contains(HttpHeaders.Authorization)) return@onRequest
             tokenProvider.currentToken()?.takeIf { it.isNotBlank() }?.let { token ->
                 request.header(HttpHeaders.Authorization, "Bearer $token")
@@ -70,6 +72,7 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
             requestTimeoutMillis = REQUEST_TIMEOUT_MS
             socketTimeoutMillis = SOCKET_TIMEOUT_MS
         }
+        config.install(WebSockets)
         config.install(bearerAuthPlugin)
     }
 
@@ -96,6 +99,7 @@ class QuayApiClient(baseUrl: String, tokenProvider: TokenProvider, engine: HttpC
     }
 
     companion object {
+        internal const val CONNECT_SOCKET_PATH = "/v1/connect/socket"
         private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val REQUEST_TIMEOUT_MS = 30_000L
         private const val SOCKET_TIMEOUT_MS = 30_000L

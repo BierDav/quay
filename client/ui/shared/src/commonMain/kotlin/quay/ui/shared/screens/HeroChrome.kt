@@ -45,15 +45,13 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.tvRememberFocus
 
 /** How a full-bleed title hero darkens its artwork so text on it stays readable. */
@@ -158,13 +156,12 @@ internal fun TitleLogo(
     centered: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val logoUrl = tmdbArtworkUrl(logoPath, "w500")
+    val logoUrl = tmdbLogoUrl(logoPath)
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     if (logoUrl != null && !logoFailed) {
-        AsyncImage(
-            model = logoUrl,
+        TitleLogoImage(
+            url = logoUrl,
             contentDescription = name,
-            contentScale = ContentScale.Fit,
             alignment = if (centered) Alignment.BottomCenter else Alignment.BottomStart,
             onError = { logoFailed = true },
             modifier = modifier

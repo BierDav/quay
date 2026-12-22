@@ -166,6 +166,42 @@ func (q *Queries) GetTitleKind(ctx context.Context, id uuid.UUID) (model.TitleKi
 	return kind, err
 }
 
+const listReadyEpisodesByIMDb = `-- name: ListReadyEpisodesByIMDb :many
+SELECT DISTINCT s.number AS season_number, e.number AS episode_number
+FROM titles t
+JOIN seasons s ON s.title_id = t.id
+JOIN episodes e ON e.season_id = s.id
+JOIN videos v ON v.episode_id = e.id AND v.state = 'ready'
+WHERE t.kind = 'show' AND t.imdb_id = $1
+ORDER BY s.number, e.number
+`
+
+type ListReadyEpisodesByIMDbRow struct {
+	SeasonNumber  int32
+	EpisodeNumber int32
+}
+
+// Archived videos remain playable even after eviction from the S3 cache.
+func (q *Queries) ListReadyEpisodesByIMDb(ctx context.Context, imdbID *string) ([]ListReadyEpisodesByIMDbRow, error) {
+	rows, err := q.db.Query(ctx, listReadyEpisodesByIMDb, imdbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReadyEpisodesByIMDbRow{}
+	for rows.Next() {
+		var i ListReadyEpisodesByIMDbRow
+		if err := rows.Scan(&i.SeasonNumber, &i.EpisodeNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTitles = `-- name: ListTitles :many
 SELECT
     t.id,
@@ -422,7 +458,7 @@ VALUES (
     $12, $13, $14, $15, now()
 )
 ON CONFLICT (kind, tmdb_id) DO UPDATE
-SET imdb_id = EXCLUDED.imdb_id,
+SET imdb_id = coalesce(EXCLUDED.imdb_id, titles.imdb_id),
     original_title = EXCLUDED.original_title,
     original_language = EXCLUDED.original_language,
     name = EXCLUDED.name,

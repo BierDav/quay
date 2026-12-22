@@ -14,11 +14,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlin.time.Clock
@@ -64,23 +67,35 @@ data class DownloadState(
  * best video variant, every audio track and subtitle, and each playlist's init section and segments. A finished
  * download is a folder that plays from [localPlaylist] without the server.
  *
+ * Downloads live in [cache], the one store of video files on the device: a download is a video the cache keeps.
+ * What a player streamed of the video is not fetched again, and a player that streams a video being downloaded
+ * plays what the download saved and saves the rest as it plays.
+ *
  * Downloads run one at a time through [gate], in the order it picks (shows take turns, each with its next
  * episode), pause while a player streams or (if [pauseOnMetered]) on a metered network, retry dropped connections,
  * and resume where they stopped. A failure keeps the download listed with its reason until it is retried or removed.
+ * Downloads the app was quit in the middle of carry on once it starts again ([resumeInterrupted]).
  */
 @Suppress("TooManyFunctions")
 class HlsDownloads(
-    private val root: Path,
+    /** Where the files of every video are, streamed or downloaded. */
+    private val cache: StreamCache,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
-    /** A fresh, expiring URL of the video's master playlist. */
-    private val streamUrl: suspend (videoId: String) -> String,
+    /** A fresh, expiring URL of the video's master playlist, and its package. */
+    private val streamUrl: suspend (videoId: String) -> StreamUrl,
     private val pauseOnMetered: StateFlow<Boolean>,
     private val isMetered: () -> Boolean,
     val gate: DownloadGate = DownloadGate(),
     private val http: HlsHttp = HlsHttp(),
     private val retryDelaysMs: List<Long> = DOWNLOAD_RETRY_DELAYS_MS,
     private val meteredRecheckMs: Long = METERED_RECHECK_MS,
+    /**
+     * Whether the network is metered, as the platform reports each change; when given, it replaces asking
+     * [isMetered] every [meteredRecheckMs], so a download paused for a metered network wakes nothing until the
+     * network changes.
+     */
+    private val meteredUpdates: StateFlow<Boolean>? = null,
 ) {
     private val states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     private val jobs = MutableStateFlow<Map<String, Job>>(emptyMap())
@@ -97,7 +112,17 @@ class HlsDownloads(
     /** Whether any download is queued or running, so the app keeps itself alive in the background. */
     val running: StateFlow<Boolean> = jobs.map { it.isNotEmpty() }.stateIn(scope, SharingStarted.Eagerly, false)
 
-    private fun dir(videoId: String) = Path(root, videoId)
+    /**
+     * Whether a download is fetching now, or about to, rather than queued or waiting for a player or an unmetered
+     * network: only then does it need the CPU kept awake.
+     */
+    val transferring: StateFlow<Boolean> =
+        states.map { all -> all.values.any { it.status == DownloadStatus.DOWNLOADING } }
+            .stateIn(scope, SharingStarted.Eagerly, false)
+
+    private val root: Path get() = cache.root
+
+    private fun dir(videoId: String) = cache.dir(videoId)
 
     /** The playlist a finished download plays from, or null while it is not complete. */
     fun localPlaylist(videoId: String): Path? {
@@ -180,12 +205,14 @@ class HlsDownloads(
         }
         removed.update { it + (videoId to (it[videoId] ?: 0) + 1) }
         states.update { it - videoId }
+        // Noted on disk before the files go, so quitting before they are gone doesn't take the download up again.
+        markRemoved(videoId)
         val waitFor = earlier
         val stop = running
         scope.launch(io) {
             waitFor?.join()
             stop?.cancelAndJoin()
-            dir(videoId).deleteRecursively()
+            cache.forget(videoId)
         }.invokeOnCompletion { removal.complete() }
     }
 
@@ -218,12 +245,34 @@ class HlsDownloads(
         }
     }
 
+    /**
+     * Reads what is on disk like [refresh], and starts the downloads again that were still wanted when the app quit
+     * (running, queued, or waiting for a stream, a network or the server), each where it stopped and in its place in
+     * the queue. Ones that failed, were removed, or stopped before Quay noted what is wanted stay as they are.
+     */
+    suspend fun resumeInterrupted() {
+        val dirs = root.children().filter { it.isDirectory() && isSafeFileName(it.name) }
+        // What a removal left behind as the app quit goes now.
+        for (dir in dirs) {
+            val free = jobs.value[dir.name] == null && removals.value[dir.name] == null
+            if (free && Path(dir, REMOVED).exists()) cache.forget(dir.name)
+        }
+        val pending = dirs.filter { Path(it, PENDING).exists() && !Path(it, REMOVED).exists() }.map { it.name }
+        refresh()
+        for (videoId in pending) {
+            if (downloads.value[videoId]?.status == DownloadStatus.FAILED) retry(videoId)
+        }
+    }
+
     /** Downloads found on disk, finished or stopped before they finished. */
     private fun scanDisk(): List<Pair<String, DownloadState>> =
         root.children().filter { it.isDirectory() && isSafeFileName(it.name) }.mapNotNull { dir ->
             val label = Path(dir, LABEL).readTextOrNull().orEmpty()
             val order = Path(dir, ORDER).readTextOrNull()?.let(DownloadOrder::decode)
             when {
+                // Removed, but the app quit before its files were gone.
+                Path(dir, REMOVED).exists() -> null
+
                 Path(dir, COMPLETE).exists() -> dir.name to DownloadState(DownloadStatus.DONE, 1f, label, order = order)
 
                 Path(dir, SOURCE).exists() -> {
@@ -234,12 +283,23 @@ class HlsDownloads(
                         DownloadStatus.FAILED,
                         savedFraction(dir, saved.size),
                         label,
-                        error = "Stopped before it finished",
+                        // A download that failed says why; one without a reason stopped as the app quit.
+                        error = Path(dir, FAILED).readTextOrNull()?.takeIf { it.isNotBlank() } ?: INTERRUPTED,
                         order = order,
                         bytes = bytes,
                         totalBytes = totalBytes(estimate, bytes),
                     )
                 }
+
+                // Queued, or waiting for a network or the server, when the app quit, or failed before it got to the
+                // package: nothing of it is saved yet.
+                Path(dir, PENDING).exists() || Path(dir, FAILED).exists() -> dir.name to DownloadState(
+                    DownloadStatus.FAILED,
+                    0f,
+                    label,
+                    error = Path(dir, FAILED).readTextOrNull()?.takeIf { it.isNotBlank() } ?: INTERRUPTED,
+                    order = order,
+                )
 
                 // Downloads from before Quay kept init sections and audio tracks cannot play; fetch them again.
                 Path(dir, "source.m3u8").exists() -> dir.name to DownloadState(
@@ -267,6 +327,7 @@ class HlsDownloads(
     @Suppress("TooGenericExceptionCaught") // Any failure stops the download and is shown on the Downloads page.
     private suspend fun run(videoId: String, ticket: DownloadTicket) {
         removals.value[videoId]?.join()
+        markPending(videoId)
         val error: String? = try {
             gate.inTurn(ticket) { download(videoId) }
             null
@@ -276,6 +337,8 @@ class HlsDownloads(
             downloadFailureMessage(failure)
         }
         currentCoroutineContext().ensureActive() // removed meanwhile: a late result must not list it again
+        // Kept on disk, so the next start lists it as failed rather than taking it up again as interrupted.
+        if (error != null) markFailed(videoId, error) else SystemFileSystem.delete(Path(dir(videoId), PENDING), false)
         // Let go of the video before saying it stopped, so a retry the moment it failed starts a new run.
         jobs.forget(videoId, currentCoroutineContext().job)
         set(videoId) {
@@ -287,78 +350,183 @@ class HlsDownloads(
         }
     }
 
+    /**
+     * Notes on disk that [videoId] is wanted, with its label and place in the queue, before it waits for its turn,
+     * a network or the server: a restart takes it up again whatever it was waiting for ([resumeInterrupted]).
+     */
+    @Suppress("TooGenericExceptionCaught") // Without the mark it isn't taken up again after a restart; it still runs.
+    private suspend fun markPending(videoId: String) {
+        val dir = dir(videoId)
+        try {
+            if (Path(dir, COMPLETE).exists()) return
+            // What a removal left behind as the app quit is gone for good; this one starts over.
+            if (Path(dir, REMOVED).exists()) cache.forget(videoId)
+            // Kept first, so the cache never drops the record written next. From now on what is cached of it stays,
+            // and a player that streams it saves all of it.
+            cache.keep(videoId)
+            val state = states.value[videoId]
+            Path(dir, LABEL).writeText(state?.label.orEmpty())
+            state?.order?.let { Path(dir, ORDER).writeText(it.encode()) }
+            SystemFileSystem.delete(Path(dir, FAILED), mustExist = false)
+            Path(dir, PENDING).writeText("")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // See above.
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Without the mark it is only listed as interrupted at the next start.
+    private fun markFailed(videoId: String, error: String) {
+        val dir = dir(videoId)
+        if (!dir.exists()) return
+        try {
+            Path(dir, FAILED).writeText(error)
+            SystemFileSystem.delete(Path(dir, PENDING), mustExist = false)
+        } catch (_: Exception) {
+            // See above.
+        }
+    }
+
+    /** Notes that [videoId] was removed, before its files go: it is no longer wanted, whatever is left of it. */
+    @Suppress("TooGenericExceptionCaught") // Without the mark, quitting before the files are gone resumes it.
+    private fun markRemoved(videoId: String) {
+        val dir = dir(videoId)
+        if (!dir.exists()) return
+        try {
+            Path(dir, REMOVED).writeText("")
+            SystemFileSystem.delete(Path(dir, PENDING), mustExist = false)
+        } catch (_: Exception) {
+            // See above.
+        }
+    }
+
     private fun set(videoId: String, change: (DownloadState) -> DownloadState) {
         states.update { current -> current[videoId]?.let { current + (videoId to change(it)) } ?: current }
     }
 
+    /** Downloads [videoId] in passes; a pass that had to wait for a player starts over, as the player saved files. */
     private suspend fun download(videoId: String) {
+        while (!downloadPass(videoId)) Unit
+    }
+
+    /**
+     * Saves every file of the package that is not on disk yet; false if it paused for a player on the way, after
+     * which the next pass reads the package again with a fresh URL and skips what the player saved meanwhile.
+     */
+    private suspend fun downloadPass(videoId: String): Boolean {
         val dir = dir(videoId)
-        if (Path(dir, COMPLETE).exists()) return
-        awaitNetwork(videoId)
-        var masterUrl = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { streamUrl(videoId) }
-        val pkg = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { HlsPackage.fetch(http, masterUrl) }
+        if (Path(dir, COMPLETE).exists()) return true
+        awaitNetwork(videoId, whileStreaming = { reportSaved(videoId) })
+        val stream = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { streamUrl(videoId) }
+        val pkg = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { HlsPackage.fetch(http, stream.url) }
         currentCoroutineContext().ensureActive()
-        // Files from an earlier try stay while the package is the same; a repackaged video starts over.
-        if (Path(dir, SOURCE).readTextOrNull() != pkg.signature) {
-            dir.deleteRecursively()
-            SystemFileSystem.createDirectories(dir)
-            Path(dir, SOURCE).writeText(pkg.signature)
-        }
+        // Files from an earlier try, or that a player streamed, stay while the package is the same; a repackaged
+        // video starts over.
+        if (isOtherPackage(videoId, stream.packageId, pkg)) cache.reset(videoId)
+        SystemFileSystem.createDirectories(dir)
+        Path(dir, PENDING).writeText("")
+        Path(dir, SOURCE).writeText(pkg.signature)
+        stream.packageId?.let { cache.setPackage(videoId, it) }
         Path(dir, LABEL).writeText(states.value[videoId]?.label.orEmpty())
         states.value[videoId]?.order?.let { Path(dir, ORDER).writeText(it.encode()) }
         Path(dir, TOTAL).writeText(pkg.files.size.toString())
         Path(dir, ESTIMATE).writeText(pkg.estimatedBytes.toString())
+        // The server's playlists, as a player streaming the video reads them too.
+        for ((name, text) in pkg.playlists) cache.putText(videoId, name, text)
 
-        var saved = pkg.files.count { Path(dir, it.name).exists() }
-        var bytes = pkg.files.sumOf { Path(dir, it.name).sizeOrZero() }
-        set(videoId) { it.copy(bytes = bytes, totalBytes = totalBytes(pkg.estimatedBytes, bytes)) }
-        var windowStart = Clock.System.now().toEpochMilliseconds()
-        var windowBytes = 0L
-        for (file in pkg.files) {
-            val dest = Path(dir, file.name)
-            if (dest.exists()) continue
-            if (awaitNetwork(videoId)) {
-                // The stream URL may have expired while paused; the package's file names stay the same.
-                masterUrl = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { streamUrl(videoId) }
-                windowStart = Clock.System.now().toEpochMilliseconds()
-                windowBytes = 0L
+        val progress = PassProgress(pkg, Clock.System.now().toEpochMilliseconds())
+        progress.recount(cache.sizes(videoId))
+        report(videoId, progress, now = true)
+        try {
+            for (file in pkg.files) {
+                if (cache.has(videoId, file.name)) continue
+                // A player streaming this video saves its files meanwhile, which shows as the download's progress.
+                val paused = awaitNetwork(videoId) {
+                    progress.recount(cache.sizes(videoId))
+                    report(videoId, progress, now = true)
+                }
+                if (paused) return false
+                val size = cache.save(videoId, file.name) { part ->
+                    retryTransient(::isTransientDownloadFailure, retryDelaysMs) {
+                        http.file(file.url(stream.url), part) { progress.received += it }
+                    }
+                }
+                progress.saved(size)
+                currentCoroutineContext().ensureActive()
+                report(videoId, progress, now = false)
             }
-            val part = Path(dir, "${file.name}.part")
-            retryTransient(::isTransientDownloadFailure, retryDelaysMs) {
-                http.file(file.url(masterUrl), part) { windowBytes += it }
-            }
-            currentCoroutineContext().ensureActive()
-            SystemFileSystem.atomicMove(part, dest)
-            saved++
-            bytes += dest.sizeOrZero()
-            val elapsed = (Clock.System.now().toEpochMilliseconds() - windowStart).coerceAtLeast(1L)
-            val fraction = (saved.toFloat() / pkg.files.size.coerceAtLeast(1)).coerceAtMost(MAX_RUNNING_PROGRESS)
-            set(videoId) {
-                it.copy(
-                    progress = fraction,
-                    bytesPerSecond = windowBytes * 1_000L / elapsed,
-                    bytes = bytes,
-                    totalBytes = totalBytes(pkg.estimatedBytes, bytes),
-                )
-            }
+        } finally {
+            // What it got so far shows also when it stops, failed or paused.
+            report(videoId, progress, now = true)
         }
-        pkg.playlists.forEach { (name, text) -> Path(dir, name).writeTextAtomically(text) }
+        cache.putText(videoId, ENTRY, pkg.entry)
+        // What a player streamed of other variants is of no use offline.
+        cache.retain(videoId, pkg.files.map { it.name }.toSet() + pkg.playlists.map { it.first } + ENTRY)
         Path(dir, COMPLETE).writeText("ok")
+        return true
     }
 
-    /** Suspends while a player streams or, if the user asked, the network is metered; true if it had to wait. */
-    private suspend fun awaitNetwork(videoId: String): Boolean {
+    /**
+     * Shows [progress] at most every [PROGRESS_REPORT_MS], unless [now]: each report reaches the notifications and
+     * every screen that shows downloads.
+     */
+    private fun report(videoId: String, progress: PassProgress, now: Boolean) {
+        val at = Clock.System.now().toEpochMilliseconds()
+        if (!now && at - progress.reportedAt < PROGRESS_REPORT_MS) return
+        progress.reportedAt = at
+        val fraction = progress.fraction
+        val bytes = progress.savedBytes
+        val bytesPerSecond = progress.bytesPerSecond(at)
+        set(videoId) {
+            it.copy(
+                progress = fraction,
+                bytesPerSecond = bytesPerSecond,
+                bytes = bytes,
+                totalBytes = totalBytes(progress.pkg.estimatedBytes, bytes),
+            )
+        }
+    }
+
+    /** Shows how much of [videoId] is on disk before the download read its package, such as what a player saved. */
+    private suspend fun reportSaved(videoId: String) {
+        val bytes = cache.sizes(videoId).filterKeys { !it.endsWith(".m3u8") }.values.sum()
+        set(videoId) { it.copy(bytes = bytes, totalBytes = totalBytes(it.totalBytes, bytes)) }
+    }
+
+    /**
+     * Whether what is on disk of [videoId] is of another package than [pkg]: another package on record or, with
+     * none on record, another package than an earlier try fetched, or, for files a player streamed, playlists that
+     * differ. The same package stays the same whatever the server adds to its master playlist, such as a smaller
+     * variant.
+     */
+    private suspend fun isOtherPackage(videoId: String, packageId: String?, pkg: HlsPackage): Boolean {
+        val dir = dir(videoId)
+        val cached = cache.packageOf(videoId)
+        if (packageId != null && cached != null) return cached != packageId
+        val source = Path(dir, SOURCE).readTextOrNull()
+        if (source != null) return source != pkg.signature
+        return pkg.playlists.any { (name, text) -> Path(dir, name).readTextOrNull()?.let { it != text } == true }
+    }
+
+    /**
+     * Suspends while a player streams or, if the user asked, the network is metered; true if it had to wait.
+     * [whileStreaming] runs every few seconds while it waits for a player.
+     */
+    private suspend fun awaitNetwork(videoId: String, whileStreaming: suspend () -> Unit = {}): Boolean {
         var waited = false
         while (true) {
             when {
                 gate.activeStreams.value > 0 -> {
                     set(videoId) { it.copy(status = DownloadStatus.WAITING_FOR_STREAM, bytesPerSecond = 0L) }
-                    gate.awaitNoStream()
+                    do {
+                        whileStreaming()
+                    } while (withTimeoutOrNull(STREAM_PROGRESS_MS) { gate.awaitNoStream() } == null)
                 }
 
                 pauseOnMetered.value && isMeteredNow() -> {
                     set(videoId) { it.copy(status = DownloadStatus.WAITING_FOR_UNMETERED, bytesPerSecond = 0L) }
-                    delay(meteredRecheckMs)
+                    awaitMeteredChange()
                 }
 
                 else -> {
@@ -370,8 +538,24 @@ class HlsDownloads(
         }
     }
 
-    /** [isMetered] at most every few seconds: on macOS it starts a process. */
+    /**
+     * Waits until the network or the setting may let a download paused for a metered network go on: with
+     * [meteredUpdates], until either changes, which needs no timer that wakes the device; otherwise a few seconds.
+     */
+    private suspend fun awaitMeteredChange() {
+        val updates = meteredUpdates ?: return delay(meteredRecheckMs)
+        // Looks again after a long while too, in case a change was never reported.
+        withTimeoutOrNull(METERED_FALLBACK_MS) {
+            combine(pauseOnMetered, updates) { pause, metered -> pause && metered }.first { !it }
+        }
+    }
+
+    /**
+     * [isMetered] at most every few seconds (on macOS it starts a process); with [meteredUpdates], metered only while
+     * both say so, so an unmetered network a report missed still lets the download go on.
+     */
     private fun isMeteredNow(): Boolean {
+        meteredUpdates?.let { return it.value && isMetered() }
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - meteredCheckedAt >= meteredRecheckMs) {
             metered = isMetered()
@@ -389,46 +573,159 @@ class HlsDownloads(
         const val TOTAL = ".total"
         const val ESTIMATE = ".estimate"
         const val ORDER = ".order"
+
+        /** Holds why a download failed; an unfinished download without it stopped as the app quit. */
+        const val FAILED = ".failed"
+
+        /** Marks a download that is wanted (queued, waiting or running), which a restart takes up again. */
+        const val PENDING = ".pending"
+
+        /** Marks a download the user removed, whose files are on their way out. */
+        const val REMOVED = ".removed"
+
+        /** What notes that a download is wanted, and as what: kept when its package files are replaced. */
+        val RECORD = setOf(PENDING, LABEL, ORDER)
+
+        /** Every file that tells of a download, rather than holding the video. */
+        val MARKERS = RECORD + setOf(COMPLETE, SOURCE, TOTAL, ESTIMATE, FAILED, REMOVED)
+
+        /**
+         * Whether the folder [dir] holds a download the user wants, finished, running, waiting or failed: the cache
+         * keeps it. One the user removed is not wanted, whatever is left of it.
+         */
+        fun isWanted(dir: Path): Boolean = !Path(dir, REMOVED).exists() &&
+            listOf(PENDING, COMPLETE, SOURCE, FAILED).any { Path(dir, it).exists() }
+
+        /** What a download the app quit in the middle of says on the Downloads page until it carries on. */
+        const val INTERRUPTED = "Stopped before it finished"
         const val METERED_RECHECK_MS = 5_000L
+
+        /** How long a download waiting for an unmetered network trusts [meteredUpdates] before it asks again. */
+        const val METERED_FALLBACK_MS = 15 * 60_000L
+
+        /** How often a running download shows its progress at most. */
+        const val PROGRESS_REPORT_MS = 1_000L
+
+        /** How often the progress of a download shows what a player streaming its video saved. */
+        const val STREAM_PROGRESS_MS = 2_000L
         const val MAX_RUNNING_PROGRESS = 0.99f
     }
 }
 
-/** One file of a package to download: where it comes from, relative to the master playlist, and its local name. */
-internal class HlsFile(val name: String, private val playlistRef: String?, private val ref: String) {
+/**
+ * What one pass of a download has of [pkg] on disk: counted once, then kept up as each file is saved. A film has
+ * thousands of files, and counting them all again after each one cost more CPU than receiving them.
+ */
+private class PassProgress(val pkg: HlsPackage, private val startedAt: Long) {
+    var savedFiles = 0
+        private set
+    var savedBytes = 0L
+        private set
+
+    /** Bytes received in this pass, for its speed. */
+    var received = 0L
+
+    /** When it was last shown. */
+    var reportedAt = Long.MIN_VALUE
+
+    val fraction: Float
+        get() = (savedFiles.toFloat() / pkg.files.size.coerceAtLeast(1)).coerceAtMost(
+            HlsDownloads.MAX_RUNNING_PROGRESS,
+        )
+
+    fun bytesPerSecond(now: Long) = received * MILLIS_PER_SECOND / (now - startedAt).coerceAtLeast(1L)
+
+    /** Counts what of the package is in [sizes], the files on disk, such as after a player saved some. */
+    fun recount(sizes: Map<String, Long>) {
+        savedFiles = 0
+        savedBytes = 0L
+        for (file in pkg.files) {
+            val size = sizes[file.name] ?: continue
+            savedFiles++
+            savedBytes += size
+        }
+    }
+
+    fun saved(size: Long) {
+        savedFiles++
+        savedBytes += size
+    }
+
+    private companion object {
+        const val MILLIS_PER_SECOND = 1_000L
+    }
+}
+
+/** One file of a package to download: its name in the package's flat folder, and where it comes from. */
+internal class HlsFile(val name: String, private val playlistRef: String?) {
     fun url(masterUrl: String): String {
         val playlistUrl = playlistRef?.let { resolveUrl(masterUrl, it) } ?: masterUrl
-        return resolveUrl(playlistUrl, ref)
+        return resolveUrl(playlistUrl, name)
     }
 }
 
 /**
- * Everything one video's offline copy needs: [files] to download in order, and [playlists] rewritten to their
- * local names, written last. [signature] tells whether an earlier, unfinished try fetched the same package.
- * [estimatedBytes] is about how much it all weighs, from the variant's bit rate and duration; 0 if unknown.
+ * Everything one video's offline copy needs: [files] to download in order, the server's [playlists], which a player
+ * streaming the video reads as well, and [entry], the master playlist of what the download keeps, written last.
+ * Every file keeps the name it has in the server's flat package folder, the same a player streams it by, so a
+ * download and a stream of the video share their files. [signature] tells whether an earlier, unfinished try
+ * fetched the same package. [estimatedBytes] is about how much it all weighs, from the variant's bit rate and
+ * duration; 0 if unknown.
  */
 internal class HlsPackage(
     val files: List<HlsFile>,
     val playlists: List<Pair<String, String>>,
+    val entry: String,
     val signature: String,
     val estimatedBytes: Long = 0L,
 ) {
     companion object {
         suspend fun fetch(http: HlsHttp, masterUrl: String): HlsPackage {
             val masterText = http.text(masterUrl)
-            val names = LocalNames(reserved = setOf(HlsDownloads.ENTRY))
+            val masterName = masterUrl.substringBefore('#').substringBefore('?').substringAfterLast('/')
+            check(isSafeFileName(masterName) && masterName != HlsDownloads.ENTRY) { UNSUPPORTED }
             if (!Hls.isMaster(masterText)) {
                 val media = Hls.parseMedia(masterText)
-                val files = (
-                    media.initUris + media.segments.map {
-                        it.uri
-                    }
-                    ).map { HlsFile(names.nameFor(it), null, it) }
-                val local = Hls.rewrite(masterText, names::nameFor)
-                return HlsPackage(files, listOf(HlsDownloads.ENTRY to local), masterText)
+                check(media.ended) { STILL_PACKAGED }
+                val files = media.fileNames().map { HlsFile(it, null) }
+                return HlsPackage(files, listOf(masterName to masterText), masterText, masterText)
             }
             val master = Hls.parseMaster(masterText)
-            val variant = master.variants.maxByOrNull { it.bandwidth } ?: error("The master playlist has no variant")
+            val variant = offlineVariant(master)
+            val playlistRefs = offlinePlaylists(master)
+            check(playlistRefs.all(::isSafeFileName)) { UNSUPPORTED }
+            val files = mutableListOf<HlsFile>()
+            val names = HashSet<String>()
+            val playlists = mutableListOf(masterName to masterText)
+            val texts = StringBuilder(masterText)
+            var estimatedBytes = 0L
+            for (ref in playlistRefs) {
+                val text = http.text(resolveUrl(masterUrl, ref))
+                texts.append('\n').append(text)
+                val media = Hls.parseMedia(text)
+                // A package still being made lists only part of the video; only a finished one is kept offline.
+                check(media.ended) { STILL_PACKAGED }
+                if (ref == variant.uri) estimatedBytes = estimateBytes(variant, media)
+                for (name in media.fileNames()) if (names.add(name)) files += HlsFile(name, ref)
+                playlists += ref to text
+            }
+            return HlsPackage(files, playlists, offlineEntry(masterText), texts.toString(), estimatedBytes)
+        }
+
+        /** The init sections and segments of a playlist, which all sit in the package's flat folder. */
+        private fun HlsMediaPlaylist.fileNames(): List<String> {
+            val names = initUris + segments.map { it.uri }
+            check(names.all(::isSafeFileName)) { UNSUPPORTED }
+            return names
+        }
+
+        /** The variant a download keeps: the best one. */
+        private fun offlineVariant(master: HlsMaster): HlsVariant =
+            master.variants.maxByOrNull { it.bandwidth } ?: error("The master playlist has no variant")
+
+        /** The media playlists a download keeps: the best variant, and every audio track and subtitle it plays with. */
+        private fun offlinePlaylists(master: HlsMaster): List<String> {
+            val variant = offlineVariant(master)
             val renditions = master.renditions.filter { rendition ->
                 when (rendition.type) {
                     "AUDIO" -> variant.audioGroup == null || rendition.groupId == variant.audioGroup
@@ -436,29 +733,17 @@ internal class HlsPackage(
                     else -> false
                 }
             }
-            val playlistRefs = listOf(variant.uri) + renditions.map { it.uri }.distinct()
-            val playlistNames = playlistRefs.associateWith(names::nameFor)
-            val files = mutableListOf<HlsFile>()
-            val playlists = mutableListOf<Pair<String, String>>()
-            val texts = StringBuilder(masterText)
-            var estimatedBytes = 0L
-            for (ref in playlistRefs) {
-                val text = http.text(resolveUrl(masterUrl, ref))
-                texts.append('\n').append(text)
-                val media = Hls.parseMedia(text)
-                if (ref == variant.uri) estimatedBytes = estimateBytes(variant, media)
-                // Names within a playlist are relative to it; give each its own name in the flat folder.
-                val fileNames = mutableMapOf<String, String>()
-                for (uri in media.initUris + media.segments.map { it.uri }) {
-                    val name = names.nameFor(uri, key = "$ref\n$uri")
-                    fileNames[uri] = name
-                    files += HlsFile(name, ref, uri)
-                }
-                playlists += playlistNames.getValue(ref) to Hls.rewrite(text) { fileNames[it] }
-            }
-            val local = Hls.rewrite(masterText) { playlistNames[it] }
-            playlists += HlsDownloads.ENTRY to local
-            return HlsPackage(files, playlists, texts.toString(), estimatedBytes)
+            return (listOf(variant.uri) + renditions.map { it.uri }).distinct()
+        }
+
+        /**
+         * [masterText] with only what a download keeps: the master playlist a downloaded video plays from, offline or
+         * while a player streams it, so the player asks for no other variant.
+         */
+        fun offlineEntry(masterText: String): String {
+            if (!Hls.isMaster(masterText)) return masterText
+            val kept = offlinePlaylists(Hls.parseMaster(masterText)).toSet()
+            return Hls.rewrite(masterText) { it.takeIf { ref -> ref in kept } }
         }
 
         /**
@@ -472,5 +757,11 @@ internal class HlsPackage(
         }
 
         private const val BITS_PER_BYTE = 8
+
+        /** Why a package still being made (a playlist without `#EXT-X-ENDLIST`) is not downloaded. */
+        const val STILL_PACKAGED = "This video is still being packaged"
+
+        /** Why a package whose files are not all in one flat folder, as Quay's server makes them, is not kept. */
+        const val UNSUPPORTED = "This video can't be kept offline"
     }
 }

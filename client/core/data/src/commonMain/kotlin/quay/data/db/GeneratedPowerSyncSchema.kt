@@ -78,6 +78,21 @@ public val QuayPowerSyncSchema: Schema = Schema(
         ),
     ),
     Table(
+        name = "image_placeholders",
+        columns = listOf(
+            Column.text("path"),
+            Column.text("blurhash"),
+        ),
+        indexes = listOf(
+            Index(
+                name = "image_placeholders_path_key",
+                columns = listOf(
+                    IndexedColumn.ascending("path"),
+                ),
+            ),
+        ),
+    ),
+    Table(
         name = "markers",
         columns = listOf(
             Column.text("video_id"),
@@ -112,6 +127,21 @@ public val QuayPowerSyncSchema: Schema = Schema(
                 name = "people_tmdb_id_key",
                 columns = listOf(
                     IndexedColumn.ascending("tmdb_id"),
+                ),
+            ),
+        ),
+    ),
+    Table(
+        name = "profile_image_placeholders",
+        columns = listOf(
+            Column.text("path"),
+            Column.text("blurhash"),
+        ),
+        indexes = listOf(
+            Index(
+                name = "profile_image_placeholders_path_idx",
+                columns = listOf(
+                    IndexedColumn.ascending("path"),
                 ),
             ),
         ),
@@ -264,26 +294,6 @@ public val QuayPowerSyncSchema: Schema = Schema(
                 name = "tokens_profile_id_idx",
                 columns = listOf(
                     IndexedColumn.ascending("profile_id"),
-                ),
-            ),
-        ),
-    ),
-    Table(
-        name = "video_processing",
-        columns = listOf(
-            Column.text("title_id"),
-            Column.text("episode_id"),
-            Column.text("state"),
-            Column.text("stage"),
-            Column.real("progress"),
-            Column.text("created_at"),
-            Column.text("updated_at"),
-        ),
-        indexes = listOf(
-            Index(
-                name = "video_processing_title_id_idx",
-                columns = listOf(
-                    IndexedColumn.ascending("title_id"),
                 ),
             ),
         ),

@@ -16,8 +16,9 @@ import (
 )
 
 // Black bars burned into a video (letterbox above and below, pillarbox at the
-// sides) are found once per package. The keyframes of segments spread over the
-// middle of the video are decoded to grey, and in each frame every edge's band
+// sides) are checked before publication and again across the finished package.
+// Keyframes spread over the middle of the video are decoded to grey,
+// and in each frame every edge's band
 // of dark lines is measured. An edge is a bar only when nearly every frame is
 // dark at least that far in and most frames end their dark band right there:
 // a bar ends on the same line in every scene, while dark scenes end their dark
@@ -105,8 +106,14 @@ func darkLine(pix []byte, start, step, n int) bool {
 // rectangle, or nil when the video has no bars to crop. Bars come in pairs: an
 // axis is cropped only when both of its edges have a bar.
 func decideCrop(width, height int, frames []barEdges) *model.VideoCrop {
+	return consensusBars(width, height, frames).crop(width, height)
+}
+
+// Keep the measured edges until the live sample has been checked for
+// wider pictures. Chroma alignment can move an odd edge by one pixel.
+func consensusBars(width, height int, frames []barEdges) barEdges {
 	if len(frames) < cropMinFrames || width <= 0 || height <= 0 {
-		return nil
+		return barEdges{}
 	}
 	top := edgeBar(frames, height, func(e barEdges) int { return e.top })
 	bottom := edgeBar(frames, height, func(e barEdges) int { return e.bottom })
@@ -118,12 +125,16 @@ func decideCrop(width, height int, frames []barEdges) *model.VideoCrop {
 	if left == 0 || right == 0 {
 		left, right = 0, 0
 	}
-	if top+bottom+left+right == 0 {
+	return barEdges{top: top, bottom: bottom, left: left, right: right}
+}
+
+func (e barEdges) crop(width, height int) *model.VideoCrop {
+	if e == (barEdges{}) {
 		return nil
 	}
 	// Even edges keep the crop on whole chroma samples, and rounding inwards
 	// leaves out the half-dark line an encoder blends at a bar's edge.
-	top, bottom, left, right = evenUp(top), evenUp(bottom), evenUp(left), evenUp(right)
+	top, bottom, left, right := evenUp(e.top), evenUp(e.bottom), evenUp(e.left), evenUp(e.right)
 	return &model.VideoCrop{X: left, Y: top, Width: width - left - right, Height: height - top - bottom}
 }
 
@@ -164,6 +175,14 @@ type packageOpener func(ctx context.Context, name string) (io.ReadCloser, error)
 // height pixels. It reads the package's video playlist (main.m3u8), its init
 // segment and a sample of its media segments.
 func detectCrop(ctx context.Context, open packageOpener, width, height int) (*model.VideoCrop, error) {
+	frames, err := packageBars(ctx, open, width, height)
+	if err != nil {
+		return nil, err
+	}
+	return decideCrop(width, height, frames), nil
+}
+
+func packageBars(ctx context.Context, open packageOpener, width, height int) ([]barEdges, error) {
 	if width <= 0 || height <= 0 {
 		return nil, errors.New("video size unknown")
 	}
@@ -173,29 +192,115 @@ func detectCrop(ctx context.Context, open packageOpener, width, height int) (*mo
 	if err != nil {
 		return nil, fmt.Errorf("open video playlist: %w", err)
 	}
-	initName, segments, err := parseVideoPlaylist(playlist)
+	sections, err := parseVideoPlaylistSections(playlist)
 	_ = playlist.Close()
 	if err != nil {
 		return nil, err
 	}
-	frames, err := decodeBars(ctx, &chainReader{ctx: ctx, open: open, names: append([]string{initName}, sampleSegments(segments, cropSegments)...)}, width, height)
-	if err != nil {
-		return nil, err
+	var segments []string
+	for _, section := range sections {
+		segments = append(segments, section.segments...)
 	}
-	return decideCrop(width, height, frames), nil
+	sampled := make(map[string]bool)
+	for _, name := range sampleSegments(segments, cropSegments) {
+		sampled[name] = true
+	}
+	var frames []barEdges
+	for _, section := range sections {
+		names := []string{section.init}
+		for _, name := range section.segments {
+			if sampled[name] {
+				names = append(names, name)
+			}
+		}
+		if len(names) == 1 {
+			continue
+		}
+		batch, err := decodeBars(ctx, &chainReader{ctx: ctx, open: open, names: names}, width, height)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, batch...)
+	}
+	return frames, nil
 }
 
-// decodeBars decodes the keyframes of a fragmented MP4 stream (an init segment
-// followed by media segments) and measures each frame's bars.
+// A growing worker source has a separate idle timeout. Fragmented uploads
+// supply a shorter, already bounded opening and are sampled to its end.
+const workerHeadSeconds = 75
+
+// headCrop measures keyframes before any segment can be published.
+func headCrop(ctx context.Context, input []string, source io.Reader, probe probeResult) (*model.VideoCrop, bool) {
+	if dolbyVision(probe) {
+		return nil, true
+	}
+	var width, height int
+	for _, stream := range probe.Streams {
+		if stream.Type == "video" && stream.Disposition.AttachedPic == 0 {
+			// FFmpeg applies display transforms before the encoder's crop
+			// filter. The measurements here use the original pixel coordinates.
+			for _, side := range stream.SideData {
+				if side.Type == "Display Matrix" {
+					return nil, false
+				}
+			}
+			width, height = stream.Width, stream.Height
+			break
+		}
+	}
+	if width <= 0 || height <= 0 || width > 8192 || height > 8192 {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	args := []string{"-xerror", "-skip_frame", "nokey"}
+	if source == nil {
+		args = append(args, "-t", fmt.Sprint(workerHeadSeconds))
+	}
+	filter := "select='gte(t,10)*(isnan(prev_selected_t)+gte(t-prev_selected_t,3))',"
+	frames, err := readBars(ctx, append(args, input...), source, width, height, filter)
+	if err != nil || len(frames) < cropMinFrames {
+		return nil, false
+	}
+	return decideHeadCrop(width, height, frames)
+}
+
+func decideHeadCrop(width, height int, frames []barEdges) (*model.VideoCrop, bool) {
+	bars := consensusBars(width, height, frames)
+	// Even one wider picture can mean the opening has a different shape.
+	for _, e := range frames {
+		if e.left < bars.left || e.right < bars.right || e.top < bars.top || e.bottom < bars.bottom {
+			return nil, false
+		}
+	}
+	return bars.crop(width, height), true
+}
+
+// A published package cannot change shape. Leave missed bars and uncertain
+// decisions for trim-bars, which can later replace the whole package.
+func checkLiveCrop(ctx context.Context, open packageOpener, video *model.VideoInfo, confident, keepBars bool) *time.Time {
+	frames, err := packageBars(ctx, open, video.Width, video.Height)
+	if err != nil || !confident || len(frames) < cropMinFrames {
+		return nil
+	}
+	if !keepBars && decideCrop(video.Width, video.Height, frames) != nil {
+		return nil
+	}
+	checked := time.Now()
+	return &checked
+}
+
 func decodeBars(ctx context.Context, stream io.ReadCloser, width, height int) ([]barEdges, error) {
 	defer func() { _ = stream.Close() }()
-	// Fragments of one track can follow each other whatever their timestamps;
-	// keyframes alone decode quickly and each stands on its own.
-	//nolint:gosec // Fixed executable and flags; the input is the package on stdin.
-	command := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-		"-skip_frame", "nokey", "-noautorotate", "-f", "mov", "-i", "pipe:0",
-		"-map", "0:V:0", "-an", "-sn", "-fps_mode", "passthrough",
-		"-vf", fmt.Sprintf("scale=%d:%d,format=gray", width, height), "-f", "rawvideo", "pipe:1")
+	return readBars(ctx, []string{"-skip_frame", "nokey", "-f", "mov", "-i", "pipe:0"}, stream, width, height, "")
+}
+
+func readBars(ctx context.Context, input []string, stream io.Reader, width, height int, filter string) ([]barEdges, error) {
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error", "-noautorotate"}, input...)
+	args = append(args, "-map", "0:V:0", "-an", "-sn", "-fps_mode", "passthrough",
+		"-vf", filter+fmt.Sprintf("scale=%d:%d,format=gray", width, height), "-f", "rawvideo", "pipe:1")
+	//nolint:gosec // Fixed flags with a restricted source or the package on stdin.
+	command := exec.CommandContext(ctx, "ffmpeg", args...)
 	command.Stdin = stream
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -221,11 +326,20 @@ func decodeBars(ctx context.Context, stream io.ReadCloser, width, height int) ([
 	return frames, nil
 }
 
-// parseVideoPlaylist returns the init segment and media segments an HLS media
-// playlist lists, all package file names.
-func parseVideoPlaylist(source io.Reader) (string, []string, error) {
-	var initName string
-	var segments []string
+type videoPlaylistSection struct {
+	init     string
+	segments []string
+}
+
+// parseVideoPlaylistSections associates each media segment with its active initialization map.
+func parseVideoPlaylistSections(source io.Reader) ([]videoPlaylistSection, error) {
+	var sections []videoPlaylistSection
+	var current videoPlaylistSection
+	flush := func() {
+		if len(current.segments) != 0 {
+			sections = append(sections, current)
+		}
+	}
 	scanner := bufio.NewScanner(source)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -233,27 +347,41 @@ func parseVideoPlaylist(source io.Reader) (string, []string, error) {
 		case strings.HasPrefix(line, "#EXT-X-MAP:"):
 			_, rest, found := strings.Cut(line, `URI="`)
 			name, _, closed := strings.Cut(rest, `"`)
-			if !found || !closed {
-				return "", nil, errors.New("video playlist has an invalid init segment")
+			if !found || !closed || strings.ContainsAny(name, "/\\?#") || packageContentType(name) != "video/mp4" {
+				return nil, errors.New("video playlist has an invalid init segment")
 			}
-			initName = name
+			if name != current.init {
+				flush()
+				current = videoPlaylistSection{init: name}
+			}
 		case line == "" || strings.HasPrefix(line, "#"):
 		default:
-			segments = append(segments, line)
+			if current.init == "" || strings.ContainsAny(line, "/\\?#") || packageContentType(line) != "video/iso.segment" {
+				return nil, fmt.Errorf("unexpected package file %q in the video playlist", line)
+			}
+			current.segments = append(current.segments, line)
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	flush()
+	if len(sections) == 0 {
+		return nil, errors.New("video playlist lists no fragmented MP4 segments")
+	}
+	return sections, nil
+}
+
+// parseVideoPlaylist reads the single-map playlists produced by one muxer run.
+func parseVideoPlaylist(source io.Reader) (string, []string, error) {
+	sections, err := parseVideoPlaylistSections(source)
+	if err != nil {
 		return "", nil, err
 	}
-	if initName == "" || len(segments) == 0 {
-		return "", nil, errors.New("video playlist lists no fragmented MP4 segments")
+	if len(sections) != 1 {
+		return "", nil, errors.New("video playlist has multiple initialization maps")
 	}
-	for _, name := range append([]string{initName}, segments...) {
-		if strings.ContainsAny(name, "/\\?#") || packageContentType(name) == "" {
-			return "", nil, fmt.Errorf("unexpected package file %q in the video playlist", name)
-		}
-	}
-	return initName, segments, nil
+	return sections[0].init, sections[0].segments, nil
 }
 
 // sampleSegments picks up to n segments spread evenly over the middle of the

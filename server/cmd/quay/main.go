@@ -4,6 +4,7 @@
 //   - migrate: apply embedded PostgreSQL migrations under an advisory lock
 //   - watch-sync: synchronize watched episodes with an opted-in SerienStream account
 //   - trim-bars: cut black bars burned into already packaged videos out of them
+//   - backfill-fallback: add a low-bandwidth rendition to an existing package
 //   - openapi: emit the deterministic OpenAPI 3.1 contract from registered handlers
 package main
 
@@ -21,12 +22,14 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/BierDav/quay/server/internal/api"
+	"github.com/BierDav/quay/server/internal/artwork"
 	"github.com/BierDav/quay/server/internal/auth"
 	"github.com/BierDav/quay/server/internal/catalog"
 	"github.com/BierDav/quay/server/internal/config"
@@ -53,7 +56,7 @@ func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|openapi> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|backfill-fallback|openapi> [flags]")
 		return 2
 	}
 
@@ -72,10 +75,12 @@ func run() int {
 		err = runWatchSync(ctx, logger, os.Args[2:])
 	case "trim-bars":
 		err = runTrimBars(ctx, logger, os.Args[2:])
+	case "backfill-fallback":
+		err = runBackfillFallback(ctx, logger, os.Args[2:])
 	case "openapi":
 		err = runOpenAPI(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, or openapi)", os.Args[1])
+		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, backfill-fallback, or openapi)", os.Args[1])
 	}
 
 	if err != nil {
@@ -102,6 +107,10 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		avatarCtx, stopAvatars := context.WithCancel(ctx)
+		var avatars sync.WaitGroup
+		avatars.Go(func() { artwork.RunAvatars(avatarCtx, s, cfg.OIDCIssuer, logger) })
+		defer func() { stopAvatars(); avatars.Wait() }()
 	}
 
 	var stoSync *watchsync.Service
@@ -123,7 +132,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 			return openErr
 		}
 		videos = &media.Service{
-			DB: s, Storage: bucket, Limit: cfg.StorageLimit,
+			DB: s, Storage: bucket, Limit: cfg.StorageLimit, FragmentScratch: cfg.FragmentScratch,
 			StreamKey: []byte(cfg.StreamKey), PublicURL: cfg.PublicURL,
 		}
 		if cfg.Drive.Enabled() {
@@ -144,6 +153,17 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		logger.Warn("browser app not found; serving the API only", "dir", cfg.WebDir)
 	}
 	connectHub := connect.NewHub()
+	var processing *media.ProcessingFeed
+	if videos != nil {
+		processing = media.NewProcessingFeed()
+		feedCtx, stopFeed := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			processing.Run(feedCtx, s, logger)
+		}()
+		defer func() { stopFeed(); <-done }()
+	}
 	//nolint:contextcheck // Router binds per-request auth middleware using huma.Context, not startup ctx.
 	handler, _ := api.New(api.Dependencies{
 		Store:   s,
@@ -157,6 +177,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Episodes:       episodes,
 		Home:           homeFeed,
 		Connect:        connectHub,
+		Processing:     processing,
 		Version:        version,
 		Web:            webApp,
 	})
@@ -236,18 +257,19 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
+	packageOnly := cfg.Role == config.WorkerRolePackage
+	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit, PackageOnly: packageOnly}
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
-	logger.Info("quay worker ready", "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
-	skipDone := make(chan struct{})
-	go func() {
-		defer close(skipDone)
-		skipdb.Run(ctx, s, logger)
-	}()
+	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
+	var background sync.WaitGroup
+	if !packageOnly {
+		background.Go(func() { skipdb.Run(ctx, s, logger) })
+		background.Go(func() { artwork.Run(ctx, s, logger) })
+	}
 	videos.RunWorker(ctx, cfg.ScratchDir, logger)
-	<-skipDone
+	background.Wait()
 	return nil
 }
 
@@ -271,26 +293,57 @@ func runTrimBars(ctx context.Context, logger *slog.Logger, args []string) error 
 		}
 		opts.VideoID = &id
 	}
+	videos, scratch, err := openMediaMaintenance(ctx)
+	if err != nil {
+		return err
+	}
+	defer videos.DB.Close()
+	report, err := videos.TrimBars(ctx, scratch, opts, logger)
+	logger.Info("trim-bars finished", "checked", report.Checked, "trimmed", report.Trimmed, "failed", report.Failed, "dry_run", *dryRun)
+	return err
+}
+
+func runBackfillFallback(ctx context.Context, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("backfill-fallback", flag.ContinueOnError)
+	videoID := fs.String("video", "", "ID of the ready video to upgrade")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*videoID)
+	if err != nil || id == uuid.Nil || fs.NArg() != 0 {
+		return errors.New("usage: quay backfill-fallback -video <video-id>")
+	}
+	videos, scratch, err := openMediaMaintenance(ctx)
+	if err != nil {
+		return err
+	}
+	defer videos.DB.Close()
+	published, err := videos.BackfillFallback(ctx, scratch, id)
+	if err != nil {
+		return err
+	}
+	logger.Info("fallback backfill finished", "video_id", id, "published", published)
+	return nil
+}
+
+func openMediaMaintenance(ctx context.Context) (*media.Service, string, error) {
 	cfg, err := config.LoadWorker(nil)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	s, err := store.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
 	bucket, err := s3.Open(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
-	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit}
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, "", err
+	}
+	videos := &media.Service{DB: db, Storage: bucket, Limit: cfg.StorageLimit}
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
-	report, err := videos.TrimBars(ctx, cfg.ScratchDir, opts, logger)
-	logger.Info("trim-bars finished", "checked", report.Checked, "trimmed", report.Trimmed, "failed", report.Failed, "dry_run", *dryRun)
-	return err
+	return videos, cfg.ScratchDir, nil
 }
 
 func runWatchSync(ctx context.Context, logger *slog.Logger, args []string) error {

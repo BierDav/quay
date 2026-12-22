@@ -1,0 +1,147 @@
+package quay.ui.shared.screens
+
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import quay.ui.i18n.quayString
+import quay.ui.resources.Res
+import quay.ui.resources.profiles_add
+import quay.ui.resources.profiles_body
+import quay.ui.resources.profiles_title
+import quay.ui.shared.tv.tvSnapScroll
+
+/** The tag of [profile]'s tile in [SharedProfilePickerScreen]. */
+fun profileTileTag(profile: ProfileChoice): String = "profile-${profile.server}-${profile.id}"
+
+/** The tag of the picker's tile that signs in another profile. */
+const val ADD_PROFILE_TAG = "profile-add"
+
+/**
+ * "Who's watching?": the profiles signed in on this device, each opened with [onPick], and [onAdd] to sign in another
+ * one. Each profile keeps its own session, so picking one opens only that profile's library, progress and devices.
+ */
+@Composable
+fun SharedProfilePickerScreen(
+    profiles: List<ProfileChoice>,
+    onPick: (ProfileChoice) -> Unit,
+    onAdd: () -> Unit,
+    modifier: Modifier = Modifier,
+    error: String? = null,
+) {
+    Surface(modifier = modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            val scroll = rememberScrollState()
+            Column(
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                    .tvSnapScroll(scroll, Orientation.Vertical).verticalScroll(scroll).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    quayString(Res.string.profiles_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    quayString(Res.string.profiles_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                FlowRow(
+                    modifier = Modifier.padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    profiles.forEach { profile ->
+                        ProfileTile(
+                            name = profile.name,
+                            onClick = { onPick(profile) },
+                            modifier = Modifier.testTag(profileTileTag(profile)),
+                        ) {
+                            Text(
+                                profile.name.trim().firstOrNull()?.uppercase() ?: "?",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                    ProfileTile(
+                        name = quayString(Res.string.profiles_add),
+                        onClick = onAdd,
+                        modifier = Modifier.testTag(ADD_PROFILE_TAG),
+                        badge = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(36.dp))
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileTile(
+    name: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badge: Color = MaterialTheme.colorScheme.primaryContainer,
+    face: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.width(TILE_WIDTH),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(shape = CircleShape, color = badge, modifier = Modifier.size(88.dp)) {
+                Box(contentAlignment = Alignment.Center) { face() }
+            }
+            Text(
+                name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+private val TILE_WIDTH = 128.dp

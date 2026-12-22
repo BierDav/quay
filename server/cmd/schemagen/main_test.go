@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -167,11 +169,8 @@ func TestProjectIndexColumnsPreservesSyncedPrefixBeforeID(t *testing.T) {
 	}
 }
 
-// TestSyncConfigKeepsProcessingApartFromPlayableVideos checks what clients get
-// of videos that are not ready: their own table in the shared library stream,
-// without upload internals, while videos still only syncs playable ones.
-func TestSyncConfigKeepsProcessingApartFromPlayableVideos(t *testing.T) {
-	t.Parallel()
+// TestSyncConfigExcludesLiveProcessing keeps transient state out of offline clients.
+func TestSyncConfigExcludesLiveProcessing(t *testing.T) {
 	specs, err := loadSyncSpecs("../../../sync/sync-config.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -181,21 +180,45 @@ func TestSyncConfigKeepsProcessingApartFromPlayableVideos(t *testing.T) {
 		byTable[spec.Name] = spec
 	}
 
-	videos, processing, titles := byTable["videos"], byTable["video_processing"], byTable["titles"]
+	videos := byTable["videos"]
 	if videos.WhereClause != "state = 'ready'" {
 		t.Fatalf("videos sync %q, want only ready videos", videos.WhereClause)
 	}
-	if processing.Stream != titles.Stream || processing.WhereClause != titles.WhereClause {
-		t.Fatalf("video_processing syncs in %s where %q, want what titles sync in (%s where %q)",
-			processing.Stream, processing.WhereClause, titles.Stream, titles.WhereClause)
-	}
-	want := []string{"id", "title_id", "episode_id", "state", "stage", "progress", "created_at", "updated_at"}
-	if strings.Join(processing.Columns, ",") != strings.Join(want, ",") {
-		t.Fatalf("video_processing syncs %v, want %v", processing.Columns, want)
+	if _, ok := byTable["video_processing"]; ok {
+		t.Fatal("video_processing must be delivered over the live connection")
 	}
 	for _, column := range videos.Columns {
 		if column == "uploaded_by" || column == "file_name" || column == "error" || strings.HasPrefix(column, "s3_") {
 			t.Fatalf("videos sync the upload detail %s", column)
 		}
+	}
+}
+
+func TestLibraryImagePlaceholders(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../sync/sync-config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, err := parseSyncConfigYAML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]struct{ stream, filter string }{
+		"image_placeholders":         {"library", "in_library = true AND blurhash IS NOT NULL"},
+		"profile_image_placeholders": {"profile", "profile_id = auth.user_id() AND blurhash IS NOT NULL"},
+	}
+	for _, spec := range specs {
+		want, ok := expected[spec.Name]
+		if !ok {
+			continue
+		}
+		if spec.Stream != want.stream || !slices.Equal(spec.Columns, []string{"id", "path", "blurhash"}) || spec.WhereClause != want.filter {
+			t.Fatalf("unexpected artwork sync scope or columns: %+v", spec)
+		}
+		delete(expected, spec.Name)
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing artwork stream queries: %v", expected)
 	}
 }

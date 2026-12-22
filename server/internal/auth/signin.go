@@ -124,8 +124,9 @@ func (s *SignIn) allowedRedirectURI(raw string) bool {
 	return u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Port() != "" && u.Path == "/auth" && u.RawQuery == "" && u.Fragment == ""
 }
 
-// Begin persists a PKCE challenge and returns the browser authorization URL.
-func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge string) (string, error) {
+// Begin persists a PKCE challenge and returns the browser authorization URL. A prompt of "login" asks the identity
+// provider to sign in afresh rather than reuse the account it remembers, so another one can be added as a profile.
+func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge, prompt string) (string, error) {
 	if !s.allowedRedirectURI(redirectURI) {
 		return "", api.ErrSignInState
 	}
@@ -141,6 +142,9 @@ func (s *SignIn) Begin(ctx context.Context, redirectURI, challenge string) (stri
 		RedirectUri: redirectURI, ExpiresAt: time.Now().Add(oidcStateTTL),
 	}); err != nil {
 		return "", err
+	}
+	if prompt == "login" {
+		return s.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.SetAuthURLParam("prompt", "login")), nil
 	}
 	return s.oauth.AuthCodeURL(state, oidc.Nonce(nonce)), nil
 }
@@ -166,9 +170,10 @@ func (s *SignIn) Callback(ctx context.Context, state, code string) (string, erro
 		return "", err
 	}
 	subject, claims, err := s.verifyAccount(ctx, code, pending.Nonce)
-	if errors.Is(err, api.ErrSignInAccess) && pending.RedirectUri == s.webRedirect {
-		// The browser app shows the denial itself; the apps get it from finishLogin's quay:// fallback.
-		return s.webRedirect + "?" + url.Values{"error": {"access_denied"}}.Encode(), err
+	if errors.Is(err, api.ErrSignInAccess) && pending.RedirectUri != "" {
+		// Each app hears of the denial where it waits for the sign-in: the phone at quay://auth, the browser app at
+		// the server root, and the Mac at its own page on 127.0.0.1.
+		return pending.RedirectUri + "?" + url.Values{"error": {"access_denied"}}.Encode(), err
 	}
 	if err != nil {
 		return "", err

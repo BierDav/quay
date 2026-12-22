@@ -33,10 +33,9 @@ and fall back to the other, then to the original title.
 | `titles` | `id`, `kind` (`movie`/`show`), `tmdb_id`, `imdb_id`, `original_title`, `original_language`, `name`, `overview`, `tagline`, `genres`, `year`, `runtime_minutes`, `poster`, `backdrop`, `logo`, `status` (ended, returning), `fetched_at`, `added_at` | unique `(kind, tmdb_id)`. Only titles somebody added. |
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
-| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
-| `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown) | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, the worker the stage and its progress (at most every 2 s, per 1 %); gone once the video is ready |
+| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
+| `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
-| `skip_segments` | `id` plus SkipDB's dump as it is: `imdb_id`, `season`, `episode`, `segment_type`, `start_ms`, `end_ms`, `duration_ms`, `score` | replaced daily |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
@@ -71,7 +70,7 @@ codegen, and testing architecture.
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
 | Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
 | Streaming | `GET /stream/{token}/{file}` |
-| Connect | `GET /v1/connect/events` (Server-Sent Events), `GET /v1/connect/devices`, `PUT /v1/connect/devices/{id}/playback`, `POST /v1/connect/devices/{id}/commands`, `PUT /v1/connect/active`, `POST /v1/connect/transfer` |
+| Connect | `GET /v1/connect/socket` (WebSocket), `GET /v1/connect/events` (Server-Sent Events), `GET /v1/connect/devices`, `PUT /v1/connect/devices/{id}/playback`, `POST /v1/connect/devices/{id}/commands`, `PUT /v1/connect/active`, `POST /v1/connect/transfer` |
 
 Every endpoint needs a bearer token except `/livez`, `/readyz`,
 `/.well-known/jwks.json`, the browser sign-in/pairing pages,
@@ -129,28 +128,71 @@ kind of token, and signing out a device is deleting a row.
 ## Upload and packaging
 
 ```
-uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
-         ── PATCH /v1/uploads/{id} (Upload-Offset, chunks of 64 MiB; HEAD to resume)
-                    │ server: each chunk is one part of an S3 multipart upload
+uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
+         ── PATCH /v1/uploads/{id} (Upload-Offset, up to 64 MiB per request; HEAD to resume)
+                    │ server: each chunk is an object of its own
                     ▼
-            S3 uploads/<video id>          videos.state = queued, NOTIFY
-                    │
-   worker ── claims the job ── ffprobe ─► plan ─► ffmpeg (reads the upload over HTTP from S3)
-                    │                                   │ HLS into its scratch
-                    ▼                                   ▼
-            deletes uploads/<id>  ◄── state = ready ── S3 videos/<video id>/
-                                      older video of the slot deleted, markers set
+            S3 uploads/<video id>.chunks/000000, 000001, …
+                    │ first chunk in: a worker claims it (live)      last chunk in: queued, NOTIFY
+                    ▼
+   worker ── reads the chunks front to back, waiting for each ── ffprobe ─► plan ─► ffmpeg
+                    │                                   │ EVENT playlists into its scratch
+                    ▼                                   ▼ every finished segment, then the playlists
+            deletes the chunks  ◄── state = ready ── S3 videos/<video id>/<attempt>/ ◄── players
+                                      playlists VOD, older video of the slot deleted, markers set
 ```
 
-- **Upload:** resumable, in the style of tus. The server writes nothing to
-  local disk: every chunk goes straight into an S3 multipart upload under
-  `uploads/`, and a client that lost the connection asks with `HEAD` and
-  carries on from the last complete chunk. When the last byte is in, the
-  server completes the object and queues the video. Quay refuses an upload
-  that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`, summed
-  from `videos.size_bytes`; an upload counts twice until it is packaged).
+- **Upload:** tus 1.0 with the creation extension. Use OPTIONS on
+  /v1/uploads for discovery. Send Tus-Resumable: 1.0.0 on POST, HEAD and
+  PATCH. Creation takes Upload-Length and base64-encoded Upload-Metadata
+  entries named titleId, filename, optional episodeId and optional clientKey.
+  A repeated clientKey returns the same Location for a matching upload.
+  PATCH takes application/offset+octet-stream at the offset returned by
+  HEAD. The server writes no source bytes to
+  local disk: every chunk goes straight into S3 as an object of its own
+  under `uploads/<id>.chunks/`, and a client that lost the connection asks
+  with `HEAD` and carries on from the last complete chunk (a chunk sent
+  again replaces the one stored). When the last byte is in, the server
+  queues the video. Uploads begun before chunks were stored on their own
+  (one S3 multipart upload, `s3_upload_id`) finish as they began, and are
+  packaged once complete. Quay refuses an upload
+  that would take the bucket past its limit (`QUAY_STORAGE_LIMIT`). Each
+  unfinished upload reserves its declared size for the package. Ordinary
+  uploads reserve the same amount again for the source stored in S3.
+  Fragmented uploads reserve up to 128 MiB extra for the opening batches,
+  capped at the declared upload size. Ready videos count at their actual
+  package size.
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
+- **Packaging while it uploads:** besides the queue, every worker packages
+  one upload at a time as it arrives. It claims an upload once its first
+  chunk is in (the video stays `uploading`; `live_packaging` true) under
+  a 3-minute lease it renews every 30 s, so another worker carries on
+  promptly after one dies, serves
+  the chunks to ffmpeg on the loopback interface as one file whose reads
+  wait for the next chunk, and has ffmpeg read it front to back
+  (`-seekable 0`) into EVENT playlists. Every 500 ms it checks for and stores each segment
+  that a playlist lists (ffmpeg lists one once it is complete), then the
+  playlists (without `#EXT-X-ENDLIST`, which only finishing adds, once
+  the worker checked that it read the whole upload), then the master
+  playlist, and records how many seconds play
+  (`video_processing.playable_seconds`, beside the probe's
+  `duration_seconds`). ffmpeg writes the master playlist only at the end,
+  once it measured each variant's bandwidth, so until then the worker
+  stores one with the same variants and a bandwidth estimated from the
+  upload's size. When the last chunk arrives the video turns `packaging`
+  under the same attempt; once ffmpeg ends, the playlists become VOD,
+  subtitles are added, the rest is stored, and the video is `ready` at the
+  prefix it played from. The worker checks the opening for black bars
+  before making the first segment and keeps the same crop throughout
+  both renditions. Matroska and WebM,
+  MPEG-TS and MP4 with its index (`moov`) first can be read front to back;
+  any other source (an MP4 with its index at the end, AVI) is released at
+  once (`live_packaging` false) and packaged from the queue once complete.
+  An upload with no new chunk for 10 minutes is released the same way. A
+  released attempt does not count against the three, and its prefix is
+  deleted. Players read the package of a live attempt through `/stream`
+  like any other; archive and eviction only ever see `ready` packages.
 - **Worker:** `quay worker`, the same image as a second Deployment, so
   packaging never slows the API and can run on the node with the most CPU.
   It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
@@ -158,29 +200,62 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   ahead, so a new season's first episode does not wait for a whole season
   queued before it) and keeps a lease on it; a worker that dies leaves the lease to run out,
   and the job starts again from the upload (three attempts, then `failed`).
-  `ffprobe` and `ffmpeg` read the upload through a short-lived internal S3
-  URL with range requests, so the worker's scratch only holds the output.
+  `ffprobe` and `ffmpeg` read the upload with range requests from S3 (the
+  chunks served on the loopback interface, or a short-lived internal S3 URL
+  for an upload from before chunks), so the worker's scratch only holds the
+  output.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
   and Dolby Vision metadata kept). Anything else is encoded to H.264
   (`libx264 -crf 20`), which should be rare. Every video also gets a 720p
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
   and some minutes of CPU per film.
-- **Black bars:** bars burned into the picture (a 2.39:1 film letterboxed
-  in a 16:9 frame, a 4:3 show pillarboxed) are cut out, so the video's
-  shape is the picture's and players never show them. After the remux the
-  worker decodes the keyframes of 40 segments spread over the middle 80 % of
-  the video and measures the dark band at each edge. An edge is a bar when
-  90 % of the frames are dark at least that far and half of them end their
-  dark band on that line (dark scenes end theirs anywhere, so they never
-  crop), and only pairs of bars are cut. A video with bars is packaged again
-  with the picture alone encoded (`libx264 -crf 18`, or `libx265 -crf 20`
-  for HEVC in 10 bits): cropping flags in the H.264/HEVC headers would keep
-  the copy, but Apple's decoders ignore their offsets. `videos.crop` keeps
-  the rectangle and `crop_checked_at` when it was looked for; `quay
-  trim-bars [-dry-run] [-video id] [-limit n] [-recheck]` does the same for
-  videos packaged before, from their stored package, and swaps the new
-  package in (the archive then copies it anew).
+- **Black bars:** Quay looks for black bars burned into the picture, such
+  as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
+  Before publishing, Quay samples keyframes from the opening,
+  skipping the first ten seconds and spacing samples at least three seconds
+  apart. It needs six pictures with visible content. Shorter uploads use
+  the pictures available when they finish. An opening that fills the whole
+  sample can still have a different shape from the rest of the film.
+  - The worker samples the first 75 seconds and reports `analyzing` while
+    the opening arrives. It allows
+    three minutes overall and waits up to 35 seconds for each missing chunk.
+    If either limit expires, packaging continues with the full picture.
+  - For `fmp4-fragments-v1` uploads the first PATCH contains only the MP4
+    initialization. Quay saves the opening media batches under the upload's
+    chunk prefix and commits their offsets without advertising playback.
+    Quay waits for 40 seconds of video or the end of the upload. With
+    14-second batches the third media PATCH publishes all 42 seconds.
+    The sample gets up to 15 seconds of the two-minute PATCH budget.
+    To keep the opening encode within that budget, Quay only crops H.264
+    up to 1920×1080 when the combined opening covers at most 45 seconds.
+    HEVC, larger sources and longer openings keep the full picture on
+    this path. The worker retains its wider codec and resolution support.
+    The checkpoint keeps the decision for every subsequent batch.
+    Quay holds at most 32 batches or 128 MiB. If another batch would exceed
+    either limit before the sample is complete, playback starts with the
+    full picture. Successful publication schedules cleanup of the held
+    batches in the same transaction. Failed requests can replay them, and
+    abandoned uploads use the usual chunk cleanup.
+  - Quay decodes each sample to grey and measures the dark band at each
+    edge. An edge is a bar when 90 % of frames are dark at least that far
+    and half end their dark band on that line. Only pairs of bars are cut.
+    For a live decision every sampled picture must also fit inside the
+    proposed crop. Quay encodes the cropped picture from the first segment
+    in both renditions (`libx264 -crf 18` for the main rendition, or
+    `libx265 -crf 20` for HEVC, retaining 10-bit video). Dolby Vision
+    keeps its bars. Live detection also skips videos with a display matrix
+    because rotation can change the coordinates of the crop.
+  - Once the package is complete Quay checks keyframes from up to 40
+    segments spread over the middle 80 % of the video, sampling shorter
+    videos whole. A seekable upload with nothing published can still be
+    packaged again. Published segments stay in place for existing players.
+    `videos.crop` keeps the rectangle applied to the original picture.
+    A timed-out or insufficient live sample, an inconclusive final check or
+    remaining removable bars leave `crop_checked_at` empty for
+    `quay trim-bars [-dry-run] [-video id] [-limit n] [-recheck]`.
+    That command checks stored packages and swaps in a cropped replacement
+    when needed. The archive then copies it anew.
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
   - `stereo`: AAC for every track (copied if it already is AAC, otherwise
@@ -198,11 +273,13 @@ uploader ── POST /v1/uploads {titleId, episodeId?, fileName, size}
   Tesseract (language data for the track's language) into WebVTT and marked
   `ocr`, since HLS players only show text.
 - **Output:** HLS v7, fMP4 segments of about 6 s, a VOD playlist per
-  rendition and `master.m3u8`, all with relative URIs. Nothing is ever
-  encoded while playing.
-- **Done:** the worker uploads the package to `videos/<video id>/`, marks the
-  video `ready`, deletes the upload and an older video of the slot, and sets
-  the skip markers ([Skip markers](#skip-markers)).
+  rendition and `master.m3u8`, all with relative URIs (EVENT playlists
+  while a package is published as it is made). Nothing is ever encoded
+  while playing.
+- **Done:** the worker uploads the package to `videos/<video id>/<attempt>/`
+  (segments first, the master playlist last), marks the video `ready`,
+  deletes the upload's chunks and an older video of the slot, and sets the
+  skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
   pack and the row; the slot stays.
 
@@ -230,8 +307,8 @@ playback of an evicted package ── each file is a ranged read of the pack
   (`supportsAllDrives`, an OAuth refresh token), about 0.5-2 s to the first
   byte and a 6 s segment in 2-3 s. Through rclone's union and `serve s3`
   the same read took 11-36 s, too slow for playback.
-- **Evict:** whenever S3 (packages not evicted, plus twice every unfinished
-  upload) is over the limit, the worker deletes the archived package played
+- **Evict:** whenever cached packages and unfinished upload reservations
+  exceed the limit, the worker deletes the archived package played
   longest ago from S3. Packages not archived yet are never evicted; they
   still count against the limit for new uploads.
 - **Play:** `POST /v1/videos/{id}/playback` marks the package played. If it
@@ -251,13 +328,23 @@ playback of an evicted package ── each file is a ranged read of the pack
   Drive.
 - **Delete:** a removed video's pack goes into `archive_cleanup`, which the
   worker deletes from Drive.
+- **One archiver:** only the worker with `QUAY_WORKER_ROLE=all` (the
+  default) archives, restores and evicts; two would upload a pack to Drive
+  twice, restore a package twice, or evict one the other is restoring. Its
+  Deployment has one replica and the `Recreate` strategy, so a new one
+  starts only once the old one is gone. Workers with
+  `QUAY_WORKER_ROLE=package`, in a Deployment of their own, add packaging
+  capacity only.
 
 ## Playback
 
 S3 is never reachable from outside, so Quay serves the files itself.
 
 1. The app calls `POST /v1/videos/{id}/playback` and gets
-   `/stream/<token>/master.m3u8` and the saved position.
+   `/stream/<token>/master.m3u8` and the saved position. A video whose
+   package is still being made plays too once some of it is published
+   (`playable_seconds` > 0): the response says `live` and gives the whole
+   video's `durationSeconds`.
 2. The token is an HMAC over video, profile and expiry (12 h), so the
    stream URL works in any player without custom headers (ExoPlayer,
    AVPlayer, a cast receiver), and the relative URIs in the playlists carry
@@ -268,6 +355,19 @@ S3 is never reachable from outside, so Quay serves the files itself.
 4. The app reports progress every 10 s and on pause and stop
    (`PUT /v1/progress`). Past 90 %, or once in the outro, a slot counts as
    watched.
+5. A live package has EVENT playlists that grow until they end. The apps
+   offer Play as soon as the live connection reports a playable segment
+   (with the upload's progress beside it), start from the saved position or
+   the start rather than the end, show the whole video's duration on the
+   seek bar, and keep seeks a few seconds short of the end of what exists.
+   When playback reaches that end, the player waits for more rather than
+   failing: Android gives such a playlist 100 target durations (ten minutes,
+   as long as the worker waits on the upload) before it counts as stuck,
+   where Media3 would give up after 3.5.
+   Media3 and AVPlayer reload the playlists themselves; the stream cache
+   reads them again whenever the player asks and every second, and fetches
+   ahead only the segments they list. Such a video is neither downloaded
+   nor cast until it is ready. Its subtitles join once it is ready.
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
@@ -279,16 +379,12 @@ Quay Connect works like Spotify Connect: every signed-in app is a device
 that the profile's other apps see and control, wherever they are, since
 the server relays everything (no LAN discovery).
 
-- **Presence:** an app is online while its event stream is open
-  (`GET /v1/connect/events?id=&name=&kind=`, Server-Sent Events, a comment
-  every 15 s). The stream sends `devices`, every online device of the
-  profile with what it plays, whenever that changes, and `command` for each
-  command sent to it. Devices are kept in memory per profile and never
-  written to PostgreSQL; one profile never sees another's. The server
-  checks the stream's token again every 5 minutes and ends the stream once
-  it is revoked or expired, and drops a client that takes more than 10 s to
-  take an event. The apps reconnect when a stream ends or stays silent for
-  45 s.
+- **Presence:** an app opens a WebSocket at /v1/connect/socket and sends
+  its session token in the first frame. The socket relays device presence,
+  playback commands and the library's live processing state. The server
+  rechecks the token every five minutes and sends a heartbeat every 15 s.
+  The client reconnects after a disconnect or 45 s of silence. The Connect
+  bar shows the local device name with “Offline” while disconnected.
 - **State:** a device reports what it plays (`PUT …/playback`: title,
   episode, video, position, duration, paused, volume) on every change and
   every 5 s while playing. Others advance the position themselves from the
@@ -303,6 +399,10 @@ the server relays everything (no LAN discovery).
   source stops). Until a device told to stop reports that nothing plays,
   the server ignores its reports of playback, so one already on its way
   cannot take playback back.
+  A device reconnecting during local playback only claims the active
+  session when it is vacant. A paused player holds its claim until it
+  closes. When it closes, one waiting device can claim the session and
+  share the playback it already has open.
 - **Commands:** play (title, episode, video, position), pause, resume, seek
   and stop. The target applies each to its own player and reports its new
   state.
@@ -327,20 +427,15 @@ English-language shows, and 60 % of them record the duration of the video
 they were timed on. Android shows **Skip intro** when playback reaches a
 matched or manually marked intro.
 
-- **Sync:** once a day the server downloads the dump
-  (`releases/download/data-latest/skipdb-dump.json`, a few MB). The worker
-  caches it in memory and matches approved intro timings to ready videos
-  in the background without sending viewing activity to SkipDB.
-- **Matching:** timings depend on the release (a German broadcast, a
-  streaming copy and a Blu-ray of the same episode differ by seconds), so for
-  each type the segment whose recorded duration is closest to the video's is
-  taken:
-  - within 2 s: as it is;
-  - longer or shorter by up to 30 s: shifted by the difference, assuming an
-    extra or missing logo at the start (SkipDB's own rule);
-  - about 4.1 % shorter: a PAL release (25 instead of 23.976 frames per
-    second), so the times are scaled;
-  - otherwise, or without a recorded duration: not used.
+- **Sync:** the worker queries the live SkipDB API in the background using the
+  IMDb ID, episode numbers and runtime of ready videos. It caches the result
+  for 30 minutes per lookup and saves matched markers in PostgreSQL.
+  Playback history and user information stay in Quay.
+- **Matching:** SkipDB picks the intro and outro for the requested runtime and
+  adjusts them for short differences between cuts. For a result SkipDB returns
+  as out of range, Quay still checks for a PAL speedup or a runtime difference
+  of up to 30 seconds. A match needs a comparable source runtime and timestamps
+  within the video.
 
   The IMDb ID comes from TMDB; seasons and episodes are matched by number,
   which fits all but shows that TMDB and IMDb number differently.
@@ -448,6 +543,26 @@ and macOS.
   inside the safe area, past a display cutout and between the system bars,
   while the scrim and the pages run under the cutout to the physical edge.
   Pages start their content beside the rail through `LocalPagePadding`.
+- **Coming back after a restart:** each app keeps, per server and profile
+  and on the device only (SharedPreferences, a file in the Mac's
+  Application Support, `localStorage`), its open pages, how far each is
+  scrolled (and the key of the row at the top), the season and search on
+  them, the item focused on a TV, and the open player's video, position and
+  whether it played (`UiStateKeeper`). It saves on every navigation, once a
+  scroll settles, every few seconds while a video plays, at once on play
+  and pause, and on the way down, when it also notes the time it went down
+  (Android: the last activity stopping; the Mac: the window closing and
+  again the JVM shutdown hook for the fleet's SIGTERM; the browser:
+  `pagehide`). Writes are numbered so a save that overlaps the shutdown
+  hook never replaces what the hook wrote. On launch the pages and the
+  player come back; the player plays on by itself only if it was playing
+  and the app went down at most a minute ago (the fleet's update restart),
+  and otherwise, or with no exit on record (a crash), opens paused where it
+  was. A title or video gone since (or that the server says is gone) is
+  left out; state that can't be read, or that another version wrote, is
+  ignored and the app opens on Home. Downloads note on disk that they are
+  wanted as they are queued and carry on after a restart from wherever
+  they waited; ones that failed or were removed stay so.
 - **Playback:** Media3 ExoPlayer on Android (HLS, surround passthrough,
   picture-in-picture); on macOS AVPlayer through Nucleus's media player
   (`VideoPlayerSurface`, zero-copy GPU video), since Compose Desktop has
@@ -518,7 +633,7 @@ server/                 Go module, one binary `quay` (server | worker | migrate 
     media/              worker: ffprobe, packaging plan, ffmpeg, OCR, HLS output
     model/              shared domain value types (sqlc + Huma)
     s3/                 multipart uploads, internal range reads, stream proxy
-    skipdb/             dump sync and marker matching
+    skipdb/             live marker sync and matching
     store/              pgx pool, sqlc queries, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
       migrations/       SQL, embedded, applied with goose under an advisory lock (linted with squawk)
       sqlcgen/          generated type-safe query code from sqlc
@@ -577,8 +692,9 @@ scale and fail over by replica count alone.
   the callback may land on a different replica than the login.
 - **Sessions and API tokens** are looked up by hash in PostgreSQL; stream
   tokens are HMACs every replica can check with the shared key.
-- **Uploads** go chunk by chunk into S3 multipart uploads, so each chunk may
-  reach a different replica.
+- **Uploads** go chunk by chunk into S3, one object per chunk, so each
+  chunk may reach a different replica, and a worker on any node can read
+  each chunk as soon as it is stored.
 - **Jobs** are claimed with `FOR UPDATE SKIP LOCKED` and leases; periodic
   tasks (TMDB refresh, SkipDB sync, expiring rows and abandoned uploads) run
   on whichever replica holds a PostgreSQL advisory lock.
@@ -586,7 +702,14 @@ scale and fail over by replica count alone.
   streams catalog and progress changes directly to all connected apps;
   PostgreSQL `LISTEN`/`NOTIFY` wakes `quay worker` replicas when new upload
   jobs are queued.
+- **Workers** package one queued video each at a time, plus one upload
+  still arriving ([Packaging while it uploads](#upload-and-packaging)), so
+  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting and the
+  SkipDB sync run only in the single `all` worker ([Archive](#archive));
+  `package` workers only package and delete scheduled S3 objects (a second
+  delete changes nothing).
 - **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
+  Each job packages into a directory of its own there.
 
 ## Configuration
 
@@ -599,6 +722,7 @@ scale and fail over by replica count alone.
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
+| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) or `package` (packages only; any number); other values stop the worker at startup |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |

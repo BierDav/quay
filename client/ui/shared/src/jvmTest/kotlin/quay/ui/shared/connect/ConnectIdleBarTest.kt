@@ -35,10 +35,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.navigationevent.NavigationEventInput
@@ -147,11 +147,12 @@ internal class ConnectIdleBarTest : ConnectOverlayHarness() {
         }
 
     @Test
-    fun `the bar hides while this device is offline`() = runDesktopComposeUiTest(420, 860) {
+    fun `the bar shows the local device while offline`() = runDesktopComposeUiTest(420, 860) {
         val f = overlay(wide = false, playback = null)
         onNodeWithTag(BAR_TAG).assertExists()
         f.host.connect.stop()
-        waitUntil(timeoutMillis = 3_000) { !exists(BAR_TAG) }
+        waitForIdle()
+        onNodeWithTag(DEVICE_LINE_TAG, useUnmergedTree = true).assert(hasText("Pixel · Offline"))
         f.scope.cancel()
     }
 
