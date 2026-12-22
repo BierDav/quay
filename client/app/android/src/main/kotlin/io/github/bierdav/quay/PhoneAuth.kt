@@ -336,7 +336,7 @@ internal class PhoneAuth(
                     )
                     closeProfile()
                 }
-                // Named after the profile alone: the same one, signed in under another address of its server, uses it too.
+                // Named after the profile alone: the same one, signed in at another address, uses it too.
                 if (left.profiles.none { it.profileId == session.profileId }) {
                     SQLiteDatabase.deleteDatabase(
                         File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
