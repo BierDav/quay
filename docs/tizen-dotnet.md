@@ -27,8 +27,8 @@ today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv
 │        ▼                                                                                     │
 │ one native library (.so), compiled ahead of time by NativeAOT with its own .NET runtime      │
 │   Quay.Tizen.dll ← DotKt (FIR → BIR → CIR → CIL), DotKt.Sdk.Mpp                              │
-│     common:  Quay's commonMain of core/api, core/data, core/player, core/ui, ui/shared,      │
-│              ui/player + Gradle-generated sources (OpenAPI, SQLDelight, Compose Res)         │
+│     common:  Quay's commonMain of core/api, core/data, core/telemetry, core/player,          │
+│              core/ui, ui/shared, ui/player + Gradle-generated sources (OpenAPI, …)           │
 │     clrMain: CLR actuals + TV wiring (QuayTizenRemote, TvHost, QuayTizenApp)                 │
 │   clrLib:    SQLDelight, SQLite driver, PowerSync façade                                     │
 │   DotKtX.*:  Compose, lifecycle, navigation3, ktor, koin, coil, kotlinx.serialization, …     │
@@ -62,13 +62,12 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
   opening a profile's database fails with "Missing projected member Contains", and `sortedBy`, `last { … }`, `removeAll { … }` and
   many more throw too, all only in the native program.
   - `eng/AotRoots.targets` runs the tool for all three native test programs. **The TV's library must import it as well**; there is no
-    project for that yet. It passes every Kotlin assembly: each brings its own enums, which need code of their own in lists. For
-    all of Quay that is 81 assemblies, 31 of them with about 200 enums, and 4,600 methods instead of 2,100.
+    project for that yet. It names Quay's own assemblies and kotlinx.serialization's, whose enums and value classes then get code of
+    their own in lists and maps. Naming all libraries only makes the program bigger.
   - `eng/MissingMembers.cs` ends a native test program with an error on any "Missing … member" and "missing native code" message,
     also when the code caught the exception.
-  - **Still missing in all of DotKt:** sorting a list or set *of an enum* throws. Quay's shared code never does that (searched on
-    2026-12-22): its 8 places that sort take classes or map entries. A fix for the tool is being tested.
-  That program is 40 MB. The TV should root less.
+  - Sorting a list or set *of an enum* threw until dotktx.compose.tizen#9. Quay's shared code never does that (searched on
+    2026-12-22): its 8 places that sort take classes or map entries.
 
 ### Parts
 
@@ -104,7 +103,7 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
   - The Compose and kotlinx.serialization compiler plugins come with `DotKtX.AndroidX.Compose.Compiler` and
     `DotKtX.Serialization.Core`.
   - The result is one assembly, `Quay.Tizen.dll`. DotKt's MPP is single-target and flat (no `-Xfragments`),
-    so all six modules become one module. `internal` spans them, which is harmless, but two modules must not
+    so all seven modules become one module. `internal` spans them, which is harmless, but two modules must not
     declare the same top-level file-facade class (same package and file name). None do today.
   - DotKt has no stable binary interface: every library in the app must be built with the same DotKt version. Wave 3
     uses 0.9.41, and `eng/fetch-ports.py` skips packages built with another one.
@@ -112,7 +111,7 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
 ## Dependency matrix
 
 Every library in `client/gradle/libs.versions.toml` that the shared modules (`core/api`, `core/data`,
-`core/player`, `core/ui`, `ui/shared`, `ui/player`) or a TV app use. Owner means the workstream porting it in
+`core/telemetry`, `core/player`, `core/ui`, `ui/shared`, `ui/player`) or a TV app use. Owner means the workstream porting it in
 the current program. Package ids follow `DotKtX.<PascalCase root package>`, and
 `client/app/tizen/Directory.Build.props` lists them as `QuayClrPackage` items. The status is that of 2026-12-22; the
 summary of each CI run lists the packages that exist and the DotKt version they were built with. A port built with
@@ -355,12 +354,12 @@ Checked against `docs/user/supported-features.md` and `docs/user/kotlin-on-clr-d
 | `String.format` (Java `%d` style) | **none** in commonMain (tests only) | ⚠️ .NET composite format | No impact. |
 | `Regex` | 6 files | ✅, with documented option differences | Check the patterns used for HLS playlist parsing (`core/data/download`). |
 | User `CharSequence`/`Appendable` implementations | none | ❌ | No impact. |
-| `internal` across modules | 6 modules in one assembly | `internal` = assembly | No impact: everything compiles into one assembly. |
+| `internal` across modules | 7 modules in one assembly | `internal` = assembly | No impact: everything compiles into one assembly. |
 | Flat MPP (no intermediate source sets) | Quay uses `commonMain` + per-platform sets only | ✅ flat split only | No impact (no `nonWebMain`-style intermediate sets in these modules). |
 
 ### Booleans and decimals as text
 
-DotKt prints `true` as `True` and `2.0` as `2`, by design. A search of the compiled code of all six modules (JVM bytecode, where
+DotKt prints `true` as `True` and `2.0` as `2`, by design. A search of the compiled code of all seven modules (JVM bytecode, where
 every conversion names its type, boxed values included) found two places outside logs and `toString()` of data classes:
 
 - **`CatalogApi.listTitles`** in the generated client sent `available=True`. The server's Go parser happens to accept
@@ -375,7 +374,7 @@ JSON is not affected: kotlinx.serialization writes `true` and `90.0`.
 
 The shared code stays as it is: the fixes should go into DotKt. The sites are from a source search on 2026-12-22.
 `find-dotkt-bugs.py` scans the compiler's own output and `check-il.py` verifies the compiled assembly with ILVerify; CI runs both on
-all six modules. Loops and mixed widths need the first, wrong values the second.
+all seven modules. Loops and mixed widths need the first, wrong values the second.
 
 **The three that matter most:**
 
@@ -383,14 +382,14 @@ all six modules. Loops and mixed widths need the first, wrong values the second.
   delegate is needed: "Object of type 'ComposableLambdaImpl' cannot be converted to type 'System.Func`4'". A program with nothing but
   an `entryProvider` fails the same way. A `val` for the lambda, `addEntryProvider` and an own inline function don't help, so this
   needs a fix in DotKt or the Compose port.
-- **Compiling all six modules is a matter of luck.** The compiler mixes up local variables of different files
+- **Compiling all seven modules is a matter of luck.** The compiler mixes up local variables of different files
   ([clr-notes.md](clr-notes.md)), so a harmless source change can stop the build. core/* alone compiles.
 - **`a ?: b` makes 12 methods invalid,** the only ones of 13,521 that .NET's JIT refuses. They include `heroWatch`,
   `PlayerScaffold`, opening a video and `QuayUploadConnector.uploadTransaction`, so **saved progress cannot be uploaded yet**.
 
 Only a bug that stops the build is worked around, in a copy that only the TV build compiles (`WORKAROUNDS` in
 `eng/adapt-sources.py`): `containsAll` in core/data `download/Hls.kt:104` and `:105`; `download/StreamCache.kt:209`, on which
-NativeAOT's compiler crashes; the three function references passed as a `fun interface`; and ui/shared
+NativeAOT's compiler crashes; the four function references passed as a `fun interface`; and ui/shared
 `connect/ConnectServer.kt:43`, a suspend lambda in the arguments of `this(…)`.
 
 | Pattern | Sites | What happens |
@@ -400,7 +399,7 @@ NativeAOT's compiler crashes; the three function references passed as a `fun int
 | composable lambda passed to a generic member of another library (`entry<T> { … }`) | 6, all pages | `ArgumentException` |
 | default argument that reads another library's internal object | 4 | `FieldAccessException` with a JIT; fixed by Compose build 88 |
 | `f.takeIf { … }` on a function value | 2 | `InvalidCastException` |
-| function value passed as a `fun interface` | 3 | does not compile; worked around |
+| function value passed as a `fun interface` | 4 | does not compile; worked around |
 | suspend lambda in the arguments of `this(…)` or `super(…)` | 1 | does not compile; worked around |
 | mixed-width arithmetic compared directly | up to 4 | `InvalidCastException` |
 | `containsAll` with a computed argument, on a computed list | 2 | does not compile; worked around |
@@ -422,7 +421,7 @@ move the whole `try` into its own suspend function. 9 sites:
 | core/data `download/StreamCache.kt:802` | reloading a live playlist |
 | core/data `download/StreamCache.kt:865` | picking the next file to fetch ahead |
 | core/data `download/StreamCache.kt:878` | fetching ahead |
-| ui/player `PlayerSession.kt:389` | saving playback progress regularly |
+| ui/player `PlayerSession.kt:405` | saving playback progress regularly |
 | ui/shared `connect/QuayConnect.kt:160` | reconnecting the event stream |
 | ui/shared `screens/SharedDownloadsScreen.kt:158` | looking up the title of each download |
 | ui/shared `screens/SharedHomeScreen.kt:256` | looking up the episodes of each show in Continue watching |
@@ -433,7 +432,7 @@ a single `?: 0` are fine. In a chain like `a ?: b ?: 0`, the first `?:` is one o
 - core/data `sync/QuayUploadConnector.kt:84`
 - ui/shared `screens/HeroWatch.kt:60`, `screens/SharedTitleScreen.kt:1013` and `:1111`, `restore/PageScroll.kt:260`,
   `connect/ConnectOverlay.kt:961`, `connect/QuayConnect.kt:535` and `:536`
-- ui/player `PlayerControls.kt:307`, `PlayerScaffold.kt:331`, `PlayerSession.kt:531`, `:532`, `:580` and `:675`
+- ui/player `PlayerControls.kt:307`, `PlayerScaffold.kt:331`, `PlayerSession.kt:556`, `:557`, `:607` and `:702`
 
 **`a?.b()` that gives a nullable number or Boolean from generic code,** such as `map?.get(key)` on a `Map<String, Long>?` or
 `list?.firstOrNull()`, gives wrong values or invalid code. If `a` is a parameter or a local `val`, only comparing the result with
@@ -455,13 +454,13 @@ so the settings don't open, and `screens/SharedTitleScreen.kt:1127`, the episode
 
 **Arithmetic compared directly, when its left operand is the narrower type** (`int * float >= x`), throws
 `InvalidCastException`. Swapping the operands or using a `val` avoids it. 4 candidates: ui/shared `screens/LogoInk.kt:76`
-and `:79`, ui/player `PlayerSession.kt:804` and `PlayerScaffold.kt:597` (a double tap, so never with a remote).
+and `:79`, ui/player `PlayerSession.kt:832` and `PlayerScaffold.kt:597` (a double tap, so never with a remote).
 
 **A function value passed as a `fun interface`**, whether a variable or a reference like `keeper::setStack`, stops the build when
 the interface is in another assembly ("SAM conversion has no projected CLR delegate target or operand"). In the same
 assembly it throws `InvalidCastException` at run time. A lambda works: `flow.collect { handler(it) }`. The scanner does not
-look for this one. All 3 places pass a reference to `Flow.collect`: ui/shared `restore/UiStateKeeper.kt:307`, ui/player
-`ConnectPlayerReceiver.kt:116` and `PlayerRestore.kt:27`.
+look for this one. All 4 places pass a reference to `Flow.collect`: core/player `PlaybackTelemetry.kt:47`, ui/shared
+`restore/UiStateKeeper.kt:307`, ui/player `ConnectPlayerReceiver.kt:116` and `PlayerRestore.kt:27`.
 
 **Finding a serializer by type at run time** (`serializer<T>()`) needs rooting under NativeAOT. It failed in the `aot` lane.
 In the data-layer and API tests, which root every Kotlin assembly, it works. Quay relies on such lookups here:
@@ -514,7 +513,7 @@ fake follows `server/internal/api/connect.go`.
 Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harness.kt`). They fail the run when they pass or
 fail in another way, so that the name gets removed.
 
-**All six modules** have compiled, with the TV wiring in `clrMain`, but not after every change to the sources
+**All seven modules** have compiled, with the TV wiring in `clrMain`, but not after every change to the sources
 ([why](#dotkt-bugs-that-quays-code-runs-into)). So CI can't run `tests/Screens` yet.
 
 ### Running the screens
@@ -535,7 +534,7 @@ dotnet artifacts/bin/Screens/Debug/net10.0/Screens.dll <folder for the pictures>
 ```
 client/app/tizen/
   Quay.Tizen.ktproj        DotKt.Sdk.Mpp; Quay's commonMain + generated sources + clrMain.
-                           -p:QuayModules=data builds core/api and core/data only, core adds core/player and core/ui
+                           -p:QuayModules=data builds core/api and core/data only, core adds core/telemetry, core/player and core/ui
   Directory.Build.props    versions, and the ports Quay needs (QuayClrPackage)
   global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins
   NuGet.config             artifacts/feed (ports from the forks), dotkt.utatane.dev, nuget.org
@@ -588,12 +587,14 @@ errors; the run's page shows a warning. The summary also lists where DotKt's bug
 1. **DotKt fixes** for the bugs [above](#dotkt-bugs-that-quays-code-runs-into): composable lambdas for navigation, without which no
    page opens; `?:`, which breaks the player, Home and uploading progress; and the loop bug in downloads, the stream cache and saving
    progress.
-2. **`tests/Screens` in CI,** once a DotKt release compiles all six modules every time.
+2. **`tests/Screens` in CI,** once a DotKt release compiles all seven modules every time.
 3. **Home:** the first page, in `tests/Screens`, once composable lambdas for navigation are fixed.
 4. **With the `aot` and `host` lanes:** export Quay's entry points as `tvscene.h` functions, and run the data layer on
    armel.
 5. **Platform:** a `TizenPlatformBridge`, [what the host still lacks](#what-the-host-still-has-to-provide), and a call to `installImageLoader`
    at the start with a folder in the host's `cache_dir`.
    Then swap `SharedLoadingScreen` in `QuayTizenApp` for `QuayApp(windowInsets = TvWindowInsets)`.
-6. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.
-7. **TPK packaging job** (`tizen package -t tpk`, signed with the Samsung certificate).
+6. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
+   the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.
+7. **Sync:** PowerSync's core extension behind the façade, and `SyncStatus`.
+8. **TPK packaging job** (`tizen package -t tpk`, signed with the Samsung certificate).
