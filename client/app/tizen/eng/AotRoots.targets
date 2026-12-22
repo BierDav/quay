@@ -13,6 +13,8 @@
     <_AotRootsTool>$(MSBuildThisFileDirectory)../artifacts/aot-roots/samples/kotlin-hello/AotRoots</_AotRootsTool>
   </PropertyGroup>
   <ItemGroup>
+    <!-- PowerSync's SDK looks up the serializers of its own classes by type at run time. Without this, no database opens. -->
+    <TrimmerRootAssembly Include="Quay.PowerSync" />
     <RdXmlFile Include="$(_AotRoots)" />
     <Compile Include="$(MSBuildThisFileDirectory)MissingMembers.cs" />
   </ItemGroup>

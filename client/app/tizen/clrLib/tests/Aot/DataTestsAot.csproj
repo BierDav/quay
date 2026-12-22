@@ -20,15 +20,10 @@
   <ItemGroup>
     <ProjectReference Include="../DataTests.ktproj" />
   </ItemGroup>
-  <!-- DotKt reaches generic helpers and members of star-projected types through reflection, which trimming can't see. Rooting an
-       assembly also compiles its generic methods for reference types. -->
-  <Target Name="RootKotlin" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="PrepareForILLink">
-    <ItemGroup>
-      <_KotlinAssembly Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.dll'" />
-      <TrimmerRootAssembly Include="@(_KotlinAssembly->'%(Filename)')" Condition="$([System.String]::Copy('%(Filename)').StartsWith('DotKt')) or $([System.String]::Copy('%(Filename)').StartsWith('Quay.'))" />
-      <TrimmerRootAssembly Include="DataTests" />
-    </ItemGroup>
-  </Target>
+  <!-- Only what the TV app keeps whole as well (app/library), so that these tests find what is missing there. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="DataTests;DotKt.Stdlib;DotKtX.Serialization.Core;DotKtX.Serialization.Json" />
+  </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
   <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
   <Import Project="../../../eng/Sqlite.targets" />
