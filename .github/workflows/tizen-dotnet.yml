@@ -86,7 +86,7 @@ jobs:
         run: eng/check-il.py artifacts/data/{DataTests,Quay.*}.dll
       - name: Download the tool that lists what NativeAOT must keep
         if: matrix.mode == 'NativeAOT'
-        run: eng/fetch-ports.py --aot-roots
+        run: eng/fetch-ports.py --tizen-host
       - name: Compile with NativeAOT
         if: matrix.mode == 'NativeAOT'
         run: dotnet publish clrLib/tests/Aot -c Release -r ${{ matrix.rid }} -o artifacts/aot

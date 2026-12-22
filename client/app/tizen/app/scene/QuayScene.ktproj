@@ -1,0 +1,23 @@
+<Project Sdk="DotKt.Sdk">
+  <!--
+    Quay's screens as a scene for the TV host: what ../library exports as the C functions of tvscene.h. What draws a Compose UI
+    with Skia into the host's GL surface comes from BierDav/dotktx.compose.tizen (eng/fetch-ports.py).
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>QuayScene</AssemblyName>
+    <DotKtKotcOptions>-opt-in=org.jetbrains.skiko.InternalSkikoApi -opt-in=androidx.compose.ui.InternalComposeUiApi -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
+    <_TizenKotlin>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/kotlin/</_TizenKotlin>
+  </PropertyGroup>
+  <ItemGroup>
+    <KotlinCompile Include="$(_TizenKotlin)SkiaScene/SkiaContent.kt;$(_TizenKotlin)SkiaScene/SkiaTvScene.kt" />
+    <KotlinCompile Include="$(_TizenKotlin)ComposeScene/ComposeContent.kt;$(_TizenKotlin)ComposeScene/RemoteKeys.kt" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Quay.Tizen.ktproj" />
+    <!-- Takes the place of the player package's own copy, which may be older than the files above. -->
+    <ProjectReference Include="$(_TizenKotlin)SceneApi/SceneApi.ktproj" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
+  </ItemGroup>
+</Project>

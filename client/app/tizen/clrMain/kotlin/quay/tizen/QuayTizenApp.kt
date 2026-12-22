@@ -1,14 +1,25 @@
 package quay.tizen
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
@@ -45,8 +56,27 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, scope: CoroutineScope)
                     TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
 
                 // TODO(quay-integration): QuayApp.
-                is TizenAuthState.SignedIn -> SharedLoadingScreen()
+                is TizenAuthState.SignedIn -> PagesMissing(state.name, onProfiles = { scope.launch { auth.showProfiles() } })
             }
+        }
+    }
+}
+
+/** Stands in for Quay's pages, which DotKt can't open yet (docs/tizen-dotnet.md#dotkt-bugs-that-quays-code-runs-into). */
+@Composable
+private fun PagesMissing(name: String, onProfiles: () -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Signed in as $name", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "This is an early version of Quay for Samsung TVs. It can't show films and series yet.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = onProfiles) { Text("Profiles") }
         }
     }
 }

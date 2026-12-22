@@ -43,7 +43,7 @@
     <DotKtCommon Include="@(_QuayAdapted)" />
     <!-- kotc takes every source positionally; DotKtCommon only tags which of them are common. The SDK's default
          KotlinCompile glob covers everything below this dir, of which only clrMain/ belongs here. -->
-    <KotlinCompile Remove="@(DotKtCommon);clrLib/**;tests/**;artifacts/**" />
+    <KotlinCompile Remove="@(DotKtCommon);clrLib/**;tests/**;app/**;artifacts/**" />
     <KotlinCompile Condition="'$(QuayModules)' != 'all'" Remove="clrMain/**" />
     <KotlinCompile Condition="'$(QuayModules)' != 'all'" Include="clrMain/kotlin/quay/data/**/*.kt;clrMain/kotlin/quay/tizen/auth/**/*.kt" />
     <KotlinCompile Condition="'$(QuayModules)' == 'core'" Include="clrMain/kotlin/quay/player/**/*.kt;clrMain/kotlin/quay/ui/i18n/**/*.kt" />

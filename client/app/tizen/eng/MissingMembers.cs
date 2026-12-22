@@ -25,9 +25,11 @@ static class MissingMembers
         program();
     }
 
+    public static bool Is(Exception e) => Message.IsMatch(e.Message);
+
     static void Look(object sender, FirstChanceExceptionEventArgs e)
     {
-        if (!Message.IsMatch(e.Exception.Message) || !Seen.TryAdd(e.Exception.Message, true)) return;
+        if (!Is(e.Exception) || !Seen.TryAdd(e.Exception.Message, true)) return;
         // Here too, with the place: the program may not get to its end.
         Console.WriteLine($"MISSING IN THE NATIVE PROGRAM: {e.Exception.Message}\n{Environment.StackTrace}");
     }

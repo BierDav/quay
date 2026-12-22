@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Fills artifacts/feed with the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
-artifacts/missing-packages.props with the packages Quay needs that nobody has published yet. Also fetches AotRoots, the
-tool that lists what NativeAOT must keep; with --aot-roots only that.
+artifacts/missing-packages.props with the packages Quay needs that nobody has published yet. Also fetches the
+TV host's sources, which have the tool that lists what NativeAOT must keep; with --tizen-host only those, with --app those and
+what else the app in app/ needs.
 
 DotKt has no stable binary interface, so only packages built with the DotKt version in global.json count, and of those
 the newest of each. Prints a Markdown table of what it found.
 """
+import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -23,8 +28,19 @@ REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coi
 # Repositories whose packages come from one release that stays. The rolling release of dotktx.compose is published even when its
 # tests fail, and keeps only the newest build.
 PINNED = {"dotktx.compose": "ci-clr-compose-ui-88"}
-# In dotktx.compose.tizen, pull request 9 against branch clr/aot.
-AOT_ROOTS = "de8a8f3f639a9a6c04cd8502b59fadbe74ff9cdd"
+# BierDav/dotktx.compose.tizen, branch clr/perf-scene: the TV host in C#, the library's C functions, the scene that draws Compose, and
+# the tool that lists what NativeAOT must keep (AotRoots).
+TIZEN_HOST = "e856f6b030090a898971dbae3199be477813e333"
+# Mozilla's certificates, for a TV whose own the app can't read.
+CERTIFICATES = ("https://curl.se/ca/cacert-2026-12-03.pem",
+                "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12")
+# libskiko.so for x64 and for the TV, kept because skiko's own releases are rolling.
+SKIKO_RELEASE = "https://github.com/BierDav/dotktx.compose.tizen/releases/download/ci-clr-skia-deps/"
+SKIKO = {"linux-x64": "8fd4393ca34b13eaae5b66fa4db267b66125ad5cccfbfbaacb4773ad1e71b6ef",
+         "linux-armel": "f1b20fd0207875c3a84bfdb1db68a70666a9e7a37c09be39a376de40d32ab3d5"}
+# Tizen 9.0's own OpenSSL 3, for a TV without.
+OPENSSL = ("https://download.tizen.org/releases/milestone/TIZEN/Tizen-9.0/Tizen-9.0-Base/latest/repos/standard/packages/armv7l/"
+           "libopenssl3-3.0.13-1.6.armv7l.rpm", "0dccfcacfcf86821f1d34bd59f5f80107ff6c124bd12a08b28a063ba6d91c90e")
 SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"]
 
 
@@ -104,18 +120,60 @@ def on_dotkt_feed(package_id):
         return False
 
 
-def fetch_aot_roots():
-    target = HERE / "artifacts" / "AotRoots"
-    target.mkdir(parents=True, exist_ok=True)
-    for name in ("AotRoots.csproj", "Program.cs"):
-        url = f"https://raw.githubusercontent.com/BierDav/dotktx.compose.tizen/{AOT_ROOTS}/samples/kotlin-hello/AotRoots/{name}"
-        download(url, target / name)
+def checked(url, sha256):
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "file"
+        download(url, file)
+        data = file.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        sys.exit(f"{url} has changed")
+    return data
 
 
-fetch_aot_roots()
-if sys.argv[1:] == ["--aot-roots"]:
-    sys.exit()
+def fetch_tizen_host():
+    """The sources at TIZEN_HOST, in artifacts/tizen-host. The commit's hash is what the archive is checked by, in its folder's name."""
+    target = HERE / "artifacts" / "tizen-host"
+    done = target / "commit.txt"
+    if done.exists() and done.read_text() == TIZEN_HOST:
+        return
+    shutil.rmtree(target, ignore_errors=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        archive = Path(folder) / "host.tar.gz"
+        download(f"https://github.com/BierDav/dotktx.compose.tizen/archive/{TIZEN_HOST}.tar.gz", archive)
+        with tarfile.open(archive) as tar:
+            tar.extractall(folder, filter="data")
+        (Path(folder) / f"dotktx.compose.tizen-{TIZEN_HOST}").rename(target)
+    done.write_text(TIZEN_HOST)
+
+
+def unpacked(package, name):
+    return subprocess.run(["bsdtar", "-xOf", "-", name], input=package, stdout=subprocess.PIPE, check=True).stdout
+
+
+def fetch_app():
+    """What only the app needs (app/): libskiko.so, OpenSSL for the TV and the certificates. Needs bsdtar (libarchive)."""
+    tls = HERE / "artifacts" / "tls"
+    tls.mkdir(parents=True, exist_ok=True)
+    (tls / "cacert.pem").write_bytes(checked(*CERTIFICATES))
+    for rid, sha256 in SKIKO.items():
+        folder = HERE / "artifacts" / "skiko" / rid
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "libskiko.so").write_bytes(checked(f"{SKIKO_RELEASE}libskiko-{rid}.so", sha256))
+    package = checked(*OPENSSL)
+    for name in ("crypto", "ssl"):
+        # bsdtar reads RPM packages. The names are for library/SceneFactory.cs, which prefers the TV's own.
+        (tls / f"libquay-{name}.so").write_bytes(unpacked(package, f"*/lib{name}.so.3*"))
+    (tls / "openssl-license.txt").write_bytes(unpacked(package, "*/LICENSE.txt"))
+
+
+# NuGet.config names it.
 FEED.mkdir(parents=True, exist_ok=True)
+fetch_tizen_host()
+if sys.argv[1:] == ["--tizen-host"]:
+    sys.exit()
+if sys.argv[1:] == ["--app"]:
+    fetch_app()
+    sys.exit()
 for old in FEED.glob("*.nupkg"):
     old.unlink()
 with ThreadPoolExecutor(8) as pool:

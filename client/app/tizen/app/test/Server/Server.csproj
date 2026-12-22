@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The fake server of ../../../tests/Api as a program of its own: the app under test may run on an emulated ARM processor. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>QuayTestServer</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../tests/Api/FakeServer/FakeServer.csproj" />
+    <Content Include="../../../tests/Api/responses/*" LinkBase="responses" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

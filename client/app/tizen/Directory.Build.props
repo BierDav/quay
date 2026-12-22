@@ -18,6 +18,7 @@
     <DotKtXCoroutinesVersion>[0.9.19]</DotKtXCoroutinesVersion>
     <DotKtXSerializationVersion>[0.1.0]</DotKtXSerializationVersion>
     <DotKtXComposeCompilerVersion>[2.4.21]</DotKtXComposeCompilerVersion>
+    <QuaySqliteVersion>2.1.14</QuaySqliteVersion>
   </PropertyGroup>
 
   <!-- Every other CLR library Quay's shared code needs (docs/tizen-dotnet.md#dependency-matrix), from the ci-* releases

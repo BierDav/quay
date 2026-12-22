@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The TV app: a small C# host on the TV's own .NET 6 that owns the window, the GL surface, the remote and the video player
+    (BierDav/dotktx.compose.tizen), and shows ../library in it. Building it makes the TPK. Needs .NET 8 with Samsung's Tizen
+    workload. NativeDir has libtvscene.so and what it loads; see ../README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-tizen9.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Quay.Host</RootNamespace>
+    <AssemblyName>Quay</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
+    <NativeDir Condition="'$(NativeDir)' == ''">$(MSBuildThisFileDirectory)../../artifacts/app-armel</NativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(_TizenHost)src/QuayTv/Host/*.cs" LinkBase="Host" />
+    <!-- Not compiled in: NativeLibraries needs it to be another assembly. -->
+    <ProjectReference Include="$(_TizenHost)src/TvScene/TvScene.csproj" />
+    <ProjectReference Include="$(_TizenHost)src/DotKtX.Compose.Tizen.Player/DotKtX.Compose.Tizen.Player.csproj" />
+    <TizenTpkUserIncludeFiles Include="$(NativeDir)/*.so;$(MSBuildThisFileDirectory)../../artifacts/tls/*.so" TizenTpkSubDir="lib" />
+    <TizenTpkUserIncludeFiles Include="$(MSBuildThisFileDirectory)../../artifacts/tls/openssl-license.txt" TizenTpkSubDir="res" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,105 @@
+package quay.tizen.scene
+
+import System.IO.Path
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.jetbrains.skia.Canvas
+import quay.data.di.ActiveProfileHost
+import quay.data.sync.QuayConnectionFactory
+import quay.tizen.QuayTizenApp
+import quay.tizen.QuayTizenRemote
+import quay.tizen.auth.ProfileStore
+import quay.tizen.auth.ServerAddress
+import quay.tizen.auth.TizenAuth
+import quay.tizen.auth.TizenAuthState
+import quay.tizen.installImageLoader
+import tvscene.SceneEnvironment
+import tvscene.SceneHost
+import tvscene.SceneKey
+import tvscene.ScenePlayerState
+import tvscene.TvScene
+import tvscene.compose.ComposeContent
+import tvscene.skia.SkiaContent
+import tvscene.skia.SkiaTvScene
+
+private const val LOG_INFO = 1
+
+/** Quay in the TV host's window. Called again when the TV took the GL context away: the app itself goes on. */
+fun createQuayScene(env: SceneEnvironment): TvScene {
+    val app = QuayApplication.of(env)
+    return SkiaTvScene(env) { QuayContent(it, app) }
+}
+
+/** What lives as long as the process, whatever becomes of the window. */
+private class QuayApplication(env: SceneEnvironment) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The scene that shows now; a closed one's ignores what it is told. */
+    @Volatile
+    var host: SceneHost = env.host
+    val auth: TizenAuth
+
+    init {
+        val data = checkNotNull(env.dataDir) { "The host gave no data folder" }
+        // tvscene.h has no name of the TV before version 3; TizenAuth then says "Samsung TV".
+        auth = TizenAuth(ActiveProfileHost(), QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), "")
+        installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
+        scope.launch { auth.state.collect { host.log(LOG_INFO, "quay: ${describe(it)}") } }
+    }
+
+    /** Without names, addresses and codes: anyone who may read the TV's log can read it. */
+    private fun describe(state: TizenAuthState): String = when (state) {
+        TizenAuthState.Starting -> "starting"
+        is TizenAuthState.ChoosingProfile -> "choosing a profile"
+        is TizenAuthState.SignedOut -> if (state.askServer) "asking for the server" else "showing a code"
+        is TizenAuthState.SignedIn -> "signed in"
+    }
+
+    companion object {
+        private var running: QuayApplication? = null
+
+        /** On the thread that draws, like every call of the host. */
+        fun of(env: SceneEnvironment): QuayApplication {
+            val app = running ?: QuayApplication(env).also { running = it }
+            app.host = env.host
+            return app
+        }
+    }
+}
+
+/** The Compose UI; Back and the media keys go to [QuayTizenRemote], which knows what they do in Quay. */
+private class QuayContent(env: SceneEnvironment, app: QuayApplication) : SkiaContent {
+    private val remote = QuayTizenRemote({ env.host.exit() }, { env.host.openBrowser(it) })
+    private val compose = ComposeContent(env) { QuayTizenApp(remote, app.auth, app.scope) }
+
+    override fun resize(width: Int, height: Int, density: Float) = compose.resize(width, height, density)
+
+    override fun draw(canvas: Canvas, timeNanos: Long): Boolean = compose.draw(canvas, timeNanos)
+
+    override fun key(event: SceneKey): Boolean {
+        val name = KEY_NAMES[event.key] ?: return compose.key(event)
+        // Once a press, when it begins, as the browser app does. The host must not see the release as unused: it would leave.
+        if (event.action == 0 && !event.isRepeat) remote.onKey(name)
+        return true
+    }
+
+    override fun playerState(state: ScenePlayerState) = compose.playerState(state)
+
+    override fun dispose() = compose.dispose()
+
+    private companion object {
+        /** tvs_key to the names [QuayTizenRemote] knows. The host maps several of the TV's names to one tvs_key. */
+        val KEY_NAMES: Map<Int, String> = mapOf(
+            6 to "XF86Back",
+            9 to "XF86PlayBack",
+            10 to "XF86AudioPlay",
+            11 to "XF86AudioPause",
+            12 to "XF86AudioStop",
+            13 to "XF86AudioRewind",
+            14 to "XF86AudioForward",
+        )
+    }
+}
