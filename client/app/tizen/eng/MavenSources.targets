@@ -1,0 +1,33 @@
+<Project>
+  <!--
+    Compiles the commonMain of Kotlin libraries that have no CLR port, straight from the -sources.jar their authors
+    publish to Maven Central, unchanged. A project lists the jars it wants as QuayMavenSources items (Include = artifact
+    name, Url, Version, Sha256) and adds its CLR actuals as ordinary .kt files.
+  -->
+  <PropertyGroup>
+    <QuayMavenSourcesDir>$(MSBuildThisFileDirectory)../artifacts/maven-sources/</QuayMavenSourcesDir>
+  </PropertyGroup>
+
+  <!-- Batched per jar. The stamp is written last, so a jar that fails its checksum is never compiled. -->
+  <Target Name="QuayFetchMavenSources" Inputs="$(MSBuildProjectFullPath)"
+          Outputs="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/.verified">
+    <PropertyGroup>
+      <_QuayJarDir>$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/</_QuayJarDir>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_QuayJarDir)" />
+    <DownloadFile SourceUrl="%(QuayMavenSources.Url)" DestinationFolder="$(_QuayJarDir)" DestinationFileName="sources.zip" Retries="2" />
+    <VerifyFileHash File="$(_QuayJarDir)sources.zip" Algorithm="SHA256" Hash="%(QuayMavenSources.Sha256)" />
+    <Unzip SourceFiles="$(_QuayJarDir)sources.zip" DestinationFolder="$(_QuayJarDir)src/" />
+    <Touch Files="$(_QuayJarDir).verified" AlwaysCreate="true" />
+  </Target>
+
+  <!-- The files exist only after the download, so they join the compilation here rather than in a static glob. -->
+  <Target Name="QuayAddMavenSources" DependsOnTargets="QuayFetchMavenSources"
+          BeforeTargets="DotKtComputeCompileOptions">
+    <ItemGroup>
+      <_QuayMavenKt Include="$(QuayMavenSourcesDir)%(QuayMavenSources.Identity)-%(QuayMavenSources.Version)/src/commonMain/**/*.kt" />
+      <DotKtCommon Include="@(_QuayMavenKt)" />
+      <KotlinCompile Include="@(_QuayMavenKt)" />
+    </ItemGroup>
+  </Target>
+</Project>

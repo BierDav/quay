@@ -1,2 +1,3 @@
 artifacts/
-clrMain/generated/
+artifacts-ports.md
+build.log
