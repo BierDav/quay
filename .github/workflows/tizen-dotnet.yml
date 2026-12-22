@@ -6,8 +6,8 @@ name: Tizen .NET (DotKt)
 # - api runs core/api, core/data and signing in on the TV against a fake server on the same machine and compares what they
 #   exchange with api/openapi.yaml.
 # Both must pass. Tests that a DotKt bug breaks are marked with its name, and fail once they pass (clrLib/tests/Harness.kt).
-# - compile builds Quay's own modules against the CLR ports the BierDav forks have published so far, and reports what is
-#   still missing. It is expected to fail until every port exists, so its result is a report in the job summary.
+# - compile builds Quay's own modules, core/* and then all six, against the CLR ports from the BierDav forks. They must
+#   compile. The job summary lists the places where DotKt's known bugs make the compiled code wrong.
 
 on:
   workflow_dispatch:
@@ -183,8 +183,15 @@ jobs:
         run: eng/generate-sources.sh ${{ matrix.modules }}
       - name: Compile
         run: |
-          dotnet build Quay.Tizen.ktproj -p:QuayModules=${{ matrix.modules }} -p:QuayOnlyAvailablePackages=true -p:DotKtBirFormat=json > build.log 2>&1 \
-            && echo "Compiled." || echo "Did not compile; see the report."
+          dotnet build Quay.Tizen.ktproj -p:QuayModules=${{ matrix.modules }} -p:QuayOnlyAvailablePackages=true -p:DotKtBirFormat=json \
+            -p:CopyLocalLockFileAssemblies=true > build.log 2>&1 \
+            || { echo "Did not compile; see the report."; exit 1; }
+      - name: Verify the compiled code
+        if: matrix.modules == 'core'
+        run: |
+          # The bug the upload tests are marked with, and Material 3's internal colour tokens (docs/tizen-dotnet.md).
+          eng/check-il.py artifacts/bin/Quay.Tizen/Debug/net10.0/Quay.Tizen.dll | tee il.txt || [ "${PIPESTATUS[0]}" = 1 ]
+          ! grep -E '^(WRONG VALUE|NOT LOADABLE|OTHER|NOT CHECKED)' il.txt | grep -vE 'QuayUploadConnector_uploadTransaction|QuayThemeKt::\.cctor'
       - name: Test the Material icons and the image loader
         if: matrix.modules == 'core'
         run: dotnet run --project tests/Ui -c Release
@@ -196,6 +203,9 @@ jobs:
             eng/report-errors.py build.log
             echo; echo "### Known DotKt bugs in it"; echo '```'
             eng/find-dotkt-bugs.py artifacts/obj/Quay.Tizen | sed "s#$GITHUB_WORKSPACE/client/##" || true
+            echo '```'
+            echo; echo "### Compiled code that ILVerify rejects"; echo '```'
+            eng/check-il.py artifacts/bin/Quay.Tizen/Debug/net10.0/Quay.Tizen.dll || true
             echo '```'
             echo; echo "### Ports"; cat artifacts-ports.md
           } | tee -a "$GITHUB_STEP_SUMMARY"

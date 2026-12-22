@@ -34,7 +34,11 @@ def module(path):
 log = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 errors = sorted({(m["file"], int(m["line"]), m["code"], m["text"]) for m in map(ERROR.match, log.splitlines()) if m})
 if not errors:
-    other = sorted({line.strip() for line in log.splitlines() if ": error" in line or "bir2cir:" in line and "Exception" in line})
+    # DotKt's own steps print what is wrong without "error", and MSBuild adds only that they failed.
+    step = re.compile(r"\s*(bir2cir|ilemit): (?!ref-reader|lowered|skipping)")
+    other = sorted({line.strip() for line in log.splitlines() if ": error" in line})
+    if other:
+        other = [line.strip() for line in log.splitlines() if step.match(line)] + other
     if other:
         print("\nThe build stopped for another reason than Kotlin errors:\n\n```\n" + "\n".join(other[:20]) + "\n```")
     else:

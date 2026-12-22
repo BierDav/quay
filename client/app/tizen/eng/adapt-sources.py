@@ -16,6 +16,8 @@ HERE = Path(__file__).resolve().parent.parent
 CLIENT = HERE.parent.parent
 TARGET = HERE / "artifacts/adapted"
 
+FUN_INTERFACE = "function reference passed as a fun interface: bir2cir \"SAM conversion has no projected CLR delegate\""
+
 # (file, bug, old, new)
 WORKAROUNDS = [
     ("core/data/src/commonMain/kotlin/quay/data/download/Hls.kt", "containsAll with a computed argument: ilemit \"unscoped CIR type 'System.Type'\"",
@@ -34,6 +36,23 @@ WORKAROUNDS = [
             val files = loadIndex()[videoId]
             if (files == null) null else files.get(name)
         }?.let { return it }
+"""),
+    ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
+     ".collect(keeper::setStack)", ".collect { keeper.setStack(it) }"),
+    ("ui/player/src/commonMain/kotlin/quay/ui/player/ConnectPlayerReceiver.kt", FUN_INTERFACE,
+     ".collect(connect::report)", ".collect { connect.report(it) }"),
+    ("ui/player/src/commonMain/kotlin/quay/ui/player/PlayerRestore.kt", FUN_INTERFACE,
+     ".collect(keeper::updatePlayer)", ".collect { keeper.updatePlayer(it) }"),
+    ("ui/shared/src/commonMain/kotlin/quay/ui/shared/connect/ConnectServer.kt",
+     "suspend lambda in the arguments of this(...): bir2cir \"Unconsumed executable lowering node\"",
+     """ : this({ block -> platform.withApi(block) })
+""",
+     """ : this(apiOf(platform))
+
+    private companion object {
+        fun apiOf(platform: QuayPlatformBridge): suspend (suspend (QuayApiClient) -> Unit) -> Unit =
+            { block -> platform.withApi(block) }
+    }
 """),
 ]
 

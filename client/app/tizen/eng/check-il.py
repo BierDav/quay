@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# From BierDav/dotkt, branch clr/retest-0.9.41 (tests/retest/tools/check-il.py). Change it there.
+# From BierDav/dotkt, branch clr/retest-0.9.41 (tests/retest/tools/check-il.py, b4282ef58). Change it there.
 """Verify assemblies compiled by DotKt with ILVerify and list the methods whose code is wrong.
 
   check-il.py <directory | dll>...      e.g. check-il.py artifacts/bin
@@ -10,15 +10,18 @@ Needs `dotnet`. Uses $ILVERIFY or `ilverify` from the PATH, or else installs it 
 
 Output, one line per method: assembly, method, what is on the stack and what the code expects there.
   WRONG VALUE   a number, Boolean or Nullable where an object or another number is expected, or the reverse. Gives a
-                wrong value or a crash on arm64 and InvalidProgramException on x64. Known causes: `a ?: b` with a
-                nullable primitive, `x?.genericCall()` as the result of an inlined lambda, an extension property on
-                CharSequence.
+                wrong value, a crash or InvalidProgramException. A few turn out right, such as
+                `x?.genericCall() == null`. Known causes: `a ?: b` with a
+                nullable primitive, `x?.genericCall()` returning a nullable primitive when x is a parameter or a local
+                val or the call is the result of an inlined lambda, an extension property on CharSequence,
+                `nullableEnum!!.ordinal` and Compose parameters of an enum type that are nullable or have a default
+                (hasValue instead of the ordinal, so always 1).
   NOT LOADABLE  a class lacks a method of its interface: TypeLoadException when it is first used.
   OTHER         anything else ILVerify reports. Not known to be harmless.
 Nothing is filtered out. A clean result does not prove that the code is right: arithmetic compared at the wrong width,
 suspend calls that run once in a loop and some missing interface methods are valid IL.
 
-Exit status: 0 clean, 1 findings, 2 an assembly could not be checked.
+Exit status: 0 everything checked and clean, 1 findings, 2 an assembly could not be checked (with or without findings).
 """
 import collections, concurrent.futures, hashlib, os, pathlib, re, shutil, subprocess, sys
 
@@ -32,6 +35,7 @@ def fail(message):
 
 
 def ilverify():
+    if not shutil.which('dotnet'): fail('dotnet is not in the PATH')
     found = os.environ.get('ILVERIFY') or shutil.which('ilverify')
     if found: return found
     cache = pathlib.Path(os.environ.get('XDG_CACHE_HOME') or pathlib.Path.home() / '.cache') / f'dotkt-ilverify-{VERSION}'
@@ -48,6 +52,8 @@ def framework():
     found = re.findall(r'^Microsoft\.NETCore\.App (\d+)\.(\d+)\.(\d+)\S* \[(.*)\]$', lines, re.M)
     if not found: fail('dotnet lists no Microsoft.NETCore.App runtime')
     major, minor, patch, root = max(found, key=lambda f: tuple(map(int, f[:3])))
+    # The ilverify launcher looks for .NET only in DOTNET_ROOT and the default places, not in the PATH.
+    if not pathlib.Path(ENV.get('DOTNET_ROOT') or '/nonexistent').is_dir(): ENV['DOTNET_ROOT'] = str(pathlib.Path(root).parents[1])
     return next(pathlib.Path(root).glob(f'{major}.{minor}.{patch}*'))
 
 
@@ -76,6 +82,11 @@ def classify(code, text):
         short = lambda t: re.sub(r'\[[^\]]*\]', '', t).replace("'", '').removeprefix('ref ').removeprefix('value ')
         wrong = is_number(found) or is_number(expected) or ('CharSequence' in found and expected == "ref 'string'")
         return ('WRONG VALUE' if wrong else 'OTHER'), f'found {short(found)}, expected {short(expected)}'
+    alone = re.search(r"\[found (value '.*')\] ", text)
+    if code == 'ExpectedNumericType' and alone:
+        found = re.sub(r'\[[^\]]*\]', '', alone[1]).removeprefix('value ').replace("'", '')
+        return 'WRONG VALUE', f'found {found}, expected a number' + (
+            ' (ordinal of a nullable enum?)' if found.startswith('System.Nullable`1<') else '')
     return 'OTHER', f'{code}: ' + re.split(r'\] (?=[A-Z][a-z])', text)[-1][:160]
 
 
@@ -111,9 +122,11 @@ def main():
                 print(f'{kind:<13} {dll.name}  {method}\n{"":<13} {detail}' + (f'  ({count} places)' if count > 1 else ''))
             for problem in problems[:3]: print(f'NOT CHECKED   {dll}: {problem}')
             failed += bool(problems)
-    print(f'{len(dlls)} assemblies: ' + (', '.join(f'{n} {k.lower()}' for k, n in totals.items()) or 'no findings')
-          + (f'; {failed} not fully checked' if failed else ''))
+    summary = [f'{n} {k.lower()}' for k, n in totals.items()]
+    if failed: summary.insert(0, f'{failed} NOT CHECKED, the result is incomplete')
+    print(f'{len(dlls)} assemblies: ' + (', '.join(summary) or 'no findings'))
     sys.exit(2 if failed else 1 if totals else 0)
 
 
-main()
+try: main()
+except Exception as error: fail(f'{type(error).__name__}: {error}')   # never exit 1, which means findings
