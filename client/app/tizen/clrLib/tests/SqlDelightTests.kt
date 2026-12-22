@@ -2,11 +2,11 @@ import app.cash.sqldelight.async.coroutines.await
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
-import app.cash.sqldelight.async.coroutines.awaitQuery
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneNotNull
 import app.cash.sqldelight.coroutines.mapToOneOrNull
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import com.powersync.integrations.sqldelight.PowerSyncDriver
 import kotlinx.coroutines.CoroutineScope
@@ -102,21 +102,22 @@ internal fun sqlDelightTests() {
                 bindBoolean(4, true)
             }
             assertEquals(2L, changed, "changed rows")
-            driver.awaitQuery(null, "SELECT * FROM v", { row ->
-                assertEquals(true, row.next().await())
+            driver.executeQuery(null, "SELECT * FROM v", { row ->
+                assertEquals(true, row.next().value)
                 assertEquals(Long.MIN_VALUE, row.getLong(0))
                 assertEquals(0.1, row.getDouble(1))
                 assertEquals(true, row.getString(2)?.startsWith("a'"))
                 assertEquals(bytes.toList(), row.getBytes(3)?.toList())
                 assertEquals(true, row.getBoolean(4))
-                assertEquals(true, row.next().await())
+                assertEquals(true, row.next().value)
                 assertEquals(null, row.getLong(0))
                 assertEquals(null, row.getDouble(1))
                 assertEquals(null, row.getString(2))
                 assertEquals(null, row.getBytes(3))
                 assertEquals(null, row.getBoolean(4))
-                assertEquals(false, row.next().await())
-            }, 0)
+                assertEquals(false, row.next().value)
+                QueryResult.Unit
+            }, 0).await()
         }
     }
 
@@ -124,8 +125,8 @@ internal fun sqlDelightTests() {
         withDatabase(dir) { db, driver ->
             val failure = assertFails { driver.await(null, "INSERT INTO nowhere VALUES (1)", 0) }
             assertEquals(true, failure.message?.contains("no such table: nowhere"), "message ${failure.message}")
-            val missing = assertFails { driver.await(null, "INSERT INTO people(id, nothing) VALUES ('x', 1)", 0) }
-            assertEquals(true, missing.message?.contains("no column named nothing"), "message ${missing.message}")
+            val missing = assertFails { driver.await(null, "INSERT INTO people(id, shoe_size) VALUES ('x', 1)", 0) }
+            assertEquals(true, missing.message?.contains("no column named shoe_size"), "message ${missing.message}")
             db.save("a")
             assertEquals(listOf("a"), db.ids())
         }

@@ -34,22 +34,28 @@ public sealed class FakeSync : IDisposable
     readonly List<Stream> streams = [];
     readonly List<JsonObject> streamRequests = [];
     readonly List<string> authorizations = [];
-    long lastOperation, sentOperations, writeCheckpointRequests;
+    long lastOperation, sentOperations, sentBytes, writeCheckpointRequests;
 
     public string Url { get; }
 
-    /// <summary>The service can't be reached: every connection breaks, open ones as well.</summary>
-    public bool Offline { get => offline; set { offline = value; if (value) DropStreams(); } }
-    volatile bool offline;
+    readonly Network network;
+
+    /// <summary>Open connections are reset and new ones refused.</summary>
+    public bool Offline { set { if (value) network.Down(); else network.Up(); } }
+
+    /// <summary>Connections stay open, but nothing arrives any more.</summary>
+    public bool Silent { set => network.Silent = value; }
 
     public FakeSync()
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
-        Url = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
-        listener.Prefixes.Add(Url + "/");
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
+        network = new Network(port);
+        Url = $"http://127.0.0.1:{network.Port}";
         _ = Task.Run(Accept);
     }
 
@@ -82,12 +88,13 @@ public sealed class FakeSync : IDisposable
     /// <summary>Sends this line to every open stream, such as {"token_expires_in":30}.</summary>
     public void SendLine(string line) { foreach (var stream in Streams()) Send(stream, line); }
 
-    /// <summary>Breaks every open stream, as a lost connection does.</summary>
-    public void DropStreams() { foreach (var stream in Streams()) stream.Context.Response.Abort(); }
+    /// <summary>Resets every open connection, as a restarted router does.</summary>
+    public void DropStreams() => network.Reset();
 
     public int OpenStreams => Streams().Length;
     public int StreamCount { get { lock (gate) return streamRequests.Count; } }
     public long SentOperations => Interlocked.Read(ref sentOperations);
+    public long SentBytes => Interlocked.Read(ref sentBytes);
     public long WriteCheckpoints => Interlocked.Read(ref writeCheckpointRequests);
 
     /// <summary>The tokens that asked for a stream, in order, refused ones included.</summary>
@@ -127,7 +134,6 @@ public sealed class FakeSync : IDisposable
 
     async Task Handle(HttpListenerContext context)
     {
-        if (offline) { context.Response.Abort(); return; }
         var request = context.Request;
         var body = await new StreamReader(request.InputStream, Encoding.UTF8).ReadToEndAsync();
         var token = request.Headers["Authorization"]?.Split(' ') is ["Token", var value] ? value : null;
@@ -176,8 +182,10 @@ public sealed class FakeSync : IDisposable
         {
             async Task Line(JsonNode line)
             {
-                await response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(line.ToJsonString() + "\n"), stop.Token);
+                var bytes = Encoding.UTF8.GetBytes(line.ToJsonString() + "\n");
+                await response.OutputStream.WriteAsync(bytes, stop.Token);
                 await response.OutputStream.FlushAsync(stop.Token);
+                Interlocked.Add(ref sentBytes, bytes.Length);
             }
 
             (long Operation, long? Written) announced = (-1, null);
@@ -262,7 +270,7 @@ public sealed class FakeSync : IDisposable
     {
         if (stop.IsCancellationRequested) return;
         stop.Cancel();
-        DropStreams();
+        network.Dispose();
         listener.Close();
     }
 }
