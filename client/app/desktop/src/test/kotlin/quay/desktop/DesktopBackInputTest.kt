@@ -48,6 +48,26 @@ class DesktopBackInputTest {
     }
 
     @Test
+    fun `fingers that come down without scrolling hold the content until they leave`() = runTest {
+        val calls = mutableListOf<String>()
+        val input = input(onTouch = { calls += "touch" }, onLift = { calls += "lift" })
+
+        assertEquals(0, input.onScroll(5, 0f, 0f, 0f))
+        assertEquals(listOf("touch"), calls)
+        assertEquals(0, input.onScroll(3, 0f, 0f, 0f))
+        assertEquals(listOf("touch", "lift"), calls)
+
+        // macOS ends a scroll once the fingers rest; they hold on until the trackpad no longer feels them.
+        calls.clear()
+        input.onFingers(2)
+        input.onScroll(1, 500f, 0f, 0f)
+        input.onScroll(2, 500f, 0f, 0f)
+        assertEquals(listOf("touch"), calls)
+        input.onFingers(0)
+        assertEquals(listOf("touch", "lift"), calls)
+    }
+
+    @Test
     fun `vertical or nonedge scroll passes through and letting go short of the commit point cancels`() = runTest {
         val input = input()
         val back = RecordingBackHandler(input)
@@ -151,14 +171,20 @@ class DesktopBackInputTest {
         assertEquals(1, handler.forwardCompleted)
     }
 
-    private fun TestScope.input(canGoForward: Boolean = false, onCapture: () -> Unit = {}): DesktopBackInput =
-        DesktopBackInput(
-            edgeWidth = 128f,
-            normalizeDistance = { it / 1_000f },
-            onCapture = onCapture,
-            clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
-            canGoForward = { canGoForward },
-        )
+    private fun TestScope.input(
+        canGoForward: Boolean = false,
+        onTouch: () -> Unit = {},
+        onLift: () -> Unit = {},
+        onCapture: () -> Unit = {},
+    ): DesktopBackInput = DesktopBackInput(
+        edgeWidth = 128f,
+        normalizeDistance = { it / 1_000f },
+        onTouch = onTouch,
+        onLift = onLift,
+        onCapture = onCapture,
+        clock = { 1_000_000_000L + testScheduler.currentTime * 1_000_000L },
+        canGoForward = { canGoForward },
+    )
 
     private class RecordingBackHandler(input: DesktopBackInput) :
         NavigationEventHandler<NavigationEventInfo>(
