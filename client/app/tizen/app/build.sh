@@ -26,7 +26,7 @@ echo "Compiling, which takes some minutes …"
 nice dotnet publish app/library -c Release -r linux-arm -o artifacts/app-private/lib -p:Armel=true -p:ArmelPackDir="$PWD/$armel/pack" \
   -p:SysRoot="$PWD/$armel/root" -p:SkikoDir="$PWD/artifacts/skiko/linux-armel" -p:QuayOnlyAvailablePackages=true \
   ${BIR2CIR:+-p:DotKtBir2Cir=$BIR2CIR} > build.log 2>&1 || { grep -E 'error|undefined' build.log | sort -u | head -20; eng/report-errors.py build.log all; exit 1; }
-gh release download ci-clr-quay -R $host -p Quay.tpk -O "$tpk" --clobber
+gh release download ci-clr-quay-0.2.0 -R $host -p Quay.tpk -O "$tpk" --clobber
 (cd artifacts/app-private && zip -q "$tpk" lib/libtvscene.so lib/libskiko.so)
 app/check-tpk.sh "$tpk" "$quayServerUrl"
 echo "$tpk"
