@@ -74,6 +74,9 @@ public sealed class FakeQuay : IDisposable
     /// </summary>
     public void AnswerNextPoll(string answer) => pollAnswers.Enqueue(answer);
 
+    /// <summary>What a poll says when no <see cref="AnswerNextPoll"/> waits, instead of approving the second one.</summary>
+    public string OtherPolls { get; set; }
+
     /// <summary>Closes every open Connect socket as the server does when it shuts down.</summary>
     public void CloseSockets()
     {
@@ -136,7 +139,7 @@ public sealed class FakeQuay : IDisposable
                 await Reply(context, 201, Response("startPairing"));
                 break;
             case "pollPairing":
-                if (!pollAnswers.TryDequeue(out var answer)) answer = Interlocked.Increment(ref polls) == 1 ? "pending" : "approved";
+                if (!pollAnswers.TryDequeue(out var answer)) answer = OtherPolls ?? (Interlocked.Increment(ref polls) == 1 ? "pending" : "approved");
                 await Reply(context, 200, answer.StartsWith("approved") ? NewSession("pollPairing." + answer) : Response("pollPairing." + answer));
                 break;
             case "exchangeLoginCode":

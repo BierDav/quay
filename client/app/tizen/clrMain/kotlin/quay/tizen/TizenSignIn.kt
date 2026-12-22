@@ -65,8 +65,9 @@ internal fun TizenSignIn(
         )
         TextButton(
             onClick = { scope.launch { auth.changeServer() } },
+            // Always enabled: TvRemoteScope gives focus once, and arrow keys don't reach a button that becomes usable later.
+            // The screen's own ones wait for the code, so without this one the remote would do nothing.
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-            enabled = !state.signingIn,
         ) {
             Text(quayString(Res.string.sign_in_server))
         }

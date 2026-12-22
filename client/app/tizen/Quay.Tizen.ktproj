@@ -49,6 +49,11 @@
     <!-- The JVM's resource collectors are plain Kotlin: they serve as the CLR actuals. -->
     <KotlinCompile Condition="'$(QuayModules)' != 'data'"
                    Include="$(QuayClientDir)core/ui/build/generated/compose/resourceGenerator/kotlin/jvmMain*/**/*.kt" />
+    <!-- Strings, font and logo, in the folder that Compose's resource reader looks in: beside the program, or in a TPK's res/.
+         The generated accessors hold positions in the strings file, so both must come from the same Gradle run. -->
+    <Content Condition="'$(QuayModules)' != 'data'"
+             Include="$(QuayClientDir)core/ui/build/generated/compose/resourceGenerator/preparedResources/commonMain/composeResources/**/*"
+             LinkBase="composeResources/quay.ui.resources" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
