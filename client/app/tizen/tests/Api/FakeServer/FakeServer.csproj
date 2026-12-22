@@ -7,4 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../clrLib/tests/FakeSync/FakeSync.csproj" />
+  </ItemGroup>
 </Project>

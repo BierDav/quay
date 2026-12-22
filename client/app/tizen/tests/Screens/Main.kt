@@ -1,4 +1,5 @@
 import Quay.FakeServer.FakeQuay
+import Quay.FakeSync.FakeSync
 import System.IO.Directory
 import System.IO.File
 import System.IO.Path
@@ -21,7 +22,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
@@ -272,7 +272,7 @@ private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen
 
 /** Quay's pages, one after the other in the same run. */
 @Suppress("LongMethod") // One page after the other.
-private fun pages(tv: Tv) {
+private fun pages(tv: Tv, sync: FakeSync) {
     val down = listOf(Key.DirectionDown)
     page(tv, "Home opens for the profile", null) {
         tv.waitForText("Bob")
@@ -281,8 +281,10 @@ private fun pages(tv: Tv) {
         tv.waitForText("Start watching")
         tv.picture("8-home")
     }
-    page(tv, "Home shows the library and the feed", "Home") {
-        fillLibrary(tv)
+    page(tv, "Home fills from the sync, and shows the feed", "Home") {
+        check("Harbour" !in tv.texts()) { "the library is there before its sync: ${tv.texts()}" }
+        fillLibrary(sync)
+        tv.waitForText("Harbour")
         tv.goTo("Harbour", down)
         tv.picture("9-home-library")
         tv.goTo("Film", down)
@@ -345,39 +347,46 @@ private fun pages(tv: Tv) {
     }
 }
 
-/** What the sync would bring, which the TV build doesn't have yet: a film, and a series that Bob is watching. */
-private fun fillLibrary(tv: Tv) = runBlocking {
-    val store = (tv.auth.state.value as TizenAuthState.SignedIn).store
-    val time = "'2026-12-13T04:00:00Z'"
-    suspend fun insert(table: String, columns: String, values: String) =
-        store.powerSync.execute("INSERT INTO $table($columns, created_at, updated_at) VALUES ($values, $time, $time)")
-    for ((id, kind, texts) in listOf(
-        Triple("01950000-0000-7000-8000-000000000101", "movie", "'The Matrix', '{\"en\":\"The Matrix\"}', '{\"en\":\"A hacker learns the truth.\"}'"),
-        Triple("01950000-0000-7000-8000-000000000102", "show", "'Harbour', '{\"en\":\"Harbour\"}', '{\"en\":\"A town by the sea.\"}'"),
-    )) {
-        val image = "/$kind.png"
-        store.powerSync.execute(
-            "INSERT INTO titles(id, kind, tmdb_id, original_title, name, overview, original_language, tagline, genres, year, " +
-                "runtime_minutes, poster, backdrop, logo, fetched_at, added_at, updated_at) VALUES ('$id', '$kind', " +
-                "${if (kind == "movie") 603 else 1399}, $texts, 'en', '{}', '[{\"en\":\"Drama\"}]', 2026, 136, " +
-                "'{\"en\":\"$image\"}', '$image', '{}', $time, $time, $time)",
-        )
-    }
-    val video = "id, title_id, episode_id, state, size_bytes, audio, subtitles"
-    insert("videos", video, "'01950000-0000-7000-8000-000000000201', '01950000-0000-7000-8000-000000000101', NULL, 'ready', 1, '[]', '[]'")
-    insert("seasons", "id, title_id, number, name, overview", "'s1', '01950000-0000-7000-8000-000000000102', 1, '{\"en\":\"Season 1\"}', '{}'")
+/** What an admin adds and Bob watches elsewhere, while the TV shows Home: a film, and a series. All of it comes through the sync. */
+private fun fillLibrary(sync: FakeSync) {
+    val times = """"created_at":"2026-12-13 04:00:00+00","updated_at":"2026-12-13 04:00:00+00""""
+    // A text in several languages is JSON inside the row's JSON.
+    fun text(english: String) = """"{\"en\":\"$english\"}""""
+    fun title(id: String, kind: String, tmdb: Int, name: String, overview: String) = sync.Put(
+        "library",
+        "titles",
+        id,
+        """{"kind":"$kind","tmdb_id":$tmdb,"original_title":"$name","name":${text(name)},"overview":${text(overview)},"original_language":"en",""" +
+            """"tagline":"{}","genres":"[{\"en\":\"Drama\"}]","year":2026,"runtime_minutes":136,"poster":${text("/$kind.png")},""" +
+            """"backdrop":"/$kind.png","logo":"{}","fetched_at":"2026-12-13 04:00:00+00","added_at":"2026-12-13 04:00:00+00",$times}""",
+    )
+    fun video(id: String, title: String, episode: String) = sync.Put(
+        "library",
+        "videos",
+        id,
+        """{"title_id":"$title","episode_id":$episode,"state":"ready","size_bytes":1,"audio":"[]","subtitles":"[]",$times}""",
+    )
+    val film = "01950000-0000-7000-8000-000000000101"
+    val series = "01950000-0000-7000-8000-000000000102"
+    title(film, "movie", 603, "The Matrix", "A hacker learns the truth.")
+    title(series, "show", 1399, "Harbour", "A town by the sea.")
+    video("01950000-0000-7000-8000-000000000201", film, "null")
+    sync.Put("library", "seasons", "s1", """{"title_id":"$series","number":1,"name":${text("Season 1")},"overview":"{}",$times}""")
     for ((number, name) in listOf(1 to "High tide", 2 to "Low tide", 3 to "Ebb")) {
-        insert(
+        sync.Put(
+            "library",
             "episodes",
-            "id, season_id, title_id, number, name, overview, runtime_minutes",
-            "'e$number', 's1', '01950000-0000-7000-8000-000000000102', $number, '{\"en\":\"$name\"}', '{}', 45",
+            "e$number",
+            """{"season_id":"s1","title_id":"$series","number":$number,"name":${text(name)},"overview":"{}","runtime_minutes":45,$times}""",
         )
-        insert("videos", video, "'v$number', '01950000-0000-7000-8000-000000000102', 'e$number', 'ready', 1, '[]', '[]'")
+        video("v$number", series, "\"e$number\"")
     }
-    insert(
+    sync.Put(
+        "profile:bob",
         "progress",
-        "id, profile_id, title_id, episode_id, position_seconds, duration_seconds, watched",
-        "'p1', '${store.profileId.value}', '01950000-0000-7000-8000-000000000102', 'e2', 900, 2700, 0",
+        "p1",
+        """{"profile_id":"01950000-0000-7000-8000-000000000002","title_id":"$series","episode_id":"e2","position_seconds":900,""" +
+            """"duration_seconds":2700,"watched":0,$times}""",
     )
 }
 
@@ -422,6 +431,8 @@ fun main(args: Array<String>) {
     val pictures = args[0]
     val base = System.AppContext.BaseDirectory
     val server = FakeQuay(Path.Combine(base, "responses"), Path.Combine(pictures, "requests.jsonl"))
+    val sync = FakeSync()
+    server.Sync = sync
     server.OtherPolls = "pending"
     val typing = Directory.CreateTempSubdirectory("quay-typing").FullName
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
@@ -493,8 +504,9 @@ fun main(args: Array<String>) {
     }
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
-    withTv(server.Url, data, pictures) { tv -> pages(tv) }
+    withTv(server.Url, data, pictures) { tv -> pages(tv, sync) }
     server.Dispose()
+    sync.Dispose()
     println(if (failed == 0) "All passed" else "$failed failed")
     if (failed > 0) System.Environment.Exit(1)
 }
