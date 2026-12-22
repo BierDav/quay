@@ -2,9 +2,11 @@ package quay.tizen
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import quay.api.generated.models.TitleDetailDTO
 import quay.data.model.LocalizedText
 import quay.data.model.TitleDetail
@@ -20,21 +22,33 @@ import quay.api.generated.models.LocalizedText as ServerText
  */
 internal class ServerTitles(private val local: LibraryRepository, private val fetch: suspend (String) -> TitleDetailDTO) :
     LibraryRepository {
+    private val shown = MutableStateFlow(0)
+
+    /** How many of the pages that are open show what only the server knows, so without anything to play. */
+    val pagesWithoutLibrary: StateFlow<Int> = shown.asStateFlow()
+
     override fun watchLibrary(): Flow<List<TitleSummary>> = local.watchLibrary()
 
     override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = flow {
         var server: TitleDetail? = null
         var asked = false
-        emitAll(
-            local.watchTitle(titleId).map { title ->
+        var counted = false
+        try {
+            local.watchTitle(titleId).collect { title ->
                 if (title == null && !asked) {
                     asked = true
                     server = ask(titleId)
                 }
-                val known: TitleDetail? = title ?: server
-                known
-            },
-        )
+                val missing = title == null
+                if (missing != counted) {
+                    counted = missing
+                    shown.update { if (missing) it + 1 else it - 1 }
+                }
+                emit(title ?: server)
+            }
+        } finally {
+            if (counted) shown.update { it - 1 }
+        }
     }
 
     private suspend fun ask(titleId: TitleId): TitleDetail? = try {
