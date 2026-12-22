@@ -35,8 +35,12 @@ import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlayAction
 import quay.player.PlaybackFailure
+import quay.player.PlaybackReading
 import quay.player.PlaybackRecovery
+import quay.player.PlaybackReports
 import quay.player.PlaybackStatus
+import quay.player.PlaybackSubject
+import quay.player.StallCause
 import quay.player.playbackFailureOf
 import quay.player.playbackStatus
 import quay.ui.shared.IoDispatcher
@@ -67,6 +71,8 @@ class PlayerStream(
     val liveDurationSeconds: Double? = null,
     /** Lets the backend prepare the current player immediately before a seek. */
     val beforeSeek: (VideoPlayerState, Long) -> Unit = { _, _ -> },
+    /** Whether it plays from a finished download rather than the server. */
+    val downloaded: Boolean = false,
 )
 
 /** Where the shared player gets its streams and saves intro markers; each app has its own. */
@@ -333,6 +339,7 @@ class PlayerSession(
 
     override fun selectTrack(track: PlayerTrack) {
         val chosen = track.key as? MediaTrack ?: return
+        reports.asked(StallCause.TRACK)
         chosenTracks[chosen.type] = TrackChoice(chosen.language, chosen.label)
         player.selectTrack(chosen)
     }
@@ -379,6 +386,15 @@ class PlayerSession(
     private var loadJob: Job? = null
     private var stream: PlayerStream? = null
 
+    /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
+    private val reports = PlaybackReports(
+        PlaybackSubject(request.videoId, request.title, request.subtitle, request.trailer, handedOver != null) {
+            stream?.downloaded == true
+        },
+        positionMs = { positionMs },
+        failing = { recovery.failing },
+    )
+
     /** The URL of the stream that plays, once it opened; for handing it on to a Cast receiver. */
     val streamUrl: String? get() = stream?.shareUrl
 
@@ -423,12 +439,16 @@ class PlayerSession(
                 if (resumed && !recovery.failing && player.error == null) lastPositionMs = position.coerceAtLeast(0)
             }
         }
+        reports.follow(scope) { PlaybackReading(status.phase, status.playWhenReady, showsVideo, atLiveEdge()) }
         // AVPlayer can stay buffering without reporting an error. Reset the timer on progress or pause.
         scope.launch {
             snapshotFlow { stalledPosition() }.collectLatest { position ->
                 if (position == null) return@collectLatest
                 delay(STALL_TIMEOUT_MS)
-                if (stalledPosition() == position) recovery.fail(PlaybackFailure.STREAM, position)
+                if (stalledPosition() == position) {
+                    reports.failed(PlaybackFailure.STREAM, "stalled for ${STALL_TIMEOUT_MS / 1_000} s")
+                    recovery.fail(PlaybackFailure.STREAM, position)
+                }
             }
         }
         // The player stopped on an error: it holds where it stood and tries again, never closing.
@@ -436,6 +456,7 @@ class PlayerSession(
             snapshotFlow { player.error }.collect { failure ->
                 if (failure != null && loaded) {
                     val resume = if (settled && !resumeMissed) lastPositionMs else startingPosition
+                    reports.failed(failure.kind(), failure.toString())
                     recovery.fail(failure.kind(), resume)
                 }
             }
@@ -476,9 +497,12 @@ class PlayerSession(
         if (!resumed || ended || !buffering) return null
         val position = player.playback.positionMs.coerceAtLeast(0)
         // Waiting for the uploader to supply more media is normal at the end of a growing playlist.
-        if (availableMs?.let { position >= it - LIVE_EDGE_MS } == true) return null
-        return position
+        return position.takeUnless { atLiveEdge() }
     }
+
+    /** Whether it plays at the end of what exists of a video still being made. */
+    private fun atLiveEdge(): Boolean =
+        availableMs?.let { player.playback.positionMs.coerceAtLeast(0) >= it - LIVE_EDGE_MS } == true
 
     override fun load() {
         if (recovery.failing) {
@@ -516,6 +540,7 @@ class PlayerSession(
                 stream = null
                 val opened = if (trailer) backend.openTrailer(request.videoId) else backend.open(request.videoId)
                 stream = opened
+                reports.linked()
                 liveDurationMs = opened.liveDurationSeconds?.millis()
                 val saved = if (trailer) {
                     null
@@ -538,7 +563,9 @@ class PlayerSession(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                recovery.fail(playbackFailureOf(failure), startingPosition.takeIf { loaded })
+                val kind = playbackFailureOf(failure)
+                reports.failed(kind, failure.toString())
+                recovery.fail(kind, startingPosition.takeIf { loaded })
             } finally {
                 if (isActive) preparing = false
             }
@@ -740,6 +767,7 @@ class PlayerSession(
             recovery.seekTo(target)
         } else {
             resumeMissed = false
+            reports.asked(StallCause.SEEK)
             seekPlayer(withinAvailable(target))
         }
     }
@@ -815,6 +843,7 @@ class PlayerSession(
     }
 
     fun close() {
+        reports.close()
         loadJob?.cancel()
         preloadJob?.cancel()
         preloaded?.dispose()

@@ -51,8 +51,12 @@ import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlayAction
 import quay.player.PlaybackFailure
+import quay.player.PlaybackReading
 import quay.player.PlaybackRecovery
+import quay.player.PlaybackReports
 import quay.player.PlaybackStatus
+import quay.player.PlaybackSubject
+import quay.player.StallCause
 import quay.player.playbackFailureOf
 import quay.player.playbackFailureOfStatus
 import quay.player.playbackStatus
@@ -66,6 +70,8 @@ import quay.youtube.YouTubeStreamResolver
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import quay.api.generated.models.IntroInterval as IntroRequest
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -82,6 +88,8 @@ internal class PhonePlayback(
     private var handedOver: PhonePreload? = null,
     /** Opens paused: the app reopened a player that was paused, or that it quit long ago. */
     startPaused: Boolean = false,
+    /** When the user asked for the video: an activity of its own takes a moment to open. */
+    askedAt: TimeMark = TimeSource.Monotonic.markNow(),
 ) : Player.Listener,
     PlayerPlayback {
     /** This session's work, which [close] ends: the activity plays on with the next episode's session. */
@@ -272,6 +280,14 @@ internal class PhonePlayback(
     /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
     override val trailer: Boolean get() = slot.trailer
 
+    /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
+    private val reports = PlaybackReports(
+        PlaybackSubject(slot.videoId, title, episode, slot.trailer, handedOver != null) { downloaded },
+        askedAt,
+        { positionMs },
+        { recovery.failing },
+    )
+
     /** Whether the current position is known, including where playback stood before a retry opened. */
     val canSavePlayer: Boolean get() = loaded || recovery.resumeMs != null
 
@@ -295,6 +311,11 @@ internal class PhonePlayback(
                     Log.w("QuayPlayback", "Could not save playback position")
                 }
             }
+        }
+        reports.follow(scope) {
+            // A Cast device shows the picture itself, and with the screen off there is none to show.
+            val shown = rendered || isCasting || soundOnly
+            PlaybackReading(status.phase, status.playWhenReady, shown, livePlayer.atLiveEdge)
         }
         scope.launch {
             while (isActive) {
@@ -374,6 +395,7 @@ internal class PhonePlayback(
             try {
                 releaseSource()
                 val source = openSource(slot)
+                reports.linked()
                 streamHold = source.hold
                 cacheSession = source.cache
                 // Played straight from the server now, so what the player buffers is what is on hand.
@@ -401,7 +423,9 @@ internal class PhonePlayback(
             } catch (failure: Exception) {
                 Log.w("QuayPlayback", "Could not start playback", failure)
                 opening = false
-                recovery.fail(playbackFailureOf(failure))
+                val kind = playbackFailureOf(failure)
+                reports.failed(kind, failure.toString())
+                recovery.fail(kind)
             }
         }
     }
@@ -613,6 +637,7 @@ internal class PhonePlayback(
             sample()
             return
         }
+        reports.asked(StallCause.SEEK)
         pendingSeekMs = positionMs.coerceAtLeast(0)
         // Shown at once, ahead of the next sample.
         this.positionMs = positionMs.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
@@ -657,7 +682,9 @@ internal class PhonePlayback(
 
     /** The player stopped on an error: it holds where it stood and tries again, never closing. */
     override fun onPlayerError(error: PlaybackException) {
-        recovery.fail(error.kind(), player.currentPosition.takeIf { loaded })
+        val kind = error.kind()
+        reports.failed(kind, "${error.errorCodeName}: ${error.cause ?: error.message}")
+        recovery.fail(kind, player.currentPosition.takeIf { loaded })
         sample()
     }
 
@@ -682,26 +709,7 @@ internal class PhonePlayback(
      * player picks one itself ([automaticTrack]) or subtitles are off.
      */
     override val tracks: List<PlayerTrack>
-        get() = playerTracks.groups.flatMap { group ->
-            val kind = when (group.type) {
-                C.TRACK_TYPE_AUDIO -> PlayerTrackKind.AUDIO
-                C.TRACK_TYPE_TEXT -> PlayerTrackKind.TEXT
-                else -> return@flatMap emptyList()
-            }
-            val override = selection.overrides[group.mediaTrackGroup]
-            val off = group.type in selection.disabledTrackTypes
-            (0 until group.length).filter(group::isTrackSupported).map { index ->
-                val format = group.getTrackFormat(index)
-                val selected = !off && override != null && index in override.trackIndices
-                PlayerTrack(
-                    kind,
-                    format.language,
-                    format.label,
-                    selected,
-                    TrackSelectionOverride(group.mediaTrackGroup, index),
-                )
-            }
-        }
+        get() = playerTracks.playable(selection)
 
     override fun selectTrack(track: PlayerTrack) {
         val chosen = track.key as? TrackSelectionOverride ?: return
@@ -738,12 +746,8 @@ internal class PhonePlayback(
 
     /** The profile's tracks, without the picture while only the sound plays. */
     private fun applySelection() {
+        reports.asked(StallCause.TRACK)
         player.trackSelectionParameters = if (soundOnly) withoutPicture(selection) else selection
-    }
-
-    private fun PlayerTrackKind.mediaType(): Int = when (this) {
-        PlayerTrackKind.AUDIO -> C.TRACK_TYPE_AUDIO
-        PlayerTrackKind.TEXT -> C.TRACK_TYPE_TEXT
     }
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
@@ -824,6 +828,7 @@ internal class PhonePlayback(
     }
 
     fun close() {
+        reports.close()
         loadJob?.cancel()
         preloadJob?.cancel()
         preloaded?.release()
@@ -929,6 +934,34 @@ internal class PhonePreload(
         player.release()
         source.release()
     }
+}
+
+/** The audio and subtitle tracks the player can play, those [selection] picks marked as selected. */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun Tracks.playable(selection: TrackSelectionParameters): List<PlayerTrack> = groups.flatMap { group ->
+    val kind = when (group.type) {
+        C.TRACK_TYPE_AUDIO -> PlayerTrackKind.AUDIO
+        C.TRACK_TYPE_TEXT -> PlayerTrackKind.TEXT
+        else -> return@flatMap emptyList()
+    }
+    val override = selection.overrides[group.mediaTrackGroup]
+    val off = group.type in selection.disabledTrackTypes
+    (0 until group.length).filter(group::isTrackSupported).map { index ->
+        val format = group.getTrackFormat(index)
+        val selected = !off && override != null && index in override.trackIndices
+        PlayerTrack(
+            kind,
+            format.language,
+            format.label,
+            selected,
+            TrackSelectionOverride(group.mediaTrackGroup, index),
+        )
+    }
+}
+
+private fun PlayerTrackKind.mediaType(): Int = when (this) {
+    PlayerTrackKind.AUDIO -> C.TRACK_TYPE_AUDIO
+    PlayerTrackKind.TEXT -> C.TRACK_TYPE_TEXT
 }
 
 /** [parameters] without the picture: the player loads no video, only the sound and subtitles. */

@@ -1,0 +1,172 @@
+package quay.ui.player
+
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.DesktopComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import com.powersync.DatabaseDriverFactory
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import quay.data.model.ProfileId
+import quay.data.sync.ProfileSyncStore
+import quay.data.sync.ProfileSyncStoreOptions
+import quay.telemetry.Telemetry
+import quay.telemetry.TelemetryAccount
+import quay.telemetry.TelemetrySink
+import quay.ui.shared.PlaybackRequest
+import java.io.File
+import java.nio.file.Files
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.minutes
+import quay.api.generated.models.IntroInterval as IntroRequest
+
+/** What the player reports of its waits, on a [FakePlayer]. */
+@OptIn(ExperimentalTestApi::class)
+class PlayerTelemetryTest {
+    private lateinit var dbDir: File
+    private lateinit var scope: CoroutineScope
+    private lateinit var store: ProfileSyncStore
+
+    @BeforeTest
+    fun setUp() = runBlocking<Unit> {
+        dbDir = Files.createTempDirectory("quay-player-telemetry").toFile()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        store = ProfileSyncStore.openLocal(
+            ProfileId("p-1"),
+            DatabaseDriverFactory(),
+            scope,
+            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
+        )
+    }
+
+    @AfterTest
+    fun tearDown() = runBlocking<Unit> {
+        store.close()
+        scope.cancel()
+        dbDir.deleteRecursively()
+    }
+
+    @Test
+    fun `the start, a stall and a wait after a seek are reported`() {
+        val reports = RecordedTelemetry()
+        Telemetry.use(reports)
+        try {
+            runDesktopComposeUiTest(WIDTH, HEIGHT, testTimeout = 6.minutes) {
+                lateinit var session: PlayerSession
+                val fake = showPlayer { session = it }
+                fake.session.ready(DURATION_MS)
+                idle(1_000L)
+                assertEquals(listOf("playback.startup"), reports.metrics.map { it.first })
+
+                // The meter runs on real time, as in the app; anything shorter would not count.
+                fun wait() {
+                    fake.session.buffering(true)
+                    idle(TICK_MS)
+                    Thread.sleep(300L)
+                    fake.session.buffering(false)
+                    idle(1_000L)
+                }
+                wait()
+                runOnIdle { session.seekTo(60_000L) }
+                wait()
+            }
+        } finally {
+            Telemetry.use(null)
+        }
+        val (startup, stall, seek) = reports.metrics.map { it.second }
+        assertEquals("played", startup["outcome"])
+        assertEquals(REQUEST.videoId, startup["video.id"])
+        assertEquals("rebuffer", stall["cause"])
+        assertEquals("seek", seek["cause"])
+        assertEquals(3, reports.metrics.size)
+    }
+
+    private fun DesktopComposeUiTest.showPlayer(opened: (PlayerSession) -> Unit): FakePlayer {
+        val fake = FakePlayer()
+        setContent {
+            fake.dispatcher = rememberCoroutineScope().coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            PlayerScreen(
+                request = REQUEST,
+                processing = null,
+                store = store,
+                backend = FakeBackend,
+                hostScope = scope,
+                window = PageWindow,
+                close = {},
+                newPlayer = fake::newPlayer,
+                extras = {
+                    opened(it)
+                    PlayerExtras.None
+                },
+                insets = WindowInsets(0),
+            )
+        }
+        waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.engine.sessions.isNotEmpty() }
+        waitForIdle()
+        return fake
+    }
+
+    private fun DesktopComposeUiTest.idle(ms: Long) {
+        mainClock.advanceTimeBy(ms)
+        waitForIdle()
+    }
+
+    private class RecordedTelemetry : TelemetrySink {
+        val metrics = mutableListOf<Pair<String, Map<String, Any>>>()
+
+        override fun distribution(name: String, value: Double, unit: String, attributes: Map<String, Any>) {
+            metrics += name to attributes
+        }
+
+        override fun problem(kind: String, title: String, attributes: Map<String, Any>) = Unit
+
+        override fun error(error: Throwable, where: String) = Unit
+
+        override fun user(account: TelemetryAccount?) = Unit
+
+        override fun close() = Unit
+    }
+
+    private object FakeBackend : PlayerBackend {
+        override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
+
+        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
+    }
+
+    private object PageWindow : PlayerWindow {
+        override val isFullscreen = false
+        override val canFullscreen = false
+        override val fullscreenTransitions: Flow<FullscreenTransition> = emptyFlow()
+        override val pointer: Flow<PointerActivity> = emptyFlow()
+
+        override fun setFullscreen(fullscreen: Boolean) = Unit
+
+        override fun hideCursorUntilMouseMoves() = Unit
+    }
+
+    private companion object {
+        const val WIDTH = 915
+        const val HEIGHT = 412
+        const val DURATION_MS = 2 * 60 * 60 * 1_000L
+        const val TICK_MS = 300L
+        const val OPEN_TIMEOUT_MS = 10_000L
+        val REQUEST = PlaybackRequest(
+            titleId = "0195a000-0000-7000-8000-000000000001",
+            videoId = "0195a000-0000-7000-8000-000000000002",
+            title = "Arrival",
+            episodeId = null,
+            subtitle = null,
+        )
+    }
+}

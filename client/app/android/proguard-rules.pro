@@ -21,3 +21,7 @@
 
 # Media3 ExoPlayer / HLS
 -keep class androidx.media3.** { *; }
+
+# Quay's source is public, so its names are no secret, and crash reports stay readable without a mapping file.
+-dontobfuscate
+-keepattributes SourceFile, LineNumberTable

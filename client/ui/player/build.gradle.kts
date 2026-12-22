@@ -34,6 +34,7 @@ kotlin {
         }
         // Headless player tests: a fake Nucleus engine drives the real player screen without video or a device.
         jvmTest.dependencies {
+            implementation(project(":core:telemetry"))
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.compose.ui.test)
