@@ -13,7 +13,7 @@ from collections import Counter
 LIBRARIES = [
     ("io.ktor", "ktor"), ("kotlinx.io", "kotlinx-io"), ("kotlinx.datetime", "kotlinx-datetime"),
     ("kotlinx.serialization", "kotlinx.serialization"), ("kotlinx.coroutines", "kotlinx.coroutines"),
-    ("app.cash.sqldelight", "SQLDelight"), ("com.powersync", "PowerSync façade"), ("org.koin", "koin"),
+    ("app.cash.sqldelight", "SQLDelight"), ("com.powersync", "PowerSync"), ("org.koin", "koin"),
     ("coil3", "coil"), ("dev.chrisbanes.haze", "haze"), ("dev.nucleusframework", "Nucleus media player"),
     ("com.materialkolor", "MaterialKolor"), ("androidx.lifecycle", "androidx.lifecycle"),
     ("androidx.navigation3", "androidx.navigation3"), ("androidx.navigationevent", "androidx.navigationevent"),

@@ -6,7 +6,7 @@
          mapper: (SqlCursor) -> RowType,
 -    ): List<RowType> = readLockAsync { connection -> connection.getAllAsync(sql, parameters, mapper) }
 +    ): List<RowType> {
-+        // Through Any, here and below: DotKt can't compile a suspend call with this type as an argument (see LeaseContext).
++        // Through Any, here and below, because of the DotKt bug nullable-body-suspend (see LeaseContext).
 +        var rows: Any? = null
 +        readLockAsync { connection -> rows = connection.getAllAsync(sql, parameters, mapper) }
 +        @Suppress("UNCHECKED_CAST")
@@ -31,7 +31,7 @@
       * Returns a [Flow] that emits whenever the source tables are modified.
 --- a/commonMain/com/powersync/db/internal/ConnectionContext.kt
 +++ b/commonMain/com/powersync/db/internal/ConnectionContext.kt
-@@ -55,40 +55,6 @@
+@@ -55,39 +55,7 @@
          }
      }
  
@@ -68,27 +68,28 @@
 -        mapper: (SqlCursor) -> RowType,
 -    ): RowType =
 -        getOptionalAsync(sql, parameters, mapper) ?: throw PowerSyncException("get() called with query that returned no rows", null)
--
++    // getOptionalAsync, getAllAsync and getAsync are in LeaseContext, because of the DotKt bug named there.
+ 
      private suspend inline fun <T> withStatement(
          sql: String,
-         parameters: List<Any?>?,
 --- a/commonNonWeb/com/powersync/db/driver/InternalConnectionPool.kt
 +++ b/commonNonWeb/com/powersync/db/driver/InternalConnectionPool.kt
 @@ -90,6 +90,8 @@
              // The write call will dispatch to the provided dispatcher
              write { writer ->
                  action(writer, readers)
-+                // The result isn't used, and as the type argument of `write` DotKt can't compile it: see LeaseContext.
++                // The result isn't used, and as `write`'s type argument it meets the DotKt bug nullable-body-suspend (see LeaseContext).
 +                Unit
              }
          }
      }
 --- a/commonNonWeb/com/powersync/db/internal/ConnectionContext.nonWeb.kt
 +++ b/commonNonWeb/com/powersync/db/internal/ConnectionContext.nonWeb.kt
-@@ -64,6 +64,26 @@
+@@ -64,6 +64,27 @@
  private class LeaseContext(
      rawConnection: SQLiteConnectionLease,
  ) : BaseConnectionContextImplementation(rawConnection) {
++    // DotKt bug nullable-body-suspend ("Unconsumed lowering fact on BirCallInstance"), which this whole patch is for.
 +    // DotKt can't compile the versions in BaseConnectionContextImplementation: the second body it makes for a generic function that
 +    // needs to know whether its type is nullable or boxed isn't treated as suspending. SQLite doesn't suspend here anyway.
 +    override suspend fun <RowType : Any> getOptionalAsync(

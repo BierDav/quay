@@ -5,8 +5,7 @@
       - It is the shape of the TV app: C# owns the process or the exports, Kotlin is referenced.
     net11.0, because the ilc of .NET 10 crashes on DotKtX.Coroutines.
       dotnet publish -c Release -r <rid>, then run the binary
-    -p:OwnSqlite=true tests the SQLite that the TV app has inside (eng/Sqlite.targets) instead of the package's. For a TV's
-    processor add the options of app/library.
+    It has the SQLite inside that the TV app has (eng/Sqlite.targets). For a TV's processor add the options of app/library.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -21,14 +20,17 @@
   <ItemGroup>
     <ProjectReference Include="../DataTests.ktproj" />
   </ItemGroup>
-  <ItemGroup>
-    <!-- DotKt reaches generic helpers and members of star-projected types through reflection, which trimming can't see.
-         Rooting an assembly also compiles its generic methods for reference types. -->
-    <TrimmerRootAssembly Include="DotKt.Stdlib;DotKtX.Coroutines;DotKtX.AtomicFU;DotKtX.Serialization.Core;DotKtX.Serialization.Json" />
-    <TrimmerRootAssembly Include="Quay.SqlDelight;Quay.Sqlite;Quay.PowerSync;Quay.DateTime;DataTests" />
-  </ItemGroup>
+  <!-- DotKt reaches generic helpers and members of star-projected types through reflection, which trimming can't see. Rooting an
+       assembly also compiles its generic methods for reference types. -->
+  <Target Name="RootKotlin" AfterTargets="ComputeResolvedFilesToPublishList" BeforeTargets="PrepareForILLink">
+    <ItemGroup>
+      <_KotlinAssembly Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.dll'" />
+      <TrimmerRootAssembly Include="@(_KotlinAssembly->'%(Filename)')" Condition="$([System.String]::Copy('%(Filename)').StartsWith('DotKt')) or $([System.String]::Copy('%(Filename)').StartsWith('Quay.'))" />
+      <TrimmerRootAssembly Include="DataTests" />
+    </ItemGroup>
+  </Target>
   <Import Project="../../../eng/NativeAot.targets" />
   <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
-  <Import Project="../../../eng/Sqlite.targets" Condition="'$(OwnSqlite)' == 'true'" />
+  <Import Project="../../../eng/Sqlite.targets" />
   <Import Project="../../../eng/AotRoots.targets" />
 </Project>

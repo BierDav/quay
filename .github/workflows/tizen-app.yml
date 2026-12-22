@@ -7,7 +7,7 @@ name: Tizen TV app
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet]
+    branches: [t3/tizen-dotnet, t3/tizen-powersync]
     paths:
       - "client/app/tizen/**"
       - "client/core/*/src/commonMain/**"
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
-          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - uses: actions/download-artifact@v4
         with: { name: tools, path: client/app/tizen }
       - name: Install the linker
@@ -124,7 +124,7 @@ jobs:
           grep -E 'AotRoots:|NativeAOT:' build.log; ls -l out
           mkdir lib && cp out/*.so lib/
           if [ ${{ matrix.rid }} = linux-armel ]; then
-            dotnet publish clrLib/tests/Aot -c Release -o data "${options[@]}" -p:OwnSqlite=true > build.log 2>&1 \
+            dotnet publish clrLib/tests/Aot -c Release -o data "${options[@]}" > build.log 2>&1 \
               || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; exit 1; }
           fi
       - name: Check that the TV can load the libraries
