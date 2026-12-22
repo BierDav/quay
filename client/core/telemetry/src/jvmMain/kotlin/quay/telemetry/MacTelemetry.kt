@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
+import io.sentry.IScopes
 import io.sentry.Sentry
 import io.sentry.SentryOptions
 import io.sentry.protocol.SentryId
@@ -59,7 +60,9 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
         }, true)
         Sentry.startSession()
         val sender = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-        recorder = ReplayRecorder { segment -> sender.launch { send(segment) } }
+        // This Sentry's, even when another server's took over by the time a segment is sent.
+        val scopes = Sentry.getCurrentScopes()
+        recorder = ReplayRecorder { segment -> sender.launch { scopes.send(segment) } }
         // Records the app coming up, too.
         interacted()
         SentrySink(onClose = {
@@ -158,16 +161,15 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
         }
     }
 
-    private fun send(segment: ReplaySegment) {
-        val envelope = Sentry.getCurrentScopes().options.serializer
-            .deserializeEnvelope(ByteArrayInputStream(segment.envelope())) ?: return
-        Sentry.getCurrentScopes().captureEnvelope(envelope)
+    private fun IScopes.send(segment: ReplaySegment) {
+        var user: User? = null
+        configureScope { user = it.user }
+        val envelope = options.serializer
+            .deserializeEnvelope(ByteArrayInputStream(segment.envelope(options, user))) ?: return
+        captureEnvelope(envelope)
     }
 
-    private fun ReplaySegment.envelope(): ByteArray {
-        val options = Sentry.getCurrentScopes().options
-        var user: User? = null
-        Sentry.configureScope { user = it.user }
+    private fun ReplaySegment.envelope(options: SentryOptions, user: User?): ByteArray {
         val event = buildJsonObject {
             put("type", "replay_event")
             put("replay_type", "session")

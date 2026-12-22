@@ -683,7 +683,7 @@ func remuxSource(
 	if live != nil {
 		liveCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { defer close(done); live.run(liveCtx) }()
+		go telemetry.Guarded(func() { defer close(done); live.run(liveCtx) })()
 		stopLive = func() { cancel(); <-done }
 	}
 	packageErr := runFFmpeg(command, report)
