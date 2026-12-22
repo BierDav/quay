@@ -218,6 +218,15 @@ class UiStateKeeperTest {
     }
 
     @Test
+    fun aProfileLeftForAnotherOpensOnHome() {
+        for (left in listOf(listOf(QuayRoute.Account), listOf(QuayRoute.Account, QuayRoute.Settings))) {
+            val storage = FakeStorage()
+            keeper(storage).setStack(left)
+            assertEquals(listOf<QuayRoute>(QuayRoute.Home), keeper(storage).initialStack)
+        }
+    }
+
+    @Test
     fun startsOnHomeWhenNothingWasSaved() {
         val keeper = keeper(FakeStorage())
         assertNull(keeper.restored)

@@ -22,6 +22,8 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeUiState
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.tv.TvPlayerDock
 import quay.ui.theme.QuayPalette
@@ -87,16 +89,9 @@ sealed interface TvAuthState {
     data class SignedIn(val session: TvSession) : TvAuthState
 }
 
-/** The profiles signed in on the TV: [pick] opens one, [add] signs in another, [back] leaves that for the picker. */
-interface TvProfiles {
-    fun pick(profile: ProfileChoice)
-
-    fun add()
-
+/** What can be done with the profiles signed in on the TV; [back] leaves signing in another one for the picker. */
+interface TvProfiles : ProfileActions {
     fun back()
-
-    /** Closes the open profile for the picker. */
-    fun switch()
 }
 
 /** The signed-in profile and the host platform the TV screens read from and play through. */
@@ -108,8 +103,10 @@ data class TvSession(
     val platform: QuayPlatformBridge,
     /** Whether phones may start playback here while Quay is in the background, or null where nothing stops them. */
     val connectAccess: TvConnectAccess? = null,
-    /** Leaves this profile for the profile picker; null where the TV has none. */
-    val onSwitchProfile: (() -> Unit)? = null,
+    /** The profiles signed in on the TV, this one among them. */
+    val profiles: DeviceProfiles,
+    /** What went wrong with them last, such as signing one out while offline. */
+    val error: String? = null,
     /** Where the app stood when it last quit, to open there again, and keeps where it stands now. */
     val uiState: UiStateKeeper? = null,
 )
@@ -131,7 +128,6 @@ fun QuayTvApp(
     auth: TvAuthState,
     homeViewModel: HomeViewModel,
     signIn: TvSignIn,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     profiles: TvProfiles? = null,
     /** The player docked in a corner while the pages are browsed, which the sidebar's "Now playing" brings back. */
@@ -144,7 +140,7 @@ fun QuayTvApp(
     ) {
         Surface(modifier = modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides TvFocusScroll) {
-                QuayTvContent(auth, homeState, signIn, onSignOut, profiles, dock)
+                QuayTvContent(auth, homeState, signIn, profiles, dock)
             }
         }
     }
@@ -161,14 +157,13 @@ private fun QuayTvContent(
     auth: TvAuthState,
     homeState: HomeUiState,
     signIn: TvSignIn,
-    onSignOut: () -> Unit,
     profiles: TvProfiles?,
     dock: TvPlayerDock?,
 ) {
     when (auth) {
         TvAuthState.Loading -> TvLoadingScreen()
 
-        is TvAuthState.ChoosingProfile -> profiles?.let { TvProfilePicker(auth.profiles, auth.error, it) }
+        is TvAuthState.ChoosingProfile -> profiles?.let { TvProfileGate(DeviceProfiles(auth.profiles, it), auth.error) }
 
         is TvAuthState.SignedOut ->
             TvSignInScreen(
@@ -184,7 +179,7 @@ private fun QuayTvContent(
         // the activity starts clean instead of taking over the one before.
         is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
             ProvideArtwork(auth.session.store) {
-                TvSignedInApp(auth.session, homeState, onSignOut, dock = dock)
+                TvSignedInApp(auth.session, homeState, dock = dock)
             }
         }
     }

@@ -94,11 +94,12 @@ import quay.ui.shared.restore.PageMemoryOf
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.dropMissingTitles
 import quay.ui.shared.screens.LocalLibraryConnect
-import quay.ui.shared.screens.SharedAccountScreen
 import quay.ui.shared.screens.SharedCategoryScreen
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
+import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSearchScreen
+import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
@@ -110,6 +111,7 @@ private val QuayRouteSavedStateConfig = SavedStateConfiguration {
             subclass(QuayRoute.Search::class, QuayRoute.Search.serializer())
             subclass(QuayRoute.Downloads::class, QuayRoute.Downloads.serializer())
             subclass(QuayRoute.Account::class, QuayRoute.Account.serializer())
+            subclass(QuayRoute.Settings::class, QuayRoute.Settings.serializer())
             subclass(QuayRoute.TitleDetail::class, QuayRoute.TitleDetail.serializer())
             subclass(QuayRoute.CategoryList::class, QuayRoute.CategoryList.serializer())
         }
@@ -131,7 +133,6 @@ fun QuayApp(
     homeViewModel: HomeViewModel,
     session: QuaySession,
     platform: QuayPlatformBridge,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     railModifier: Modifier = Modifier,
     contentModifier: Modifier = Modifier,
@@ -156,7 +157,6 @@ fun QuayApp(
                 homeState = homeState,
                 session = session,
                 platform = routed,
-                onSignOut = onSignOut,
                 chrome = ShellChrome(
                     windowInsets = windowInsets,
                     imeInsets = imeInsets,
@@ -215,7 +215,6 @@ private fun QuayAppContent(
     homeState: HomeUiState,
     session: QuaySession,
     platform: QuayPlatformBridge,
-    onSignOut: () -> Unit,
     chrome: ShellChrome,
     modifier: Modifier = Modifier,
     searchRequests: Flow<Unit>? = null,
@@ -269,7 +268,6 @@ private fun QuayAppContent(
             homeState = homeState,
             session = session,
             platform = platform,
-            onSignOut = onSignOut,
             searchFocusRequest = searchFocusRequest,
             onSearchFocus = { searchFocusRequest = 0 },
             uiState = uiState,
@@ -548,12 +546,12 @@ private fun QuayNavHost(
     homeState: HomeUiState,
     session: QuaySession,
     platform: QuayPlatformBridge,
-    onSignOut: () -> Unit,
     searchFocusRequest: Int = 0,
     onSearchFocus: () -> Unit = {},
     uiState: UiStateKeeper? = null,
 ) {
     val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+    val goHome: () -> Unit = { switchTab(backStack, QuayRoute.Home) }
     val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
     PageStack(
         backStack = backStack,
@@ -611,7 +609,25 @@ private fun QuayNavHost(
                 }
             }
             entry<QuayRoute.Account> { route ->
-                PageMemoryOf(uiState, route) { SharedAccountScreen(session, platform, onSignOut) }
+                PageMemoryOf(uiState, route) {
+                    SharedProfilePickerScreen(
+                        profiles = session.profiles.choices,
+                        open = session.open,
+                        onPick = { if (it == session.open) goHome() else session.profiles.actions.pick(it) },
+                        onAdd = session.profiles.actions::add,
+                        onSettings = { openPage(backStack, QuayRoute.Settings) },
+                    )
+                }
+            }
+            entry<QuayRoute.Settings> { route ->
+                PageMemoryOf(uiState, route) {
+                    SharedSettingsScreen(
+                        session.profiles,
+                        onBack = { backFrom(route) },
+                        session = session,
+                        platform = platform,
+                    )
+                }
             }
             entry<QuayRoute.TitleDetail> { route ->
                 // A title's page wears its own colours, whatever is on top of it or under it.

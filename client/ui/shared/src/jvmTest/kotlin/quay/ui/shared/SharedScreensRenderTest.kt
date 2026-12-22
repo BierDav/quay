@@ -108,10 +108,11 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
-import quay.ui.shared.screens.SharedAccountScreen
+import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
 import quay.ui.shared.screens.SharedSearchScreen
+import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.shared.screens.TITLE_WATCH_TAG
@@ -381,7 +382,7 @@ class SharedScreensRenderTest {
             render("home-$name", size.first, size.second, waitFor = "Top 10 series today", content = {
                 val viewModel = remember { HomeViewModel(session.library) }
                 // The same call on both: the window's width alone picks the bottom bar or the rail.
-                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+                QuayApp(viewModel, session, platform, applyTheme = false)
             }) {
                 expect(
                     "94%",
@@ -411,7 +412,7 @@ class SharedScreensRenderTest {
         val insets = WindowInsets(left = 44.dp, top = 24.dp, bottom = 16.dp)
         render("home-landscape-cutout", 915, 412, waitFor = "More", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, windowInsets = insets)
+            QuayApp(viewModel, session, platform, applyTheme = false, windowInsets = insets)
         }) {
             val home = onNodeWithText("Home", useUnmergedTree = true).getUnclippedBoundsInRoot()
             val account = onNodeWithText("Account", useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -427,7 +428,7 @@ class SharedScreensRenderTest {
         platform = FakePlatform(mockApi(retryHomePage = true))
         render("home-feed-retry", 412, 1600, waitFor = "Retry suggestions", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            QuayApp(viewModel, session, platform, applyTheme = false)
         }) {
             onNodeWithText("Retry suggestions").performClick()
             waitUntil(timeoutMillis = 10_000) {
@@ -442,7 +443,7 @@ class SharedScreensRenderTest {
         platform = FakePlatform(mockApi(onHomeFeed = { feedLoads++ }))
         render("category-list", 412, 1600, waitFor = "Top 10 series today", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            QuayApp(viewModel, session, platform, applyTheme = false)
         }) {
             onNodeWithContentDescription("See all Top 10 series today").performClick()
             waitUntil(timeoutMillis = 10_000) {
@@ -464,7 +465,7 @@ class SharedScreensRenderTest {
         platform = FakePlatform(mockApi(onHomeFeed = { feedLoads++ }))
         render("home-after-dislike", 1280, 1600, waitFor = "Test Show recommendation", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            QuayApp(viewModel, session, platform, applyTheme = false)
         }) {
             expect("94%")
             onNodeWithText("More").performClick()
@@ -494,7 +495,7 @@ class SharedScreensRenderTest {
         runBlocking { store.powerSync.execute("DELETE FROM episodes WHERE title_id = '$SHOW'") }
         render("home-hero-before-episode-sync", 412, 1600, waitFor = "More", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            QuayApp(viewModel, session, platform, applyTheme = false)
         }) {
             onNodeWithTag(HERO_WATCH_TAG).performClick()
             waitUntil(timeoutMillis = 10_000) {
@@ -508,7 +509,7 @@ class SharedScreensRenderTest {
     fun `the hero continues a started show at its next episode, then starts a fresh one at the first`() {
         render("home-hero-continue", 412, 915, waitFor = "S1 · E2", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            QuayApp(viewModel, session, platform, applyTheme = false)
         }) {
             val watch = onNodeWithTag(HERO_WATCH_TAG)
             watch.assertTextContains("Continue watching").assertTextContains("S1 · E2")
@@ -551,7 +552,7 @@ class SharedScreensRenderTest {
         platform = FakePlatform(mockApi(heroOutsideLibrary = true))
         render("home-hero-explore", 412, 915, waitFor = "Explore", content = {
             val viewModel = remember { HomeViewModel(session.library) }
-            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+            QuayApp(viewModel, session, platform, applyTheme = false)
         }) {
             val explore = onNodeWithText("Explore").getUnclippedBoundsInRoot()
             assertTrue(explore.right - explore.left < 200.dp, "Explore wraps its label: $explore")
@@ -573,7 +574,7 @@ class SharedScreensRenderTest {
         for ((name, size, insets) in sizes) {
             render("polish-home-$name", size.first, size.second, waitFor = "More", content = {
                 val viewModel = remember { HomeViewModel(session.library) }
-                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false, windowInsets = insets)
+                QuayApp(viewModel, session, platform, applyTheme = false, windowInsets = insets)
             }) {
                 expect("12+", "94%")
             }
@@ -690,11 +691,14 @@ class SharedScreensRenderTest {
     }
 
     @Test
-    fun `account screen offers watch sync and metered downloads`() {
+    fun `settings screen offers watch sync and metered downloads`() {
         render("account", 412, 1400, waitFor = "Link account", content = {
-            SharedAccountScreen(session, platform, onSignOut = {})
+            val profiles = session.profiles.copy(
+                choices = listOf(ProfileChoice(session.store.profileId.value, session.name, session.server)),
+            )
+            SharedSettingsScreen(profiles, onBack = {}, session = session, platform = platform)
         }) {
-            expect("Ada", "https://quay.test", "Pause downloads on metered networks", "SerienStream (s.to)", "Sign out")
+            expect("Ada", "quay.test", "Pause downloads on metered networks", "SerienStream (s.to)", "Sign out")
             onNode(isToggleable()).performClick()
             waitForIdle()
         }
@@ -702,12 +706,12 @@ class SharedScreensRenderTest {
     }
 
     @Test
-    fun `account screen picks this device's language`() {
+    fun `settings screen picks this device's language`() {
         val stored = InMemoryLanguageStore()
         val settings = LanguageSettings(stored)
         render("account-language", 412, 2000, waitFor = "Deutsch (Österreich)", content = {
             CompositionLocalProvider(LocalLanguageSettings provides settings) {
-                SharedAccountScreen(session, platform, onSignOut = {})
+                SharedSettingsScreen(session.profiles, onBack = {}, session = session, platform = platform)
             }
         }) {
             expect("Language", "Device language", "English", "Deutsch")
@@ -826,7 +830,7 @@ class SharedScreensRenderTest {
                 viewModel,
                 session,
                 platform,
-                onSignOut = {},
+
                 applyTheme = false,
                 searchRequests = searchRequests,
             )
@@ -869,7 +873,7 @@ class SharedScreensRenderTest {
                         QuayTheme {
                             Surface {
                                 val viewModel = remember { HomeViewModel(session.library) }
-                                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+                                QuayApp(viewModel, session, platform, applyTheme = false)
                             }
                         }
                     }
@@ -1123,7 +1127,7 @@ class TitleThemeRenderTest {
                     QuayTheme {
                         Surface {
                             val viewModel = remember { HomeViewModel(session.library) }
-                            QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+                            QuayApp(viewModel, session, platform, applyTheme = false)
                         }
                     }
                 }
@@ -1521,7 +1525,7 @@ class TvRemoteRenderTest {
         render("home-tv", 960, 540, waitFor = "More", content = {
             TvRemoteScope(remote, onExit = { exits++ }) {
                 val viewModel = remember { HomeViewModel(session.library) }
-                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+                QuayApp(viewModel, session, platform, applyTheme = false)
             }
         }) {
             // The hero's watch button has focus from the start, not the hero page or the rail.
@@ -1561,7 +1565,7 @@ class TvRemoteRenderTest {
         render("search-tv", 960, 540, waitFor = "More", content = {
             TvRemoteScope(remote, onExit = { exits++ }) {
                 val viewModel = remember { HomeViewModel(session.library) }
-                QuayApp(viewModel, session, platform, onSignOut = {}, applyTheme = false)
+                QuayApp(viewModel, session, platform, applyTheme = false)
             }
         }) {
             waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }

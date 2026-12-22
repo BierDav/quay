@@ -7,6 +7,9 @@ import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
+import quay.ui.shared.screens.DeviceProfiles
+import quay.ui.shared.screens.ProfileActions
+import quay.ui.shared.screens.ProfileChoice
 
 data class PlaybackRequest(
     val titleId: String,
@@ -28,8 +31,8 @@ data class PlaybackRequest(
 private val NO_BYTES: StateFlow<Long> = MutableStateFlow(0L)
 
 /**
- * The signed-in profile that every shared screen reads from. [onSwitchProfile] leaves it for the profile picker,
- * where another profile signed in on this device, or a new one, can be picked; null where the platform has none.
+ * The signed-in profile that every shared screen reads from. [profiles] are all those signed in on this device,
+ * this one among them, to pick from and manage.
  */
 data class QuaySession(
     val name: String,
@@ -37,8 +40,22 @@ data class QuaySession(
     val store: ProfileSyncStore,
     val library: LibraryRepository,
     val error: String? = null,
-    val onSwitchProfile: (() -> Unit)? = null,
-)
+    val profiles: DeviceProfiles = DeviceProfiles(emptyList(), NoProfileActions),
+) {
+    /** This profile among [profiles]. */
+    val open: ProfileChoice?
+        get() = profiles.choices.firstOrNull { it.server == server && it.id == store.profileId.value }
+}
+
+private object NoProfileActions : ProfileActions {
+    override fun pick(profile: ProfileChoice) = Unit
+
+    override fun add() = Unit
+
+    override fun setDefault(profile: ProfileChoice?) = Unit
+
+    override fun signOut(profile: ProfileChoice) = Unit
+}
 
 /**
  * Everything the shared screens need from the host platform. Phone and macOS implement the same

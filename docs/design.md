@@ -92,8 +92,8 @@ kind of token, and signing out a device is deleting a row.
 - **TV:** the TV calls `POST /v1/auth/pairings` and shows a short code
   (`XXXX-XXXX`, 32 letters and digits without 0/O and 1/I) and a QR code for
   `/pair?code=…`. Opened on a phone or computer, the browser app signs in
-  as usual if it has to and asks "Sign in on the TV?"; the apps' Account
-  screen takes the code typed in. Approving needs an app session (not an API
+  as usual if it has to and asks "Sign in on the TV?"; the apps' settings
+  take the code typed in. Approving needs an app session (not an API
   token). The TV polls `POST /v1/auth/pairings/poll` with a secret poll token
   that never leaves it (only its SHA-256 is stored) and collects a session
   for the approving profile once; the pairing row is deleted as it does.
@@ -115,8 +115,10 @@ kind of token, and signing out a device is deleting a row.
 - **Sessions** expire after 60 days without use. Removing the role does not
   end existing sessions; `DELETE /v1/me/tokens/{id}` (or the database) does.
 - **Profiles on one device:** an app can hold sessions of several accounts
-  and asks "Who's watching?" on start; each profile keeps its own progress,
-  and adding one goes through the normal sign-in or pairing.
+  and asks "Who's watching?" on start, unless one of them is the default
+  profile, which then opens at once. Each profile keeps its own progress,
+  and adding one goes through the normal sign-in or pairing. The settings
+  pick the default and sign any of them out, open or not.
 - **PowerSync** gets a short-lived JWT (`POST /v1/auth/sync-token`, 15
   minutes, `sub` = profile) signed with Quay's key; the service checks it
   against `/.well-known/jwks.json`.
@@ -531,8 +533,8 @@ and macOS.
     The name is used only for the font, never for anything of Quay's.
 - **Navigation** has four destinations: Home (continue watching, next up,
   recently added, the library), Search (the library offline, TMDB to add
-  titles when online), Downloads, and Account (profiles, devices, API
-  tokens, About). Below 600dp wide (a phone held upright) they are a bottom
+  titles when online), Downloads, and Account ("Who's watching?", with
+  the settings behind its button at the top). Below 600dp wide (a phone held upright) they are a bottom
   navigation bar. Wider, on every platform (phones in landscape, tablets,
   the Mac, the browser), they are one side rail: main destinations at the
   top, Account pinned to the bottom when at least 160dp would open up above
@@ -605,7 +607,7 @@ and macOS.
   uploads that catalog from `main` (`SCHMAEH_ADMIN_TOKEN`), and a reviewer
   translates and publishes it in Schmäh's workspace, so translations ship
   without a rebuild. Screens read strings through `quayString(Res.string.x)`.
-  Each device picks its language in Account (or follows the system), stored
+  Each device picks its language in the settings (or follows the system), stored
   per device. `LanguageMapping` (`client/core/ui/.../i18n/AppLanguage.kt`)
   is the one place that maps that BCP 47 tag to Schmäh's locale, the
   `de`/`en` key of catalog text, and the TMDB `language` the API forwards.
