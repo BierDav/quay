@@ -2,6 +2,7 @@
 """Summarises the compile errors in a `dotnet build` log of Quay.Tizen.ktproj as Markdown: which libraries the unresolved
 imports belong to, how many errors each module has, and the errors in files whose imports all resolve, which are not
 caused by a missing library directly."""
+import os
 import re
 import sys
 from collections import Counter
@@ -38,6 +39,8 @@ if not errors:
 missing, broken = {}, set()
 for path, line, code, text in errors:
     if code != "UNRESOLVED_IMPORT":
+        continue
+    if not os.path.exists(path):
         continue
     source = open(path, encoding="utf-8").read().splitlines()[line - 1]
     name = source.removeprefix("import ").split(" as ")[0].strip()

@@ -2,7 +2,7 @@ name: Tizen .NET (DotKt)
 
 # Quay's shared code compiled to .NET by DotKt for Samsung TVs (client/app/tizen, docs/tizen-dotnet.md):
 # - data-layer tests the SQLDelight port, its driver and the PowerSync façade on the .NET runtime and compiled ahead of
-#   time by NativeAOT. It must pass.
+#   time by NativeAOT. It must pass, except on x64 with a JIT.
 # - compile builds Quay's own modules against the CLR ports the BierDav forks have published so far, and reports what is
 #   still missing. It is expected to fail until every port exists, so its result is a report in the job summary.
 
@@ -36,16 +36,17 @@ jobs:
     name: Data layer (${{ matrix.rid }}, ${{ matrix.mode }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # DotKt's output can't make some calls on x64 with a JIT (docs/clr-notes.md). The TV app has no JIT.
+    continue-on-error: ${{ matrix.known-failure || false }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        mode: [runtime, NativeAOT]
         include:
-          - os: ubuntu-latest
-            rid: linux-x64
-          - os: macos-latest
-            rid: osx-arm64
+          - { os: ubuntu-latest, rid: linux-x64, mode: NativeAOT }
+          - { os: macos-latest, rid: osx-arm64, mode: NativeAOT }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64, mode: runtime }
+          - { os: macos-latest, rid: osx-arm64, mode: runtime }
+          - { os: ubuntu-latest, rid: linux-x64, mode: runtime, known-failure: true }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -62,8 +63,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: nuget-tizen-${{ runner.os }}-${{ hashFiles('client/app/tizen/**/*.*proj', 'client/app/tizen/*.props', 'client/app/tizen/global.json') }}
-          restore-keys: nuget-tizen-${{ runner.os }}-
+          key: nuget-tizen-${{ matrix.rid }}-${{ hashFiles('client/app/tizen/**/*.*proj', 'client/app/tizen/*.props', 'client/app/tizen/global.json') }}
+          restore-keys: nuget-tizen-${{ matrix.rid }}-
       - name: Generate the SQLDelight database
         run: eng/generate-sources.sh data
       - name: Test on the .NET runtime
