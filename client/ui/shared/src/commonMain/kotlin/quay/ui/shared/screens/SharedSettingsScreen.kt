@@ -1,7 +1,10 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -9,18 +12,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +45,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,10 +72,11 @@ import quay.ui.resources.account_library_syncing
 import quay.ui.resources.account_pause_metered
 import quay.ui.resources.account_pause_metered_body
 import quay.ui.resources.account_sign_out
+import quay.ui.resources.account_sign_out_body
+import quay.ui.resources.account_sign_out_title
 import quay.ui.resources.account_stream_cache
 import quay.ui.resources.account_stream_cache_body
-import quay.ui.resources.account_switch_profile
-import quay.ui.resources.account_title
+import quay.ui.resources.action_cancel
 import quay.ui.resources.action_retry
 import quay.ui.resources.attribution_data
 import quay.ui.resources.language_body
@@ -68,6 +84,12 @@ import quay.ui.resources.language_device
 import quay.ui.resources.language_device_current
 import quay.ui.resources.language_title
 import quay.ui.resources.nav_downloads
+import quay.ui.resources.profiles_add
+import quay.ui.resources.profiles_default
+import quay.ui.resources.settings_default_body
+import quay.ui.resources.settings_device
+import quay.ui.resources.settings_profiles
+import quay.ui.resources.settings_title
 import quay.ui.resources.watch_sync_email
 import quay.ui.resources.watch_sync_failed
 import quay.ui.resources.watch_sync_intro
@@ -94,88 +116,231 @@ import quay.ui.shared.restore.rememberPageScrollState
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvSnapScroll
 
+/** Windows whose page is at least this wide show the profile's settings and the device's side by side. */
+private val TWO_COLUMNS_MIN_WIDTH = 840.dp
+
+/**
+ * The settings, grouped by whom they belong to: the profiles signed in here, then the one open ([session], with
+ * [platform]; none while the picker asks who is watching), then this device. [deviceExtra] adds what only one kind of
+ * device has.
+ */
 @Composable
-fun SharedAccountScreen(
-    session: QuaySession,
-    platform: QuayPlatformBridge,
-    onSignOut: () -> Unit,
+fun SharedSettingsScreen(
+    profiles: DeviceProfiles,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    session: QuaySession? = null,
+    platform: QuayPlatformBridge? = null,
+    error: String? = session?.error,
     // A TV signs in other TVs no more than it types codes; phones, computers and browsers do.
     signInTvs: Boolean = !LocalTvMode.current,
-    extra: @Composable ColumnScope.() -> Unit = {},
+    deviceExtra: @Composable () -> Unit = {},
 ) {
-    val powerSync = session.store.powerSync
-    val sync by powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(initialValue = powerSync.currentStatus)
-    val pauseOnMetered by platform.pauseOnMetered.collectAsStateWithLifecycle()
     val scroll = rememberPageScrollState()
-    Column(
-        modifier = modifier.fillMaxSize()
-            .padding(pagePadding())
-            .tvSnapScroll(scroll, Orientation.Vertical)
-            .verticalScroll(scroll)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                text = quayString(Res.string.account_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = session.name, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = session.server,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = when {
-                        sync.connected && sync.hasSynced == true -> quayString(Res.string.account_library_synced)
-                        sync.connected -> quayString(Res.string.account_library_syncing)
-                        sync.hasSynced == true -> quayString(Res.string.account_library_offline)
-                        else -> quayString(Res.string.account_library_connecting)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (platform.supportsDownloads) {
-                HorizontalDivider()
-                Text(text = quayString(Res.string.nav_downloads), style = MaterialTheme.typography.titleMedium)
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                        Text(
-                            text = quayString(Res.string.account_pause_metered),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            text = quayString(Res.string.account_pause_metered_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+    // Android TV follows the TV's own language, so with no profile open it has nothing of its own to set.
+    val hasDevice = platform != null || LocalLanguageSettings.current != null
+    val people: @Composable () -> Unit = {
+        Text(quayString(Res.string.settings_profiles), style = MaterialTheme.typography.titleLarge)
+        ProfilesGroup(profiles, session, error)
+        if (session != null && platform != null) {
+            if (signInTvs) SettingsGroup { SignInTvSection(platform, session.name) }
+            SettingsGroup { WatchSyncSection(platform) }
+        }
+    }
+    val device: @Composable () -> Unit = {
+        if (hasDevice) Text(quayString(Res.string.settings_device), style = MaterialTheme.typography.titleLarge)
+        if (platform?.supportsDownloads == true) SettingsGroup { DownloadsSection(platform) }
+        platform?.streamCacheBytes?.let { SettingsGroup { StreamCacheSection(platform, it) } }
+        deviceExtra()
+        LanguageGroup()
+        Text(
+            text = quayString(Res.string.attribution_data),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+    Surface(modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.padding(pagePadding()), contentAlignment = Alignment.TopCenter) {
+            val wide = hasDevice && maxWidth >= TWO_COLUMNS_MIN_WIDTH
+            Column(
+                Modifier.fillMaxSize().tvSnapScroll(scroll, Orientation.Vertical).verticalScroll(scroll)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    Modifier.widthIn(max = if (wide) 1080.dp else 600.dp).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    PageTopBar(quayString(Res.string.settings_title), onBack, Modifier.fillMaxWidth())
+                    if (wide) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                            SettingsColumn(Modifier.weight(1f), people)
+                            SettingsColumn(Modifier.weight(1f), device)
+                        }
+                    } else {
+                        SettingsColumn(content = people)
+                        SettingsColumn(content = device)
                     }
-                    Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
                 }
             }
-            platform.streamCacheBytes?.let { StreamCacheSection(platform, it) }
-            extra()
-            if (signInTvs) SignInTvSection(platform, session.name)
-            LanguageSection()
-            WatchSyncSection(platform)
-            session.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                session.onSwitchProfile?.let { switch ->
-                    OutlinedButton(onClick = switch) { Text(quayString(Res.string.account_switch_profile)) }
-                }
-                OutlinedButton(onClick = onSignOut) { Text(quayString(Res.string.account_sign_out)) }
-            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsColumn(modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+
+/** One subject's settings on a surface of their own. */
+@Composable
+fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+/** Everyone signed in on this device, each to be signed out on their own, and a way to add someone. */
+@Composable
+private fun ProfilesGroup(profiles: DeviceProfiles, session: QuaySession?, error: String?) {
+    var leaving by remember { mutableStateOf<ProfileChoice?>(null) }
+    SettingsGroup {
+        for (profile in profiles.choices) {
+            ProfileRow(
+                profile,
+                session.takeIf { it?.open == profile },
+                // A profile on its own opens at startup anyway.
+                onDefault = { default: Boolean -> profiles.actions.setDefault(profile.takeIf { default }) }
+                    .takeIf { profiles.choices.size > 1 },
+                onSignOut = { leaving = profile },
+            )
+        }
+        if (profiles.choices.size > 1) {
             Text(
-                text = quayString(Res.string.attribution_data),
+                quayString(Res.string.settings_default_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        FilledTonalButton(onClick = profiles.actions::add) {
+            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+            Text(quayString(Res.string.profiles_add))
+        }
+    }
+    leaving?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { leaving = null },
+            title = { Text(quayString(Res.string.account_sign_out_title, profile.name)) },
+            text = { Text(quayString(Res.string.account_sign_out_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        leaving = null
+                        profiles.actions.signOut(profile)
+                    },
+                    modifier = Modifier.testTag(CONFIRM_SIGN_OUT_TAG),
+                ) { Text(quayString(Res.string.account_sign_out)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { leaving = null }) { Text(quayString(Res.string.action_cancel)) }
+            },
+        )
+    }
+}
+
+/** The tag of the button that confirms signing a profile out. */
+internal const val CONFIRM_SIGN_OUT_TAG = "confirm-sign-out"
+
+/** The tag of the button that signs [profile] out, in the settings. */
+fun signOutTag(profile: ProfileChoice): String = "sign-out-${profile.server}-${profile.id}"
+
+/** The tag of the star that opens [profile] at startup, in the settings. */
+fun defaultTag(profile: ProfileChoice): String = "default-${profile.server}-${profile.id}"
+
+/** [profile] with its photo, and its library's state while it is the one open, in [session]. */
+@Composable
+private fun ProfileRow(
+    profile: ProfileChoice,
+    session: QuaySession?,
+    onDefault: ((Boolean) -> Unit)?,
+    onSignOut: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ProfilePhoto(
+            profile,
+            Modifier.size(56.dp).clip(shape).background(MaterialTheme.colorScheme.primaryContainer)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
+        ) { initial ->
+            Text(
+                initial,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(profile.name, style = MaterialTheme.typography.titleMedium)
+            Text(
+                profile.server.substringAfter("://"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            session?.let { LibraryStatus(it) }
+        }
+        if (onDefault != null) {
+            IconToggleButton(
+                checked = profile.default,
+                onCheckedChange = onDefault,
+                modifier = Modifier.testTag(defaultTag(profile)),
+            ) {
+                Icon(
+                    if (profile.default) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    contentDescription = quayString(Res.string.profiles_default),
+                )
+            }
+        }
+        TextButton(onClick = onSignOut, modifier = Modifier.testTag(signOutTag(profile))) {
+            Text(quayString(Res.string.account_sign_out))
+        }
+    }
+}
+
+@Composable
+private fun LibraryStatus(session: QuaySession) {
+    val powerSync = session.store.powerSync
+    val sync by powerSync.currentStatus.asFlow().collectAsStateWithLifecycle(initialValue = powerSync.currentStatus)
+    Text(
+        text = when {
+            sync.connected && sync.hasSynced == true -> quayString(Res.string.account_library_synced)
+            sync.connected -> quayString(Res.string.account_library_syncing)
+            sync.hasSynced == true -> quayString(Res.string.account_library_offline)
+            else -> quayString(Res.string.account_library_connecting)
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun ColumnScope.DownloadsSection(platform: QuayPlatformBridge) {
+    val pauseOnMetered by platform.pauseOnMetered.collectAsStateWithLifecycle()
+    Text(text = quayString(Res.string.nav_downloads), style = MaterialTheme.typography.titleMedium)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(text = quayString(Res.string.account_pause_metered), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = quayString(Res.string.account_pause_metered_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = pauseOnMetered, onCheckedChange = platform::setPauseOnMetered)
     }
 }
 
@@ -231,7 +396,6 @@ private fun WatchSyncSection(platform: QuayPlatformBridge) {
     LaunchedEffect(platform) { perform() }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider()
         Text(quayString(Res.string.watch_sync_title), style = MaterialTheme.typography.titleMedium)
         val current = status
         when {
@@ -275,7 +439,6 @@ private fun WatchSyncSection(platform: QuayPlatformBridge) {
             else -> TextButton(onClick = { scope.launch { perform() } }) { Text(quayString(Res.string.action_retry)) }
         }
         error?.let { Text(quayString(it), color = MaterialTheme.colorScheme.error) }
-        HorizontalDivider()
     }
 }
 
@@ -317,20 +480,15 @@ private fun WatchSyncLinkForm(
 
 /** This device's app language: the system's, or one Quay offers. Changes apply immediately and persist. */
 @Composable
-private fun LanguageSection() {
+private fun LanguageGroup() {
     val settings = LocalLanguageSettings.current ?: return
     val selected by settings.selectedTag.collectAsStateWithLifecycle()
     val systemTag = LanguageMapping.resolve(null, Locale.current.toLanguageTag()).uiTag
     val systemName = LanguageMapping.offered.firstOrNull { it.tag == systemTag }?.nativeName
         ?: LanguageMapping.offered.firstOrNull { it.tag == systemTag.substringBefore('-') }?.nativeName
         ?: systemTag
-    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        HorizontalDivider()
-        Text(
-            text = quayString(Res.string.language_title),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 12.dp),
-        )
+    SettingsGroup(Modifier.selectableGroup()) {
+        Text(text = quayString(Res.string.language_title), style = MaterialTheme.typography.titleMedium)
         Text(
             text = quayString(Res.string.language_body),
             style = MaterialTheme.typography.bodySmall,
@@ -358,7 +516,7 @@ private fun LanguageOption(label: String, detail: String?, selected: Boolean, on
     Row(
         modifier = Modifier.fillMaxWidth()
             .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null)
@@ -380,7 +538,6 @@ private fun StreamCacheSection(platform: QuayPlatformBridge, sizeFlow: StateFlow
     val size by sizeFlow.collectAsStateWithLifecycle()
     val used by platform.streamCacheUsedBytes.collectAsStateWithLifecycle()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HorizontalDivider(Modifier.padding(bottom = 8.dp))
         Text(text = quayString(Res.string.account_stream_cache), style = MaterialTheme.typography.titleMedium)
         Text(
             text = quayString(Res.string.account_stream_cache_body, formatFileBytes(used).ifEmpty { "0 MB" }),
