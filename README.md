@@ -19,6 +19,7 @@ features under active build.
 | [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
 | [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
+| [docs/telemetry.md](docs/telemetry.md) | bugs, playback metrics and session replays in Sentry |
 | [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app, no longer maintained: building, installing, TV mode |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
 | [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |

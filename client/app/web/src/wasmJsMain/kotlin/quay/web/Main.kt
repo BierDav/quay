@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
@@ -49,6 +50,7 @@ import quay.ui.shared.tv.TvPlayerDockHost
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
+    val telemetry = webTelemetry()
     val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val profileHost = ActiveProfileHost(scope = hostScope)
     val auth = WebAuth(profileHost, QuayConnectionFactory(), server = pageOrigin())
@@ -60,6 +62,7 @@ fun main() {
     ComposeViewport {
         LaunchedEffect(auth) { auth.start() }
         LaunchedEffect(auth) { auth.keepAvatars() }
+        LaunchedEffect(auth) { telemetry.follow(auth.state.map { it.account(auth.server) }, auth.server) }
         LocalizedQuayTheme(languageSettings) {
             if (tvRemote != null) {
                 TvHost(tvRemote) {

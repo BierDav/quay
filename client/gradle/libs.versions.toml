@@ -36,6 +36,12 @@ robolectric = "4.16"
 schmaeh = "0.1.1-nightly.20261213"
 # npm, bundled into the browser app for HLS playback outside Safari.
 hlsjs = "1.7.4"
+# Bugs, playback metrics and replays, reported where the Quay server says (docs/telemetry.md).
+sentry = "8.69.1"
+# npm, loaded by the browser app only when its server has a Sentry project for it.
+sentryBrowser = "11.27.0"
+# Sees every touch and key of an Android app's windows, dialogs included.
+curtains = "1.2.5"
 
 [libraries]
 # Build-logic plugin artifacts
@@ -128,6 +134,11 @@ nucleus-window-runtime = { module = "dev.nucleusframework:nucleus.window-runtime
 nucleus-window-material3 = { module = "dev.nucleusframework:nucleus.window-material3", version.ref = "nucleus" }
 nucleus-media-player = { module = "dev.nucleusframework:nucleus.media-player", version.ref = "nucleus" }
 nucleus-media-hls = { module = "dev.nucleusframework:nucleus.media-hls", version.ref = "nucleus" }
+
+# Telemetry
+sentry = { module = "io.sentry:sentry", version.ref = "sentry" }
+sentry-android = { module = "io.sentry:sentry-android", version.ref = "sentry" }
+curtains = { module = "com.squareup.curtains:curtains", version.ref = "curtains" }
 
 # Translations (Schmäh)
 schmaeh-compose = { module = "io.github.bierdav.schmaeh:compose", version.ref = "schmaeh" }

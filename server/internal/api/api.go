@@ -94,6 +94,8 @@ type Dependencies struct {
 	TrustedProxies []netip.Prefix
 	// Web serves the browser app for every path no API route claims; nil serves nothing there.
 	Web http.Handler
+	// ClientTelemetry is where the apps report bugs, metrics and replays; nil has them report nowhere.
+	ClientTelemetry *ClientTelemetry
 }
 
 // New constructs the stdlib HTTP handler and the backing Huma API instance.
@@ -122,6 +124,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	api.UseMiddleware(bearerAuthMiddleware(api, deps.Auth))
 
 	registerSystemRoutes(api, deps)
+	registerClientConfigRoutes(api, version, deps.ClientTelemetry)
 	registerSignInRoutes(api, deps.SignIn)
 	registerPairingRoutes(api, deps.Pairing)
 	registerProfileRoutes(api, deps)
