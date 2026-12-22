@@ -29,8 +29,10 @@ These are findings from building Quay's shared code with DotKt in `.github/workf
   - Removing those modifiers from a small example's own methods fixes it. The same call without function types, with one
     argument less, or not generic works.
   - arm64 has eight registers, and NativeAOT makes no such stub; both work.
-- **A function reference passed as a `fun interface`** (`flow.collect(keeper::update)`, or a function-typed variable) stops the
-  build with "SAM conversion has no projected CLR delegate target or operand". `flow.collect { keeper.update(it) }` works.
+- **A function value passed as a `fun interface`** (`flow.collect(keeper::update)`, or a function-typed variable, suspending or
+  not) stops the build with "SAM conversion has no projected CLR delegate target or operand" when the interface is in
+  another assembly. In the same assembly it throws `InvalidCastException` at run time. A lambda works:
+  `flow.collect { keeper.update(it) }`.
 - **SQLitePCLRaw's `linux-arm` library is hard-float.** Tizen needs `linux-armel`, which the same package has.
 
 ## DotKt 0.9.37 (the first scaffold)
