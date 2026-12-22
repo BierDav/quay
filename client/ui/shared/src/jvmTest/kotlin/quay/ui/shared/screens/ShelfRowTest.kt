@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +29,15 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class ShelfRowTest {
+    /** The speed the last fling did not use, sideways. */
+    private var leftover = 0f
+    private val afterFling = object : NestedScrollConnection {
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            leftover = available.x
+            return Velocity.Zero
+        }
+    }
+
     @Test
     fun aFlungShelfComesToRestWithACardAtItsMargin() = runDesktopComposeUiTest(width = 600, height = 300) {
         val state = setShelf()
@@ -71,7 +83,7 @@ class ShelfRowTest {
     }
 
     @Test
-    fun aPanWaitsForRestingFingersAndThenForMomentum() = runDesktopComposeUiTest(600, 300) {
+    fun aPanWaitsForRestingFingersAndSettlesAsTheyLift() = runDesktopComposeUiTest(600, 300) {
         val state = setShelf()
         mainClock.autoAdvance = false
         onNodeWithTag("shelf").performTrackpadInput {
@@ -85,32 +97,63 @@ class ShelfRowTest {
         mainClock.advanceTimeBy(WHEEL_SETTLE_MS * 3)
         assertEquals(held, state.position(), "resting fingers keep the shelf still")
 
-        onNodeWithTag("shelf").performTrackpadInput { panEnd() }
-        mainClock.advanceTimeBy(BETWEEN_TICKS_MS)
-        repeat(3) {
-            wheel(0.3f)
-            mainClock.advanceTimeBy(BETWEEN_TICKS_MS)
-        }
-        assertTrue(state.position() in (held + 1) until STEP, "momentum moved the shelf freely")
-        awaitWheelRelease(state)
-        mainClock.advanceTimeBy(WHEEL_SETTLE_MS)
-        assertEquals(STEP, state.position(), "the next card was closer")
-    }
-
-    @Test
-    fun aPanWithoutMomentumSettlesAfterTheFingersLift() = runDesktopComposeUiTest(600, 300) {
-        val state = setShelf()
-        mainClock.autoAdvance = false
         onNodeWithTag("shelf").performTrackpadInput {
-            moveTo(center)
-            panStart()
-            panMoveBy(Offset(90f, 0f))
+            advanceEventTime(WHEEL_SETTLE_MS)
             panEnd()
         }
         mainClock.advanceTimeBy(BETWEEN_TICKS_MS)
-        assertEquals(90, state.position(), "lifting leaves time for momentum to arrive")
+        assertTrue(state.position() > held, "the shelf settles without waiting")
         mainClock.advanceTimeBy(WHEEL_SETTLE_MS)
-        assertEquals(STEP, state.position(), "lifting alone lets the row settle")
+        assertEquals(STEP, state.position(), "the closest card lined up")
+    }
+
+    @Test
+    fun aPanFlingsOnAndComesToRestWithACardAtItsMargin() = runDesktopComposeUiTest(600, 300) {
+        val state = setShelf()
+        flick(20f)
+        val lifted = state.position()
+        waitForIdle()
+        assertTrue(state.position() > lifted + STEP, "the shelf ran on from $lifted to ${state.position()}")
+        assertEquals(0, state.firstVisibleItemScrollOffset, "a card rests right at the margin, not cut")
+    }
+
+    @Test
+    fun aFlingIntoEitherEndLeavesItsSpeedToTheOverscroll() = runDesktopComposeUiTest(600, 300) {
+        val state = setShelf(LazyListState(firstVisibleItemIndex = 34))
+        flick(60f)
+        waitForIdle()
+        assertEquals(END, state.position(), "the shelf stays at its end, off the card grid")
+        assertTrue(leftover < -1_000f, "the end cut the fling short at $leftover")
+
+        runOnIdle { state.requestScrollToItem(2) }
+        waitForIdle()
+        flick(-60f)
+        waitForIdle()
+        assertEquals(0, state.position())
+        assertTrue(leftover > 1_000f, "the start cut the fling short at $leftover")
+    }
+
+    @Test
+    fun theVeryEndSuppressesTheSnap() = runDesktopComposeUiTest(600, 300) {
+        val state = setShelf(LazyListState(firstVisibleItemIndex = 36))
+        fun panAndRest(distance: Float) {
+            onNodeWithTag("shelf").performTrackpadInput {
+                moveTo(center)
+                panStart()
+                panMoveBy(Offset(distance, 0f))
+                advanceEventTime(WHEEL_SETTLE_MS)
+                panEnd()
+            }
+            waitForIdle()
+        }
+        panAndRest(90f)
+        assertEquals(END, state.position(), "a pan that reached the end stays there")
+        panAndRest(-20f)
+        assertEquals(36 * STEP, state.position(), "short of the end, the shelf snaps again")
+        wheel(10f)
+        awaitWheelRelease(state)
+        mainClock.advanceTimeBy(WHEEL_SETTLE_MS)
+        assertEquals(END, state.position(), "so does a wheel")
     }
 
     @Test
@@ -161,16 +204,23 @@ class ShelfRowTest {
     private fun ComposeUiTest.wheel(delta: Float) =
         onNodeWithTag("shelf").performMouseInput { scroll(delta, ScrollWheel.Horizontal) }
 
+    /** Pans [step] pixels a frame and lifts the fingers while they still move. */
+    private fun ComposeUiTest.flick(step: Float) = onNodeWithTag("shelf").performTrackpadInput {
+        moveTo(center)
+        panStart()
+        repeat(6) { panMoveBy(Offset(step, 0f)) }
+        panEnd()
+    }
+
     /** The test shelf has 130 px cards separated by 12 px at the test's unit density. */
     private fun LazyListState.position() = firstVisibleItemIndex * STEP + firstVisibleItemScrollOffset
 
-    private fun ComposeUiTest.setShelf(): LazyListState {
-        val state = LazyListState()
+    private fun ComposeUiTest.setShelf(state: LazyListState = LazyListState()): LazyListState {
         setContent {
             ShelfRow(
                 contentPadding = PaddingValues(horizontal = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.width(600.dp).testTag("shelf"),
+                modifier = Modifier.nestedScroll(afterFling).width(600.dp).testTag("shelf"),
                 state = state,
             ) {
                 items((0 until 40).toList()) { Box(Modifier.size(130.dp, 80.dp)) }
@@ -182,6 +232,9 @@ class ShelfRowTest {
     private companion object {
         const val STEP = 142
         const val HALF_STEP = STEP / 2
+
+        /** As far as the shelf scrolls, 36 px past its 37th card. */
+        const val END = 36 * STEP + 36
         const val BETWEEN_TICKS_MS = 112L
         const val WHEEL_SETTLE_MS = 1_000L
     }

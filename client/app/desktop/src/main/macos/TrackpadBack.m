@@ -4,7 +4,7 @@
 #include <math.h>
 #include <time.h>
 
-enum { Began = 1, Ended, Cancelled, Changed };
+enum { Began = 1, Ended, Cancelled, Changed, MayBegin };
 enum { Pass = 0 };
 // Well inside the second Nucleus waits before it ends a trackpad pan that went quiet.
 static const NSTimeInterval KeepAliveInterval = 0.25;
@@ -251,6 +251,10 @@ JNIEXPORT jlong JNICALL Java_quay_desktop_MacTrackpadBack_install(
 
             int phase;
             switch (event.phase) {
+                case NSEventPhaseMayBegin:
+                    (*env)->CallIntMethod(env, receiver, onScroll, MayBegin, 0.f, 0.f, 0.f);
+                    clearJavaException(env);
+                    return event;
                 case NSEventPhaseBegan:
                     captured = NO;
                     phase = Began;
