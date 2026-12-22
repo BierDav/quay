@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Quay">
+  <!-- logo-icon.svg with a full-bleed background, for avatars that get cropped or rounded by the host. -->
+  <path fill="#0A0A0C" d="M0 0H512V512H0Z"/>
+  <g fill="#F25C7A" transform="translate(57.6 57.6) scale(6.2)">
+    <path d="M6 29.75A21 21 0 0 1 48 29.75Z"/>
+    <path d="M16 34.25A21 21 0 0 0 58 34.25Z"/>
+  </g>
+</svg>
