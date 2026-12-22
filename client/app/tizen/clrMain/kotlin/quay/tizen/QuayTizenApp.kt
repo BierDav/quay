@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
@@ -34,6 +37,7 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, scope: CoroutineScope)
     val authState by auth.state.collectAsStateWithLifecycle()
     LocalizedQuayTheme(languageSettings) {
         TvHost(tizen) {
+            FocusEachScreen(authState::class)
             when (val state = authState) {
                 TizenAuthState.Starting -> SharedLoadingScreen()
                 is TizenAuthState.ChoosingProfile -> ProfileGate(DeviceProfiles(state.profiles, profileActions), state.error)
@@ -46,3 +50,20 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, scope: CoroutineScope)
         }
     }
 }
+
+/**
+ * Gives focus to the first element of each new [screen]. TvRemoteScope does that only once while nothing has focus, so after
+ * a loading screen, which has nothing to focus, the arrow keys would do nothing. Where something has focus already, this
+ * changes nothing.
+ */
+@Composable
+private fun FocusEachScreen(screen: Any) {
+    val focus = LocalFocusManager.current
+    LaunchedEffect(screen) {
+        // The screen is laid out in the first frame; TvRemoteScope acts in the second.
+        repeat(FRAMES_TO_FOCUS) { withFrameNanos {} }
+        focus.moveFocus(FocusDirection.Enter)
+    }
+}
+
+private const val FRAMES_TO_FOCUS = 3

@@ -22,11 +22,11 @@ private const val BITMAP_COLLECT_INTERVAL_MS = 1000L
 
 /**
  * Loads the app's images: artwork, logos and avatars. Once, when the app starts. [directory] is Quay's own folder for them; Coil's default is the
- * temporary folder, which may be in memory on a TV.
+ * temporary folder, which may be in memory on a TV. Needs Skia's native library.
  *
  * Bitmaps the memory cache drops must not be closed: the screen may still draw them.
  */
-internal fun installImageLoader(directory: String) {
+fun installImageLoader(directory: String) {
     NativeReleaseQueue.minPixelCollectIntervalMillis = BITMAP_COLLECT_INTERVAL_MS
     SingletonImageLoader.setSafe { imageLoader(it, directory) }
 }

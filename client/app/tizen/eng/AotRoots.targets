@@ -4,8 +4,9 @@
     reaches it through reflection. Without it, sortedBy, last, listIterator, removeAll and more throw, only in the native
     program. The tool (BierDav/dotktx.compose.tizen) comes from eng/fetch-ports.py.
 
-    It gets every Kotlin assembly by name, not only the app's: each brings its own enums, and a list of one needs code of its
-    own. eng/MissingMembers.cs makes the tests fail when something is still missing.
+    It gets the names of Quay's own assemblies and of kotlinx.serialization's: their enums and value classes need code of their
+    own in lists and maps. It reads all other assemblies too, but their types are left out, which saves several MB.
+    eng/MissingMembers.cs makes the tests fail when something is missing.
   -->
   <PropertyGroup>
     <_AotRoots>$(BaseIntermediateOutputPath)roots.rd.xml</_AotRoots>
@@ -20,10 +21,10 @@
     <ItemGroup>
       <!-- The program's own assembly is the one in the folder that has them all. -->
       <_KotlinProgram Include="@(ReferencePath->WithMetadataValue('Filename', '$(KotlinProgram)'))" />
-      <_KotlinReference Include="@(ReferencePath)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('DotKt')) or $([System.String]::Copy('%(Filename)').StartsWith('Quay.')) or '%(Filename)' == '$(KotlinProgram)'" />
+      <_KotlinReference Include="@(ReferencePath)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('DotKtX.Serialization.')) or $([System.String]::Copy('%(Filename)').StartsWith('Quay.')) or '%(Filename)' == '$(KotlinProgram)'" />
     </ItemGroup>
     <Error Condition="'@(_KotlinProgram)' == ''" Text="KotlinProgram must name the Kotlin program that this project references." />
     <Exec Command="dotnet run --project &quot;$(_AotRootsTool)&quot; -- &quot;@(_KotlinProgram->'%(RootDir)%(Directory)')&quot; &quot;$(_AotRoots)&quot; @(_KotlinReference->'%(Filename)', ' ')" StandardOutputImportance="low" />
-    <Message Importance="high" Text="AotRoots: @(_KotlinReference->Count()) Kotlin assemblies" />
+    <Message Importance="high" Text="AotRoots: @(_KotlinReference->Count()) assemblies named: @(_KotlinReference->'%(Filename)', ' ')" />
   </Target>
 </Project>
