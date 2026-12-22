@@ -222,9 +222,12 @@ internal static class Program
         return drew;
     }
 
+    /// <summary>In seconds. QEMU needs up to a second for a frame, and a page that opens draws a hundred.</summary>
+    private static readonly int Patience = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? 120 : 600;
+
     private static bool Wait(Func<bool> until)
     {
-        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 120;)
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < Patience;)
         {
             Frame();
             if (until()) return true;
@@ -238,8 +241,15 @@ internal static class Program
     /// <param name="calls">fewer where a text field has the focus: its cursor blinks</param>
     private static void Rest(int calls = 20)
     {
-        var quiet = 0;
-        Check("it comes to rest", Wait(() => (quiet = Frame() ? 0 : quiet + 1) > calls));
+        int quiet = 0, drawn = 0;
+        var clock = Stopwatch.StartNew();
+        var rests = Wait(() =>
+        {
+            if (Frame()) (quiet, drawn) = (0, drawn + 1);
+            else quiet++;
+            return quiet > calls;
+        });
+        Check($"it comes to rest after {drawn} drawn frames in {clock.Elapsed.TotalSeconds:F0} s", rests);
     }
 
     private static void Press(RemoteKey key)

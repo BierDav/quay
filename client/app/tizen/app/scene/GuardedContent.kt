@@ -40,12 +40,13 @@ class GuardedContent(
     @Volatile
     private var round = 0
 
+    /** Null if the pages failed before there were any. */
     @Volatile
-    private var shown: SkiaContent = open()
+    private var shown: SkiaContent? = open()
 
-    private fun open(): SkiaContent {
+    private fun open(): SkiaContent? {
         val mine = ++round
-        return pages { if (round == mine) fail(it) }
+        return guard(null) { pages { if (round == mine) fail(it) } }
     }
 
     private fun fail(error: Throwable) {
@@ -70,24 +71,25 @@ class GuardedContent(
         otherwise
     }
 
-    private fun replace(next: () -> SkiaContent) {
+    private fun replace(next: () -> SkiaContent?) {
         round++
         try {
-            shown.dispose()
+            shown?.dispose()
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Throwable,
         ) {
             host.log(LOG_ERROR, "quay: ${e::class.simpleName} while closing what failed")
         }
+        shown = null
         shown = next()
-        shown.resize(width, height, density)
+        shown?.resize(width, height, density)
     }
 
     override fun resize(width: Int, height: Int, density: Float) {
         this.width = width
         this.height = height
         this.density = density
-        guard(Unit) { shown.resize(width, height, density) }
+        guard(Unit) { shown?.resize(width, height, density) ?: Unit }
     }
 
     override fun draw(canvas: Canvas, timeNanos: Long): Boolean {
@@ -101,16 +103,16 @@ class GuardedContent(
             failure = null
             guard(Unit) { replace { open() } }
         }
-        return guard(false) { shown.draw(canvas, timeNanos) }
+        return guard(false) { shown?.draw(canvas, timeNanos) ?: false }
     }
 
-    override fun key(event: SceneKey): Boolean = !gaveUp && guard(true) { shown.key(event) }
+    override fun key(event: SceneKey): Boolean = !gaveUp && guard(true) { shown?.key(event) ?: true }
 
-    override fun playerState(state: ScenePlayerState) = guard(Unit) { shown.playerState(state) }
+    override fun playerState(state: ScenePlayerState) = guard(Unit) { shown?.playerState(state) ?: Unit }
 
-    override fun textInput(state: SceneTextInputState) = guard(Unit) { shown.textInput(state) }
+    override fun textInput(state: SceneTextInputState) = guard(Unit) { shown?.textInput(state) ?: Unit }
 
-    override fun appEvent(event: Int) = guard(Unit) { shown.appEvent(event) }
+    override fun appEvent(event: Int) = guard(Unit) { shown?.appEvent(event) ?: Unit }
 
-    override fun dispose() = shown.dispose()
+    override fun dispose() = shown?.dispose() ?: Unit
 }
