@@ -172,8 +172,8 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	if reserved, reservedErr := q.ReservedMediaBytes(ctx); reservedErr != nil || reserved != 0 {
 		t.Fatalf("an archived package still reserves %d bytes: %v", reserved, reservedErr)
 	}
-	if hot, hotErr := q.HotMediaBytes(ctx); hotErr != nil || hot != stored.PackageBytes {
-		t.Fatalf("hot bytes = %d, want the package's %d: %v", hot, stored.PackageBytes, hotErr)
+	if hot, hotErr := q.HotMediaBytes(ctx); hotErr != nil || hot.Total != stored.PackageBytes || hot.Packages != stored.PackageBytes {
+		t.Fatalf("hot bytes = %+v, want the package's %d: %v", hot, stored.PackageBytes, hotErr)
 	}
 	archived, _ := state(video.ID)
 	var pack []byte

@@ -1182,12 +1182,15 @@ SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.pa
                          WHEN v.state IN ('uploading','queued','packaging') THEN
                               v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
                                                   ELSE LEAST(v.size_bytes, 134217728) END
-                         ELSE 0 END), 0)::bigint
+                         ELSE 0 END
+                    + COALESCE(c.reserved_bytes, 0)), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
 LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id
+LEFT JOIN video_conversions c ON c.video_id = v.id
 `
 
 // Archived packages do not count: the worker evicts them from S3 for room.
+// A conversion needs room for a second package until it replaces the first.
 func (q *Queries) ReservedMediaBytes(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, reservedMediaBytes)
 	var column_1 int64
