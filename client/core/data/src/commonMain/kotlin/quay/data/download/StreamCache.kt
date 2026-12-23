@@ -11,7 +11,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,8 @@ class StreamCache(
     /** How often the playlists of a package still being made are read again for the segments added since. */
     internal val liveReloadMs: Long = LIVE_RELOAD_MS,
     private val onMediaTransfer: ((String) -> StreamTransfer)? = null,
+    /** Whether this device can play surround sound: only then it is listed to players and kept by downloads. */
+    private val surround: () -> Boolean = { false },
 ) {
     private val lock = Mutex()
     private var index: MutableMap<String, MutableMap<String, Long>>? = null
@@ -424,6 +428,12 @@ class StreamCache(
 
     internal suspend fun fetchText(url: String) = http.text(url)
 
+    /** The master playlist at [url], with the surround sound this device can play. */
+    internal suspend fun fetchMaster(url: String) = http.text(masterAddress(url, surround()))
+
+    /** What to download for [url], a video's master playlist. */
+    internal suspend fun fetchPackage(http: HlsHttp, url: String) = HlsPackage.fetch(http, url, surround())
+
     internal fun beginMediaTransfer(url: String): StreamTransfer? = onMediaTransfer?.invoke(url)
 
     internal val retries get() = retryDelaysMs
@@ -511,9 +521,18 @@ class StreamSession internal constructor(
 
     @Volatile private var baseUrl = masterUrl
 
-    /** Peak bandwidth of Quay’s smaller variant when this session hands playback directly to the player. */
-    @Volatile var directFallbackBandwidth: Long? = null
-        private set
+    /** The master playlist when this session hands playback directly to the player. */
+    @Volatile private var directMaster: HlsMaster? = null
+
+    /**
+     * Peak bandwidth of Quay’s smaller variant when this session hands playback directly to the player, which plays
+     * it with [surround] sound or without.
+     */
+    fun directFallbackBandwidth(surround: Boolean): Long? = directMaster?.fallbackBandwidth(surround)
+
+    /** Whether the player can have surround sound when this session hands playback directly to it. */
+    val directSurround: Boolean
+        get() = directMaster?.variants.orEmpty().any { it.audioGroup == Hls.SURROUND_GROUP }
 
     /** Set once the server plays another package of the video: no URL of this session's package is left. */
     @Volatile private var packageChanged = false
@@ -713,15 +732,14 @@ class StreamSession internal constructor(
 
     /** Reads the package's playlists from the server; a package that changed since it was cached starts over. */
     private suspend fun prepare(): Boolean {
-        val masterText = withFreshUrl { cache.fetchText(resolveUrl(it, entryName)) }
+        val masterText = withFreshUrl { cache.fetchMaster(resolveUrl(it, entryName)) }
         val playlists = mutableMapOf(entryName to masterText)
         val kept = cache.isKept(videoId)
         if (Hls.isMaster(masterText)) {
             val master = Hls.parseMaster(masterText)
             // A kept video plays the one variant its download keeps, through the cache, which saves it as it plays.
-            if (!cacheAdaptiveStreams && master.variants.size > 1 && !kept) {
-                directFallbackBandwidth = master.variants.singleOrNull { it.uri == "fallback.m3u8" }
-                    ?.bandwidth?.takeIf { it > 0 }
+            if (!cacheAdaptiveStreams && master.videoRenditions > 1 && !kept) {
+                directMaster = master
                 return false
             }
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
@@ -731,7 +749,10 @@ class StreamSession internal constructor(
                 master.variants.map { it.uri }.toSet(),
                 master.renditions.filter { it.type == "AUDIO" }.map { it.uri }.toSet(),
             )
-            for (ref in refs) playlists[ref] = withFreshUrl { cache.fetchText(resolveUrl(it, ref)) }
+            // All at once: a film in many languages, each in stereo and surround, has dozens.
+            playlists += coroutineScope {
+                refs.map { ref -> async { ref to withFreshUrl { cache.fetchText(resolveUrl(it, ref)) } } }.awaitAll()
+            }
         } else {
             trackKinds = listOf(setOf(entryName))
         }
@@ -814,7 +835,7 @@ class StreamSession internal constructor(
     private suspend fun reloadForPlayer(name: String) {
         try {
             if (name == entryName) {
-                saveMaster(withFreshUrl { cache.fetchText(resolveUrl(it, name)) })
+                saveMaster(withFreshUrl { cache.fetchMaster(resolveUrl(it, name)) })
             } else {
                 reload(listOf(name))
             }
@@ -842,7 +863,7 @@ class StreamSession internal constructor(
         adopt(updated)
         if (wasLive && !live) {
             // The finished package's master playlist names its subtitles too.
-            saveMaster(withFreshUrl { cache.fetchText(resolveUrl(it, entryName)) })
+            saveMaster(withFreshUrl { cache.fetchMaster(resolveUrl(it, entryName)) })
         }
         wake()
     }

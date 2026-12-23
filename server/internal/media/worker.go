@@ -372,6 +372,7 @@ type probeStream struct {
 		Type string "json:\"side_data_type\""
 	} "json:\"side_data_list\""
 	Channels    int
+	BitRate     string `json:"bit_rate"`
 	Tags        struct{ Language string }
 	Disposition struct {
 		AttachedPic int "json:\"attached_pic\""
@@ -399,7 +400,7 @@ func probeSource(ctx context.Context, input []string) (probeResult, error) {
 }
 
 func probeMedia(ctx context.Context, input []string, source io.Reader) (probeResult, error) {
-	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,channels:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
+	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,channels,bit_rate:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
 	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	command := exec.CommandContext(ctx, "ffprobe", args...)
@@ -597,7 +598,7 @@ func remux(
 	ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams,
 	crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
 ) error {
-	return remuxSource(ctx, dir, input, nil, probe, out, crop, progress, live)
+	return remuxSource(ctx, dir, input, nil, probe, planAudio(probe, true), out, crop, progress, live)
 }
 
 // fragmentEncoderTimeBase is the clock of the pictures encoded for a batch. By
@@ -610,10 +611,11 @@ const fragmentEncoderTimeBase = "1/24000"
 // remuxSource also accepts a non-seekable fragmented MP4 on stdin. Each
 // batch retains its input frame cadence, including when its first PTS is nonzero.
 func remuxSource(
-	ctx context.Context, dir string, input []string, source io.Reader, probe probeResult,
+	ctx context.Context, dir string, input []string, source io.Reader, probe probeResult, audio audioPlan,
 	out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
 ) error {
 	out.Video = nil
+	out.Audio = audio.tracks()
 	subtitles := setPackageMetadata(out, probe)
 	if out.Video == nil {
 		return errors.New("source has no video stream")
@@ -627,7 +629,7 @@ func remuxSource(
 		args = append(args, "-progress", "pipe:1", "-nostats")
 	}
 	args = append(args, input...)
-	args = append(args, "-map", "0:V:0", "-map", "0:a?", "-map_metadata", "-1", "-map_chapters", "-1")
+	args = append(args, "-map", "0:V:0", "-map_metadata", "-1", "-map_chapters", "-1")
 	args, encoded := appendVideoCodec(args, out.Video, sourcePixFmt(probe), crop)
 	if source != nil && crop != nil {
 		// Each PATCH must encode both renditions within fragmentBatchTimeout.
@@ -654,12 +656,12 @@ func remuxSource(
 			// A fresh CFR encoder can fill the initial PTS offset with duplicate frames.
 			args = append(args, "-fps_mode:v:1", "passthrough", "-enc_time_base:v:1", fragmentEncoderTimeBase)
 		}
-		if live != nil {
-			live.fallback = fallback
-		}
 	}
-	args = appendAudioCodecs(args, out.Audio)
-	args = appendPlaylists(args, out.Audio, subtitles, live != nil, fallback != nil)
+	if live != nil {
+		live.fallback, live.audio = fallback, audio
+	}
+	args = appendAudioCodecs(args, audio)
+	args = appendPlaylists(args, audio, subtitles, live != nil, fallback != nil)
 	stage := stagePackaging
 	if encoded || fallback != nil {
 		stage = stageEncoding
@@ -691,10 +693,8 @@ func remuxSource(
 	if packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
 	}
-	if fallback != nil {
-		if err := completeAdaptiveMaster(dir, out); err != nil {
-			return err
-		}
+	if err := completePackage(dir, out, audio, fallback); err != nil {
+		return err
 	}
 	if live != nil {
 		if err := finishPlaylists(dir); err != nil {
@@ -702,6 +702,38 @@ func remuxSource(
 		}
 	}
 	return addSubtitlePlaylists(dir, out)
+}
+
+// completePackage records in out what the package FFmpeg wrote to dir holds,
+// and corrects its master playlist and what its init segments leave out.
+func completePackage(dir string, out *sqlcgen.FinishPackagedVideoParams, audio audioPlan, fallback *model.VideoInfo) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if out.Video.Codec == "hevc" {
+		main, readErr := readPlaylistInit(root, "main")
+		if readErr != nil {
+			return readErr
+		}
+		out.Video.HDRFormat, out.Video.HDR = main.hdr, main.hdr != nil
+	}
+	if !audio.hasSurround() {
+		if fallback != nil {
+			return completeAdaptiveMaster(dir, out)
+		}
+		return nil
+	}
+	if err = finishAudio(root, audio); err != nil {
+		return err
+	}
+	out.Audio = audio.tracks()
+	master, err := finalSurroundMaster(root, audio, out.Video, fallback)
+	if err != nil {
+		return err
+	}
+	return root.WriteFile("master.m3u8", master, 0o600)
 }
 
 // runFFmpeg runs command, passing the positions (in seconds) ffmpeg writes to

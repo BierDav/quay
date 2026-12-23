@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -24,31 +23,22 @@ func trackLanguage(language string) string {
 }
 
 func setPackageMetadata(out *sqlcgen.FinishPackagedVideoParams, probe probeResult) []int {
-	out.Audio, out.Subtitles = model.TrackList{}, model.TrackList{}
+	out.Subtitles = model.TrackList{}
 	if seconds, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && seconds > 0 && !math.IsInf(seconds, 0) {
 		out.DurationSeconds = &seconds
 	}
 	var subtitleIndexes []int
-	defaultAudio := -1
 	for _, stream := range probe.Streams {
 		language := trackLanguage(stream.Tags.Language)
 		switch {
 		case stream.Type == "video" && stream.Disposition.AttachedPic == 0 && out.Video == nil:
 			out.Video = &model.VideoInfo{Codec: stream.Codec, Width: stream.Width, Height: stream.Height}
-		case stream.Type == "audio":
-			if defaultAudio == -1 && stream.Disposition.Default != 0 {
-				defaultAudio = len(out.Audio)
-			}
-			out.Audio = append(out.Audio, model.Track{Codec: stream.Codec, Language: language, Channels: &stream.Channels})
 		case stream.Type == "subtitle" && out.DurationSeconds != nil && isTextSubtitle(stream.Codec):
 			subtitleIndexes = append(subtitleIndexes, stream.Index)
 			out.Subtitles = append(out.Subtitles, model.Track{
 				Codec: "webvtt", Language: language, Forced: stream.Disposition.Forced != 0,
 			})
 		}
-	}
-	if len(out.Audio) > 0 {
-		out.Audio[max(0, defaultAudio)].Default = true
 	}
 	return subtitleIndexes
 }
@@ -130,14 +120,10 @@ func preferFallbackVariant(master []byte) []byte {
 	return []byte(strings.Join(lines, "\n"))
 }
 
-// FailoverMaster reads a master playlist and lists its smaller rendition a
-// second time, as a redundant stream with an audio group of its own.
-//
-// AVPlayer gives up on a segment after about its duration. With one variant of
-// each size it then moves to the larger one, whatever bandwidth it was told to
-// prefer, and once the audio both share timed out a few times it has none left
-// and stops. The copies need URLs of their own, as AVPlayer merges equal ones.
-func FailoverMaster(object io.ReadSeeker) ([]byte, error) {
+// MasterFor reads a package's master playlist for one player. Without
+// surround, it leaves the surround sound out (see stereoMaster). With failover,
+// it lists the smaller rendition twice (see failoverMaster).
+func MasterFor(object io.ReadSeeker, surround, failover bool) ([]byte, error) {
 	if _, err := object.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -145,30 +131,52 @@ func FailoverMaster(object io.ReadSeeker) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !surround {
+		master = stereoMaster(master)
+	}
+	if failover {
+		master = failoverMaster(master)
+	}
+	return master, nil
+}
+
+// failoverMaster lists the smaller rendition a second time, as a redundant
+// stream with an audio group of its own.
+//
+// AVPlayer gives up on a segment after about its duration. With one variant of
+// each size it then moves to the larger one, whatever bandwidth it was told to
+// prefer, and once the audio both share timed out a few times it has none left
+// and stops. The copies need URLs of their own, as AVPlayer merges equal ones.
+func failoverMaster(master []byte) []byte {
 	if !hasBothVideoPlaylists(master) {
-		return master, nil // nothing larger to keep it from
+		return master // nothing larger to keep it from
 	}
 	const retry = "?retry=1"
 	lines := strings.Split(string(master), "\n")
-	fallback := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "fallback.m3u8" })
-	variant, group := lines[fallback-1], ""
-	if match := audioGroup.FindStringSubmatch(variant); match != nil {
-		group = `GROUP-ID="` + match[1] + `"`
-		variant = strings.Replace(variant, match[0], `,AUDIO="`+match[1]+`_retry"`, 1)
+	isFallback := func(i int) bool { return i > 0 && strings.TrimSpace(lines[i]) == "fallback.m3u8" }
+	groups := map[string]bool{}
+	for i := range lines {
+		if isFallback(i) {
+			if match := audioGroup.FindStringSubmatch(lines[i-1]); match != nil {
+				groups[match[1]] = true
+			}
+		}
 	}
 	var out []string
 	for i, line := range lines {
 		out = append(out, line)
-		if i == fallback {
-			out = append(out, variant, "fallback.m3u8"+retry)
+		if isFallback(i) {
+			out = append(out, audioGroup.ReplaceAllString(lines[i-1], `,AUDIO="${1}_retry"`), "fallback.m3u8"+retry)
 		}
-		if group != "" && strings.HasPrefix(line, "#EXT-X-MEDIA:TYPE=AUDIO,") && strings.Contains(line, group) {
-			line = strings.Replace(line, group, strings.TrimSuffix(group, `"`)+`_retry"`, 1)
+		if match := audioGroupID.FindStringSubmatch(line); match != nil && groups[match[1]] {
+			line = strings.Replace(line, match[0], strings.TrimSuffix(match[0], `"`)+`_retry"`, 1)
 			out = append(out, strings.Replace(line, `.m3u8"`, `.m3u8`+retry+`"`, 1))
 		}
 	}
-	return []byte(strings.Join(out, "\n")), nil
+	return []byte(strings.Join(out, "\n"))
 }
+
+var audioGroupID = regexp.MustCompile(`^#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="([^"]+)"`)
 
 var audioGroup = regexp.MustCompile(`,AUDIO="([^"]+)"`)
 
@@ -356,28 +364,10 @@ func isTextSubtitle(codec string) bool {
 	}
 }
 
-func appendAudioCodecs(args []string, audio model.TrackList) []string {
-	for i := range audio {
-		track := &audio[i]
-		stream := ":a:" + strconv.Itoa(i)
-		if track.Codec == "aac" && track.Channels != nil && *track.Channels > 0 && *track.Channels <= 2 {
-			args = append(args, "-c"+stream, "copy")
-			continue
-		}
-		channels := 2
-		if track.Channels != nil && *track.Channels == 1 {
-			channels = 1
-		}
-		track.Codec, track.Channels = "aac", &channels
-		args = append(args, "-c"+stream, "aac", "-ac"+stream, strconv.Itoa(channels), "-b"+stream, "160k")
-	}
-	return args
-}
-
 // appendPlaylists writes HLS playlists: EVENT playlists, rewritten after each
 // segment, for a package published as it is made (event), else VOD playlists
 // written at the end.
-func appendPlaylists(args []string, audio model.TrackList, subtitles []int, event, fallback bool) []string {
+func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fallback bool) []string {
 	playlistType := "vod"
 	if event {
 		playlistType = "event"
@@ -400,12 +390,12 @@ func appendPlaylists(args []string, audio model.TrackList, subtitles []int, even
 		if fallback {
 			fmt.Fprintf(&variants, " v:1%s,name:fallback", group)
 		}
-		for i, track := range audio {
+		for i, rendition := range audio {
 			defaultFlag := "no"
-			if track.Default {
+			if rendition.Track.Default {
 				defaultFlag = "yes"
 			}
-			fmt.Fprintf(&variants, " a:%d,agroup:audio,name:audio-%d,language:%s,default:%s", i, i, track.Language, defaultFlag)
+			fmt.Fprintf(&variants, " a:%d,agroup:audio,name:%s,language:%s,default:%s", i, rendition.stem(), rendition.Track.Language, defaultFlag)
 		}
 		args = append(args, "-var_stream_map", variants.String(),
 			"-hls_fmp4_init_filename", "init-%v.mp4", "-hls_segment_filename", "segment-%v-%06d.m4s", "%v.m3u8")

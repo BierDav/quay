@@ -131,10 +131,10 @@ func TestUploadPackagesSyntheticVideoAndServesPrivateRanges(t *testing.T) {
 	//nolint:gosec // Fixed synthetic fixture and test-owned paths.
 	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error",
 		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440",
-		"-f", "lavfi", "-i", "sine=frequency=550", "-i", filepath.Join(scratch, "source.srt"),
+		"-f", "lavfi", "-i", "sine=frequency=550:sample_rate=48000,aformat=channel_layouts=5.1", "-i", filepath.Join(scratch, "source.srt"),
 		"-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
 		"-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=deu", "-metadata:s:s:0", "language=eng",
-		"-t", "2", "-c:v", "libx264", "-c:a", "aac", "-c:s", "mov_text", input)
+		"-t", "2", "-c:v", "libx264", "-c:a:0", "aac", "-c:a:1", "ac3", "-c:s", "mov_text", input)
 	if output, runErr := command.CombinedOutput(); runErr != nil {
 		t.Fatalf("generate synthetic video: %v: %s", runErr, output)
 	}
@@ -353,6 +353,19 @@ waitForReady:
 		}
 	}
 	base := strings.TrimSuffix(stream.Path, "master.m3u8")
+	if strings.Contains(master.Body.String(), "ac3") || strings.Contains(master.Body.String(), "surround") {
+		t.Fatalf("a player that did not ask for surround sound got it:\n%s", master.Body)
+	}
+	surround := request(http.MethodGet, stream.Path+"?surround=true", "", nil, nil, http.StatusOK).Body.String()
+	if !strings.Contains(surround, `LANGUAGE="deu",CHANNELS="6",URI="ac3-1.m3u8"`) || !strings.Contains(surround, `,SUBTITLES="subtitles"`) ||
+		strings.Count(surround, "\nmain.m3u8\n") != 2 || strings.Contains(surround, "retry") {
+		t.Fatalf("unexpected master playlist with surround sound:\n%s", surround)
+	}
+	if both := request(http.MethodGet, stream.Path+"?surround=true&failover=true", "", nil, nil, http.StatusOK).Body.String(); !strings.Contains(both, `URI="ac3-1.m3u8?retry=1"`) {
+		t.Fatalf("unexpected master playlist for failing over with surround sound:\n%s", both)
+	}
+	request(http.MethodGet, base+"init-ac3-1.mp4", "", nil, nil, http.StatusOK)
+	request(http.MethodGet, base+"segment-ac3-1-000000.m4s", "", nil, nil, http.StatusOK)
 	failover := request(http.MethodGet, stream.Path+"?failover=true", "", nil, nil, http.StatusOK).Body.String()
 	if strings.Contains(master.Body.String(), "retry") || !strings.Contains(failover, "\nfallback.m3u8?retry=1\n") ||
 		!strings.Contains(failover, `URI="audio-1.m3u8?retry=1"`) {

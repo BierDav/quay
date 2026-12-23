@@ -71,7 +71,18 @@ enum class VideoState(val wireValue: String) {
 }
 
 @Serializable
-data class VideoInfo(val codec: String, val width: Int, val height: Int, val hdr: Boolean = false)
+data class VideoInfo(
+    val codec: String,
+    val width: Int,
+    val height: Int,
+    val hdr: Boolean = false,
+    /** The kind of [hdr]: `hdr10`, `hlg` or [DOLBY_VISION]. */
+    val hdrFormat: String? = null,
+) {
+    companion object {
+        const val DOLBY_VISION = "dolby_vision"
+    }
+}
 
 @Serializable
 data class Track(
@@ -80,10 +91,17 @@ data class Track(
     val codec: String? = null,
     val group: String? = null,
     val channels: Int? = null,
+    /** Whether it carries Dolby Atmos. */
+    val atmos: Boolean = false,
     val default: Boolean = false,
     val forced: Boolean = false,
     val ocr: Boolean = false,
-)
+) {
+    companion object {
+        /** The [group] of the multichannel version of a track. */
+        const val SURROUND = "surround"
+    }
+}
 
 @Serializable
 enum class MarkerKind(val wireValue: String) {

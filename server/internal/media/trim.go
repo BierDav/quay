@@ -137,7 +137,7 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	source := filepath.Join(dir, "source.mkv")
-	if err = s.joinPackage(ctx, video, dir, source); err != nil {
+	if err = joinPackage(ctx, s.packageOpener(video), video.Audio, video.Subtitles, dir, source); err != nil {
 		return err
 	}
 	packageDir := filepath.Join(dir, "package")
@@ -214,8 +214,7 @@ func (s *Service) swapPackage(ctx context.Context, video sqlcgen.Video, prefix s
 // every track of the original package: each playlist's fragments are joined
 // into one fragmented MP4, and those and the WebVTT subtitles are muxed
 // together with the tracks' languages and flags.
-func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, target string) error {
-	open := s.packageOpener(video)
+func joinPackage(ctx context.Context, open packageOpener, audio, subtitles model.TrackList, dir, target string) error {
 	master, err := open(ctx, "master.m3u8")
 	if err != nil {
 		return fmt.Errorf("open master playlist: %w", err)
@@ -225,6 +224,7 @@ func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, tar
 	if err != nil {
 		return err
 	}
+	audioPlaylists = bestRenditions(audioPlaylists)
 	playlists := append([]string{"main.m3u8"}, audioPlaylists...)
 	var inputs []string
 	for i, playlist := range playlists {
@@ -234,14 +234,14 @@ func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, tar
 		}
 		inputs = append(inputs, joined)
 	}
-	for i := range video.Subtitles {
+	for i := range subtitles {
 		local := filepath.Join(dir, subtitleStem(i)+".vtt")
 		if err := copyPackageFile(ctx, open, subtitleStem(i)+".vtt", local); err != nil {
 			return err
 		}
 		inputs = append(inputs, local)
 	}
-	args := joinArgs(inputs, len(audioPlaylists), video.Audio, video.Subtitles, target)
+	args := joinArgs(inputs, len(audioPlaylists), sourceTracks(audio), subtitles, target)
 	//nolint:gosec // Fixed executable and flags, with scratch files only.
 	if output, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("ffmpeg could not join the package: %w: %s", err, strings.TrimSpace(string(output)))

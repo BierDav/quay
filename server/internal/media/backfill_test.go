@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
@@ -217,7 +218,7 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staleMaster := withMainBandwidth([]byte(master), 176000)
+	staleMaster := withBandwidth([]byte(master), "main.m3u8", 176000, nil)
 	if string(staleMaster) == master {
 		t.Fatal("the backfill did not measure the main rendition bandwidth")
 	}
@@ -328,5 +329,38 @@ func assertFallbackRange(t *testing.T, f *liveFixture, playback PlaybackStart, t
 	http.ServeContent(response, request, name, modified, file)
 	if response.Code != http.StatusPartialContent || response.Body.String() != full[100:200] {
 		t.Fatalf("fallback range: status %d, %d bytes", response.Code, response.Body.Len())
+	}
+}
+
+func TestArchivedFallbackPlaysWithEitherSound(t *testing.T) {
+	t.Parallel()
+	const master = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",URI="audio-0.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_1",URI="eac3-0.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="group_audio",SUBTITLES="subtitles"
+main.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="group_surround",SUBTITLES="subtitles"
+main.m3u8
+`
+	const want = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",URI="audio-0.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_1",URI="eac3-0.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=2160,RESOLUTION=1280x720,AUDIO="group_audio",SUBTITLES="subtitles"
+fallback.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2640,RESOLUTION=1280x720,AUDIO="group_surround",SUBTITLES="subtitles"
+fallback.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=9160,AUDIO="group_audio",SUBTITLES="subtitles"
+main.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=9640,AUDIO="group_surround",SUBTITLES="subtitles"
+main.m3u8
+`
+	peaks := map[string]int64{"audio-0.m3u8": 160, "eac3-0.m3u8": 640}
+	added, err := archivedFallbackMaster([]byte(master), model.VideoInfo{Width: 1280, Height: 720})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := withBandwidth(withBandwidth(added, "main.m3u8", 9000, peaks), "fallback.m3u8", 2000, peaks)
+	if string(got) != want {
+		t.Fatalf("%s\nwant\n%s", got, want)
 	}
 }

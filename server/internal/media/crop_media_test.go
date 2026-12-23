@@ -232,6 +232,45 @@ func (d dirStorage) Put(_ context.Context, key string, source io.Reader, _ int64
 	return writeFile(path, source)
 }
 
+// storeReady moves the package in dir below root, where dirStorage serves it
+// as that of a ready video of a new title.
+func storeReady(ctx context.Context, t *testing.T, q *sqlcgen.Queries, root, dir string, out sqlcgen.FinishPackagedVideoParams, tmdb int32) sqlcgen.Video {
+	t.Helper()
+	title, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindMovie, TmdbID: tmdb, OriginalTitle: "Clip", OriginalLanguage: "en", Genres: model.LocalizedTextList{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	video, err := q.InsertUpload(ctx, sqlcgen.InsertUploadParams{ID: uuid.New(), TitleID: title.ID, FileName: "clip.mkv", SizeBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = q.QueueCompletedUpload(ctx, video.ID); err != nil {
+		t.Fatal(err)
+	}
+	attempt := uuid.New()
+	if _, err = q.ClaimVideo(ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	prefix := videoPrefix(video.ID) + "/" + attempt.String()
+	if err = os.MkdirAll(filepath.Join(root, videoPrefix(video.ID)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(dir, filepath.Join(root, filepath.FromSlash(prefix))); err != nil {
+		t.Fatal(err)
+	}
+	out.ID, out.PackagingID, out.S3Prefix, out.PackageBytes = video.ID, &attempt, &prefix, 1
+	if _, err = q.FinishPackagedVideo(ctx, out); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := q.GetVideo(ctx, video.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ready
+}
+
 func TestTrimBarsRepackagesStoredVideos(t *testing.T) {
 	t.Parallel()
 	needTools(t, "initdb")
@@ -243,39 +282,7 @@ func TestTrimBarsRepackagesStoredVideos(t *testing.T) {
 
 	readyVideo := func(boxed bool, tmdb int32) sqlcgen.Video {
 		dir, out, _, _ := packageLocal(ctx, t, synthesize(ctx, t, t.TempDir(), boxed))
-		title, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
-			Kind: model.TitleKindMovie, TmdbID: tmdb, OriginalTitle: "Clip", OriginalLanguage: "en", Genres: model.LocalizedTextList{},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		video, err := q.InsertUpload(ctx, sqlcgen.InsertUploadParams{ID: uuid.New(), TitleID: title.ID, FileName: "clip.mkv", SizeBytes: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = q.QueueCompletedUpload(ctx, video.ID); err != nil {
-			t.Fatal(err)
-		}
-		attempt := uuid.New()
-		if _, err = q.ClaimVideo(ctx, attempt); err != nil {
-			t.Fatal(err)
-		}
-		prefix := videoPrefix(video.ID) + "/" + attempt.String()
-		if err = os.MkdirAll(filepath.Join(root, videoPrefix(video.ID)), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Rename(dir, filepath.Join(root, filepath.FromSlash(prefix))); err != nil {
-			t.Fatal(err)
-		}
-		out.ID, out.PackagingID, out.S3Prefix, out.PackageBytes = video.ID, &attempt, &prefix, 1
-		if _, err = q.FinishPackagedVideo(ctx, out); err != nil {
-			t.Fatal(err)
-		}
-		ready, err := q.GetVideo(ctx, video.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ready
+		return storeReady(ctx, t, q, root, dir, out, tmdb)
 	}
 	boxed, plain := readyVideo(true, 1), readyVideo(false, 2)
 
