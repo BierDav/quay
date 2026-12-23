@@ -829,6 +829,13 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   environment. Releases carry the APK, the DMG and a `SHA256SUMS` file.
 - **Deployment** (two Deployments, PowerSync, Service, Ingress, secrets,
   database role, bucket) lives with the deployment, not here.
+- **Rollout:** a push to `main` is a release. The deployment follows the
+  image's `main` tag and rolls each new one out without asking: the server
+  with its migrations, then the sync rules, then the workers, and last the
+  converter outside the cluster, which moves to the version
+  `/v1/client-config` reports. The version before runs beside the new
+  database until its turn, so a migration must leave it working; drop a
+  column only once no running version reads it.
 
 ## Statelessness and high availability
 
