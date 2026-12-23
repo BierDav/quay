@@ -371,6 +371,15 @@ S3 is never reachable from outside, so Quay serves the files itself.
    ahead only the segments they list. Such a video is neither downloaded
    nor cast until it is ready. Its subtitles join once it is ready.
 
+6. The Mac hands a stream with two renditions straight to AVPlayer, which
+   gives a segment about its own duration to arrive. While other downloads
+   fill the connection that passes even for the 720p rendition, and AVPlayer
+   would then ask for the original, stall behind it and in the end stop. So
+   the Mac opens `master.m3u8?failover=true`, which lists the 720p rendition
+   and its audio a second time for AVPlayer to fail over to, and prefers that
+   rendition from a timeout with under 10 s buffered until none happened for
+   20 s and 20 s are buffered (`StreamBandwidth.m`).
+
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
 create.
