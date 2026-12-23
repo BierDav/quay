@@ -364,6 +364,13 @@ waitForReady:
 	if both := request(http.MethodGet, stream.Path+"?surround=true&failover=true", "", nil, nil, http.StatusOK).Body.String(); !strings.Contains(both, `URI="ac3-1.m3u8?retry=1"`) {
 		t.Fatalf("unexpected master playlist for failing over with surround sound:\n%s", both)
 	}
+	// The film's surround sound is all AC-3: a browser with only that decoder gets it, one with only E-AC-3 gets stereo.
+	if ac3 := request(http.MethodGet, stream.Path+"?surround=ac3", "", nil, nil, http.StatusOK).Body.String(); !strings.Contains(ac3, `URI="ac3-1.m3u8"`) {
+		t.Fatalf("unexpected master playlist for an AC-3 decoder:\n%s", ac3)
+	}
+	if eac3 := request(http.MethodGet, stream.Path+"?surround=eac3", "", nil, nil, http.StatusOK).Body.String(); strings.Contains(eac3, "ac3-1") {
+		t.Fatalf("unexpected master playlist for an E-AC-3 decoder:\n%s", eac3)
+	}
 	if only := request(http.MethodGet, stream.Path+"?surround=only", "", nil, nil, http.StatusOK).Body.String(); !strings.Contains(only, `URI="ac3-1.m3u8"`) ||
 		strings.Contains(only, `URI="audio-1.m3u8"`) || !strings.Contains(only, `URI="audio-0.m3u8"`) || strings.Count(only, "\nmain.m3u8\n") != 1 {
 		t.Fatalf("unexpected master playlist with surround sound only:\n%s", only)
