@@ -36,6 +36,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -108,6 +110,7 @@ import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
+import quay.ui.shared.screens.MEDIA_BADGES_TAG
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
@@ -691,6 +694,66 @@ class SharedScreensRenderTest {
     }
 
     @Test
+    fun `the hero of a film shows its picture and sound quality at every width`() {
+        useFakeArtwork()
+        runBlocking {
+            store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
+            // A wide film: its black bars are gone.
+            store.setMedia(MOVIE_VIDEO, video(3840, 1600, "dolby_vision"), stereo("eng"), surround("eng", 6, atmos = true))
+        }
+        for ((name, width, height) in listOf(
+            Triple("narrow", 320, 700),
+            Triple("phone", 412, 915),
+            Triple("landscape", 915, 412),
+            Triple("desktop", 1280, 820),
+        )) {
+            render("badges-movie-$name", width, height, waitFor = "87%", content = {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+            }) {
+                assertEquals(listOf("4K Ultra HD video", "Dolby Vision video", "Dolby Atmos sound"), badges())
+                val row = onNodeWithTag(MEDIA_BADGES_TAG).getUnclippedBoundsInRoot()
+                assertTrue(row.left >= 0.dp && row.right <= width.dp, "$name: the badges stay on the screen: $row")
+                for (badge in badges()) onNodeWithContentDescription(badge).assertIsDisplayed()
+                val watch = onNodeWithText("Continue watching").getUnclippedBoundsInRoot()
+                assertTrue(row.bottom <= watch.top || row.top >= watch.bottom, "$name: $row lies over $watch")
+            }
+        }
+    }
+
+    @Test
+    fun `the hero of a show has the best of its ready episodes, and nothing of the others`() {
+        runBlocking {
+            store.setMedia(episodeVideo(1), video(1280, 720), stereo("eng"))
+            store.setMedia(episodeVideo(2), video(1920, 800, "hdr10"), stereo("eng"))
+            store.setMedia(episodeVideo(3), video(1920, 1080), stereo("eng"), surround("eng", 6))
+            store.setMedia(episodeVideo(4), video(3840, 2160, "dolby_vision"), surround("eng", 6, atmos = true))
+            store.powerSync.execute("UPDATE videos SET state = 'processing' WHERE id = '${episodeVideo(4)}'")
+        }
+        render("badges-show", 412, 915, waitFor = "87%", content = {
+            SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            assertEquals(listOf("Full HD video", "High dynamic range video", "Dolby surround sound, 5.1"), badges())
+        }
+    }
+
+    @Test
+    fun `a film packaged before surround sound was kept claims none`() {
+        // What such a package recorded: the channels of the source, which the server mixed down.
+        val mixedDown = """{"codec":"aac","language":"eng","channels":6,"default":true}"""
+        runBlocking { store.setMedia(MOVIE_VIDEO, video(1920, 1080), mixedDown) }
+        render("badges-older", 412, 915, waitFor = "87%", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            assertEquals(listOf("Full HD video"), badges())
+        }
+    }
+
+    /** What the hero's badges say to a screen reader. */
+    private fun ComposeUiTest.badges(): List<String> =
+        onAllNodes(hasAnyAncestor(hasTestTag(MEDIA_BADGES_TAG)), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+
+    @Test
     fun `settings screen offers watch sync and metered downloads`() {
         render("account", 412, 1400, waitFor = "Link account", content = {
             val profiles = session.profiles.copy(
@@ -1030,6 +1093,20 @@ internal suspend fun seed(store: ProfileSyncStore) {
         """.trimIndent(),
     )
 }
+
+/** Has the ready video [id] carry [video] and [audio], as the server records them. */
+internal suspend fun ProfileSyncStore.setMedia(id: String, video: String, vararg audio: String) {
+    powerSync.execute("UPDATE videos SET video = '$video', audio = '[${audio.joinToString()}]' WHERE id = '$id'")
+}
+
+internal fun video(width: Int, height: Int, hdr: String? = null) =
+    """{"codec":"hevc","width":$width,"height":$height,"hdr":${hdr != null},"hdrFormat":${hdr?.let { "\"$it\"" }}}"""
+
+internal fun stereo(language: String) =
+    """{"codec":"aac","language":"$language","channels":2,"default":true,"group":"stereo"}"""
+
+internal fun surround(language: String, channels: Int, atmos: Boolean = false) =
+    """{"codec":"eac3","language":"$language","channels":$channels,"group":"surround","atmos":$atmos}"""
 
 /**
  * Scales every animation's duration by [scale], read each frame: 0 finishes animations on their next frame, so
@@ -1555,6 +1632,25 @@ class TvRemoteRenderTest {
             runOnIdle { remote.back() }
             waitForIdle()
             assertEquals(1, exits)
+        }
+    }
+
+    @Test
+    fun `a title on a TV shows its picture and sound quality`() {
+        useFakeArtwork()
+        runBlocking {
+            store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
+            store.setMedia(MOVIE_VIDEO, video(3840, 1600, "hdr10"), stereo("eng"), surround("eng", 6, atmos = true))
+        }
+        render("badges-movie-tv", 960, 540, waitFor = "87%", content = {
+            TvRemoteScope(TvRemote(), onExit = {}) {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+            }
+        }) {
+            for (badge in listOf("4K Ultra HD video", "High dynamic range video", "Dolby Atmos sound")) {
+                onNodeWithContentDescription(badge).assertIsDisplayed()
+            }
+            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
         }
     }
 

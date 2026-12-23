@@ -120,10 +120,10 @@ func preferFallbackVariant(master []byte) []byte {
 	return []byte(strings.Join(lines, "\n"))
 }
 
-// MasterFor reads a package's master playlist for one player. Without
-// surround, it leaves the surround sound out (see stereoMaster). With failover,
-// it lists the smaller rendition twice (see failoverMaster).
-func MasterFor(object io.ReadSeeker, surround, failover bool) ([]byte, error) {
+// MasterFor reads a package's master playlist for one player, with the sound
+// that player can take. With failover, it lists the smaller rendition twice
+// (see failoverMaster).
+func MasterFor(object io.ReadSeeker, sound Sound, failover bool) ([]byte, error) {
 	if _, err := object.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -131,9 +131,7 @@ func MasterFor(object io.ReadSeeker, surround, failover bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !surround {
-		master = stereoMaster(master)
-	}
+	master = masterWith(master, sound)
 	if failover {
 		master = failoverMaster(master)
 	}

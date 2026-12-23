@@ -43,11 +43,10 @@ class HlsTest {
         }
         val one = Hls.parseMaster("#EXTM3U\n" + variants(7_000, 7_600, "main"))
         assertEquals(1, one.videoRenditions)
-        assertEquals(null, one.fallbackBandwidth(surround = true))
+        assertEquals(null, one.fallbackBandwidth)
         val two = Hls.parseMaster("#EXTM3U\n" + variants(2_000, 2_600, "fallback") + variants(7_000, 7_600, "main"))
         assertEquals(2, two.videoRenditions)
-        assertEquals(2_000L, two.fallbackBandwidth(surround = false))
-        assertEquals(2_600L, two.fallbackBandwidth(surround = true))
+        assertEquals(2_600L, two.fallbackBandwidth)
     }
 
     @Test
@@ -55,6 +54,7 @@ class HlsTest {
         val url = "https://quay.test/stream/token/master.m3u8"
         assertEquals(url, masterAddress(url, surround = false))
         assertEquals("$url?surround=true", masterAddress(url, surround = true))
+        assertEquals("$url?surround=only", masterAddress(url, surround = true, stereo = false))
         assertEquals("$url?surround=true&failover=true", masterAddress(url, surround = true, failover = true))
         assertEquals("$url?t=1&failover=true", masterAddress("$url?t=1", surround = false, failover = true))
     }

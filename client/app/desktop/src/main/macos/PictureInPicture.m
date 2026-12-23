@@ -13,6 +13,7 @@
 
 /** In StreamBandwidth.m. */
 void QuayHoldForSeek(AVPlayer *player, double bandwidth, double target);
+double QuayStreamBandwidth(void);
 
 // Picture in picture and AirPlay for the player.
 //
@@ -653,6 +654,10 @@ JNIEXPORT void JNICALL Java_quay_desktop_pip_MacPip_prepareSeek(
         AVPlayer *player = QuayPipPlayer(sid);
         if (player) QuayHoldForSeek(player, bandwidth, positionMs / 1000.0);
     });
+}
+
+JNIEXPORT jdouble JNICALL Java_quay_desktop_pip_MacPip_streamBandwidth(JNIEnv *env, jobject self) {
+    return QuayStreamBandwidth();
 }
 
 JNIEXPORT jboolean JNICALL Java_quay_desktop_pip_MacPip_enter(

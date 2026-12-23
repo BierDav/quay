@@ -216,7 +216,7 @@ type masterVariant struct {
 // that have none take their stereo rendition, so both offer every language
 // under the same name. root holds the playlists and init segments so far.
 //
-// stereoMaster serves it to players that did not ask for surround sound.
+// masterWith serves it to players that did not ask for surround sound.
 func surroundMaster(root *os.Root, plan audioPlan, variants []masterVariant) ([]byte, error) {
 	inits := make(map[string]initTracks)
 	read := func(stem string) (initTracks, error) {
@@ -314,11 +314,35 @@ func finalSurroundMaster(root *os.Root, plan audioPlan, video, fallback *model.V
 	return surroundMaster(root, plan, variants)
 }
 
-// stereoMaster drops the surround sound from a master playlist. AVPlayer
-// settles on one audio group when it opens a stream and keeps to it on a weak
-// connection, and apps from before surround sound would list its tracks twice,
-// so only a player that asks for the surround group is told about it.
-func stereoMaster(master []byte) []byte {
+// Sound is the sound a player asks a master playlist for.
+type Sound string
+
+const (
+	// StereoSound leaves the surround sound out, as does any unknown value.
+	// AVPlayer settles on one audio group when it opens a stream and keeps to it
+	// on a weak connection, and apps from before surround sound would list its
+	// tracks twice, so only a player that asks for it is told about it.
+	StereoSound Sound = ""
+	// SurroundSound lists both versions of each track.
+	SurroundSound Sound = "true"
+	// SurroundOnly leaves out the stereo version of the tracks that have
+	// surround sound. hls.js picks the variants of one set of codecs when it
+	// starts and prefers the one with fewer codecs, which is stereo.
+	SurroundOnly Sound = "only"
+)
+
+// masterWith drops the audio group from a master playlist that sound does not
+// ask for, with the variants that play it. A package without surround sound has
+// only one.
+func masterWith(master []byte, sound Sound) []byte {
+	unwanted := surroundGroupID
+	switch sound {
+	case SurroundSound:
+		return master
+	case SurroundOnly:
+		unwanted = stereoGroupID
+	case StereoSound:
+	}
 	if !strings.Contains(string(master), `"`+surroundGroupID+`"`) {
 		return master
 	}
@@ -326,8 +350,8 @@ func stereoMaster(master []byte) []byte {
 	lines := strings.Split(string(master), "\n")
 	for i := 0; i < len(lines); i++ {
 		switch {
-		case strings.HasPrefix(lines[i], "#EXT-X-MEDIA:") && strings.Contains(lines[i], `GROUP-ID="`+surroundGroupID+`"`):
-		case strings.HasPrefix(lines[i], "#EXT-X-STREAM-INF:") && strings.Contains(lines[i], `AUDIO="`+surroundGroupID+`"`):
+		case strings.HasPrefix(lines[i], "#EXT-X-MEDIA:") && strings.Contains(lines[i], `GROUP-ID="`+unwanted+`"`):
+		case strings.HasPrefix(lines[i], "#EXT-X-STREAM-INF:") && strings.Contains(lines[i], `AUDIO="`+unwanted+`"`):
 			i++ // and the URI after it
 		default:
 			kept = append(kept, lines[i])

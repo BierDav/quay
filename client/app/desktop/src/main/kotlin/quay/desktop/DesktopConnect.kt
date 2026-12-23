@@ -58,7 +58,9 @@ internal fun rememberDesktopConnect(
             link = MacAirPlayConnector,
             stream = { videoId ->
                 val playback = platform.withApi { it.videos.startPlayback(videoId).body() }
-                RelayStream(playback.streamUrl, playback.positionSeconds.takeIf { it > 0 })
+                // The TV fetches the video itself, over the same connection as this Mac.
+                val url = masterAddress(playback.streamUrl, surround = StreamBandwidth.allowsSurround())
+                RelayStream(url, playback.positionSeconds.takeIf { it > 0 })
             },
             saveProgress = { request, status -> saveProgress(store, request, status) },
             report = quayConnect::report,

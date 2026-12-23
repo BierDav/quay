@@ -22,6 +22,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
+import quay.data.download.SURROUND_BANDWIDTH
+import quay.data.download.masterAddress
 import quay.data.sync.ProfileSyncStore
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.ConnectPlayerReceiver
@@ -41,16 +43,35 @@ import quay.ui.shared.tv.LocalTvMode
 import quay.web.cast.WebCastTargets
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
+import kotlin.js.JsModule
 import kotlin.js.js
 import quay.api.generated.models.IntroInterval as IntroRequest
 
+/** Whether this browser and its connection do for surround sound (`surround.mjs` in the resources). */
+@JsModule("./surround.mjs")
+private external object Surround {
+    fun plays(bandwidth: Double): Boolean
+    fun follow()
+}
+
 /** Streams for the browser player: always the server's HLS stream, played through hls.js (MSE). */
 internal class WebPlayerBackend(private val auth: WebAuth, private val profile: String) : PlayerBackend {
+    init {
+        Surround.follow()
+    }
+
     override suspend fun open(videoId: String): PlayerStream {
         val playback = auth.startPlayback(videoId, profile)
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
-        return PlayerStream(playback.streamUrl, playback.positionSeconds, liveDurationSeconds = live)
+        val surround = Surround.plays(SURROUND_BANDWIDTH.toDouble())
+        return PlayerStream(
+            masterAddress(playback.streamUrl, surround, stereo = false),
+            playback.positionSeconds,
+            // A Cast device says nothing of what it can play.
+            shareUrl = playback.streamUrl,
+            liveDurationSeconds = live,
+        )
     }
 
     override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi(profile) { client ->

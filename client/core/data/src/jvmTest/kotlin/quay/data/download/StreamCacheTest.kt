@@ -443,7 +443,7 @@ class StreamCacheTest {
             StreamUrl(fresh, "package")
         }
         assertEquals(fresh, adaptive.directUrl())
-        assertEquals(600_000L, adaptive.directFallbackBandwidth(surround = false))
+        assertEquals(600_000L, adaptive.directFallbackBandwidth)
         assertFalse(adaptive.directSurround)
         assertEquals(previousPlaylistReads, server.requestsOf("main.m3u8"))
         assertEquals(0, server.requestsOf("fallback.m3u8"))
@@ -481,6 +481,15 @@ class StreamCacheTest {
         eventually("the surround track is cached") { cached("v1", "eac3-0").size == 40 }
         assertEquals(emptyList(), cached("v1", "audio-1"), "a track the player did not pick was fetched")
         assertEquals(before, server.requestsOf(server.segmentName("main", 5)), "what was cached was fetched again")
+        session.close()
+
+        // The connection turned out too slow for it.
+        val slow = cache.open("v1", server.masterUrl(), "package", surround = false) {
+            StreamUrl(server.masterUrl(), "package")
+        }
+        assertTrue(slow.awaitReady())
+        assertEquals(FakeHlsServer.MASTER, slow.file(slow.entryName).readTextOrNull())
+        assertEquals(40, cached("v1", "eac3-0").size, "what was cached is kept")
     }
 
     @Test

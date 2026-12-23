@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import quay.data.download.StreamUrl
+import quay.data.download.masterAddress
 import quay.data.sync.ProfileSyncStore
 import quay.desktop.DesktopAuth
 import quay.desktop.DesktopConnect
@@ -47,6 +48,7 @@ internal class DesktopPlayerBackend(
             remote.streamUrl,
             remote.packageId,
             cacheAdaptiveStreams = false,
+            surround = StreamBandwidth.allowsSurround(),
         ) {
             auth.startPlayback(videoId, profile).let { StreamUrl(it.streamUrl, it.packageId) }
         }
@@ -62,7 +64,7 @@ internal class DesktopPlayerBackend(
             session.close()
             return PlayerStream(
                 // With somewhere to go but the larger rendition when a request times out (StreamBandwidth.m).
-                url = if (bandwidth != null) "$directUrl?failover=true" else directUrl,
+                url = masterAddress(directUrl, session.directSurround, failover = bandwidth != null),
                 positionSeconds = remote.positionSeconds,
                 release = hold::release,
                 shareUrl = directUrl,
