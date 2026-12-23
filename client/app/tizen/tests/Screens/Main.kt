@@ -410,7 +410,8 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         player.playedTo(beforeCredits)
         tv.waitForText("Next episode")
         tv.picture("21-next-episode")
-        tv.waitFor("second episode") { player.opened == before + 2 && player.playing && player.positionMs in 1_000..60_000 }
+        // Where Bob stopped elsewhere, at 15 minutes.
+        tv.waitFor("second episode") { player.opened == before + 2 && player.playing && player.positionMs in 901_000..960_000 }
     }
     page(tv, "with autoplay turned off, the next episode waits", null) {
         val before = player.opened
@@ -437,7 +438,8 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         tv.picture("24-next-episode-waits")
         expect(before, player.opened, "streams opened")
         expect(true, player.playing, "the credits play")
-        tv.goTo("Next episode", listOf(Key.DirectionRight, Key.DirectionDown))
+        tv.press(Key.DirectionDown)
+        tv.waitFor("focus on the button") { tv.focused().startsWith("Next episode") }
         tv.press(Key.Enter)
         tv.waitFor("third episode") { player.opened == before + 1 && player.playing }
         tv.media("XF86AudioStop")
