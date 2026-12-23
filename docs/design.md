@@ -164,7 +164,7 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   uploads reserve the same amount again for the source stored in S3.
   Fragmented uploads reserve up to 128 MiB extra for the opening batches,
   capped at the declared upload size. Ready videos count at their actual
-  package size.
+  package size. A conversion to HEVC reserves the size of its new package.
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
 - **Packaging while it uploads:** besides the queue, every worker packages
@@ -336,6 +336,11 @@ libx265 on the processor.
 - **Queue:** a trigger adds a row to `video_conversions` when a video becomes
   ready. Videos from before that migration have none and stay as they are.
   Jobs have leases like packaging; three failures leave the video as it is.
+  The `all` worker ends an attempt whose converter died and deletes its files.
+- **Room:** S3 holds both packages until the swap. Once the new one is made, the
+  converter reserves its size within `QUAY_STORAGE_LIMIT`. If it must, it waits
+  up to three days until uploads finish and packages are archived; other videos
+  wait behind it. One that does not fit even then leaves the video as it is.
 - **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
   3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
   source's bitrate. HEVC is copied, so HDR10 stays as it is and Dolby Vision
@@ -359,8 +364,12 @@ libx265 on the processor.
 ## Archive
 
 With `QUAY_DRIVE_*` set, every package also goes to Google Drive, and S3
-becomes a cache of the packages played most recently, within
-`QUAY_STORAGE_LIMIT`. Drive has terabytes; the cluster's disks do not.
+becomes a cache of the packages played most recently. Drive has terabytes;
+the cluster's disks do not. `QUAY_STORAGE_LIMIT` bounds packages, uploads and
+conversions together, and so the largest upload: all of it for a fragmented one,
+half for an ordinary one. `QUAY_CACHE_LIMIT` bounds the archived packages alone,
+so that the room for a large upload stays free until one arrives. A package
+larger than the cache leaves S3 once it is archived and plays from Drive.
 
 ```
 ready package in S3 ── worker ──► Drive: <video id>.pack (files back to back)
@@ -380,10 +389,11 @@ playback of an evicted package ── each file is a ranged read of the pack
   (`supportsAllDrives`, an OAuth refresh token), about 0.5-2 s to the first
   byte and a 6 s segment in 2-3 s. Through rclone's union and `serve s3`
   the same read took 11-36 s, too slow for playback.
-- **Evict:** whenever cached packages and unfinished upload reservations
-  exceed the limit, the worker deletes the archived package played
-  longest ago from S3. Packages not archived yet are never evicted; they
-  still count against the limit for new uploads.
+- **Evict:** whenever archived packages exceed the cache limit, or packages,
+  unfinished uploads and conversions the storage limit, the worker deletes the
+  archived package played longest ago from S3, but first one that is larger
+  than the cache. Packages not archived yet are never evicted; they still count
+  against the limit for new uploads.
 - **Play:** `POST /v1/videos/{id}/playback` marks the package played. If it
   is evicted, `/stream` serves each file as a ranged read of the pack (the
   player's `Range` maps into it) and the worker restores the package to S3
@@ -865,7 +875,8 @@ scale and fail over by replica count alone.
 | `QUAY_DATABASE_URL` | PostgreSQL connection |
 | `QUAY_OIDC_ISSUER`, `QUAY_OIDC_CLIENT_ID`, `QUAY_OIDC_CLIENT_SECRET`, `QUAY_OIDC_ROLE` | sign-in (`QUAY_OIDC_ROLE` defaults to `media`) |
 | `QUAY_S3_ENDPOINT`, `QUAY_S3_BUCKET`, `QUAY_S3_ACCESS_KEY`, `QUAY_S3_SECRET_KEY` | video storage |
-| `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
+| `QUAY_STORAGE_LIMIT` | server and worker: the most S3 may hold; refuses uploads and holds back conversions that do not fit (thumbnails and files awaiting deletion come on top) |
+| `QUAY_CACHE_LIMIT` | worker, with the archive: the most the archived packages in S3 may take (default: `QUAY_STORAGE_LIMIT`) |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
 | `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts, makes thumbnails and syncs SkipDB; one replica only), `package` (packages only; any number) or `convert` (only converts finished uploads to HEVC); other values stop the worker at startup |
