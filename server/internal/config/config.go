@@ -60,6 +60,9 @@ type Server struct {
 	// connection's peer is the client, and nobody can claim another address.
 	TrustedProxies []netip.Prefix
 	ClientSentry   ClientSentry
+	// SkipDBKey is the API key skips are contributed to SkipDB with; empty
+	// leaves contributing off.
+	SkipDBKey string
 }
 
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
@@ -244,6 +247,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
 		TrustedProxies:   proxies,
 		ClientSentry:     clientSentry,
+		SkipDBKey:        getString(lookup, "QUAY_SKIPDB_KEY", ""),
 	}
 
 	if err := cfg.Validate(); err != nil {
