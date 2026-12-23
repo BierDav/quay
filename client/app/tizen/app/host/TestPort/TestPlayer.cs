@@ -133,7 +133,14 @@ internal sealed class TestPlayer : IScenePlayer
     {
         try
         {
-            var variants = Variants.Of(await Http.GetStringAsync(film).ConfigureAwait(false));
+            var master = await Http.GetStringAsync(film).ConfigureAwait(false);
+            var variants = new List<string>(Variants.Of(master));
+            foreach (var name in Variants.Playlists(master))
+            {
+                var playlist = new Uri(new Uri(film), name);
+                if (Variants.Init(await Http.GetStringAsync(playlist).ConfigureAwait(false)) is not { } init) continue;
+                variants.Add($"{name.Split('.')[0]}: {Variants.Picture(await Http.GetByteArrayAsync(new Uri(playlist, init)).ConfigureAwait(false))}");
+            }
             _variants = variants;
             foreach (var variant in variants) TestLog.Write('I', $"the film has {variant}");
         }
