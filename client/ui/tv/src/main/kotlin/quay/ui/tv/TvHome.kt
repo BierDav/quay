@@ -1,5 +1,11 @@
 package quay.ui.tv
 
+import quay.data.model.TitleId
+import quay.data.sync.ProfileSyncStore
+import androidx.paging.compose.itemKey
+import androidx.compose.foundation.lazy.rememberLazyListState
+import quay.ui.shared.home.loadingFirstPage
+import androidx.paging.compose.LazyPagingItems
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +36,7 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleSummary
-import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.pageItems
 import quay.ui.shared.restore.rememberPageListState
@@ -42,7 +48,7 @@ import quay.ui.shared.screens.feedPageKey
 import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.rememberContinueWatching
 import quay.ui.shared.screens.rememberHomeFeedState
-import quay.ui.shared.screens.rememberWatchlisted
+import quay.ui.shared.screens.rememberWatchlist
 import quay.ui.shared.screens.resolveHeroTitleId
 import quay.ui.shared.screens.tmdbLanguageTag
 import quay.ui.shared.tmdbArtworkUrl
@@ -67,7 +73,7 @@ private class HomeCallbacks(
  */
 @Composable
 internal fun TvHomeScreen(
-    homeState: HomeUiState,
+    library: HomeLibrary,
     session: TvSession,
     focus: TvFocusMemory,
     onOpenTitle: (String) -> Unit,
@@ -80,11 +86,11 @@ internal fun TvHomeScreen(
     val listState = rememberPageListState(itemKeys)
     val scope = rememberCoroutineScope()
     val platform = session.platform
-    val continueWatching = rememberContinueWatching(session.store, homeState.titles, language)
-    val watchlisted = rememberWatchlisted(session.store, homeState.titles)
+    val continueWatching = rememberContinueWatching(session.store, language)
+    val watchlisted = rememberWatchlist(session.store)
     val feed = rememberHomeFeedState(
         listState,
-        homeState.titles,
+        library.newest,
         platform,
         language,
         tmdbLanguageTag(),
@@ -121,7 +127,7 @@ internal fun TvHomeScreen(
                     callbacks = callbacks,
                 )
             }
-            homeRows(homeState, continueWatching, watchlisted, language, focus, callbacks)
+            homeRows(library, continueWatching, watchlisted, session.store, language, focus, callbacks)
             feedRows(feed, focus, callbacks)
         }
     }
@@ -168,9 +174,10 @@ private fun LazyListState.showsMostOf(key: Any): Boolean {
 }
 
 private fun LazyListScope.homeRows(
-    homeState: HomeUiState,
+    library: HomeLibrary,
     continueWatching: List<ContinueWatchingItem>,
-    watchlisted: List<TitleSummary>,
+    watchlisted: LazyPagingItems<TitleSummary>,
+    store: ProfileSyncStore,
     language: String,
     focus: TvFocusMemory,
     callbacks: HomeCallbacks,
@@ -200,37 +207,53 @@ private fun LazyListScope.homeRows(
             }
         }
     }
-    librarySection("watchlist", "Your watchlist", watchlisted, language, focus, callbacks)
-    if (homeState.isLoading) {
+    val database = store.session.database
+    librarySection("watchlist", "Your watchlist", watchlisted, language, focus, callbacks) {
+        database.read { titles().placeInWatchlist(store.profileId, it) }
+    }
+    if (library.titles.loadingFirstPage) {
         item(key = "library-loading") { TvRowMessage("Loading your library…") }
     } else {
-        librarySection("library", "Your library", homeState.titles, language, focus, callbacks)
+        librarySection("library", "Your library", library.titles, language, focus, callbacks) {
+            database.read { titles().placeInLibrary(it) }
+        }
     }
 }
 
+/** A row of library titles; [placeOf] says where in it one is, for the one that takes focus again. */
 private fun LazyListScope.librarySection(
     key: String,
     title: String,
-    titles: List<TitleSummary>,
+    titles: LazyPagingItems<TitleSummary>,
     language: String,
     focus: TvFocusMemory,
     callbacks: HomeCallbacks,
+    placeOf: suspend (TitleId) -> Int,
 ) {
-    if (titles.isEmpty()) return
+    if (titles.itemCount == 0) return
     item(key = key) {
-        TvShelf(title, restoreFocus = false, focus = focus, focusKeys = titles.map { "$key:${it.id.value}" }) {
-            items(titles.size, key = { titles[it].id.value }) { index ->
+        val row = rememberLazyListState()
+        val prefix = "$key:"
+        ScrollToRestoredFocus(focus, row, titles) { focused ->
+            if (focused.startsWith(prefix)) placeOf(TitleId(focused.removePrefix(prefix))) else null
+        }
+        TvShelf(title, state = row, restoreFocus = false) {
+            items(titles.itemCount, key = titles.itemKey { it.id.value }) { index ->
                 val summary = titles[index]
-                TvArtworkCard(
-                    imageUrl = tmdbArtworkUrl(summary.poster.resolve(language), "w342")
-                        ?: tmdbArtworkUrl(summary.backdrop, "w342"),
-                    title = summary.name.resolve(language, summary.originalTitle),
-                    subtitle = summary.year?.toString(),
-                    width = PosterWidth,
-                    aspectRatio = 2f / 3f,
-                    onClick = { callbacks.openTitle(summary.id.value) },
-                    modifier = Modifier.restorableFocus(focus, "$key:${summary.id.value}"),
-                )
+                if (summary == null) {
+                    TvArtworkPlace(PosterWidth, aspectRatio = 2f / 3f)
+                } else {
+                    TvArtworkCard(
+                        imageUrl = tmdbArtworkUrl(summary.poster.resolve(language), "w342")
+                            ?: tmdbArtworkUrl(summary.backdrop, "w342"),
+                        title = summary.name.resolve(language, summary.originalTitle),
+                        subtitle = summary.year?.toString(),
+                        width = PosterWidth,
+                        aspectRatio = 2f / 3f,
+                        onClick = { callbacks.openTitle(summary.id.value) },
+                        modifier = Modifier.restorableFocus(focus, prefix + summary.id.value),
+                    )
+                }
             }
         }
     }

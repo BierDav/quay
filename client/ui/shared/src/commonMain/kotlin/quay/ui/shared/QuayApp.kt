@@ -1,5 +1,6 @@
 package quay.ui.shared
 
+import quay.ui.shared.home.rememberHomeLibrary
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -85,7 +86,7 @@ import quay.ui.shared.connect.ConnectOverlay
 import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.connect.connectBarClearance
 import quay.ui.shared.connect.connectTouchpad
-import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
@@ -146,7 +147,7 @@ fun QuayApp(
     cast: ConnectCastTargets? = null,
     uiState: UiStateKeeper? = null,
 ) {
-    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val library = rememberHomeLibrary(homeViewModel)
     // With Connect, starting a title plays it on the device the Connect bar shows, while it shows one.
     val routed = remember(platform, connect) { connect?.let { ConnectRoutedBridge(platform, it.connect) } ?: platform }
     val content: @Composable () -> Unit = {
@@ -154,7 +155,7 @@ fun QuayApp(
         // recreated the activity starts clean instead of taking over the one before.
         key(session.server, session.store.profileId.value) {
             QuayAppContent(
-                homeState = homeState,
+                library = library,
                 session = session,
                 platform = routed,
                 chrome = ShellChrome(
@@ -212,7 +213,7 @@ internal class NavItem(
 
 @Composable
 private fun QuayAppContent(
-    homeState: HomeUiState,
+    library: HomeLibrary,
     session: QuaySession,
     platform: QuayPlatformBridge,
     chrome: ShellChrome,
@@ -265,7 +266,7 @@ private fun QuayAppContent(
             backStack = backStack,
             forwardHistory = forwardHistory,
             onSwipe = onSwipe,
-            homeState = homeState,
+            library = library,
             session = session,
             platform = platform,
             searchFocusRequest = searchFocusRequest,
@@ -543,7 +544,7 @@ private fun QuayNavHost(
     backStack: androidx.navigation3.runtime.NavBackStack<NavKey>,
     forwardHistory: ForwardHistory?,
     onSwipe: (PageSwipe?) -> Unit,
-    homeState: HomeUiState,
+    library: HomeLibrary,
     session: QuaySession,
     platform: QuayPlatformBridge,
     searchFocusRequest: Int = 0,
@@ -570,7 +571,7 @@ private fun QuayNavHost(
             entry<QuayRoute.Home> { route ->
                 PageMemoryOf(uiState, route) {
                     SharedHomeScreen(
-                        homeState = homeState,
+                        library = library,
                         store = session.store,
                         platform = platform,
                         onSelectTitle = openTitle,
@@ -583,7 +584,7 @@ private fun QuayNavHost(
                     SharedCategoryScreen(
                         title = route.title,
                         source = route.source,
-                        libraryTitles = homeState.titles,
+                        library = library.titles,
                         store = session.store,
                         platform = platform,
                         onOpenTitle = openTitle,
@@ -635,7 +636,8 @@ private fun QuayNavHost(
                     TitleTheme(LocalTitleThemes.current?.scheme(route.titleId)) {
                         SharedTitleScreen(
                             titleId = route.titleId,
-                            summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                            summary = library.titles.itemSnapshotList.items
+                                .firstOrNull { it.id.value == route.titleId },
                             store = session.store,
                             library = session.library,
                             platform = platform,

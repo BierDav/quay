@@ -1,0 +1,170 @@
+package quay.data.db
+
+import app.cash.turbine.test
+import com.powersync.DatabaseDriverFactory
+import com.powersync.PowerSyncDatabase
+import com.powersync.connectors.PowerSyncCredentials
+import com.powersync.db.SqlCursor
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import quay.api.QuayApiClient
+import quay.data.FakeSyncServer
+import quay.data.TEST_PROFILE
+import quay.data.model.TitleId
+import quay.data.putLibrary
+import quay.data.putTitle
+import quay.data.repository.OfflineFirstProgressRepository
+import quay.data.sync.ProfileSyncStore
+import quay.data.sync.ProfileSyncStoreOptions
+import quay.data.withTempDir
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+
+/** Room's tables hold what PowerSync's rows say, whichever way those change. Compared row by row after each. */
+class LocalTablesTest {
+    private val now = Instant.parse("2026-12-20T12:00:00Z")
+
+    @Test
+    fun `they follow a first sync, single changes, deletes and a full resync`() = withSyncedStore { server, store ->
+        store.awaitTitles(12)
+        store.assertInStep()
+
+        server.putTitle("film-3", "movie", 500, "Another Name")
+        server.putTitle("film-new", "movie", 501, "New Film")
+        store.awaitTitles(13)
+        store.assertInStep()
+        assertEquals("Another Name", store.title("film-3")?.summary?.name?.en)
+
+        server.remove("titles", "film-0")
+        server.remove("videos", "film-0-video")
+        store.awaitTitles(12)
+        store.assertInStep()
+        assertNull(store.title("film-0"))
+
+        server.remove("titles", "film-1")
+        server.restart()
+        store.awaitTitles(11)
+        store.assertInStep()
+        assertEquals(1, store.title("film-2")?.summary?.availableCount)
+        assertEquals(6, store.title("show-0")?.summary?.slotCount)
+    }
+
+    @Test
+    fun `they follow a sign-out that clears the database`() = withSyncedStore { _, store ->
+        store.awaitTitles(12)
+        store.disconnect()
+        store.powerSync.disconnectAndClear()
+        store.assertInStep()
+        assertTrue(store.session.database.watch { titles().newest(1) }.first().isEmpty())
+    }
+
+    @Test
+    fun `they follow a local write, and the server refusing it`() =
+        withSyncedStore(uploads = HttpStatusCode.UnprocessableEntity) { _, store ->
+            store.awaitTitles(12)
+            store.setPaused(true)
+            val saved = OfflineFirstProgressRepository(store.session.database)
+                .saveProgress(TEST_PROFILE, TitleId("film-2"), null, 60.0, 6_000.0, false, now)
+            store.assertInStep()
+            assertEquals(saved, store.progress().single().id)
+
+            store.setPaused(false)
+            withTimeout(10.seconds) {
+                store.session.database.watch { progress().ofProfile(TEST_PROFILE) }.first { it.isEmpty() }
+            }
+            store.assertInStep()
+        }
+
+    @Test
+    fun `a sync batch reaches the screens once`() = withSyncedStore { server, store ->
+        store.awaitTitles(12)
+        store.session.database.watch { titles().newest(100) }.test {
+            assertEquals(12, awaitItem().size)
+            repeat(50) { server.putTitle("batch-$it", "movie", 600 + it, "Batch $it") }
+            assertEquals(62, awaitItem().size)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `they are filled again when a trigger or a table of PowerSync's went missing`() = withTempDir { dir ->
+        val server = FakeSyncServer().apply { putLibrary(films = 10, shows = 2) }
+        withSyncedStore(dir, server) { store ->
+            store.awaitTitles(12)
+            store.disconnect()
+            // What a version without Room could do: create a table anew, and write to it.
+            store.powerSync.execute("DROP TRIGGER quay_titles_follows_update")
+            store.powerSync.execute("UPDATE titles SET year = 1901 WHERE id = 'film-2'")
+        }
+        withSyncedStore(dir, server) { store ->
+            store.assertInStep()
+            assertEquals(1901, store.title("film-2")?.summary?.year)
+        }
+        server.close()
+    }
+
+    private fun withSyncedStore(
+        uploads: HttpStatusCode = HttpStatusCode.NoContent,
+        block: suspend (FakeSyncServer, ProfileSyncStore) -> Unit,
+    ) = withTempDir { dir ->
+        val server = FakeSyncServer().apply { putLibrary(films = 10, shows = 2) }
+        withSyncedStore(dir, server, uploads) { block(server, it) }
+        server.close()
+    }
+
+    private suspend fun withSyncedStore(
+        dir: Path,
+        server: FakeSyncServer,
+        uploads: HttpStatusCode = HttpStatusCode.NoContent,
+        block: suspend (ProfileSyncStore) -> Unit,
+    ) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val api = QuayApiClient("https://quay.example.test", { "secret" }, MockEngine { respond("", uploads) })
+        val store = ProfileSyncStore.open(
+            profileId = TEST_PROFILE,
+            connectionFactory = DatabaseDriverFactory(),
+            apiClient = api,
+            syncEndpointProvider = { PowerSyncCredentials("https://sync.example.test", "jwt") },
+            scope = scope,
+            options = ProfileSyncStoreOptions(dbDirectory = dir.toString()),
+        )
+        try {
+            store.connect(server.options)
+            block(store)
+        } finally {
+            store.close()
+            scope.cancel()
+            api.close()
+        }
+    }
+
+    private suspend fun ProfileSyncStore.awaitTitles(count: Int) = withTimeout(20.seconds) {
+        session.database.watch { titles().newest(1_000) }.first { it.size == count }
+    }
+
+    private suspend fun ProfileSyncStore.title(id: String) =
+        session.database.watch { titles().detail(TitleId(id)) }.first()
+
+    private suspend fun ProfileSyncStore.progress() =
+        session.database.watch { progress().ofProfile(TEST_PROFILE) }.first()
+}
+
+/** Compares every Room table with the rows it follows. */
+internal suspend fun ProfileSyncStore.assertInStep() = QuayLocalTables.forEach { table ->
+    assertEquals(powerSync.rows("${table.rows} ORDER BY id"), powerSync.rows("SELECT * FROM ${table.name} ORDER BY id"))
+}
+
+private suspend fun PowerSyncDatabase.rows(sql: String): List<List<String?>> =
+    getAll(sql) { row: SqlCursor -> List(row.columnCount) { row.getString(it) } }

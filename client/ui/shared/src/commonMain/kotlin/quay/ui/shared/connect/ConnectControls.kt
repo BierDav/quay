@@ -13,8 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToOneOrNull
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
@@ -25,8 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import quay.api.generated.models.ConnectPlayback
+import quay.data.model.EpisodeId
+import quay.data.model.TitleId
 import quay.data.sync.ProfileSyncStore
-import quay.ui.shared.IoDispatcher
 import quay.ui.shared.rememberArtworkPreview
 import quay.ui.shared.tmdbArtworkUrl
 import kotlin.time.Duration.Companion.seconds
@@ -43,13 +42,12 @@ internal data object CoverComing
 internal fun rememberConnectArtwork(store: ProfileSyncStore?, playback: ConnectPlayback): Any? {
     if (store == null) return null
     val cover by produceState<Any?>(CoverComing, store, playback.titleId, playback.episodeId) {
-        val rows = store.session.database.titlesQueries
-            .selectArtwork(titleId = playback.titleId, episodeId = playback.episodeId.orEmpty())
-            .asFlow()
-            .mapToOneOrNull(IoDispatcher)
-        combine(rows, store.powerSync.currentStatus.asFlow()) { row, sync ->
+        val title = TitleId(playback.titleId)
+        val episode = playback.episodeId?.let(::EpisodeId)
+        val artwork = store.session.database.watch { titles().artwork(title, episode) }
+        combine(artwork, store.powerSync.currentStatus.asFlow()) { found, sync ->
             when {
-                row != null -> tmdbArtworkUrl(row.backdrop, "w780") ?: tmdbArtworkUrl(row.still, "w780")
+                found != null -> tmdbArtworkUrl(found.backdrop, "w780") ?: tmdbArtworkUrl(found.still, "w780")
                 sync.hasSynced == true -> null
                 else -> CoverComing
             }

@@ -1,0 +1,112 @@
+package quay.data.db
+
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.PagingSource
+import com.powersync.PowerSyncDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import quay.data.model.EpisodeId
+import quay.data.model.ProfileId
+import quay.data.model.TitleId
+import kotlin.concurrent.Volatile
+import kotlin.time.Instant
+
+/**
+ * Pages of titles. The widest window shows about 60 cards at once, and a page is loaded a screenful before it is
+ * scrolled to. The list has its full length from the start, so a jump far down it loads only what is shown there, and
+ * a list scrolled for long keeps a few screenfuls in memory rather than everything it passed.
+ */
+private val PAGES = PagingConfig(
+    pageSize = 60,
+    prefetchDistance = 60,
+    initialLoadSize = 120,
+    maxSize = 600,
+    jumpThreshold = 240,
+)
+
+/**
+ * Writes a slot's row in one statement, reading the fields it keeps from the row as it is when it writes, so a
+ * duration synced in from another device can't be overwritten by an older copy read moments before.
+ *
+ * It writes to PowerSync's view, whose triggers queue the whole row for upload and pass it on to Room's table.
+ */
+private const val SAVE_PROGRESS = """
+    INSERT OR REPLACE INTO progress (
+        id, profile_id, title_id, episode_id, position_seconds, duration_seconds, duration_updated_at, watched,
+        created_at, updated_at
+    )
+    SELECT
+        ?1, ?2, ?3, ?4, ?5,
+        coalesce(?6, existing.duration_seconds),
+        CASE
+            WHEN ?6 IS NOT NULL THEN ?8
+            WHEN existing.duration_seconds IS NOT NULL THEN coalesce(existing.duration_updated_at, existing.updated_at)
+        END,
+        ?7,
+        coalesce(existing.created_at, ?8),
+        ?8
+    FROM (SELECT 1) AS slot
+    LEFT JOIN progress AS existing ON existing.id = ?1"""
+
+/**
+ * A profile's database as the app uses it: queries through [QuayDatabase]'s DAOs, and the one write there is.
+ *
+ * Signing out and adding a profile close it while its pages are still on screen. A query made after that is cancelled
+ * rather than failed, which would end the app; a write still fails.
+ */
+class LocalDatabase internal constructor(private val room: QuayDatabase, private val powerSync: PowerSyncDatabase) {
+    @Volatile private var closed = false
+
+    /** Runs [query] once. */
+    suspend fun <T> read(query: suspend QuayDatabase.() -> T): T = try {
+        room.query()
+    } catch (failure: Exception) {
+        throw cancellationIfClosed(failure)
+    }
+
+    /** What [query] finds, now and after every change to a table it reads. */
+    fun <T> watch(query: QuayDatabase.() -> Flow<T>): Flow<T> =
+        flow { emitAll(room.query()) }.catch { throw cancellationIfClosed(it) }
+
+    /** What [query] finds, loaded as it is scrolled, and again after every change to a table it reads. */
+    fun <T : Any> pages(query: QuayDatabase.() -> PagingSource<Int, T>): Flow<PagingData<T>> =
+        Pager(PAGES) { room.query() }.flow
+
+    /** Saves how far a film or episode was watched as the row [id], and queues that row for upload. */
+    internal suspend fun saveProgress(
+        id: String,
+        profileId: ProfileId,
+        titleId: TitleId,
+        episodeId: EpisodeId?,
+        positionSeconds: Double,
+        durationSeconds: Double?,
+        watched: Boolean,
+        now: Instant,
+    ) {
+        val values = listOf(
+            id,
+            profileId.value,
+            titleId.value,
+            episodeId?.value,
+            positionSeconds,
+            durationSeconds,
+            watched,
+            now.toString(),
+        )
+        powerSync.execute(SAVE_PROGRESS, values)
+    }
+
+    /** Closes the database for good, once what runs on it is done. */
+    internal suspend fun close() {
+        closed = true
+        powerSync.close()
+    }
+
+    private fun cancellationIfClosed(failure: Throwable): Throwable =
+        if (closed) CancellationException("The profile's database is closed", failure) else failure
+}
