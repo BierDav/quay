@@ -339,7 +339,10 @@ func (p hevcPlan) arguments(device string, hardwareDecode bool, source string, p
 			format = "yuv420p10le"
 		}
 	case hardwareDecode:
-		args = append(args, "-hwaccel", "vaapi", "-hwaccel_device", device, "-hwaccel_output_format", "vaapi")
+		// The device has a name because the filters need it too: FFmpeg 5 gave
+		// them the decoder's, later versions do not.
+		args = append(args, "-init_hw_device", "vaapi=chip:"+device, "-filter_hw_device", "chip",
+			"-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi")
 	default:
 		args = append(args, "-vaapi_device", device)
 	}
