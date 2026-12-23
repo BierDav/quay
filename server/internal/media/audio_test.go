@@ -267,7 +267,7 @@ func TestSurroundGroupHasEveryLanguage(t *testing.T) {
 	}
 
 	// Players that do not ask for surround sound see a package like any other.
-	stereo, err := MasterFor(strings.NewReader(master), false, false)
+	stereo, err := MasterFor(strings.NewReader(master), StereoSound, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,10 +275,21 @@ func TestSurroundGroupHasEveryLanguage(t *testing.T) {
 		strings.Count(text, "#EXT-X-STREAM-INF:") != 2 || strings.Count(text, "TYPE=AUDIO") != 4 || !hasBothVideoPlaylists(stereo) {
 		t.Errorf("stereo master:\n%s", text)
 	}
-	if all, readErr := MasterFor(strings.NewReader(master), true, false); readErr != nil || string(all) != master {
+	if all, readErr := MasterFor(strings.NewReader(master), SurroundSound, false); readErr != nil || string(all) != master {
 		t.Errorf("surround master: %v\n%s", readErr, all)
 	}
-	failover, err := MasterFor(strings.NewReader(master), true, true)
+	only, err := MasterFor(strings.NewReader(master), SurroundOnly, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(only); strings.Contains(text, stereoGroupID) || strings.Count(text, "#EXT-X-STREAM-INF:") != 2 ||
+		strings.Count(text, "TYPE=AUDIO") != 4 || strings.Count(text, `URI="audio-`) != 1 || !hasBothVideoPlaylists(only) {
+		t.Errorf("master with surround sound only:\n%s", text)
+	}
+	if again, readErr := MasterFor(bytes.NewReader(stereo), SurroundOnly, false); readErr != nil || !bytes.Equal(again, stereo) {
+		t.Errorf("a package without surround sound lost its stereo tracks: %v\n%s", readErr, again)
+	}
+	failover, err := MasterFor(strings.NewReader(master), SurroundSound, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +486,7 @@ func TestFragmentUploadBegunWithStereoStaysStereo(t *testing.T) {
 		t.Fatalf("new checkpoint %+v", checkpoint.Audio)
 	}
 	checkpoint.Audio = nil
-	checkpoint.Master = string(stereoMaster([]byte(checkpoint.Master)))
+	checkpoint.Master = string(masterWith([]byte(checkpoint.Master), StereoSound))
 	delete(checkpoint.Media, "ac3-0.m3u8")
 	out, err := service.packageFragments(t.Context(), uuid.New(), 2, input, &checkpoint)
 	if err != nil || len(out.Audio) != 1 || len(checkpoint.Media) != 3 || checkpoint.Audio.hasSurround() {

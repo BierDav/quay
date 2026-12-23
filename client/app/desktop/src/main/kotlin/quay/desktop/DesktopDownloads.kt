@@ -48,6 +48,8 @@ internal object DesktopDownloads {
         scope = scope,
         io = Dispatchers.IO,
         maxBytes = streamCacheBytes,
+        // macOS decodes Dolby Digital and Dolby Digital Plus, with Atmos, whatever the Mac plays the sound on.
+        surround = { true },
     )
 
     val engine = HlsDownloads(

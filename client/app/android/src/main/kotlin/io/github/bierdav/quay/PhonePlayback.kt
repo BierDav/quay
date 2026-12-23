@@ -232,6 +232,7 @@ internal class PhonePlayback(
         set(value) {
             player.setPlaybackSpeed(value)
             speedState = value
+            limitSound()
         }
 
     private val audio = app.getSystemService(AudioManager::class.java)
@@ -272,6 +273,18 @@ internal class PhonePlayback(
             field = value
             value?.fetchVideo(!soundOnly)
         }
+
+    /**
+     * Whether this video streams over a connection too slow for surround sound. It stays so while the player is open:
+     * switching back and forth would interrupt the sound each time.
+     */
+    private var slowStream = false
+
+    /**
+     * Whether the sound plays in stereo only: over a slow connection, and at any speed but the normal one, which
+     * sound that a TV or receiver decodes cannot change.
+     */
+    private var stereoOnly = false
 
     /** Whether only the sound plays, as with the screen off; see [playSoundOnly]. */
     var soundOnly = false
@@ -317,6 +330,7 @@ internal class PhonePlayback(
             val shown = rendered || isCasting || soundOnly
             PlaybackReading(status.phase, status.playWhenReady, shown, livePlayer.atLiveEdge)
         }
+        scope.launch { PhoneDownloads.slowConnection.collect { limitSound() } }
         scope.launch {
             while (isActive) {
                 delay(10_000)
@@ -412,6 +426,7 @@ internal class PhonePlayback(
                 startingPosition = requestedStartMs
                 val item = mediaItem(slot, source, metadata)
                 restoreMs = startingPosition.takeIf { source.liveDurationMs != null }
+                limitSound()
                 player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
                 loaded = true
                 player.playWhenReady = wantsPlay
@@ -465,6 +480,7 @@ internal class PhonePlayback(
         videoSize = player.videoSize
         rendered = player.videoSize.width > 0
         sample()
+        limitSound()
         player.playWhenReady = wantsPlay
     }
 
@@ -748,10 +764,20 @@ internal class PhonePlayback(
         cacheSession?.fetchVideo(!on)
     }
 
-    /** The profile's tracks, without the picture while only the sound plays. */
+    /** Turns surround sound off, or on again, as [stereoOnly] says. */
+    private fun limitSound() {
+        slowStream = slowStream || (streamHold != null && PhoneDownloads.slowConnection.value)
+        val stereo = slowStream || speed != 1f
+        if (stereo == stereoOnly) return
+        stereoOnly = stereo
+        applySelection()
+    }
+
+    /** The profile's tracks, without the picture while only the sound plays, and with the sound [stereoOnly] allows. */
     private fun applySelection() {
         reports.asked(StallCause.TRACK)
-        player.trackSelectionParameters = if (soundOnly) withoutPicture(selection) else selection
+        val heard = if (stereoOnly) inStereo(selection) else selection
+        player.trackSelectionParameters = if (soundOnly) withoutPicture(heard) else heard
     }
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
@@ -940,28 +966,31 @@ internal class PhonePreload(
     }
 }
 
-/** The audio and subtitle tracks the player can play, those [selection] picks marked as selected. */
+/**
+ * The audio and subtitle tracks the player can play, those [selection] picks marked as selected. An audio track is
+ * listed once, however many versions of it there are ([audioChoice]).
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun Tracks.playable(selection: TrackSelectionParameters): List<PlayerTrack> = groups.flatMap { group ->
-    val kind = when (group.type) {
-        C.TRACK_TYPE_AUDIO -> PlayerTrackKind.AUDIO
-        C.TRACK_TYPE_TEXT -> PlayerTrackKind.TEXT
-        else -> return@flatMap emptyList()
-    }
-    val override = selection.overrides[group.mediaTrackGroup]
+internal fun Tracks.playable(selection: TrackSelectionParameters): List<PlayerTrack> = groups.flatMap { group ->
     val off = group.type in selection.disabledTrackTypes
-    (0 until group.length).filter(group::isTrackSupported).map { index ->
-        val format = group.getTrackFormat(index)
-        val selected = !off && override != null && index in override.trackIndices
-        PlayerTrack(
-            kind,
-            format.language,
-            format.label,
-            selected,
-            TrackSelectionOverride(group.mediaTrackGroup, index),
+    val picked = if (off) emptyList() else selection.overrides[group.mediaTrackGroup]?.trackIndices.orEmpty()
+    when (group.type) {
+        C.TRACK_TYPE_AUDIO -> listOfNotNull(
+            group.audioChoice(this)?.let { group.playerTrack(PlayerTrackKind.AUDIO, it, picked.isNotEmpty()) },
         )
+
+        C.TRACK_TYPE_TEXT -> (0 until group.length).filter(group::isTrackSupported).map { index ->
+            val choice = TrackSelectionOverride(group.mediaTrackGroup, index)
+            group.playerTrack(PlayerTrackKind.TEXT, choice, index in picked)
+        }
+
+        else -> emptyList()
     }
 }
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun Tracks.Group.playerTrack(kind: PlayerTrackKind, choice: TrackSelectionOverride, selected: Boolean) =
+    getTrackFormat(choice.trackIndices.first()).let { PlayerTrack(kind, it.language, it.label, selected, choice) }
 
 private fun PlayerTrackKind.mediaType(): Int = when (this) {
     PlayerTrackKind.AUDIO -> C.TRACK_TYPE_AUDIO

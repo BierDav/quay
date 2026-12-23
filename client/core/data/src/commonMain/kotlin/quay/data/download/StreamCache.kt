@@ -117,7 +117,8 @@ class StreamCache(
      * old one expired. [packageId] names the package the server plays (null when it does not say): what is cached
      * of another package of the video is dropped, and the session fails once a new URL is of another package.
      * Set [cacheAdaptiveStreams] to false when the player needs to observe network throughput directly to select
-     * between variants.
+     * between variants, and [surround] to false where the connection is too slow for surround sound
+     * ([SURROUND_BANDWIDTH]): the player then has the stereo tracks alone, unless the video is kept for offline.
      * Closes any earlier session of the same video.
      */
     fun open(
@@ -125,6 +126,7 @@ class StreamCache(
         masterUrl: String,
         packageId: String? = null,
         cacheAdaptiveStreams: Boolean = true,
+        surround: Boolean = true,
         refreshUrl: suspend () -> StreamUrl,
     ): StreamSession {
         require(isSafeFileName(videoId)) { "Unexpected video ID" }
@@ -134,6 +136,7 @@ class StreamCache(
             masterUrl,
             packageId,
             cacheAdaptiveStreams,
+            surround,
             refreshUrl,
             opened.updateAndGet { it + 1 },
         )
@@ -428,8 +431,9 @@ class StreamCache(
 
     internal suspend fun fetchText(url: String) = http.text(url)
 
-    /** The master playlist at [url], with the surround sound this device can play. */
-    internal suspend fun fetchMaster(url: String) = http.text(masterAddress(url, surround()))
+    /** The master playlist at [url], with the surround sound this device can play if it is [wanted]. */
+    internal suspend fun fetchMaster(url: String, wanted: Boolean) =
+        http.text(masterAddress(url, wanted && surround()))
 
     /** What to download for [url], a video's master playlist. */
     internal suspend fun fetchPackage(http: HlsHttp, url: String) = HlsPackage.fetch(http, url, surround())
@@ -507,6 +511,7 @@ class StreamSession internal constructor(
     private val masterUrl: String,
     private val packageId: String?,
     private val cacheAdaptiveStreams: Boolean,
+    private val surround: Boolean,
     private val refreshUrl: suspend () -> StreamUrl,
     /** The order sessions were opened in. */
     internal val number: Long,
@@ -524,13 +529,10 @@ class StreamSession internal constructor(
     /** The master playlist when this session hands playback directly to the player. */
     @Volatile private var directMaster: HlsMaster? = null
 
-    /**
-     * Peak bandwidth of Quay’s smaller variant when this session hands playback directly to the player, which plays
-     * it with [surround] sound or without.
-     */
-    fun directFallbackBandwidth(surround: Boolean): Long? = directMaster?.fallbackBandwidth(surround)
+    /** Peak bandwidth of Quay’s smaller variant when this session hands playback directly to the player. */
+    val directFallbackBandwidth: Long? get() = directMaster?.fallbackBandwidth
 
-    /** Whether the player can have surround sound when this session hands playback directly to it. */
+    /** Whether the player gets surround sound when this session hands playback directly to it. */
     val directSurround: Boolean
         get() = directMaster?.variants.orEmpty().any { it.audioGroup == Hls.SURROUND_GROUP }
 
@@ -732,7 +734,7 @@ class StreamSession internal constructor(
 
     /** Reads the package's playlists from the server; a package that changed since it was cached starts over. */
     private suspend fun prepare(): Boolean {
-        val masterText = withFreshUrl { cache.fetchMaster(resolveUrl(it, entryName)) }
+        val masterText = fetchMaster()
         val playlists = mutableMapOf(entryName to masterText)
         val kept = cache.isKept(videoId)
         if (Hls.isMaster(masterText)) {
@@ -798,6 +800,11 @@ class StreamSession internal constructor(
 
     private fun HlsMediaPlaylist.isSafe() = (initUris + segments.map { it.uri }).all(::isSafeFileName)
 
+    private suspend fun fetchMaster(): String {
+        val wanted = surround || cache.isKept(videoId)
+        return withFreshUrl { cache.fetchMaster(resolveUrl(it, entryName), wanted) }
+    }
+
     /** Saves the master playlist, and for a kept video the one of what its download keeps, which the player gets. */
     private suspend fun saveMaster(text: String) {
         cache.putText(videoId, entryName, text)
@@ -835,7 +842,7 @@ class StreamSession internal constructor(
     private suspend fun reloadForPlayer(name: String) {
         try {
             if (name == entryName) {
-                saveMaster(withFreshUrl { cache.fetchMaster(resolveUrl(it, name)) })
+                saveMaster(fetchMaster())
             } else {
                 reload(listOf(name))
             }
@@ -863,7 +870,7 @@ class StreamSession internal constructor(
         adopt(updated)
         if (wasLive && !live) {
             // The finished package's master playlist names its subtitles too.
-            saveMaster(withFreshUrl { cache.fetchMaster(resolveUrl(it, entryName)) })
+            saveMaster(fetchMaster())
         }
         wake()
     }

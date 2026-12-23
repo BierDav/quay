@@ -364,6 +364,10 @@ waitForReady:
 	if both := request(http.MethodGet, stream.Path+"?surround=true&failover=true", "", nil, nil, http.StatusOK).Body.String(); !strings.Contains(both, `URI="ac3-1.m3u8?retry=1"`) {
 		t.Fatalf("unexpected master playlist for failing over with surround sound:\n%s", both)
 	}
+	if only := request(http.MethodGet, stream.Path+"?surround=only", "", nil, nil, http.StatusOK).Body.String(); !strings.Contains(only, `URI="ac3-1.m3u8"`) ||
+		strings.Contains(only, `URI="audio-1.m3u8"`) || !strings.Contains(only, `URI="audio-0.m3u8"`) || strings.Count(only, "\nmain.m3u8\n") != 1 {
+		t.Fatalf("unexpected master playlist with surround sound only:\n%s", only)
+	}
 	request(http.MethodGet, base+"init-ac3-1.mp4", "", nil, nil, http.StatusOK)
 	request(http.MethodGet, base+"segment-ac3-1-000000.m4s", "", nil, nil, http.StatusOK)
 	failover := request(http.MethodGet, stream.Path+"?failover=true", "", nil, nil, http.StatusOK).Body.String()

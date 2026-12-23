@@ -37,21 +37,17 @@ internal data class HlsMaster(val variants: List<HlsVariant>, val renditions: Li
     val videoRenditions: Int get() = variants.distinctBy { it.uri }.size
 
     /**
-     * What the smaller of Quay's two renditions of the picture takes with any sound a player may pick with it: the
-     * surround tracks only with [surround]. Null when there is only one rendition.
+     * What the smaller of Quay's two renditions of the picture takes with any sound a player may pick with it. Null
+     * when there is only one rendition.
      */
-    fun fallbackBandwidth(surround: Boolean): Long? = variants
-        .filter { it.uri == "fallback.m3u8" && (surround || it.audioGroup != Hls.SURROUND_GROUP) }
-        .maxOfOrNull { it.bandwidth }?.takeIf { it > 0 }
+    val fallbackBandwidth: Long?
+        get() = variants.filter { it.uri == "fallback.m3u8" }.maxOfOrNull { it.bandwidth }?.takeIf { it > 0 }
 }
 
 /** Reads and rewrites the HLS playlists Quay's server packages (fMP4 segments, audio renditions, WebVTT subtitles). */
 internal object Hls {
-    /** The group the server keeps surround sound in, beside the stereo version every track has. */
+    /** The group the server lists surround sound in when asked to ([masterAddress]). */
     const val SURROUND_GROUP = "group_surround"
-
-    /** The query that asks the server for a master playlist with [SURROUND_GROUP], which it leaves out otherwise. */
-    const val SURROUND_QUERY = "surround=true"
 
     private val uriAttribute = Regex("""URI="([^"]*)"""")
 
@@ -179,9 +175,20 @@ internal object Hls {
     }
 }
 
-/** The address of the master playlist at [url], with the package's [surround] sound listed or without. */
-fun masterAddress(url: String, surround: Boolean, failover: Boolean = false): String {
-    val query = listOfNotNull(Hls.SURROUND_QUERY.takeIf { surround }, "failover=true".takeIf { failover })
+/**
+ * The bandwidth a connection needs for surround sound, in bits a second. It takes up to 0.6 Mbit/s more than stereo, and
+ * a player cannot give it up as it does a sharp picture: on a slower connection it would take longer to start, or stall,
+ * although the smaller rendition of the picture with stereo sound plays well.
+ */
+const val SURROUND_BANDWIDTH = 5_000_000L
+
+/**
+ * The address of the master playlist at [url], with the package's [surround] sound listed beside the stereo version of
+ * each track, or in its place without [stereo], or not at all.
+ */
+fun masterAddress(url: String, surround: Boolean, failover: Boolean = false, stereo: Boolean = true): String {
+    val sound = if (stereo) "surround=true" else "surround=only"
+    val query = listOfNotNull(sound.takeIf { surround }, "failover=true".takeIf { failover })
     val clean = url.substringBefore('#')
     return if (query.isEmpty()) url else clean + (if ('?' in clean) '&' else '?') + query.joinToString("&")
 }
