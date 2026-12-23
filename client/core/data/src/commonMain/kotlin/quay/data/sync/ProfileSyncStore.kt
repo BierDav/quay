@@ -19,6 +19,7 @@ import quay.data.db.QuayPowerSyncSchema
 import quay.data.db.createQuayDatabase
 import quay.data.di.ProfileSession
 import quay.data.model.ProfileId
+import quay.data.profiles.AutoplayNext
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -73,6 +74,8 @@ class ProfileSyncStore private constructor(
     private val driver: SqlDriver,
     val session: ProfileSession,
     val connector: QuayUploadConnector?,
+    /** Whether the next episode starts by itself, for this profile. */
+    val autoplayNext: AutoplayNext,
 ) {
     private val syncMutex = Mutex()
 
@@ -165,6 +168,7 @@ class ProfileSyncStore private constructor(
             connectionFactory = connectionFactory,
             scope = scope,
             options = options,
+            apiClient = null,
             connectorFactory = null,
         )
 
@@ -185,6 +189,7 @@ class ProfileSyncStore private constructor(
             connectionFactory = connectionFactory,
             scope = scope,
             options = options,
+            apiClient = apiClient,
             connectorFactory = { queueId ->
                 QuayUploadConnector(
                     apiClient = apiClient,
@@ -200,6 +205,7 @@ class ProfileSyncStore private constructor(
             connectionFactory: QuayConnectionFactory,
             scope: CoroutineScope,
             options: ProfileSyncStoreOptions,
+            apiClient: QuayApiClient?,
             connectorFactory: ((String) -> QuayUploadConnector)?,
         ): ProfileSyncStore {
             scope.ensureActive()
@@ -236,6 +242,7 @@ class ProfileSyncStore private constructor(
                 driver = driver,
                 session = session,
                 connector = connector,
+                autoplayNext = AutoplayNext(database, profileId, apiClient),
             )
         }
 

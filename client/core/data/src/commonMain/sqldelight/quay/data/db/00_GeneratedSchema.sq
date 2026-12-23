@@ -68,6 +68,7 @@ CREATE TABLE profiles (
     id TEXT NOT NULL PRIMARY KEY,
     username TEXT NOT NULL,
     display_name TEXT,
+    autoplay_next INTEGER AS kotlin.Boolean NOT NULL,
     created_at TEXT AS kotlin.time.Instant NOT NULL,
     updated_at TEXT AS kotlin.time.Instant NOT NULL
 );
