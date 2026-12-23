@@ -12,9 +12,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -74,7 +77,10 @@ internal fun rememberArtworkPreview(model: String?): Painter? {
     return remember(bitmap) { bitmap?.let { BitmapPainter(it) } }
 }
 
-/** Keep the preview behind Coil so a hash arriving during a request can still appear and fade into the image. */
+/**
+ * Keep the preview behind Coil so a hash arriving during a request can still appear and fade into the image. Without
+ * either, [fallback] shows, in [fallbackTint] when it is an icon.
+ */
 @Composable
 fun ArtworkImage(
     model: String?,
@@ -84,6 +90,7 @@ fun ArtworkImage(
     contentScale: ContentScale = ContentScale.Crop,
     alpha: Float = 1f,
     fallback: Painter? = null,
+    fallbackTint: Color = Color.Unspecified,
 ) {
     val context = LocalPlatformContext.current
     val request = remember(context, model) { ImageRequest.Builder(context).data(model).crossfade(220).build() }
@@ -113,8 +120,9 @@ fun ArtworkImage(
                 IntSize(size.width.roundToInt(), size.height.roundToInt()),
                 layoutDirection,
             )
+            val tint = if (painter === fallback && fallbackTint.isSpecified) ColorFilter.tint(fallbackTint) else null
             clipRect {
-                translate(offset.x.toFloat(), offset.y.toFloat()) { with(painter) { draw(target, alpha) } }
+                translate(offset.x.toFloat(), offset.y.toFloat()) { with(painter) { draw(target, alpha, tint) } }
             }
         },
         alignment = alignment,
