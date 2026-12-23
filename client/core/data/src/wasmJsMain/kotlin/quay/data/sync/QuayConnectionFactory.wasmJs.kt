@@ -15,8 +15,11 @@ import com.powersync.web.WebConnectionFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import quay.data.db.QuayDatabase
 import quay.data.db.QuayDatabaseConstructor
 import quay.data.db.recreatingTables
@@ -72,8 +75,9 @@ internal actual fun openDatabase(
     val powerSync = PowerSyncDatabase.opened(
         pool = object : SQLiteConnectionPool by worker {
             // Room's own close would wait for its queries in a busy loop, on the tab's only thread.
-            override suspend fun close() {
-                roomJob.cancel()
+            override suspend fun close() = withContext(NonCancellable) {
+                // Once the worker is closed it takes no more statements, so Room has to end its transaction before.
+                roomJob.cancelAndJoin()
                 worker.close()
             }
         },

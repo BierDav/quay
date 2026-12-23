@@ -6,15 +6,33 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
- * A [lease] that finishes every statement it has begun, also for a coroutine that is cancelled meanwhile.
+ * A [lease] of a connection that never leaves a transaction open, and ends one it finds.
  *
- * PowerSync's web driver (1.16.3) doesn't: its worker runs the statement, but the result is dropped, and with it
- * whether a transaction is open. After a BEGIN nobody ends that transaction then. No other can begin in this browser
- * tab, and whatever is written goes into it and is gone with the tab.
+ * It finishes every statement it has begun, also for a coroutine that is cancelled meanwhile. PowerSync's web driver
+ * (1.16.3) doesn't: its worker runs the statement, but the result is dropped, and with it whether a transaction is
+ * open. After a BEGIN nobody ends that transaction then. No other can begin in this browser tab, and whatever is
+ * written goes into it and is gone with the tab.
+ *
+ * Some browsers have all tabs share one connection, and a tab closed in the middle of a transaction leaves it to the
+ * others. Only one lease at a time has the connection, so a transaction that is open before its first statement is
+ * such a leftover. The lease rolls it back, as closing the tab does in other browsers, and runs its statement again.
  */
 internal class FinishingLease(private val lease: SQLiteConnectionLease) : SQLiteConnectionLease by lease {
-    override suspend fun <R> usePreparedAsync(sql: String, block: suspend (SQLiteStatement) -> R): R =
-        withContext(NonCancellable) { lease.usePreparedAsync(sql, block) }
+    private var used = false
 
-    override suspend fun execSQL(sql: String) = withContext(NonCancellable) { lease.execSQL(sql) }
+    override suspend fun <R> usePreparedAsync(sql: String, block: suspend (SQLiteStatement) -> R): R =
+        finish(sql) { lease.usePreparedAsync(sql, block) }
+
+    override suspend fun execSQL(sql: String) = finish(sql) { lease.execSQL(sql) }
+
+    private suspend fun <R> finish(sql: String, run: suspend () -> R): R = withContext(NonCancellable) {
+        val first = !used
+        used = true
+        val result = runCatching { run() }
+        // A BEGIN fails inside a transaction, and anything else has run in it.
+        val leftover = first && if (sql.isBegin()) result.isFailure else lease.isInTransaction()
+        if (leftover && runCatching { lease.execSQL("ROLLBACK") }.isSuccess) run() else result.getOrThrow()
+    }
 }
+
+internal fun String.isBegin(): Boolean = startsWith("BEGIN", ignoreCase = true)
