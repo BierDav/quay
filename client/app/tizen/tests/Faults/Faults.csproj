@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    libfaults.so: null accesses on purpose, compiled ahead of time with the same .NET as libtvscene.so. It shows whether that .NET still
+    makes exceptions out of them in a process that belongs to the TV's .NET, which also handles these signals. For a TV:
+      dotnet publish tests/Faults -c Release -r linux-arm -p:Armel=true -p:ArmelPackDir=… -p:SysRoot=…
+    A test build of the TPK that has it in lib/ runs it with app/tv.py faults.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>faults</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
+  </PropertyGroup>
+  <ItemGroup><Compile Remove="Host/**" /></ItemGroup>
+  <Import Project="$(_TizenHost)eng/NativeAotVersion.targets" />
+  <Import Project="$(_TizenHost)samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+</Project>

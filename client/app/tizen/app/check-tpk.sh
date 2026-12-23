@@ -9,8 +9,16 @@ for f in bin/Quay.dll bin/DotKtX.Compose.Tizen.Scene.dll bin/DotKtX.Compose.Tize
   grep -q " $f$" <<< "$files" || { echo "$f is missing"; exit 1; }
 done
 [ "$(grep -c '\.dll$' <<< "$files")" = 4 ] || { echo "other assemblies than expected"; exit 1; }
+# A test build lets whoever reaches its port see the screen and press keys: never to be published.
+! grep -Eq 'lib(testport|faults)\.so|test-video' <<< "$files" || { echo "this is a test build: it has files of the test port"; exit 1; }
 folder=$(mktemp -d); trap 'rm -r "$folder"' EXIT
 unzip -q "$tpk" -d "$folder"
+python3 -I - "$folder/bin/Quay.dll" <<'P'
+import sys
+dll = open(sys.argv[1], "rb").read()
+found = [t for t in ("TestPort", "TestServer", "X-Quay-Test", "test-port") if t.encode() in dll or t.encode("utf-16-le") in dll]
+sys.exit(f"this is a test build: Quay.dll has {', '.join(found)}" if found else 0)
+P
 python3 -I - "$folder" "$expected" <<'P'
 import re, sys
 from pathlib import Path

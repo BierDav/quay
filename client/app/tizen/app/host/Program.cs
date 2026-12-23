@@ -10,7 +10,7 @@ using Tizen.System;
 namespace Quay.Host;
 
 /// <summary>Shows Quay's Kotlin UI, libtvscene.so. When that fails, it says why on the screen: a TV's log is hard to reach.</summary>
-internal sealed class Program : NUIApplication
+internal sealed partial class Program : NUIApplication
 {
     private ComposeHost? _host;
     private IScenePlayer? _player;
@@ -20,18 +20,34 @@ internal sealed class Program : NUIApplication
     protected override void OnCreate()
     {
         base.OnCreate();
+        OnStarting();
         var window = Window.Default;
         try
         {
             NativeLibraries.Install();
-            _player = new AwakePlayer(new PlayerBridge(() => TizenMediaBackend.ForWindow(window), Log.Warn), new ScreenSaver().HoldOff);
-            var textInput = new TextInput(() => new TizenTextField(window));
+            IScenePlayer player = new AwakePlayer(new PlayerBridge(() =>
+            {
+                var backend = TizenMediaBackend.ForWindow(window);
+                Observe(backend);
+                return backend;
+            }, Log.Warn), new ScreenSaver().HoldOff);
+            Observe(ref player);
+            _player = player;
+            var textInput = new TextInput(() =>
+            {
+                var field = new TizenTextField(window);
+                Observe(field);
+                return field;
+            });
+            Observe(textInput);
             var services = new SceneServices(_player, Exit, textInput);
             var directories = Current.DirectoryInfo;
             var scene = _scene = new NativeScene(new Watched(services, Say), directories.Data.TrimEnd('/'), directories.Cache.TrimEnd('/'), Locale(), TizenDevice.Read());
             services.PlayerStateChanged += scene.SetPlayerState;
             services.TextInputStateChanged += scene.SetTextInputState;
-            _host = new ComposeHost(window, scene, key =>
+            IComposeSceneHost drawn = scene;
+            Observe(ref drawn);
+            _host = new ComposeHost(window, drawn, key =>
             {
                 Leave(key.Key, key.Action == RemoteKeyAction.Up);
                 return true;
@@ -49,6 +65,16 @@ internal sealed class Program : NUIApplication
             };
         }
     }
+
+    // TestPort/ has the other halves. Without it, the compiler leaves out these methods and every call of them.
+    partial void OnStarting();
+    partial void OnProblem(string problem);
+    partial void OnEnding();
+    partial void Observe(IMediaBackend backend);
+    partial void Observe(ref IScenePlayer player);
+    partial void Observe(TextInput input);
+    partial void Observe(ITextField field);
+    partial void Observe(ref IComposeSceneHost scene);
 
     private void Leave(RemoteKey key, bool released)
     {
@@ -70,6 +96,7 @@ internal sealed class Program : NUIApplication
     private void Say(string problem)
     {
         if (_message != null) return;
+        OnProblem(problem);
         var size = Window.Default.WindowSize;
         _message = new TextLabel
         {
@@ -105,6 +132,7 @@ internal sealed class Program : NUIApplication
 
     protected override void OnTerminate()
     {
+        OnEnding();
         _host?.Dispose();
         _player?.Dispose();
         base.OnTerminate();

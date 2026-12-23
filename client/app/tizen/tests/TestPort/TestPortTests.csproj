@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What of the test port (app/host/TestPort) needs no TV. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <Nullable>enable</Nullable>
+    <LangVersion>10</LangVersion>
+    <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/host/TestPort/TestServer.cs;../../app/host/TestPort/Picture.cs;../../app/host/TestPort/FrameTimes.cs" />
+    <Compile Include="../../app/host/TestPort/TestLog.cs;../../app/host/TestPort/TestScene.cs" />
+    <ProjectReference Include="$(_TizenHost)src/TvScene/TvScene.csproj" />
+  </ItemGroup>
+</Project>
