@@ -47,6 +47,9 @@ def adapt(text):
     text = re.sub(r"^import java\.(?:io\.\w+|util\.zip\.\w+)\n", "", text, flags=re.M)
     for java, clr in CONSOLE:
         text = text.replace(java, clr)
+    # Numbers with leading zeros: DotKt's format is .NET's, which knows no "%04d".
+    text = re.sub(r'"([^"%\n]*)%0(\d)d([^"\n]*)"\.format\(([^()\n]+)\)',
+                  lambda m: f'"{m[1]}${{({m[4]}).toString().padStart({m[2]}, Char(48))}}{m[3]}"', text)
     # DotKt allows no commas in names.
     text = re.sub(r"fun `[^`]*`", lambda m: m.group().replace(",", ""), text)
     imports = ""
@@ -58,7 +61,7 @@ def adapt(text):
     if "@Volatile" in text and "import kotlin.concurrent.Volatile" not in text:
         imports += "import kotlin.concurrent.Volatile\n"
     text = re.sub(r"^(package [^\n]*\n\n)", lambda m: m.group(1) + imports, text, count=1, flags=re.M)
-    left = re.search(r"@Synchronized|javaClass|java\.io\.|System\.(?:out|setOut)|ZipInputStream|@BeforeTest|@Ignore", text)
+    left = re.search(r"@Synchronized|javaClass|java\.io\.|System\.(?:out|setOut)|ZipInputStream|@BeforeTest|@Ignore|\.format\(", text)
     if left:
         sys.exit(f"adapt-tests.py has nothing for {left.group()}")
     return text

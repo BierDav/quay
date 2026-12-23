@@ -23,7 +23,6 @@ import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.TvPlayerDock
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
 private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
@@ -36,11 +35,6 @@ private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : Pl
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
         return PlayerStream(playback.streamUrl, playback.positionSeconds, liveDurationSeconds = live)
-    }
-
-    override suspend fun setIntro(videoId: String, interval: IntroRequest?) = platform.withApi { client ->
-        val response = if (interval == null) client.videos.deleteVideoIntro(videoId) else client.videos.putVideoIntro(videoId, interval)
-        check(response.success) { "Could not save the intro marker." }
     }
 }
 
