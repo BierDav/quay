@@ -69,43 +69,62 @@ private fun drawn(text: String): Surface {
     return surface
 }
 
+private class Ink(val drawn: Int, val different: Int) {
+    /** Boxes in place of letters would all look the same. */
+    val letters: Boolean get() = drawn > 100 && different > 100
+}
+
+/** What [one] and [other], which have as many letters, look like in each row. */
+private fun compare(one: String, other: String, picture: String): List<Ink> {
+    val surface = drawn(one)
+    save(surface, picture)
+    val first = Bitmap.makeFromImage(surface.makeImageSnapshot())
+    val second = Bitmap.makeFromImage(drawn(other).makeImageSnapshot())
+    val background = first.getColor(WIDTH - 1, HEIGHT - 1)
+    return (0..FAMILIES.size).map { row ->
+        var ink = 0
+        var different = 0
+        for (y in row * ROW until (row + 1) * ROW) {
+            for (x in 0 until 200) {
+                if (first.getColor(x, y) != background) ink++
+                if (first.getColor(x, y) != second.getColor(x, y)) different++
+            }
+        }
+        Ink(ink, different)
+    }
+}
+
 /**
  * A text that names no font, or only a kind of font, must show even where the system has no font at all, as in the Tizen files
- * this runs in under QEMU. The player's subtitles are such a text.
+ * this runs in under QEMU. The player's subtitles are such a text. With [ofSystem] the system must have fonts, also for letters
+ * that Quay's doesn't have.
  */
-internal fun fonts(pictures: String) {
+internal fun fonts(pictures: String, ofSystem: Boolean = false) {
     screen("text in any kind of font shows, whatever fonts the system has") {
-        val a = drawn("AAAA")
-        save(a, "$pictures/22-fonts.png")
-        val first = Bitmap.makeFromImage(a.makeImageSnapshot())
-        val second = Bitmap.makeFromImage(drawn("BBBB").makeImageSnapshot())
-        val background = first.getColor(WIDTH - 1, HEIGHT - 1)
-        for (row in 0..FAMILIES.size) {
+        compare("AAAA", "BBBB", "$pictures/22-fonts.png").forEachIndexed { row, ink ->
             val name = if (row < FAMILIES.size) FAMILIES[row].first else "in a pop-up"
-            var ink = 0
-            var different = 0
-            for (y in row * ROW until (row + 1) * ROW) {
-                for (x in 0 until 200) {
-                    if (first.getColor(x, y) != background) ink++
-                    if (first.getColor(x, y) != second.getColor(x, y)) different++
-                }
-            }
-            // Boxes in place of letters would all look the same.
-            check(ink > 100 && different > 100) { "$name: $ink pixels drawn, $different of them others for another letter" }
+            check(ink.letters) { "$name: ${ink.drawn} pixels drawn, ${ink.different} of them others for another letter" }
         }
-        // Letters that Quay's font doesn't have may show as boxes, but must not end the app.
-        drawn("字幕 ترجمة")
+        // Letters that no font has may show as boxes, but must not end the app.
+        for ((name, one, other) in listOf(Triple("Chinese", "字字字", "幕幕幕"), Triple("Korean", "가가가", "나나나"))) {
+            val shows = compare(one, other, "$pictures/22-fonts-$name.png").all { it.letters }
+            println("      $name letters: $shows")
+            check(shows || !ofSystem) { "$name shows as boxes" }
+        }
+    }
+    screen("a font of the system") {
         val system = PlatformContext.Empty().fontFamilyResolver
         for ((name, family) in FAMILIES) {
             val found = try {
                 system.resolve(family)
-                "yes"
+                true
             } catch (
                 @Suppress("TooGenericExceptionCaught") e: Throwable,
             ) {
-                "no: ${e.message}"
+                println("      for $name: ${e.message}")
+                false
             }
-            println("      a font of the system for $name: $found")
+            check(found || !ofSystem) { "none for $name" }
         }
     }
 }
