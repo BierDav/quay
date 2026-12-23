@@ -69,7 +69,7 @@ fun PlayerScreen(
     }
     val hud = rememberPlayerHud(playback)
     val hostExtras = extras(playback)
-    val skips = rememberPlayerSkips(store, request.videoId, isEpisode = request.episodeId != null, playback)
+    val skips = rememberPlayerSkips(store, request.videoId, playback)
     val next = rememberPlayerNextEpisode(playback, store, request, skips, playNext, hostExtras)
     // Away, the session plays on with nothing of the player in the window: the app underneath has it, its back and its
     // keys, and the window its own shape again.

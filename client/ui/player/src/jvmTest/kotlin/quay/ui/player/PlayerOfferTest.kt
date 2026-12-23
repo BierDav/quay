@@ -57,6 +57,16 @@ class PlayerOfferTest {
     }
 
     @Test
+    fun `resumed in the middle of an intro, its skip waits for the HUD`() = player {
+        bed.skip("intro", INTRO_MS, INTRO_MS + 90_000)
+        val fake = bed.show(this, atMs = INTRO_MS + 30_000)
+        bed.play(this, fake, 1_000)
+        assertEquals(null, place(SKIP_TAG))
+        tapVideo()
+        assertNotNull(place(SKIP_TAG))
+    }
+
+    @Test
     fun `the button does not move while the HUD comes up under it`() = player {
         bed.skip("recap", INTRO_MS, INTRO_MS + 60_000)
         val fake = bed.show(this, atMs = INTRO_MS - 1_000)

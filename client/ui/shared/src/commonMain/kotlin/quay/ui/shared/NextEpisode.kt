@@ -116,13 +116,14 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
     private var advanced by mutableStateOf(false)
     private val countdown = Animatable(0f)
 
-    private val creditsStart by derivedStateOf { NextEpisodeTiming.creditsStart(outroStartMs, durationMs()) }
-    internal val inCredits by derivedStateOf { creditsStart?.let { positionMs() >= it } == true }
+    /** Where the credits start; null while the video's length is unknown or it is too short to have any. */
+    val creditsStartMs: Long? by derivedStateOf { NextEpisodeTiming.creditsStart(outroStartMs, durationMs()) }
+    internal val inCredits by derivedStateOf { creditsStartMs?.let { positionMs() >= it } == true }
 
     val visible: Boolean by derivedStateOf { enabled && next != null && inCredits && !advanced }
     val progress: Float get() = countdown.value
     val preload: Boolean by derivedStateOf {
-        val start = creditsStart
+        val start = creditsStartMs
         enabled && next != null && start != null && positionMs() >= start - NextEpisodeTiming.PRELOAD_LEAD_MS
     }
 

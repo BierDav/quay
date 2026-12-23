@@ -119,8 +119,8 @@ internal sealed interface PlayerOffer {
 }
 
 /**
- * What there is to offer now, and whether it just came up ([fresh]): then its button shows without the rest of the
- * HUD, as it does while the next episode counts down and once the video is over.
+ * What there is to offer now, and whether what it skips just started ([fresh]): then its button shows without the
+ * rest of the HUD, as it does while the next episode counts down and once the video is over.
  */
 internal data class PlayerOffering(val offer: PlayerOffer?, val fresh: Boolean)
 
@@ -138,13 +138,17 @@ internal fun rememberOffering(playback: PlayerPlayback, next: NextEpisodeState?,
             }
         }
     }
-    val since = remember(playback, offer) { playback.positionMs }
-    val fresh by remember(playback, offer, next) {
+    val fresh by remember(playback, next, skips) {
         derivedStateOf {
+            val startMs = when (offer) {
+                is PlayerOffer.Next -> next?.creditsStartMs
+                is PlayerOffer.Skip -> skips?.current?.startMs
+                null -> null
+            }
             val counting = offer is PlayerOffer.Next && next != null && next.progress > 0f
             // At the end there is no picture left to keep clear.
             val over = playback.status.phase == PlaybackPhase.ENDED
-            offer != null && (counting || over || playback.positionMs < since + OFFER_MS)
+            offer != null && (counting || over || (startMs != null && playback.positionMs < startMs + OFFER_MS))
         }
     }
     return PlayerOffering(offer, fresh)

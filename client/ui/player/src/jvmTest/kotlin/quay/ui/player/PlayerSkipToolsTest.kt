@@ -10,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
@@ -80,7 +82,7 @@ class PlayerSkipToolsTest {
     fun `without another episode to go by, the end is marked where the video gets to`() = player {
         bed.settings(skipTools = true)
         val fake = bed.show(this, atMs = START_MS)
-        tapVideo()
+        // Without having brought up the HUD, which the tools then do.
         press(Key.I)
         bed.play(this, fake, 300)
         assertTrue(shows(END), "one of the two is left")
@@ -106,6 +108,59 @@ class PlayerSkipToolsTest {
         bed.play(this, fake, 300)
         assertTrue(shows(START) && !shows("Save"), "Escape gives it up, not the player")
         assertTrue(bed.requests.isEmpty())
+    }
+
+    @Test
+    fun `a late answer leaves the skip set since alone`() = player {
+        bed.settings(skipTools = true)
+        bed.skip("intro", 20_000, 110_000, video = "video-2")
+        val fake = bed.show(this, atMs = START_MS)
+        tapVideo()
+        tap(START)
+        bed.await(this, "its end is filled in") { shows("Save") }
+        val answers = CompletableDeferred<Unit>().also { bed.answers = it }
+        tap("Save")
+        bed.await(this, "the server is asked") { bed.requests.isNotEmpty() }
+        press(Key.Escape)
+        press(Key.I)
+        bed.await(this, "the next one is set") { shows("Try it") }
+        answers.complete(Unit)
+        bed.await(this, "the first is saved") { onAllNodesWithText("Intro saved").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(shows("Save"), "the next one is still being set")
+    }
+
+    @Test
+    fun `given up while it is tried out, the video is paused as it was`() = player {
+        bed.settings(skipTools = true)
+        bed.skip("intro", 20_000, 110_000, video = "video-2")
+        val fake = bed.show(this, atMs = START_MS)
+        tapVideo()
+        press(Key.Spacebar)
+        assertTrue(!fake.shown.playing)
+        tap(START)
+        bed.await(this, "it is tried out") { fake.shown.playing }
+        press(Key.Escape)
+        assertTrue(!fake.shown.playing)
+    }
+
+    @Test
+    fun `changed to another kind, a skip is only saved once the old one is gone`() = player {
+        bed.settings(skipTools = true)
+        bed.skip("intro", START_MS - 10_000, START_MS + 60_000, source = "manual")
+        val fake = bed.show(this, atMs = START_MS)
+        tapVideo()
+        tap("Edit intro")
+        tap("Intro, change what is skipped")
+        bed.refused = HttpMethod.Delete
+        tap("Save")
+        bed.await(this, "it says so") {
+            onAllNodesWithText("still there", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        bed.refused = null
+        bed.play(this, fake, 100)
+        tap("Save")
+        bed.await(this, "it is saved") { onAllNodesWithText("Recap saved").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("DELETE /v1/videos/video-1/markers/intro", bed.requests.last())
     }
 
     @Test

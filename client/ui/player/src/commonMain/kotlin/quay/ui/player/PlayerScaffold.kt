@@ -272,8 +272,10 @@ fun PlayerScaffold(
     val safe = symmetricInsets(insets)
     val preview by produceState(PlayerPreview(), playback) { value = playback.preview() }
     val offering = rememberOffering(playback, next, skips)
+    val editing = skips?.editing == true
+    LaunchedEffect(editing) { if (editing) hud.keepUp() }
     SideEffect {
-        hud.editing = skips?.editing == true
+        hud.editing = editing
         hud.onSought = { from, to -> skips?.sought(from, to) }
     }
     var showRemaining by remember { mutableStateOf(false) }

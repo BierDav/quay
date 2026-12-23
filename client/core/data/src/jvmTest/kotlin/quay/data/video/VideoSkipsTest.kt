@@ -53,6 +53,8 @@ class VideoSkipsTest {
             )
             store.sync(VIDEO, "recap", 0.0, 50.0, "manual")
             assertEquals(listOf(recap.copy(endMs = 50_000, manual = true)), awaitItem(), "another device's later one")
+            store.powerSync.execute("DELETE FROM markers WHERE video_id = ?", listOf(VIDEO))
+            assertEquals(emptyList(), awaitItem(), "which it then removed")
         }
     }
 

@@ -11,11 +11,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -72,7 +75,6 @@ internal data class SkipNote(val text: String, val failed: Boolean = false)
 class PlayerSkips internal constructor(
     private val store: ProfileSyncStore,
     private val videoId: String,
-    private val isEpisode: Boolean,
     private val playback: PlayerPlayback,
     parent: CoroutineScope,
 ) {
@@ -131,7 +133,7 @@ class PlayerSkips internal constructor(
     internal suspend fun follow() = coroutineScope {
         launch { store.skips.of(videoId).collect { all = it } }
         launch {
-            store.skipTools.enabled.collect { on ->
+            store.skipTools.enabled.collectLatest { on ->
                 tools = on
                 if (on) canContribute = store.skips.canContribute() else discard()
             }
@@ -147,7 +149,7 @@ class PlayerSkips internal constructor(
 
     /** Shows the tools, or not, on all the profile's devices. */
     internal fun showTools(on: Boolean) {
-        scope.launch { toolsUnsaved = !store.skipTools.set(on) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { toolsUnsaved = !store.skipTools.set(on) }
     }
 
     private val seeks = SeekRun()
@@ -255,7 +257,7 @@ class PlayerSkips internal constructor(
     private fun change(changed: SkipDraft, otherwise: String) {
         val end = changed.endMs
         if (end != null && end - changed.startMs < MIN_SKIP_MS) {
-            say(otherwise, failed = true)
+            say(SkipNote(otherwise, failed = true))
             return
         }
         note = null
@@ -291,10 +293,8 @@ class PlayerSkips internal constructor(
         val early = listOf(MarkerKind.INTRO, MarkerKind.RECAP)
         val late = listOf(MarkerKind.OUTRO, MarkerKind.PREVIEW)
         val likely = if (positionMs * 2 < playback.durationMs) early else late
-        val had = all.map { it.kind }.toSet()
-        // Only episodes sum up earlier ones.
-        return (likely.sortedBy { it in had } + (VideoSkips.KINDS - likely.toSet()))
-            .filter { isEpisode || it != MarkerKind.RECAP }
+        val had = all.map { it.kind } - setOfNotNull(draft?.original?.kind)
+        return likely.sortedBy { it in had } + (VideoSkips.KINDS - likely.toSet())
     }
 
     private var trying: Job? = null
@@ -378,86 +378,89 @@ class PlayerSkips internal constructor(
         true
     } ?: false
 
+    /** Stops trying the skip out, with the video paused again if it was before. */
     private fun stopTrying() {
+        if (trying?.isActive == true && pausedBefore) playback.pause()
         trying?.cancel()
         trying = null
     }
+
+    /** What came of asking the server for something, and the draft to go on with; none once it is done. */
+    private class Outcome(val note: SkipNote, val draft: SkipDraft? = null)
 
     /** Sets the skip for everyone on the server, and with [contribute] sends it to SkipDB for everyone there. */
     internal fun save(contribute: Boolean) {
         val open = draft ?: return
         val end = open.endMs ?: return
-        if (saving) return
-        stopTrying()
-        saving = true
-        note = null
-        scope.launch {
-            try {
-                // The player may close right after, which is no reason to give up half way.
-                withContext(NonCancellable) { save(open, end, contribute) }
-            } finally {
-                saving = false
-            }
-        }
-    }
-
-    private suspend fun save(open: SkipDraft, endMs: Long, contribute: Boolean) {
-        val skip = VideoSkip(open.kind, open.startMs, endMs, manual = true)
-        if (open.changed && !store.skips.save(videoId, skip)) {
-            say("Could not save the skip. Try again.", failed = true)
-            return
-        }
-        // Changed to another kind, it is not the old one any more.
-        open.original?.takeIf { it.manual && it.kind != skip.kind }?.let { store.skips.remove(videoId, it.kind) }
-        if (!contribute) {
-            finish()
-            say("${open.kind.label} saved")
-            return
-        }
-        when (val answer = store.skips.contribute(videoId, open.kind)) {
-            is SkipContribution.Accepted -> {
-                finish()
-                say(if (answer.pending) "Saved, and SkipDB is reviewing it" else "Saved, and on SkipDB now")
-            }
-
-            is SkipContribution.Refused -> {
-                draft = draft?.copy(original = skip)
-                say(
-                    answer.reason?.let { "Saved here, but not on SkipDB: $it" }
-                        ?: "Saved here, but SkipDB can't be reached. Try again later.",
-                    failed = true,
-                )
-            }
-        }
+        ask(open) { save(open, VideoSkip(open.kind, open.startMs, end, manual = true), contribute) }
     }
 
     /** Removes the skip being changed, if it was set by hand. */
     internal fun remove() {
-        val original = draft?.original?.takeIf { it.manual } ?: return
+        val open = draft ?: return
+        val original = open.original?.takeIf { it.manual } ?: return
+        ask(open) {
+            if (store.skips.remove(videoId, original.kind)) {
+                Outcome(SkipNote("${original.kind.label} removed"))
+            } else {
+                Outcome(SkipNote("Could not remove the skip. Try again.", failed = true), open)
+            }
+        }
+    }
+
+    /** Has the server do [work] for the draft [open], one thing at a time, and shows what came of it. */
+    private fun ask(open: SkipDraft, work: suspend () -> Outcome) {
         if (saving) return
         stopTrying()
         saving = true
-        scope.launch {
-            try {
-                if (withContext(NonCancellable) { store.skips.remove(videoId, original.kind) }) {
-                    finish()
-                    say("${original.kind.label} removed")
-                } else {
-                    say("Could not remove the skip. Try again.", failed = true)
-                }
+        note = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val outcome = try {
+                // The player may close right after, which is no reason to give up half way.
+                withContext(NonCancellable) { work() }
             } finally {
                 saving = false
+            }
+            ensureActive()
+            say(outcome.note)
+            // Given up or changed meanwhile, the draft is not the one this is about any more.
+            if (draft != open) return@launch
+            if (outcome.draft == null) finish() else draft = outcome.draft
+        }
+    }
+
+    private suspend fun save(open: SkipDraft, skip: VideoSkip, contribute: Boolean): Outcome {
+        if (open.changed && !store.skips.save(videoId, skip)) {
+            return Outcome(SkipNote("Could not save the skip. Try again.", failed = true), open)
+        }
+        // Changed to another kind, it is not the old one any more.
+        val old = open.original?.takeIf { it.manual && it.kind != skip.kind }
+        if (old != null && !store.skips.remove(videoId, old.kind)) {
+            val text = "Saved, but the ${old.kind.label.lowercase()} it was is still there. Try again."
+            return Outcome(SkipNote(text, failed = true), open)
+        }
+        if (!contribute) return Outcome(SkipNote("${skip.kind.label} saved"))
+        return when (val answer = store.skips.contribute(videoId, skip.kind)) {
+            is SkipContribution.Accepted -> {
+                val text = if (answer.pending) "Saved, and SkipDB is reviewing it" else "Saved, and on SkipDB now"
+                Outcome(SkipNote(text))
+            }
+
+            is SkipContribution.Refused -> {
+                val text = answer.reason?.let { "Saved here, but not on SkipDB: $it" }
+                    ?: "Saved here, but SkipDB can't be reached. Try again later."
+                Outcome(SkipNote(text, failed = true), open.copy(original = skip))
             }
         }
     }
 
     private var forgetting: Job? = null
 
-    private fun say(text: String, failed: Boolean = false) {
-        note = SkipNote(text, failed)
+    private fun say(said: SkipNote) {
+        note = said
         forgetting?.cancel()
         forgetting = scope.launch {
-            delay(if (failed) FAILED_NOTE_MS else NOTE_MS)
+            delay(if (said.failed) FAILED_NOTE_MS else NOTE_MS)
             note = null
         }
     }
@@ -520,16 +523,11 @@ private const val TRY_TICK_MS = 30L
 private const val NOTE_MS = 4_000L
 private const val FAILED_NOTE_MS = 8_000L
 
-/** The skips of [videoId], an episode's or a film's, for the player that shows [playback]; see [PlayerSkips]. */
+/** The skips of [videoId] for the player that shows [playback]; see [PlayerSkips]. */
 @Composable
-fun rememberPlayerSkips(
-    store: ProfileSyncStore,
-    videoId: String,
-    isEpisode: Boolean,
-    playback: PlayerPlayback,
-): PlayerSkips {
+fun rememberPlayerSkips(store: ProfileSyncStore, videoId: String, playback: PlayerPlayback): PlayerSkips {
     val scope = rememberCoroutineScope()
-    val skips = remember(store, videoId, playback) { PlayerSkips(store, videoId, isEpisode, playback, scope) }
+    val skips = remember(store, videoId, playback) { PlayerSkips(store, videoId, playback, scope) }
     LaunchedEffect(skips) { skips.follow() }
     DisposableEffect(skips) { onDispose { skips.close() } }
     return skips

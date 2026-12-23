@@ -56,12 +56,16 @@ class VideoSkips internal constructor(private val database: QuayDatabase, privat
     /** The skips of [videoId], in the order they come. */
     fun of(videoId: String): Flow<List<VideoSkip>> = synced(videoId).asFlow()
         .mapToList(Dispatchers.Default)
-        .combine(edits) { rows, edits ->
+        .combine(edits) { rows, made ->
             val byKind = rows.associateBy { it.kind }
             KINDS.mapNotNull { kind ->
                 val row = byKind[kind]
-                val edit = edits[Slot(videoId, kind)]
-                if (edit != null && edit.over == row) edit.skip else row?.skip()
+                val slot = Slot(videoId, kind)
+                val edit = made[slot]
+                if (edit != null && edit.over == row) return@mapNotNull edit.skip
+                // Sync went on from there. Should it come back to what it was, that is news and not this edit's.
+                if (edit != null) edits.update { if (it[slot] === edit) it - slot else it }
+                row?.skip()
             }.sortedBy { it.startMs }
         }
         .distinctUntilChanged()
