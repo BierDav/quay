@@ -296,8 +296,10 @@ jobs:
           eng/fetch-ports.py --app
       - name: Test when the screen stays on
         run: dotnet build tests/Host -v q -o host-tests && dotnet host-tests/HostTests.dll
-      - name: Test the test port
-        run: dotnet build tests/TestPort -v q -o port-tests && dotnet port-tests/TestPortTests.dll
+      - name: Test the test port and playback checks
+        run: |
+          python3 -m unittest discover -b -s tests/TestPort
+          dotnet build tests/TestPort -v q -o port-tests && dotnet port-tests/TestPortTests.dll
       - name: Install the Tizen workload
         working-directory: client/app/tizen/app/host
         run: |

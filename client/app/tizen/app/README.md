@@ -55,13 +55,19 @@ export QUAY_TV=<address:port of the TV's sdb>
 ./tv.py log --previous --lines 20000 > log.txt && ./crash.py log.txt <folder with libtvscene.so.dbg>
 ```
 
-`playback.py` shows that a video really plays, pauses, seeks and docks, in about a minute and a half, and stops where the title was
-before. Playing saves the position, so take the title that is first under "Continue watching".
+`playback.py` checks playback, pause, seeking and docking in about a minute and a half. Playing saves the position.
+Choose a film longer than ten minutes with time left, preferably the first under "Continue watching". Check the picture
+before the second command. The name labels the report. The focused button determines which title plays.
 
 ```
 ./playback.py result --open Down,Enter                        # from Home; look at result/0-title.png
 ./playback.py result --title "Its name"
 ```
 
-`shot` is what the app draws. The video is on a plane of its own below, and the TV's keyboard in another app's window: the answer says
-so. The log has no addresses, but a picture may show names and a library.
+The test needs two distinct frames from the TV's player, a still picture on pause and a clear area where the video goes.
+An unavailable check gives a nonzero exit status. The combined picture places a player frame under the app's drawing.
+They are captured separately. Only looking at the panel can confirm what the TV actually displays.
+
+The script records the first observed position in `began-at.txt` and tries to return there even after Ctrl+C. The report
+gives the position just before Stop. A lost connection or a crash can leave playback or saved progress changed.
+Check the title again in that case. Keep the report, pictures and diagnostic logs private.
