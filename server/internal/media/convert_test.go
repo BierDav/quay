@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -206,7 +208,7 @@ func TestFailedConversionKeepsTheUpload(t *testing.T) {
 	}
 
 	after, err := f.convert(t, before.ID)
-	if err == nil || !strings.Contains(err.Error(), "instead of") {
+	if err == nil || !strings.Contains(err.Error(), "but its files only") {
 		t.Fatalf("conversion error is %v", err)
 	}
 	if !reflect.DeepEqual(after, before) {
@@ -214,6 +216,33 @@ func TestFailedConversionKeepsTheUpload(t *testing.T) {
 	}
 	if f.queued(t) {
 		t.Error("the next attempt does not wait")
+	}
+}
+
+// The playlists of a long fragmented upload add up to seconds less than the film
+// lasts ("Sunrise on the Reaping" on 2026-12-23: 8792.8 s of 8797.6 s).
+func TestConverterMeasuresTheFilesNotTheirPlaylist(t *testing.T) {
+	t.Parallel()
+	f := newConverterFixture(t)
+	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
+	before := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
+	playlist := filepath.Join(f.dir(before), "main.m3u8")
+	text := readText(t, playlist)
+	_, seconds := playlistFiles(text)
+	shorter := regexp.MustCompile(`#EXTINF:[0-9.]+`).ReplaceAllString(text, "#EXTINF:0.5")
+	if _, listed := playlistFiles(shorter); seconds-listed <= lengthTolerance {
+		t.Fatalf("the playlist lists %.1f s of %.1f s, which proves nothing", listed, seconds)
+	}
+	if err := os.WriteFile(playlist, []byte(shorter), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := f.convert(t, before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Video.Codec != "hevc" || after.DurationSeconds == nil || math.Abs(*after.DurationSeconds-seconds) > 0.5 {
+		t.Errorf("converted video is %+v and lasts %v s, want %.1f s", after.Video, after.DurationSeconds, seconds)
 	}
 }
 
