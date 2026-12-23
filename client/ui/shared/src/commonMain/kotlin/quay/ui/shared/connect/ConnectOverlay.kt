@@ -193,7 +193,8 @@ fun ConnectOverlay(
     ConnectBack(host, seek, paged = nowPlaying != null)
 
     val state = OverlayState(nowPlaying, selected ?: local, true)
-    val look = rememberConnectLook(nowPlaying?.let { cover(it.playback) })
+    val playback = nowPlaying?.playback
+    val look = rememberConnectLook(playback?.let { cover(it) }, playback?.let { it.titleId to it.episodeId })
     val fillState = rememberBarFill(nowPlaying, seek)
     // Read so a volume set here shows at once.
     connect.pendingVolumes.collectAsStateWithLifecycle().value
