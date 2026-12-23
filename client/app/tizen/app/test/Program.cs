@@ -287,13 +287,17 @@ internal static class Program
     private static void Leave()
     {
         OpenFilm("leave", library: true);
-        PlayTo(650);
+        Play();
+        Plays(650);
+        // It saves every ten seconds, and when the player closes.
         Check("the server gets how far it was watched", Wait(() => Uploaded(650)));
         Answer("refuse");
         Thread.Sleep(1000); // The server looks for answers twenty times a second.
-        PlayTo(700);
+        Plays(700);
         Check("the server refuses the next one", Wait(() => Refused() > 0));
-        PlayTo(750);
+        Plays(750);
+        Heard();
+        Stop();
         See("leave-3-stopped");
         Press(RemoteKey.Back);
         Rest();
@@ -309,7 +313,11 @@ internal static class Program
         OpenFilm("updated");
         Check("the server gets what the older version left", Wait(() => Uploaded(750)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
-        PlayTo(800, from: 750);
+        Play();
+        Check($"... which goes on from second {Host.Playing!.PositionMs / 1000}", Host.Playing.PositionMs == 750_000);
+        Plays(800);
+        Heard();
+        Stop();
         Check("... and what comes after", Wait(() => Uploaded(800)));
     }
 
@@ -335,15 +343,16 @@ internal static class Program
         See($"{pictures}-2-film");
     }
 
-    private static void PlayTo(int second, int? from = null)
+    private static void Play()
     {
         Press(RemoteKey.Enter);
         Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
-        if (from != null) Check($"... from second {Host.Playing!.PositionMs / 1000}", Host.Playing.PositionMs == from * 1000);
-        for (var at = second - 5; at <= second; at++) Plays(at);
-        Heard();
+    }
+
+    private static void Stop()
+    {
         Press(RemoteKey.Stop);
-        Check($"Stop closes the player at {second} s", Wait(() => Host.Playing == null));
+        Check("Stop closes the player", Wait(() => Host.Playing == null));
         Rest(100);
     }
 
