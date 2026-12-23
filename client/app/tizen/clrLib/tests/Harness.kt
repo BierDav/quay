@@ -36,7 +36,7 @@ internal fun quayTest(name: String, body: () -> Unit) = run(name) {
 }
 
 /** Long, for a TV's processor under QEMU. */
-private const val QUAY_TEST_MILLIS = 180_000
+private const val QUAY_TEST_MILLIS = 600_000
 
 private fun run(name: String, body: () -> Unit) {
     if (only != null && !name.contains(only)) return
