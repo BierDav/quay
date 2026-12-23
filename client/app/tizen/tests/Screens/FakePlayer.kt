@@ -27,6 +27,9 @@ internal class FakePlayer : SceneHost {
     /** Fails every stream with surround sound, as a TV without a decoder for it. */
     var stereoOnly = false
     private var refuses = false
+
+    /** Waits for more of the stream, as on a slow connection. */
+    var starves = false
     private var request = 0
     private var command = 0L
     private var seek = 0L
@@ -99,12 +102,12 @@ internal class FakePlayer : SceneHost {
     fun frame(milliseconds: Int) {
         if (request == 0) return
         if (refuses) return refuse()
-        if (playing) positionMs += milliseconds
+        if (playing && !starves) positionMs += milliseconds
         ticks++
         if (ticks % 6 != 0) return
         TvPlayers.deliver(
             ScenePlayerState(
-                requestId = request, phase = 2, playWhenReady = playing, buffering = false, videoWidth = 1920, videoHeight = 800,
+                requestId = request, phase = 2, playWhenReady = playing, buffering = starves, videoWidth = 1920, videoHeight = 800,
                 selectedAudio = audio, selectedSubtitle = subtitle, volume = 1f, rate = 1f, positionMs = positionMs, durationMs = DURATION_MS,
                 audioTracks = arrayOf(SceneTrack(0, "en", "Stereo"), SceneTrack(1, "de", "Stereo")),
                 subtitleTracks = arrayOf(SceneTrack(0, "en", null), SceneTrack(1, "de", null)),
