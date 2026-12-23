@@ -32,7 +32,9 @@ class HlsTest {
     fun keepsCachedMediaWhenSurroundSoundComesAndGoes() {
         assertTrue(Hls.continues(FakeHlsServer.MASTER, FakeHlsServer.SURROUND_MASTER))
         assertTrue(Hls.continues(FakeHlsServer.SURROUND_MASTER, FakeHlsServer.MASTER))
-        assertFalse(Hls.continues(FakeHlsServer.SURROUND_MASTER, FakeHlsServer.MASTER.replace("audio-1.m3u8", "b.m3u8")))
+        assertFalse(
+            Hls.continues(FakeHlsServer.SURROUND_MASTER, FakeHlsServer.MASTER.replace("audio-1.m3u8", "b.m3u8")),
+        )
     }
 
     @Test

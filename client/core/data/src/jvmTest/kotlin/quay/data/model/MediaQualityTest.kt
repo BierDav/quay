@@ -59,6 +59,9 @@ class MediaQualityTest {
 
     @Test
     fun hdrOfAnUnknownKindIsHdr() {
-        assertEquals(DynamicRange.HDR, MediaQuality.of(listOf(VideoInfo("hevc", 1, 1, hdr = true)), emptyList()).dynamicRange)
+        assertEquals(
+            DynamicRange.HDR,
+            MediaQuality.of(listOf(VideoInfo("hevc", 1, 1, hdr = true)), emptyList()).dynamicRange,
+        )
     }
 }
