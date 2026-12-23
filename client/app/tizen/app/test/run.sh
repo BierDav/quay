@@ -9,7 +9,7 @@ work=$(mktemp -d); height=1080
 export DOTNET_ROLL_FORWARD=LatestMajor LIBGL_ALWAYS_SOFTWARE=1
 if [ "$rid" = linux-armel ]; then
   height=${QUAY_HEIGHT:-360} host=$(realpath artifacts/tizen-host/tools/tizen9-armel/run.sh)
-  chmod +x qemu-arm; QEMU=$(realpath qemu-arm); export QEMU
+  chmod +x qemu-arm; QEMU=$(realpath tests/Faults/qemu-count.sh); export QEMU # no part may have a memory fault
   run() { timeout 2400 "$host" /tmp/tizen9 "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 else
   # The TV's .NET, if it is there.
@@ -25,7 +25,7 @@ failed=0 from=${QUAY_FROM:+$(realpath "$QUAY_FROM")}
 part() { # <name> <data folder> [NAME=value]...
   local name=$1 data=$2; shift 2
   ( [ $# = 0 ] || export "$@"; run "$name" "$work/$data" $height "$pictures" "$work/server" ) > "$work/$name.txt" 2>&1 || echo "exit code $?" >> "$work/$name.txt"
-  grep -q "^Quay scene test passed: $name" "$work/$name.txt"
+  grep -q "^Quay scene test passed: $name" "$work/$name.txt" && ! grep -q "^exit code" "$work/$name.txt"
 }
 trust="SSL_CERT_DIR=$work/server/certificates"
 pages() { # one after the other, with the same data

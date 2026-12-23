@@ -73,11 +73,16 @@ jobs:
             libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
             libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
           tar -czf rootfs-build.tar.gz -C build .
+      - name: Build what counts memory faults
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq lld clang >/dev/null
+          app/host/TestPort/native/build.sh . tests/Faults/count.c libcount.so
       - uses: actions/upload-artifact@v4
         with:
           name: tools
           path: |
             client/app/tizen/qemu-arm
+            client/app/tizen/libcount.so
             client/app/tizen/rootfs-build.tar.gz
           compression-level: 0
 
@@ -186,7 +191,13 @@ jobs:
           artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
           python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 # the app brings its own
           chmod +x qemu-arm && mkdir pictures
-          timeout 3000 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
+          timeout 3000 tests/Faults/qemu-count.sh -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
+      - name: Check that a memory fault would have failed it
+        if: always()
+        run: |
+          said=$(timeout 300 tests/Faults/qemu-count.sh -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot null-access 2>&1) && code=0 || code=$?
+          grep -a -E '^(faults|caught|memory)' <<< "$said"
+          [ $code = 99 ] && grep -qx 'faults counted: 1' <<< "$said" && grep -qx caught <<< "$said"
       - name: Test the fonts again with Tizen's own
         # Until here there is no font but Quay's.
         if: always()
@@ -197,7 +208,7 @@ jobs:
             file=/tmp/tizen9$(readlink "$link") && [ -f "$file" ] && cp --remove-destination "$file" "$link"
           done
           mkdir -p pictures/tizen-fonts
-          timeout 600 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/tizen-fonts 540 system-fonts
+          timeout 600 tests/Faults/qemu-count.sh -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/tizen-fonts 540 system-fonts
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pages-linux-armel, path: client/app/tizen/pictures }
@@ -254,7 +265,7 @@ jobs:
         if: matrix.rid == 'linux-armel' && !matrix.system && !matrix.from
         run: |
           chmod +x qemu-arm data/DataTestsAot
-          timeout 600 ./qemu-arm -L /tmp/tizen9 data/DataTestsAot
+          timeout 600 tests/Faults/qemu-count.sh -L /tmp/tizen9 data/DataTestsAot
       - name: Test
         if: ${{ !cancelled() }}
         run: |
