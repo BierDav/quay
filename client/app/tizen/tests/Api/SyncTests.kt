@@ -7,7 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import quay.data.di.ActiveProfileHost
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
@@ -16,7 +18,9 @@ import quay.data.model.progressSlotId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.data.sync.QuayConnectionFactory
+import quay.data.sync.syncWhileInUse
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** Quay's server with the sync service that belongs to it. */
@@ -138,6 +142,52 @@ internal fun syncTests() {
                 assertEquals(0, quay.server.RequestCount("uploadSyncTransaction"))
                 host.setSyncPaused(false)
                 until("catching up") { host.names() == "one,two" && !host.waiting() }
+            }
+        }
+    }
+
+    test("out of sight, a profile uploads what was saved last, then pauses, and catches up once in sight", DotKtBugs.X64_TYPESPEC) { dir ->
+        withSyncedQuay { quay, sync ->
+            quay.signIn()
+            sync.title("a", "one")
+            withProfile(quay, dir) { host ->
+                val inUse = MutableStateFlow(true)
+                val pausing = CoroutineScope(Dispatchers.Default).launch { host.syncWhileInUse(inUse, 1.seconds) { throw it } }
+                until("the first sync") { host.names() == "one" }
+                inUse.value = false
+                host.save(61.0)
+                until("the upload") { !host.waiting() }
+                val bodies: String = quay.server.Bodies("uploadSyncTransaction")
+                assertEquals(true, "61" in bodies, "the position: $bodies")
+                assertEquals(1, sync.OpenStreams, "streams right after")
+                until("the pause") { sync.OpenStreams == 0 }
+                sync.title("b", "two")
+                host.save(75.0)
+                delay(300.milliseconds)
+                assertEquals("one", host.names())
+                assertEquals(true, host.waiting(), "a write waits")
+                inUse.value = true
+                until("catching up") { host.names() == "one,two" && !host.waiting() }
+                pausing.cancel()
+            }
+        }
+    }
+
+    test("a short look at another app doesn't interrupt the stream", DotKtBugs.X64_TYPESPEC) { dir ->
+        withSyncedQuay { quay, sync ->
+            quay.signIn()
+            sync.title("a", "one")
+            withProfile(quay, dir) { host ->
+                val inUse = MutableStateFlow(true)
+                val pausing = CoroutineScope(Dispatchers.Default).launch { host.syncWhileInUse(inUse, 500.milliseconds) { throw it } }
+                until("the first sync") { host.names() == "one" }
+                inUse.value = false
+                delay(100.milliseconds)
+                inUse.value = true
+                delay(1.seconds)
+                assertEquals(1, sync.OpenStreams)
+                assertEquals(1, sync.StreamCount)
+                pausing.cancel()
             }
         }
     }
