@@ -654,12 +654,11 @@ class PlayerOverlayTest {
             current.ready(DURATION_MS)
             idle(TICK_MS)
             assertTrue(current.seeks.contains(DURATION_MS - 10_000), "playback sought into the credits")
-            val next = onNodeWithTag(NEXT_EPISODE_TAG)
-            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) {
-                onAllNodesWithTag(NEXT_EPISODE_TAG).fetchSemanticsNodes().isNotEmpty()
-            }
+            // The episode is available, but we resumed past the first few seconds of the credits.
+            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.engine.sessions.size == 2 }
+            assertTrue(onAllNodesWithTag(NEXT_EPISODE_TAG).fetchSemanticsNodes().isEmpty())
             press(Key.DirectionDown)
-            next.assertIsFocused()
+            onNodeWithTag(NEXT_EPISODE_TAG).assertIsFocused()
             press(Key.Enter)
             assertEquals("second-video", advanced?.videoId)
         }

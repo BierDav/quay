@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import quay.ui.shared.tv.tvShowsOwnFocus
 
@@ -57,12 +58,11 @@ private class SkipToolAction(val label: String, val icon: ImageVector, val onCli
  * The SkipDB tools, in the timeline's row after the time. With nothing to set there is one chip, for what is most
  * likely wanted: saving what was just skipped by hand, changing the skip that plays, or starting one here. While a skip
  * is set, that same chip goes on to mark its end and then to play it as it would be skipped, so one key on a remote
- * does it all; saving and contributing it come next, and then what changes it. [compact] leaves out what one chip says
- * while nothing is being set.
+ * does it all. At a TV's [width] the editor keeps the action labels and drops their icons to fit in one row.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FlowRowScope.SkipTools(skips: PlayerSkips, compact: Boolean) {
+internal fun FlowRowScope.SkipTools(skips: PlayerSkips, width: Dp) {
     val draft = skips.draft
     val suggestion = skips.suggestion
     val here = skips.here
@@ -82,23 +82,26 @@ internal fun FlowRowScope.SkipTools(skips: PlayerSkips, compact: Boolean) {
 
         else -> SkipToolAction("Skip starts here", Icons.Rounded.ContentCut, skips::markStart)
     }
-    LabelChip(first.label, first.icon, first.onClick, compact = compact && draft == null && suggestion == null)
-    if (draft != null) SkipDraftTools(skips, draft)
+    val labelsOnly = draft?.endMs != null && width < 1100.dp
+    val compact = width < 600.dp && draft == null && suggestion == null
+    LabelChip(first.label, first.icon.takeUnless { labelsOnly }, first.onClick, compact = compact)
+    if (draft != null) SkipDraftTools(skips, draft, labelsOnly)
 }
 
 /** What there is to do with a skip that is being set, after trying it out. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FlowRowScope.SkipDraftTools(skips: PlayerSkips, draft: SkipDraft) {
+private fun FlowRowScope.SkipDraftTools(skips: PlayerSkips, draft: SkipDraft, labelsOnly: Boolean) {
     val end = draft.endMs
     if (end != null) {
         if (draft.changed) {
-            LabelChip(if (skips.saving) "Saving…" else "Save", Icons.Rounded.Check, { skips.save(contribute = false) })
+            val label = if (skips.saving) "Saving…" else "Save"
+            LabelChip(label, Icons.Rounded.Check.takeUnless { labelsOnly }, { skips.save(contribute = false) })
         }
         if (skips.canContribute && (draft.changed || draft.original?.manual == true)) {
             LabelChip(
                 "Contribute",
-                Icons.Rounded.CloudUpload,
+                Icons.Rounded.CloudUpload.takeUnless { labelsOnly },
                 { skips.save(contribute = true) },
                 description = "Save and contribute to SkipDB",
             )
