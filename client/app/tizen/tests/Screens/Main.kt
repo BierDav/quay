@@ -1,4 +1,6 @@
 import Quay.FakeServer.FakeQuay
+import Quay.FakeServer.TestLibrary
+import Quay.FakeSync.FakeSync
 import System.IO.Directory
 import System.IO.File
 import System.IO.Path
@@ -265,6 +267,8 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
         host.close()
         TvPlayers.detach()
         scope.cancel()
+        // Or its profile's sync goes on, and the next run's waits for it.
+        runBlocking { profiles.close() }
     }
 }
 
@@ -315,7 +319,7 @@ private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen
 
 /** Quay's pages, one after the other in the same run. */
 @Suppress("LongMethod") // One page after the other.
-private fun pages(tv: Tv) {
+private fun pages(tv: Tv, sync: FakeSync) {
     val down = listOf(Key.DirectionDown)
     page(tv, "Home opens for the profile", null) {
         tv.waitForText("Bob")
@@ -324,22 +328,19 @@ private fun pages(tv: Tv) {
         tv.waitForText("Start watching")
         tv.picture("8-home")
     }
-    page(tv, "a title that hasn't synced says what the server knows, and Back returns", "Home") {
+    page(tv, "a title opens before it has synced, and Back returns", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
-        tv.waitForText("Overview")
-        tv.waitForText("it can't play this title")
+        tv.waitFor("focus on Back") { tv.focused() == "Back" }
         tv.picture("20-not-synced")
-        // Back is the only button that shows. Down leads to the rail: Quay's own code, which expects a video (docs/tizen-dotnet.md).
-        expect("Back", tv.focused(), "the remote is on")
-        tv.goTo("Home", listOf(Key.DirectionDown))
         tv.back()
-        tv.waitForNo("Overview")
-        tv.waitForNo("it can't play this title")
+        tv.waitFor("focus on Home's page") { tv.focused() != "Back" }
         expect(false, tv.left, "left the app")
     }
-    page(tv, "Home shows the library and the feed", "Home") {
-        fillLibrary(tv)
+    page(tv, "Home fills from the sync, and shows the feed", "Home") {
+        check("Harbour" !in tv.texts()) { "the library is there before its sync: ${tv.texts()}" }
+        TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
+        tv.waitForText("2 h 16 min") // the film's length, beside the first picture; all else came before it
         tv.goTo("Harbour", down)
         tv.picture("9-home-library")
         tv.goTo("Film", down)
@@ -472,42 +473,6 @@ private fun playing(tv: Tv) {
     }
 }
 
-/** What the sync would bring, which the TV build doesn't have yet: a film, and a series that Bob is watching. */
-private fun fillLibrary(tv: Tv) = runBlocking {
-    val store = (tv.auth.state.value as TizenAuthState.SignedIn).store
-    val time = "'2026-12-13T04:00:00Z'"
-    suspend fun insert(table: String, columns: String, values: String) =
-        store.powerSync.execute("INSERT INTO $table($columns, created_at, updated_at) VALUES ($values, $time, $time)")
-    for ((id, kind, texts) in listOf(
-        Triple("01950000-0000-7000-8000-000000000101", "movie", "'The Matrix', '{\"en\":\"The Matrix\"}', '{\"en\":\"A hacker learns the truth.\"}'"),
-        Triple("01950000-0000-7000-8000-000000000102", "show", "'Harbour', '{\"en\":\"Harbour\"}', '{\"en\":\"A town by the sea.\"}'"),
-    )) {
-        val image = "/$kind.png"
-        store.powerSync.execute(
-            "INSERT INTO titles(id, kind, tmdb_id, original_title, name, overview, original_language, tagline, genres, year, " +
-                "runtime_minutes, poster, backdrop, logo, fetched_at, added_at, updated_at) VALUES ('$id', '$kind', " +
-                "${if (kind == "movie") 603 else 1399}, $texts, 'en', '{}', '[{\"en\":\"Drama\"}]', 2026, 136, " +
-                "'{\"en\":\"$image\"}', '$image', '{}', $time, $time, $time)",
-        )
-    }
-    val video = "id, title_id, episode_id, state, size_bytes, audio, subtitles"
-    insert("videos", video, "'01950000-0000-7000-8000-000000000201', '01950000-0000-7000-8000-000000000101', NULL, 'ready', 1, '[]', '[]'")
-    insert("seasons", "id, title_id, number, name, overview", "'s1', '01950000-0000-7000-8000-000000000102', 1, '{\"en\":\"Season 1\"}', '{}'")
-    for ((number, name) in listOf(1 to "High tide", 2 to "Low tide", 3 to "Ebb")) {
-        insert(
-            "episodes",
-            "id, season_id, title_id, number, name, overview, runtime_minutes",
-            "'e$number', 's1', '01950000-0000-7000-8000-000000000102', $number, '{\"en\":\"$name\"}', '{}', 45",
-        )
-        insert("videos", video, "'v$number', '01950000-0000-7000-8000-000000000102', 'e$number', 'ready', 1, '[]', '[]'")
-    }
-    insert(
-        "progress",
-        "id, profile_id, title_id, episode_id, position_seconds, duration_seconds, watched",
-        "'p1', '${store.profileId.value}', '01950000-0000-7000-8000-000000000102', 'e2', 900, 2700, 0",
-    )
-}
-
 /** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */
 private fun artworkFrom(server: String) {
     val redirect = object : Interceptor {
@@ -550,6 +515,8 @@ fun main(args: Array<String>) {
     if (args.size > 1) height = args[1].toInt()
     val base = System.AppContext.BaseDirectory
     val server = FakeQuay(Path.Combine(base, "responses"), Path.Combine(pictures, "requests.jsonl"))
+    val sync = FakeSync()
+    server.Sync = sync
     server.OtherPolls = "pending"
     val typing = Directory.CreateTempSubdirectory("quay-typing").FullName
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
@@ -629,8 +596,9 @@ fun main(args: Array<String>) {
     }
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
-    withTv(server.Url, data, pictures) { tv -> pages(tv) }
+    withTv(server.Url, data, pictures) { tv -> pages(tv, sync) }
     server.Dispose()
+    sync.Dispose()
     if (args.size < 3) {
         failures(pictures)
         fonts(pictures)

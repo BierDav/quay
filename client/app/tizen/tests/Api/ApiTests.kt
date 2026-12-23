@@ -1,5 +1,6 @@
 import Quay.FakeServer.FakeQuay
 import com.powersync.connectors.PowerSyncCredentials
+import com.powersync.sync.SyncOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -30,10 +31,10 @@ import quay.data.model.ProfileId
 import quay.data.model.TitleId
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.data.sync.QuayConnectionFactory
-import quay.data.sync.SyncUploadRetryException
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
-private const val TITLE = "01950000-0000-7000-8000-000000000101"
+internal const val TITLE = "01950000-0000-7000-8000-000000000101"
 private const val VIDEO = "01950000-0000-7000-8000-000000000201"
 private const val PROFILE = "01950000-0000-7000-8000-000000000001"
 
@@ -66,6 +67,7 @@ fun main() {
     progressTests()
     connectTests()
     tizenAuthTests()
+    syncTests()
     finish()
 }
 
@@ -163,7 +165,7 @@ private fun browsingTests() {
     }
 }
 
-private suspend fun withProfile(quay: Quay, dir: String, rejected: (Int) -> Unit = {}, body: suspend (ActiveProfileHost) -> Unit) {
+internal suspend fun withProfile(quay: Quay, dir: String, rejected: (Int) -> Unit = {}, body: suspend (ActiveProfileHost) -> Unit) {
     val host = ActiveProfileHost()
     try {
         host.connectSession(
@@ -172,8 +174,9 @@ private suspend fun withProfile(quay: Quay, dir: String, rejected: (Int) -> Unit
                 serverBaseUrl = quay.server.Url,
                 profileId = ProfileId(PROFILE),
                 accessTokenProvider = { quay.token },
-                syncEndpointProvider = { PowerSyncCredentials("https://sync.example.test", "token") },
+                syncEndpointProvider = { quay.client.auth.issueSyncToken().body().let { PowerSyncCredentials(it.endpoint, it.token) } },
                 storeOptions = ProfileSyncStoreOptions(onRejectedTransaction = { _, status -> rejected(status) }),
+                syncOptions = SyncOptions(crudThrottle = 20.milliseconds, retryDelay = 100.milliseconds),
             ),
         )
         body(host)
@@ -182,7 +185,7 @@ private suspend fun withProfile(quay: Quay, dir: String, rejected: (Int) -> Unit
     }
 }
 
-private suspend fun ActiveProfileHost.save(position: Double, watched: Boolean = false) = progressRepository.saveProgress(
+internal suspend fun ActiveProfileHost.save(position: Double, watched: Boolean = false) = progressRepository.saveProgress(
     profileId = ProfileId(PROFILE),
     titleId = TitleId(TITLE),
     episodeId = null,
@@ -236,45 +239,6 @@ private fun progressTests() {
                 host.save(90.5, watched = true)
                 val saved = host.progressRepository.watchProfileProgress(ProfileId(PROFILE)).first { it.isNotEmpty() }
                 assertEquals(listOf(90.5 to true), saved.map { it.positionSeconds to it.watched })
-            }
-        }
-    }
-
-    test("uploads saved progress, and again after a failure", DotKtBugs.X64_TYPESPEC) { dir ->
-        withQuay { quay ->
-            quay.signIn()
-            withProfile(quay, dir) { host ->
-                host.save(61.0)
-                val store = checkNotNull(host.activeStore)
-                quay.server.FailNext("uploadSyncTransaction", 503)
-                val failure = assertFails { store.uploadPending() }
-                if (failure !is SyncUploadRetryException) throw failure
-                assertEquals(503, failure.statusCode)
-                val refused = quay.server.Last("uploadSyncTransaction", "body", "")
-
-                store.uploadPending()
-                assertEquals(refused, quay.server.Last("uploadSyncTransaction", "body", ""), "the same operation again")
-                assertEquals(2, quay.server.RequestCount("uploadSyncTransaction"))
-                store.uploadPending()
-                assertEquals(2, quay.server.RequestCount("uploadSyncTransaction"), "nothing left to upload")
-
-                val saved = host.progressRepository.watchProfileProgress(ProfileId(PROFILE)).first { it.isNotEmpty() }
-                assertEquals(listOf(61.0), saved.map { it.positionSeconds })
-            }
-        }
-    }
-
-    test("drops progress the server refuses for good", DotKtBugs.X64_TYPESPEC) { dir ->
-        withQuay { quay ->
-            quay.signIn()
-            val rejected = mutableListOf<Int>()
-            withProfile(quay, dir, { rejected += it }) { host ->
-                host.save(1.0)
-                host.save(2.5, watched = true)
-                quay.server.FailNext("uploadSyncTransaction", 422)
-                checkNotNull(host.activeStore).uploadPending()
-                assertEquals(listOf(422), rejected)
-                assertEquals(2, quay.server.RequestCount("uploadSyncTransaction"))
             }
         }
     }

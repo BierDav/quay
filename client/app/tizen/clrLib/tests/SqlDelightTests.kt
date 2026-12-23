@@ -2,42 +2,43 @@ import app.cash.sqldelight.async.coroutines.await
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
-import app.cash.sqldelight.async.coroutines.awaitCreate
-import app.cash.sqldelight.async.coroutines.awaitQuery
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneNotNull
 import app.cash.sqldelight.coroutines.mapToOneOrNull
-import kotlinx.coroutines.CompletableDeferred
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlDriver
+import com.powersync.integrations.sqldelight.PowerSyncDriver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import quay.data.db.QuayDatabase
 import quay.data.db.createQuayDatabase
 import quay.data.model.LocalizedText
 import quay.data.model.TitleKind
-import quay.sqlite.SqliteDatabase
-import quay.sqlite.SqliteDriver
+import quay.data.sync.rejectTransactions
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 private val NOW = Instant.parse("2026-12-22T10:00:00Z")
 
-private suspend fun withDatabase(dir: String, body: suspend (QuayDatabase, SqliteDriver) -> Unit) {
-    val sqlite = SqliteDatabase("$dir/quay.db")
-    val driver = SqliteDriver(sqlite)
-    try {
-        QuayDatabase.Schema.awaitCreate(driver)
-        body(createQuayDatabase(driver), driver)
-    } finally {
-        driver.close()
-        sqlite.close()
+private suspend fun withDatabase(dir: String, body: suspend (QuayDatabase, SqlDriver) -> Unit) = withPowerSync(dir) { db ->
+    coroutineScope {
+        // The driver starts its listeners in here, so they end with the test.
+        val listeners = CoroutineScope(coroutineContext + Job())
+        val driver = PowerSyncDriver(db, listeners).rejectTransactions()
+        try {
+            body(createQuayDatabase(driver), driver)
+        } finally {
+            listeners.cancel()
+        }
     }
 }
 
@@ -67,7 +68,7 @@ internal suspend fun insertTitle(id: String, execute: suspend (String) -> Unit) 
 
 @Suppress("LongMethod") // One test after the other.
 internal fun sqlDelightTests() {
-    test("creates the schema and reads back typed rows", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("reads back typed rows", DotKtBugs.X64_TYPESPEC) { dir ->
         withDatabase(dir) { db, driver ->
             insertTitle("t1") { driver.await(null, it, 0) }
             val title = db.titlesQueries.selectById("t1").awaitAsOne()
@@ -101,108 +102,22 @@ internal fun sqlDelightTests() {
                 bindBoolean(4, true)
             }
             assertEquals(2L, changed, "changed rows")
-            driver.awaitQuery(null, "SELECT * FROM v", { row ->
-                assertEquals(true, row.next().await())
+            driver.executeQuery(null, "SELECT * FROM v", { row ->
+                assertEquals(true, row.next().value)
                 assertEquals(Long.MIN_VALUE, row.getLong(0))
                 assertEquals(0.1, row.getDouble(1))
                 assertEquals(true, row.getString(2)?.startsWith("a'"))
                 assertEquals(bytes.toList(), row.getBytes(3)?.toList())
                 assertEquals(true, row.getBoolean(4))
-                assertEquals(true, row.next().await())
+                assertEquals(true, row.next().value)
                 assertEquals(null, row.getLong(0))
                 assertEquals(null, row.getDouble(1))
                 assertEquals(null, row.getString(2))
                 assertEquals(null, row.getBytes(3))
                 assertEquals(null, row.getBoolean(4))
-                assertEquals(false, row.next().await())
-            }, 0)
-        }
-    }
-
-    test("commits, rolls back and nests transactions", DotKtBugs.X64_TYPESPEC) { dir ->
-        withDatabase(dir) { db, _ ->
-            val hooks = mutableListOf<String>()
-            db.transaction {
-                afterCommit { hooks += "commit" }
-                db.save("a")
-                db.save("b")
-            }
-            assertEquals(listOf("a", "b"), db.ids())
-
-            db.transaction {
-                afterRollback { hooks += "rollback" }
-                db.save("c")
-                rollback()
-            }
-            assertEquals(listOf("a", "b"), db.ids(), "after rollback()")
-
-            val failure = assertFails {
-                db.transaction {
-                    db.save("d")
-                    error("boom")
-                }
-            }
-            assertEquals("boom", failure.message)
-            assertEquals(listOf("a", "b"), db.ids(), "after an exception")
-
-            val result = db.transactionWithResult<Int> {
-                db.save("e")
-                db.transaction { db.save("f") }
-                7
-            }
-            assertEquals(7, result)
-            assertEquals(listOf("a", "b", "e", "f"), db.ids(), "after a nested commit")
-
-            db.transaction {
-                db.save("g")
-                db.transaction {
-                    db.save("h")
-                    rollback()
-                }
-            }
-            // SQLDelight rolls back the outer transaction when an inner one did.
-            assertEquals(listOf("a", "b", "e", "f"), db.ids(), "after a nested rollback")
-            assertEquals(listOf("commit", "rollback"), hooks)
-        }
-    }
-
-    test("keeps other coroutines out of an open transaction", DotKtBugs.X64_TYPESPEC) { dir ->
-        withDatabase(dir) { db, _ ->
-            coroutineScope {
-                val inside = CompletableDeferred<Unit>()
-                val transaction = launch(Dispatchers.Default) {
-                    db.transaction {
-                        db.save("mine")
-                        inside.complete(Unit)
-                        delay(100.milliseconds)
-                        rollback()
-                    }
-                }
-                inside.await()
-                db.save("theirs")
-                transaction.join()
-            }
-            assertEquals(listOf("theirs"), db.ids())
-        }
-    }
-
-    test("a cancelled transaction rolls back and frees the connection", DotKtBugs.X64_TYPESPEC) { dir ->
-        withDatabase(dir) { db, _ ->
-            coroutineScope {
-                val inside = CompletableDeferred<Unit>()
-                val transaction = launch(Dispatchers.Default) {
-                    db.transaction {
-                        db.save("a")
-                        inside.complete(Unit)
-                        delay(10_000.milliseconds)
-                    }
-                }
-                inside.await()
-                transaction.cancelAndJoin()
-            }
-            assertEquals(emptyList(), db.ids())
-            db.save("b")
-            assertEquals(listOf("b"), db.ids())
+                assertEquals(false, row.next().value)
+                QueryResult.Unit
+            }, 0).await()
         }
     }
 
@@ -210,10 +125,8 @@ internal fun sqlDelightTests() {
         withDatabase(dir) { db, driver ->
             val failure = assertFails { driver.await(null, "INSERT INTO nowhere VALUES (1)", 0) }
             assertEquals(true, failure.message?.contains("no such table: nowhere"), "message ${failure.message}")
-            val constraint = assertFails {
-                driver.await(null, "INSERT INTO people(id, tmdb_id, name, fetched_at, updated_at) VALUES ('x', NULL, '', '', '')", 0)
-            }
-            assertEquals(true, constraint.message?.contains("NOT NULL constraint failed"), "message ${constraint.message}")
+            val missing = assertFails { driver.await(null, "INSERT INTO people(id, shoe_size) VALUES ('x', 1)", 0) }
+            assertEquals(true, missing.message?.contains("no column named shoe_size"), "message ${missing.message}")
             db.save("a")
             assertEquals(listOf("a"), db.ids())
         }
@@ -240,25 +153,13 @@ internal fun sqlDelightTests() {
                 db.save("a")
                 assertEquals(listOf("a"), seen.receive())
 
-                // One emission for a whole transaction.
-                db.transaction {
-                    db.save("b")
-                    yield()
-                    db.save("c")
-                }
-                assertEquals(listOf("a", "b", "c"), seen.receive())
-
-                db.transaction {
-                    db.save("d")
-                    rollback()
-                }
                 insertTitle("t1") { driver.await(null, it, 0) }
-                assertEquals(null, withTimeoutOrNull(200.milliseconds) { seen.receive() }, "after a rollback")
+                assertEquals(null, withTimeoutOrNull(200.milliseconds) { seen.receive() }, "after a write to another table")
 
                 // Goes on emitting, once per write.
                 repeat(10) { n ->
                     db.save("e$n")
-                    assertEquals(n + 4, seen.receive().size, "rows after write $n")
+                    assertEquals(n + 2, seen.receive().size, "rows after write $n")
                 }
                 collector.cancelAndJoin()
 

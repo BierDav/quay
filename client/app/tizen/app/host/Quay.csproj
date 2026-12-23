@@ -24,5 +24,6 @@
     <ProjectReference Include="$(_TizenHost)src/DotKtX.Compose.Tizen.Player/DotKtX.Compose.Tizen.Player.csproj" />
     <TizenTpkUserIncludeFiles Include="$(NativeDir)/*.so;$(MSBuildThisFileDirectory)../../artifacts/tls/*.so" TizenTpkSubDir="lib" />
     <TizenTpkUserIncludeFiles Include="$(MSBuildThisFileDirectory)../../artifacts/tls/openssl-license.txt" TizenTpkSubDir="res" />
+    <TizenTpkUserIncludeFiles Include="$(MSBuildThisFileDirectory)../../artifacts/licenses/powersync-license.txt" TizenTpkSubDir="res" />
   </ItemGroup>
 </Project>

@@ -45,7 +45,7 @@ public sealed class FakeQuay : IDisposable
     readonly string recordFile;
     readonly CancellationTokenSource stop = new();
     readonly ConcurrentQueue<JsonObject> requests = new();
-    readonly ConcurrentDictionary<string, bool> sessions = new();
+    readonly ConcurrentDictionary<string, string> sessions = new(); // The user of each token.
     readonly ConcurrentQueue<(string Operation, int Status)> failures = new();
     readonly ConcurrentQueue<string> pollAnswers = new();
     readonly ConcurrentDictionary<WebSocket, bool> sockets = new();
@@ -81,6 +81,15 @@ public sealed class FakeQuay : IDisposable
     /// <summary>What a poll says when no <see cref="AnswerNextPoll"/> waits, instead of approving the second one.</summary>
     public string OtherPolls { get; set; }
 
+    /// <summary>
+    /// The sync service that belongs to this server: sync tokens are for it, "alice-1" or "bob-2", and what a user uploads goes into
+    /// their bucket there. Without one, tokens are for a service that nobody can reach.
+    /// </summary>
+    public FakeSync.FakeSync Sync { get; set; }
+
+    /// <summary>The address that sync tokens name instead of <see cref="Sync"/>'s own, such as one with HTTPS in front of it.</summary>
+    public string SyncAddress { get; set; }
+
     /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
     public byte[] Picture { get; set; }
 
@@ -90,6 +99,9 @@ public sealed class FakeQuay : IDisposable
         foreach (var socket in sockets.Keys)
             socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).GetAwaiter().GetResult();
     }
+
+    /// <summary>The bodies of all requests for <paramref name="operation"/>, a line each.</summary>
+    public string Bodies(string operation) => string.Join("\n", requests.Where(r => (string)r["operation"] == operation).Select(r => (string)r["body"]));
 
     public int RequestCount(string operation) => requests.Count(r => (string)r["operation"] == operation);
 
@@ -154,13 +166,22 @@ public sealed class FakeQuay : IDisposable
                 await Reply(context, 200, NewSession("exchangeLoginCode"));
                 break;
             case "issueSyncToken":
-                await Reply(context, 200, Response("issueSyncToken").Replace("sync-token", $"sync-token-{Interlocked.Increment(ref syncTokens)}"));
+                var name = Sync == null ? "sync-token" : sessions[token![7..]];
+                var issued = JsonNode.Parse(Response("issueSyncToken"))!;
+                issued["token"] = $"{name}-{Interlocked.Increment(ref syncTokens)}";
+                if (Sync != null) issued["endpoint"] = SyncAddress ?? Sync.Url;
+                await Reply(context, 200, issued.ToJsonString());
                 break;
             case "revokeSession":
                 sessions.TryRemove(token![7..], out _);
                 await Reply(context, 204, null);
                 break;
             case "uploadSyncTransaction":
+                var uploaded = JsonNode.Parse((string)requests.Last(r => (string)r["operation"] == "uploadSyncTransaction")["body"])!;
+                foreach (var row in uploaded["operations"]!.AsArray())
+                    Sync?.Put("profile:" + sessions[token![7..]], (string)row!["table"], (string)row["id"], row["data"]!.ToJsonString());
+                await Reply(context, 204, null);
+                break;
             case "putProgress":
                 await Reply(context, 204, null);
                 break;
@@ -222,7 +243,7 @@ public sealed class FakeQuay : IDisposable
     string NewSession(string response)
     {
         var token = $"session-{Interlocked.Increment(ref sessionCount)}";
-        sessions[token] = true;
+        sessions[token] = response.EndsWith("-bob") ? "bob" : "alice";
         return Response(response).Replace("session-token", token);
     }
 

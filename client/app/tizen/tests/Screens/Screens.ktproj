@@ -19,9 +19,11 @@
     <ProjectReference Include="../../Quay.Tizen.ktproj" />
     <ProjectReference Include="../../app/scene/QuayScene.ktproj" />
     <ProjectReference Include="../Api/FakeServer/FakeServer.csproj" />
+    <ProjectReference Include="../../clrLib/tests/FakeSync/FakeSync.csproj" />
     <PackageReference Include="DotKtX.Compose.Tizen.SceneApi" Version="$(QuayCiVersion)" />
     <PackageReference Include="DotKtX.Compose.Tizen.Player.Kt" Version="$(QuayCiVersion)" />
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.AndroidX.Compose.Compiler" Version="$(DotKtXComposeCompilerVersion)" />
   </ItemGroup>
+  <Import Project="../../eng/PowerSyncCore.targets" />
 </Project>

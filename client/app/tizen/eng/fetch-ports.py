@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fills artifacts/feed with DotKt and the CLR ports from the ci-* releases of the BierDav forks (needs gh), and writes
 artifacts/missing-packages.props with the packages Quay needs that nobody has published yet. Also fetches the
-TV host's sources, which have the tool that lists what NativeAOT must keep. --sdk: only DotKt. --tizen-host: DotKt and those
-sources. --app: these two and what else the app in app/ needs.
+TV host's sources, which have the tool that lists what NativeAOT must keep, and SQLite with PowerSync's extension for native
+programs. --sdk: only DotKt. --tizen-host: DotKt, those sources and SQLite. --app: these and what else the app in app/ needs.
 
 DotKt has no stable binary interface, so only packages built with the DotKt version in global.json count, and of those
 the newest of each. Prints a Markdown table of what it found.
@@ -47,6 +47,18 @@ SDK = json.loads((HERE / "global.json").read_text())["msbuild-sdks"]["DotKt.Sdk"
 
 # The version in SQLitePCLRaw's package (QuaySqliteVersion), whose library for the TV's processor calls the kernel's ARMv5 helpers.
 SQLITE = ("https://sqlite.org/2026/sqlite-amalgamation-3540000.zip", "68e913b0fe8ec6b4e5f391c594a28872884e80d6cd042a1e50c957be46b5aa4d")
+# PowerSync's core extension as static libraries (Apache 2.0), in the version that its Kotlin SDK pins (eng/PowerSyncCore.targets).
+POWERSYNC = ("https://github.com/powersync-ja/powersync-sqlite-core/releases/download/v0.5.5/static_libs.zip",
+             "f28c7dc641ac13a6085918a885e545b84dd1ecd013fa8d45ae41026070fe0c0f")
+POWERSYNC_NAMES = {"linux-x64": "x64.linux", "linux-arm64": "aarch64.linux", "osx-arm64": "aarch64.macos", "osx-x64": "x64.macos"}
+# The same sources, built for the TV: PowerSync's own library for ARMv7 has the hard-float calling convention.
+POWERSYNC_ARMEL = ("https://github.com/BierDav/powersync-sqlite-core/releases/download/ci-armel-0.5.5-1/libpowersync_armv7-softfloat.linux.a",
+                   "068894c8c56a725922047a4cad9eb93e1b21da17ed1ae7f1e262e91d531e9fd2")
+# Which whoever passes the app on has to pass on as well.
+POWERSYNC_LICENSE = [("https://github.com/BierDav/powersync-sqlite-core/releases/download/ci-armel-0.5.5-1/NOTICE",
+                      "028e51bfcfd35acea0dac4598d9d83af3234d9a0e29d0c057c979e7e3e2c284c"),
+                     ("https://github.com/BierDav/powersync-sqlite-core/releases/download/ci-armel-0.5.5-1/LICENSE",
+                      "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0")]
 
 
 def gh(*args):
@@ -153,12 +165,29 @@ def fetch_tizen_host():
         done.write_text(commit)
 
 
+def fetch_sqlite():
+    """What eng/Sqlite.targets compiles and links, in artifacts/sqlite."""
+    target = HERE / "artifacts" / "sqlite"
+    done = target / "sources.txt"
+    sources = "\n".join(sha256 for _, sha256 in (SQLITE, POWERSYNC, POWERSYNC_ARMEL))
+    if done.exists() and done.read_text() == sources:
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(checked(*SQLITE))) as z:
+        (target / "sqlite3.c").write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/sqlite3.c"))))
+    with zipfile.ZipFile(io.BytesIO(checked(*POWERSYNC))) as z:
+        for rid, name in POWERSYNC_NAMES.items():
+            (target / f"powersync-{rid}.a").write_bytes(z.read(next(n for n in z.namelist() if n.endswith(f"libpowersync_{name}.a"))))
+    (target / "powersync-linux-armel.a").write_bytes(checked(*POWERSYNC_ARMEL))
+    done.write_text(sources)
+
+
 def unpacked(package, name):
     return subprocess.run(["bsdtar", "-xOf", "-", name], input=package, stdout=subprocess.PIPE, check=True).stdout
 
 
 def fetch_app():
-    """What only the app needs (app/): libskiko.so, SQLite's source, OpenSSL for the TV and the certificates. Needs bsdtar (libarchive)."""
+    """What only the app needs (app/): libskiko.so, OpenSSL for the TV, the certificates and licences. Needs bsdtar (libarchive)."""
     tls = HERE / "artifacts" / "tls"
     tls.mkdir(parents=True, exist_ok=True)
     (tls / "cacert.pem").write_bytes(checked(*CERTIFICATES))
@@ -166,13 +195,14 @@ def fetch_app():
         folder = HERE / "artifacts" / "skiko" / rid
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "libskiko.so").write_bytes(checked(f"{SKIKO_RELEASE}libskiko-{rid}.so", sha256))
-    with zipfile.ZipFile(io.BytesIO(checked(*SQLITE))) as z:
-        (HERE / "artifacts" / "sqlite3.c").write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/sqlite3.c"))))
     package = checked(*OPENSSL)
     for name in ("crypto", "ssl"):
         # bsdtar reads RPM packages. The names are for library/SceneFactory.cs, which prefers the TV's own.
         (tls / f"libquay-{name}.so").write_bytes(unpacked(package, f"*/lib{name}.so.3*"))
     (tls / "openssl-license.txt").write_bytes(unpacked(package, "*/LICENSE.txt"))
+    licenses = HERE / "artifacts" / "licenses"
+    licenses.mkdir(parents=True, exist_ok=True)
+    (licenses / "powersync-license.txt").write_bytes(b"\n".join(checked(*file) for file in POWERSYNC_LICENSE))
 
 
 # NuGet.config names it.
@@ -184,6 +214,7 @@ fetch_sdk()
 if sys.argv[1:] == ["--sdk"]:
     sys.exit()
 fetch_tizen_host()
+fetch_sqlite()
 if sys.argv[1:] == ["--tizen-host"]:
     sys.exit()
 if sys.argv[1:] == ["--app"]:
