@@ -25,6 +25,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -42,7 +43,9 @@ import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToOneOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.db.SelectShowEpisodes
 import quay.data.sync.ProfileSyncStore
@@ -125,7 +128,7 @@ private fun episodeLine(episode: SelectShowEpisodes, language: String): String? 
 /**
  * The next episode as the player offers it in a video's credits: [next], once known; whether its button shows
  * ([visible]), how far its countdown has run ([progress], 0 to 1), and whether the next episode should load now
- * ([preload]). [rememberNextEpisode] keeps it.
+ * ([preload]). With the profile's [autoplay] off the button only waits to be pressed. [rememberNextEpisode] keeps it.
  */
 @Stable
 class NextEpisodeState internal constructor(private val positionMs: () -> Long, private val durationMs: () -> Long) {
@@ -133,6 +136,15 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         internal set
     internal var outroStartMs by mutableStateOf<Long?>(null)
     internal var enabled by mutableStateOf(false)
+
+    /** Whether the profile lets the next episode start by itself; null until its setting is read. */
+    var autoplay by mutableStateOf<Boolean?>(null)
+        internal set
+
+    /** The last [autoplay] chosen here is not saved to the profile, so it holds only until the app restarts. */
+    var autoplayUnsaved by mutableStateOf(false)
+        internal set
+    internal var chooseAutoplay: (Boolean) -> Unit = {}
     internal var advance: (PlaybackRequest) -> Boolean = { false }
     private var dismissed by mutableStateOf(false)
     private var advanced by mutableStateOf(false)
@@ -160,14 +172,20 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         advanced = advance(following)
     }
 
+    /** Lets the next episode start by itself, or not, on all the profile's devices. */
+    fun setAutoplay(enabled: Boolean) = chooseAutoplay(enabled)
+
     /** Playback left the credits: they offer the next episode again when they come round. */
     internal fun leftCredits() {
         dismissed = false
     }
 
-    /** Runs the countdown while it shows and [counting], from where it stood, and plays the next episode at its end. */
+    /**
+     * Runs the countdown while it shows and [counting], from where it stood, and plays the next episode at its end;
+     * without [autoplay] there is none.
+     */
     internal suspend fun count(counting: Boolean) {
-        if (!visible) {
+        if (!visible || autoplay != true) {
             countdown.snapTo(0f)
             return
         }
@@ -182,10 +200,11 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
 /**
  * Offers the episode after [request]'s once its credits begin ([NextEpisodeTiming.creditsStart], from the outro at
  * [outroStartMs]): the button shows and counts down [NextEpisodeTiming.COUNTDOWN_MS] while [counting] (playing, or at
- * the end), holding while paused, then [advance]s to it. Leaving the credits puts the button away and resets its
- * countdown. [NextEpisodeTiming.PRELOAD_LEAD_MS] before the credits, [NextEpisodeState.preload] says to load the next
- * episode. Nothing shows while not [enabled] (e.g. while the video plays somewhere else). [advance] returns true
- * once the player accepts the handoff.
+ * the end), holding while paused, then [advance]s to it. With the profile's autoplay off ([NextEpisodeState.autoplay])
+ * it shows without counting down. Leaving the credits puts the button away and resets its countdown.
+ * [NextEpisodeTiming.PRELOAD_LEAD_MS] before the credits, [NextEpisodeState.preload] says to load the next episode.
+ * Nothing shows while not [enabled] (e.g. while the video plays somewhere else). [advance] returns true once the
+ * player accepts the handoff.
  */
 @Composable
 fun rememberNextEpisode(
@@ -200,14 +219,19 @@ fun rememberNextEpisode(
 ): NextEpisodeState {
     val language = tmdbLanguageTag()
     val state = remember(request) { NextEpisodeState(positionMs, durationMs) }
+    val scope = rememberCoroutineScope()
     SideEffect {
         state.outroStartMs = outroStartMs
         state.enabled = enabled
         state.advance = advance
+        state.chooseAutoplay = { on ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { state.autoplayUnsaved = !store.autoplayNext.set(on) }
+        }
     }
+    LaunchedEffect(state, store) { store.autoplayNext.enabled.collect { state.autoplay = it } }
     LaunchedEffect(state, store, language) { state.next = resolveFollowingEpisode(store, request, language) }
     LaunchedEffect(state) { snapshotFlow { state.inCredits }.collect { if (!it) state.leftCredits() } }
-    LaunchedEffect(state, state.visible, counting) { state.count(counting) }
+    LaunchedEffect(state, state.visible, state.autoplay, counting) { state.count(counting) }
     return state
 }
 
@@ -226,7 +250,7 @@ fun rememberOutroStartMs(store: ProfileSyncStore, videoId: String): Long? {
 private const val MILLIS = 1_000
 
 /**
- * The next episode's button and, before it, one to stay for the credits. The button fills from its start as the
+ * The next episode's button and, before it, one to stay for the credits. The button fills from its start as any
  * countdown runs ([NextEpisodeState.progress]), on [container] in [fill]; its label and the other button are in [ink].
  * [glass] draws the surface behind both (a player's blur, say) under [container].
  */

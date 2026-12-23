@@ -122,13 +122,14 @@ type Person struct {
 }
 
 type Profile struct {
-	ID          uuid.UUID
-	OidcSubject string
-	Username    string
-	DisplayName *string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	AvatarUrl   *string
+	ID           uuid.UUID
+	OidcSubject  string
+	Username     string
+	DisplayName  *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	AvatarUrl    *string
+	AutoplayNext bool
 }
 
 type ProfileImagePlaceholder struct {

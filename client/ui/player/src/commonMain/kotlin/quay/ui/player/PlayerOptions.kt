@@ -40,11 +40,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +82,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
+import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.tv.tvSnapScroll
 import kotlin.math.exp
 
@@ -102,6 +106,7 @@ internal fun PlayerOptionsDrawer(
     panel: PlayerPanel?,
     playback: PlayerPlayback,
     intro: IntroInterval?,
+    next: NextEpisodeState?,
     zoom: VideoZoom,
     onZoom: (VideoZoom) -> Unit,
     onDismiss: () -> Unit,
@@ -148,6 +153,7 @@ internal fun PlayerOptionsDrawer(
                     PlayerPanel.SETTINGS -> {
                         VideoSizeOptions(zoom, onZoom = onZoom)
                         SpeedOptions(playback)
+                        if (!playback.trailer && next != null) AutoplayOption(next)
                         if (!playback.trailer) IntroOptions(playback, intro)
                     }
 
@@ -355,6 +361,41 @@ private fun SpeedOptions(playback: PlayerPlayback) {
             ChoiceChip(if (rate == 1f) "Normal" else "$rate×", playback.speed == rate, onClick = {
                 playback.speed = rate
             })
+        }
+    }
+}
+
+/** Whether the next episode starts by itself, for the profile that watches. The whole row switches it. */
+@Composable
+private fun AutoplayOption(next: NextEpisodeState) {
+    val autoplay = next.autoplay ?: return
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Autoplay", style = MaterialTheme.typography.titleSmall)
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .toggleable(autoplay, role = Role.Switch, onValueChange = next::setAutoplay)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Next episode", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Switch(
+                checked = autoplay,
+                onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color(0xFF141414),
+                    checkedTrackColor = playerInk,
+                    uncheckedThumbColor = playerInk.copy(alpha = .72f),
+                    uncheckedTrackColor = Color.White.copy(alpha = .14f),
+                    uncheckedBorderColor = playerInk.copy(alpha = .38f),
+                ),
+            )
+        }
+        if (next.autoplayUnsaved) {
+            Text(
+                "Could not save this to your profile. It applies here until Quay restarts.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

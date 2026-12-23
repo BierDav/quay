@@ -12,7 +12,7 @@ import (
 )
 
 const getProfileByID = `-- name: GetProfileByID :one
-SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url
+SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next
 FROM profiles
 WHERE id = $1
 `
@@ -28,12 +28,13 @@ func (q *Queries) GetProfileByID(ctx context.Context, id uuid.UUID) (Profile, er
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarUrl,
+		&i.AutoplayNext,
 	)
 	return i, err
 }
 
 const getProfileBySubject = `-- name: GetProfileBySubject :one
-SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url
+SELECT id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next
 FROM profiles
 WHERE oidc_subject = $1
 `
@@ -49,8 +50,25 @@ func (q *Queries) GetProfileBySubject(ctx context.Context, oidcSubject string) (
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarUrl,
+		&i.AutoplayNext,
 	)
 	return i, err
+}
+
+const setProfileAutoplayNext = `-- name: SetProfileAutoplayNext :exec
+UPDATE profiles
+SET autoplay_next = $2, updated_at = now()
+WHERE id = $1
+`
+
+type SetProfileAutoplayNextParams struct {
+	ID           uuid.UUID
+	AutoplayNext bool
+}
+
+func (q *Queries) SetProfileAutoplayNext(ctx context.Context, arg SetProfileAutoplayNextParams) error {
+	_, err := q.db.Exec(ctx, setProfileAutoplayNext, arg.ID, arg.AutoplayNext)
+	return err
 }
 
 const upsertProfile = `-- name: UpsertProfile :one
@@ -61,7 +79,7 @@ SET username = EXCLUDED.username,
     display_name = EXCLUDED.display_name,
     avatar_url = EXCLUDED.avatar_url,
     updated_at = now()
-RETURNING id, oidc_subject, username, display_name, created_at, updated_at, avatar_url
+RETURNING id, oidc_subject, username, display_name, created_at, updated_at, avatar_url, autoplay_next
 `
 
 type UpsertProfileParams struct {
@@ -87,6 +105,7 @@ func (q *Queries) UpsertProfile(ctx context.Context, arg UpsertProfileParams) (P
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarUrl,
+		&i.AutoplayNext,
 	)
 	return i, err
 }
