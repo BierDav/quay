@@ -1248,15 +1248,22 @@ private fun Timeline(
             val height = if (window.height < CompactHeight) FilmHeightCompact else FilmHeight
             SkipFilm(draft.startMs, draft.endMs, thumbnails, height, Modifier.padding(bottom = PreviewGap))
         }
-        // On narrow screens and at large font sizes, scroll to the focused tool instead of moving the row up.
-        val scroll = rememberScrollState()
+        // A full-width focus group would catch Down from Play even with only the time at the far left.
+        val tools = skips?.takeIf { it.tools == true && duration > 0 }
+        val row = Modifier.fillMaxWidth().padding(end = reserved)
+        val actions = if (tools == null) {
+            row
+        } else {
+            val scroll = rememberScrollState()
+            row.keepsRemoteInRow(offersMore = reserved > 0.dp)
+                .tvSnapScroll(scroll, Orientation.Horizontal).horizontalScroll(scroll)
+        }
         Row(
-            Modifier.keepsRemoteInRow(offersMore = reserved > 0.dp).fillMaxWidth().padding(end = reserved)
-                .tvSnapScroll(scroll, Orientation.Horizontal).horizontalScroll(scroll),
+            actions,
             horizontalArrangement = Arrangement.spacedBy(if (draft != null) 4.dp else ChipGap),
         ) {
             TimePill(position, duration, showRemaining, toggleTime)
-            if (skips?.tools == true && duration > 0) SkipTools(skips, window.width)
+            if (tools != null) SkipTools(tools, window.width)
         }
         // The same gap however wide the HUD's margins grow.
         Spacer(Modifier.height(HudMarginWindowed))
