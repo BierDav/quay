@@ -29,8 +29,8 @@ internal class FinishingLease(private val lease: SQLiteConnectionLease) : SQLite
         val first = !used
         used = true
         val result = runCatching { run() }
-        // A BEGIN fails inside a transaction, and anything else has run in it.
-        val leftover = first && if (sql.isBegin()) result.isFailure else lease.isInTransaction()
+        // In a leftover, a BEGIN fails, and anything else runs or may fail for what is in there.
+        val leftover = first && (result.isFailure || (!sql.isBegin() && lease.isInTransaction()))
         if (leftover && runCatching { lease.execSQL("ROLLBACK") }.isSuccess) run() else result.getOrThrow()
     }
 }

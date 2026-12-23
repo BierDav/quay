@@ -83,7 +83,12 @@ class FinishingLeaseTest {
             }
         }
         assertEquals(2, read)
-        assertEquals(listOf("single", "transaction"), powerSync.titles())
+
+        // Fails at first, for the row in there with the same id.
+        leave()
+        worker.write { it.execSQL("INSERT INTO progress (id, title) VALUES ('0', 'same id')") }
+        assertFalse(connection.inTransaction())
+        assertEquals(listOf("same id", "single", "transaction"), powerSync.titles())
     }
 
     @Test
