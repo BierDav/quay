@@ -39,14 +39,18 @@ def forward(options):
     sdb(options, "forward", f"tcp:{options.port}", f"tcp:{TV_PORT}")
 
 
-def ask(options, path, body=None, again=True, **query):
+def request(options, path, body=None, timeout=150, **query):
     query = {name: value for name, value in query.items() if value is not None}
     url = f"http://127.0.0.1:{options.port}{path}?{urllib.parse.urlencode(query)}"
-    request = urllib.request.Request(url, data=body, headers={"X-Quay-Test": "1"}, method="GET" if body is None else "POST")
+    req = urllib.request.Request(url, data=body, headers={"X-Quay-Test": "1"}, method="GET" if body is None else "POST")
     # Not through a proxy that the computer may have.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(req, timeout=timeout)
+
+
+def ask(options, path, body=None, again=True, **query):
     try:
-        with opener.open(request, timeout=150) as answer:
+        with request(options, path, body, **query) as answer:
             return answer.read(), answer.headers.get("Quay-Info")
     except urllib.error.HTTPError as e:
         sys.exit(e.read().decode().strip())
