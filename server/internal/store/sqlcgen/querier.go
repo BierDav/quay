@@ -16,7 +16,8 @@ type Querier interface {
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
 	// Oldest upload first. Three failed attempts leave the video as it was packaged.
-	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (VideoConversion, error)
+	// old_lease_id is that of an attempt that ended without giving the job back.
+	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (ClaimConversionRow, error)
 	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
 	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
