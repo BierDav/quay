@@ -1,7 +1,8 @@
 -- name: ClaimConversion :one
 -- Oldest upload first. Three failed attempts leave the video as it was packaged.
+-- old_lease_id is that of an attempt that ended without giving the job back.
 WITH job AS (
-    SELECT c.video_id FROM video_conversions c JOIN videos v ON v.id = c.video_id
+    SELECT c.video_id, c.lease_id AS old_lease_id FROM video_conversions c JOIN videos v ON v.id = c.video_id
     WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL AND c.attempts < 3
       AND (c.lease_until IS NULL OR c.lease_until <= now())
     ORDER BY v.created_at, v.id
@@ -10,7 +11,7 @@ WITH job AS (
 UPDATE video_conversions c
 SET attempts = c.attempts + 1, lease_id = sqlc.arg(lease_id)::uuid, lease_until = now() + interval '3 minutes'
 FROM job WHERE c.video_id = job.video_id
-RETURNING c.*;
+RETURNING c.video_id, job.old_lease_id;
 
 -- name: ExtendConversionLease :execrows
 UPDATE video_conversions SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision)

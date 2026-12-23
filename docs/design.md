@@ -324,11 +324,13 @@ libx265 on the processor.
 - **Scaling:** the chip skips pixels when it shrinks a picture a lot, so it only
   brings 4K down to 1080p and the processor does the rest. In a test with one
   clip that raised the VMAF score of the 720p picture from 74 to 88.
-- **Check:** both renditions must have as many pictures as the source, last as
-  long and decode without an error, and no track or kind of HDR may be missing.
+- **Check:** both renditions must have as many pictures as the source and decode
+  without an error, picture and sound must last as long as in the old package,
+  and no track or kind of HDR may be missing.
   Only then does the new package replace the old one, like after `trim-bars`,
   and not while a profile is watching the video (for at most four hours). A
-  player that still holds the old link asks for a new one and resumes.
+  player that still holds the old link asks for a new one and resumes. A
+  download running at that moment stops and has to be started again.
 - **Browsers** without an HEVC decoder cannot play converted videos; the web
   app says so.
 

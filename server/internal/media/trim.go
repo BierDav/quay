@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
 
@@ -173,8 +174,16 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if cleanupErr := s.DB.Queries().ScheduleMediaCleanup(cleanupCtx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true}); cleanupErr != nil {
+		var live bool
+		cleanupErr := s.DB.InTx(cleanupCtx, func(ctx context.Context, q *sqlcgen.Queries) error {
+			var discardErr error
+			live, discardErr = discardPackage(ctx, q, video.ID, prefix)
+			return discardErr
+		})
+		if cleanupErr != nil {
 			logger.Warn("could not schedule cleanup of an unused package", "video_id", video.ID, "error", cleanupErr)
+		} else if live {
+			return nil
 		}
 	}
 	return err
@@ -217,6 +226,20 @@ func (s *Service) swapPackage(
 		}
 		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: *video.S3Prefix, Prefix: true})
 	})
+}
+
+// discardPackage schedules a package that was not swapped in for deletion. It
+// reports true and keeps the package when it is the video's current one: the
+// swap's COMMIT succeeded and only its answer was lost.
+func discardPackage(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, prefix string) (live bool, err error) {
+	current, err := q.LockVideo(ctx, id)
+	if err != nil && !store.IsNotFound(err) {
+		return false, err
+	}
+	if current.S3Prefix != nil && *current.S3Prefix == prefix {
+		return true, nil
+	}
+	return false, q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true})
 }
 
 // joinPackage turns a video's HLS package back into one Matroska source with

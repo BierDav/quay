@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -56,7 +57,15 @@ func (s *Service) RunConverter(ctx context.Context, scratch string, logger *slog
 func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.Logger) (bool, error) {
 	lease := uuid.New()
 	claimed := time.Now()
-	job, err := s.DB.Queries().ClaimConversion(ctx, lease)
+	var job sqlcgen.ClaimConversionRow
+	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		var claimErr error
+		if job, claimErr = q.ClaimConversion(ctx, lease); claimErr != nil || job.OldLeaseID == nil {
+			return claimErr
+		}
+		// A crashed attempt may have published some of its package.
+		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: conversionPrefix(job.VideoID, *job.OldLeaseID), Prefix: true})
+	})
 	if store.IsNotFound(err) {
 		return false, nil
 	}
@@ -81,17 +90,39 @@ func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.
 	// Whatever ended the job, the row must not wait for its lease to run out.
 	endCtx, stopEnd := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stopEnd()
-	q := s.DB.Queries()
-	switch {
-	case errors.Is(err, errNothingToConvert):
+	if errors.Is(err, errNothingToConvert) {
 		logger.Info("keeping the video as it was packaged", "reason", err)
-		_, err = q.FinishConversion(endCtx, sqlcgen.FinishConversionParams{VideoID: job.VideoID, LeaseID: lease})
+		_, err = s.DB.Queries().FinishConversion(endCtx, sqlcgen.FinishConversionParams{VideoID: job.VideoID, LeaseID: lease})
 		return true, err
-	case ctx.Err() != nil, errors.Is(err, ErrPackageChanged), errors.Is(context.Cause(jobCtx), errLeaseLost):
-		return true, errors.Join(err, q.ReleaseConversion(endCtx, sqlcgen.ReleaseConversionParams{VideoID: job.VideoID, LeaseID: lease}))
 	}
-	return true, errors.Join(fmt.Errorf("video %s: %w", job.VideoID, err),
-		q.FailConversion(endCtx, sqlcgen.FailConversionParams{VideoID: job.VideoID, LeaseID: lease, Reason: err.Error()}))
+	interrupted := ctx.Err() != nil || errors.Is(err, ErrPackageChanged) || errors.Is(context.Cause(jobCtx), errLeaseLost)
+	converted, endErr := s.endConversion(endCtx, job.VideoID, lease, interrupted, err)
+	if converted {
+		logger.Info("converted a video to HEVC, but the answer to the swap was lost", "error", err)
+		return true, nil
+	}
+	return true, errors.Join(fmt.Errorf("video %s: %w", job.VideoID, err), endErr)
+}
+
+// conversionPrefix is where the attempt with this lease publishes its package.
+func conversionPrefix(id, lease uuid.UUID) string {
+	return videoPrefix(id) + "/" + lease.String()
+}
+
+// endConversion gives back a job that ended with cause and deletes what it
+// published, unless the package was swapped in after all.
+func (s *Service) endConversion(ctx context.Context, id, lease uuid.UUID, interrupted bool, cause error) (converted bool, err error) {
+	err = s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		var discardErr error
+		if converted, discardErr = discardPackage(ctx, q, id, conversionPrefix(id, lease)); discardErr != nil || converted {
+			return discardErr
+		}
+		if interrupted {
+			return q.ReleaseConversion(ctx, sqlcgen.ReleaseConversionParams{VideoID: id, LeaseID: lease})
+		}
+		return q.FailConversion(ctx, sqlcgen.FailConversionParams{VideoID: id, LeaseID: lease, Reason: cause.Error()})
+	})
+	return converted, err
 }
 
 // convertVideo packages a ready video again from its own package, as HEVC, and
@@ -130,7 +161,7 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 	}
 	_ = os.Remove(source)
 
-	prefix := videoPrefix(id) + "/" + uuid.NewString()
+	prefix := conversionPrefix(id, lease)
 	bytes, err := s.publishFiles(ctx, packageDir, prefix, nil, nil)
 	if err == nil {
 		err = s.waitUntilUnwatched(ctx, video, logger)
@@ -145,9 +176,7 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 		})
 	}
 	if err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		return errors.Join(err, s.DB.Queries().ScheduleMediaCleanup(cleanupCtx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true}))
+		return err
 	}
 	logger.Info("converted a video to HEVC", "from", video.Video.Codec, "main_encoded", plan.main != nil, "bytes_before", video.PackageBytes, "bytes", bytes,
 		"encode_ms", encoded.Sub(started).Milliseconds(), "total_ms", time.Since(started).Milliseconds())
@@ -412,8 +441,8 @@ func (r hevcRendition) arguments(stream int, hardware, tenBit bool, filter strin
 }
 
 // checkConversion compares a converted package with its source before the
-// original is deleted: the same pictures, as long, all of them decodable, and
-// no kind of HDR or audio track lost.
+// original is deleted: the same pictures, all of them decodable, picture and
+// sound as long as before, and no kind of HDR or audio track lost.
 func (s *Service) checkConversion(
 	ctx context.Context, dir, source string, plan hevcPlan, video sqlcgen.Video, out *sqlcgen.FinishPackagedVideoParams,
 ) error {
@@ -428,6 +457,22 @@ func (s *Service) checkConversion(
 	if was, is := video.Video.HDRFormat, out.Video.HDRFormat; was != nil && (is == nil || *is != *was) {
 		return fmt.Errorf("the picture is no longer %s", *was)
 	}
+	was, err := packageLengths(ctx, s.packageOpener(video))
+	if err != nil {
+		return err
+	}
+	is, err := packageLengths(ctx, func(_ context.Context, name string) (io.ReadCloser, error) {
+		return os.Open(filepath.Join(dir, name)) //nolint:gosec // A file of the scratch package.
+	})
+	if err != nil {
+		return err
+	}
+	// A package with its only audio track inside the video's playlist has no length for it.
+	for i := range min(len(was), len(is)) {
+		if math.Abs(is[i]-was[i]) > 2 {
+			return fmt.Errorf("playlist %d lasts %.1f s instead of %.1f s", i, is[i], was[i])
+		}
+	}
 	check := func(name string, decode bool) error {
 		path := filepath.Join(dir, name)
 		count, countErr := countPictures(ctx, path)
@@ -436,13 +481,6 @@ func (s *Service) checkConversion(
 		}
 		if count != pictures {
 			return fmt.Errorf("%s has %d pictures instead of %d", name, count, pictures)
-		}
-		text, readErr := os.ReadFile(path) //nolint:gosec // A file of the scratch package.
-		if readErr != nil {
-			return readErr
-		}
-		if _, seconds := playlistFiles(string(text)); video.DurationSeconds != nil && math.Abs(seconds-*video.DurationSeconds) > 2 {
-			return fmt.Errorf("%s lasts %.1f s instead of %.1f s", name, seconds, *video.DurationSeconds)
 		}
 		if !decode {
 			return nil
@@ -464,6 +502,38 @@ func (s *Service) checkConversion(
 		return check("fallback.m3u8", true)
 	}
 	return nil
+}
+
+// packageLengths returns how many seconds a package's picture lasts, followed
+// by the best rendition of each audio track.
+func packageLengths(ctx context.Context, open packageOpener) ([]float64, error) {
+	read := func(name string) (string, error) {
+		file, err := open(ctx, name)
+		if err != nil {
+			return "", fmt.Errorf("open %s: %w", name, err)
+		}
+		defer func() { _ = file.Close() }()
+		text, err := io.ReadAll(file)
+		return string(text), err
+	}
+	master, err := read("master.m3u8")
+	if err != nil {
+		return nil, err
+	}
+	audio, err := parseAudioRenditions(strings.NewReader(master))
+	if err != nil {
+		return nil, err
+	}
+	var lengths []float64
+	for _, name := range append([]string{"main.m3u8"}, bestRenditions(audio)...) {
+		text, readErr := read(name)
+		if readErr != nil {
+			return nil, readErr
+		}
+		_, seconds := playlistFiles(text)
+		lengths = append(lengths, seconds)
+	}
+	return lengths, nil
 }
 
 func countPictures(ctx context.Context, path string) (int, error) {

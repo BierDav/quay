@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -68,6 +69,20 @@ func (f *converterFixture) queued(t *testing.T) bool {
 	return err == nil
 }
 
+// cleanup returns the objects scheduled for deletion.
+func (f *converterFixture) cleanup(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.q.ListMediaCleanup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var objects []string
+	for _, row := range rows {
+		objects = append(objects, row.ObjectKey)
+	}
+	return objects
+}
+
 func (f *converterFixture) dir(video sqlcgen.Video) string {
 	return filepath.Join(f.root, filepath.FromSlash(*video.S3Prefix))
 }
@@ -113,9 +128,8 @@ func TestConverterStoresAnUploadAsHEVC(t *testing.T) {
 	if !hasBothVideoPlaylists([]byte(master)) || strings.Contains(master, "avc1") || strings.Count(master, "hvc1") < 2 {
 		t.Errorf("master playlist:\n%s", master)
 	}
-	cleanup, err := f.q.ListMediaCleanup(t.Context())
-	if err != nil || len(cleanup) != 1 || cleanup[0].ObjectKey != *before.S3Prefix {
-		t.Errorf("cleanup %+v %v", cleanup, err)
+	if objects := f.cleanup(t); !slices.Equal(objects, []string{*before.S3Prefix}) {
+		t.Errorf("cleanup deletes %v", objects)
 	}
 	if f.queued(t) {
 		t.Error("the converted video is still queued")
@@ -183,10 +197,13 @@ func TestFailedConversionKeepsTheUpload(t *testing.T) {
 	t.Parallel()
 	f := newConverterFixture(t)
 	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
-	// Longer than the package is: the check finds that something is missing.
-	seconds := *out.DurationSeconds + 60
-	out.DurationSeconds = &seconds
 	before := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
+	// Longer than its pictures are: the check finds that something is missing.
+	playlist := filepath.Join(f.dir(before), "main.m3u8")
+	longer := strings.Replace(readText(t, playlist), "#EXTINF:", "#EXTINF:6", 1)
+	if err := os.WriteFile(playlist, []byte(longer), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	after, err := f.convert(t, before.ID)
 	if err == nil || !strings.Contains(err.Error(), "instead of") {
@@ -197,6 +214,62 @@ func TestFailedConversionKeepsTheUpload(t *testing.T) {
 	}
 	if f.queued(t) {
 		t.Error("the next attempt does not wait")
+	}
+}
+
+func TestConverterAcceptsSoundLongerThanThePicture(t *testing.T) {
+	t.Parallel()
+	f := newConverterFixture(t)
+	source := filepath.Join(t.TempDir(), "long-sound.mkv")
+	//nolint:gosec // Fixed synthetic fixture and a test-owned path.
+	command := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=8",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=13", "-c:v", "libx264", "-g", "24", "-c:a", "aac", source)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("synthesize clip: %v: %s", err, output)
+	}
+	dir, out, _, _ := packageLocal(t.Context(), t, source)
+	before := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
+	if after, err := f.convert(t, before.ID); err != nil || after.Video.Codec != "hevc" {
+		t.Fatalf("converted video is %+v: %v", after.Video, err)
+	}
+}
+
+func TestLostAnswerToTheSwapKeepsTheConvertedVideo(t *testing.T) {
+	t.Parallel()
+	f := newConverterFixture(t)
+	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
+	before := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
+	after, err := f.convert(t, before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease := uuid.MustParse(filepath.Base(*after.S3Prefix))
+	converted, err := f.service.endConversion(t.Context(), after.ID, lease, false, errors.New("commit tx: connection reset"))
+	if err != nil || !converted {
+		t.Errorf("the swap counts as failed: %v %v", converted, err)
+	}
+	if objects := f.cleanup(t); !slices.Equal(objects, []string{*before.S3Prefix}) {
+		t.Errorf("cleanup deletes %v, the video is at %s", objects, *after.S3Prefix)
+	}
+}
+
+func TestConverterCleansUpAfterACrash(t *testing.T) {
+	t.Parallel()
+	f := newConverterFixture(t)
+	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
+	video := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
+	crashed := uuid.New()
+	if _, err := f.q.ClaimConversion(t.Context(), crashed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.DB.Pool().Exec(t.Context(), "UPDATE video_conversions SET lease_until = now()"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.convert(t, video.ID); err != nil {
+		t.Fatal(err)
+	}
+	if objects := f.cleanup(t); !slices.Contains(objects, conversionPrefix(video.ID, crashed)) {
+		t.Errorf("cleanup deletes only %v", objects)
 	}
 }
 
