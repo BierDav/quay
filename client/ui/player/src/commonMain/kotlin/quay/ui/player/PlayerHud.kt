@@ -165,8 +165,10 @@ internal fun PlayerHudEffects(hud: PlayerHud, videoOnly: Boolean) {
     LaunchedEffect(hud.touch, hud.panel, hud.scrubbing, hud.hoveredParts, seeking, playing, videoOnly) {
         val canAutoHide = hud.panel == null && !hud.scrubbing && hud.hoveredParts == 0 && seeking == null
         if (playing && canAutoHide && !videoOnly) {
+            val touch = hud.touch
             delay(CONTROLS_TIMEOUT_MS)
-            hud.controls = false
+            // A key pressed since the last frame restarts this effect only with the next one, but it counts already.
+            if (hud.touch == touch) hud.controls = false
         } else {
             hud.controls = true
         }
