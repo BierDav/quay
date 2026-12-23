@@ -123,6 +123,9 @@ const (
 	// WorkerRolePackage only packages videos and cleans up S3 objects, which
 	// any number of workers can do side by side.
 	WorkerRolePackage WorkerRole = "package"
+	// WorkerRoleConvert only stores finished uploads as HEVC, on the machine
+	// with a graphics chip for it.
+	WorkerRoleConvert WorkerRole = "convert"
 )
 
 // Worker holds configuration for the `quay worker` packaging role.
@@ -136,6 +139,9 @@ type Worker struct {
 	ScratchDir   string
 	StorageLimit int64
 	Drive        Drive
+	// VAAPIDevice is the graphics chip the convert role encodes on; without
+	// one it encodes on the processor.
+	VAAPIDevice string
 }
 
 // LookupFunc resolves an environment variable by key (default os.LookupEnv).
@@ -297,8 +303,8 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if v, ok := lookup("QUAY_WORKER_ROLE"); ok {
 		role = WorkerRole(strings.TrimSpace(v))
 	}
-	if role != WorkerRoleAll && role != WorkerRolePackage {
-		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, role)
+	if role != WorkerRoleAll && role != WorkerRolePackage && role != WorkerRoleConvert {
+		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q, %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, WorkerRoleConvert, role)
 	}
 	cfg := Worker{
 		Common:       common,
@@ -310,6 +316,7 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 		ScratchDir:   getString(lookup, "QUAY_SCRATCH_DIR", os.TempDir()),
 		StorageLimit: limit,
 		Drive:        drive,
+		VAAPIDevice:  getString(lookup, "QUAY_VAAPI_DEVICE", ""),
 	}
 	if cfg.StorageLimit < 0 {
 		return Worker{}, fmt.Errorf("QUAY_STORAGE_LIMIT must be non-negative, got %d", cfg.StorageLimit)

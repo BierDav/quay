@@ -13,6 +13,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -31,6 +33,7 @@ import quay.data.download.DEFAULT_STREAM_CACHE_BYTES
 import quay.data.download.DownloadState
 import quay.data.download.DownloadStatus
 import quay.data.download.HlsDownloads
+import quay.data.download.SURROUND_BANDWIDTH
 import quay.data.download.StreamCache
 import quay.data.download.StreamTransfer
 import java.io.File
@@ -77,6 +80,11 @@ internal object PhoneDownloads {
     /** Whether a download is fetching now; only then does [DownloadService] keep the CPU awake. */
     val transferring get() = engine.transferring
 
+    private val _slowConnection = MutableStateFlow(false)
+
+    /** Whether the connection turned out too slow for surround sound ([SURROUND_BANDWIDTH]); not before it is known. */
+    val slowConnection: StateFlow<Boolean> = _slowConnection.asStateFlow()
+
     /** Whether the default network is metered, as Android reports each change. */
     private val metered = MutableStateFlow(true)
 
@@ -87,6 +95,7 @@ internal object PhoneDownloads {
         _pauseOnMetered.value = prefs.getBoolean(KEY_PAUSE_METERED, true)
         _streamCacheBytes.value = prefs.getLong(KEY_STREAM_CACHE_BYTES, DEFAULT_STREAM_CACHE_BYTES)
         val meter = DefaultBandwidthMeter.getSingletonInstance(app)
+        followBandwidth(meter)
         // Ktor handles the transfers. Media3 uses this source only as their event sender.
         val transferSource = DefaultDataSource.Factory(app).createDataSource()
         streamCache = StreamCache(
@@ -102,6 +111,7 @@ internal object PhoneDownloads {
                     override fun onEnd() = meter.onTransferEnd(transferSource, request, true)
                 }
             },
+            surround = { playsSurround(app) },
         )
         // Before the engine reads it; it follows each change once the engine is there.
         metered.value = isNetworkMetered(app)
@@ -174,6 +184,16 @@ internal object PhoneDownloads {
     /** The playlist a finished download plays from, or null. */
     fun localPlaylistUri(videoId: String): Uri? =
         engine.localPlaylist(videoId)?.let { Uri.fromFile(File(it.toString())) }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun followBandwidth(meter: DefaultBandwidthMeter) {
+        // Until enough was transferred, and again on another network, the estimate is what is usual for the network.
+        var usual = meter.bitrateEstimate
+        meter.addEventListener(Handler(Looper.getMainLooper())) { _, bytes, estimate ->
+            if (bytes == 0L) usual = estimate
+            _slowConnection.value = estimate != usual && estimate < SURROUND_BANDWIDTH
+        }
+    }
 
     /** Shows each download's progress, pauses and outcome as a notification. */
     private suspend fun postNotifications(context: Context) {

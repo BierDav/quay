@@ -175,15 +175,16 @@ func (s *Service) BackfillFallback(ctx context.Context, scratch string, id uuid.
 	if err != nil {
 		return false, err
 	}
-	mainPeak, audioPeak, err := s.originalBandwidth(ctx, video, open, audio)
+	mainPeak, audioPeaks, err := s.originalBandwidth(ctx, video, open, audio)
 	if err != nil {
 		return false, err
 	}
-	master = withMainBandwidth(master, mainPeak+audioPeak)
-	master, err = archivedFallbackMaster(master, *fallback, bandwidth+audioPeak)
+	master = withBandwidth(master, "main.m3u8", mainPeak, audioPeaks)
+	master, err = archivedFallbackMaster(master, *fallback)
 	if err != nil {
 		return false, err
 	}
+	master = withBandwidth(master, "fallback.m3u8", bandwidth, audioPeaks)
 	playlist, err := root.ReadFile("fallback.m3u8")
 	if err != nil {
 		return false, err
@@ -251,11 +252,11 @@ func (s *Service) repairFallbackMaster(ctx context.Context, video sqlcgen.Video,
 	if err != nil {
 		return err
 	}
-	mainPeak, audioPeak, err := s.originalBandwidth(ctx, video, open, audio)
+	mainPeak, audioPeaks, err := s.originalBandwidth(ctx, video, open, audio)
 	if err != nil {
 		return err
 	}
-	updated := withMainBandwidth(master, mainPeak+audioPeak)
+	updated := withBandwidth(master, "main.m3u8", mainPeak, audioPeaks)
 	if bytes.Equal(updated, master) {
 		return nil
 	}
@@ -265,19 +266,33 @@ func (s *Service) repairFallbackMaster(ctx context.Context, video sqlcgen.Video,
 	return err
 }
 
-func withMainBandwidth(master []byte, bandwidth int64) []byte {
+// withBandwidth sets the bandwidth of every variant of a video playlist to
+// its peak and that of the audio group the variant plays with it.
+func withBandwidth(master []byte, playlist string, peak int64, audioPeaks map[string]int64) []byte {
 	lines := strings.Split(string(master), "\n")
 	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "main.m3u8" && strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
-			lines[i-1] = setStreamBandwidth(lines[i-1], bandwidth)
+		if strings.TrimSpace(lines[i]) != playlist || !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
+			continue
 		}
+		var audioPeak int64
+		if match := audioGroup.FindStringSubmatch(lines[i-1]); match != nil {
+			for _, line := range lines {
+				if !strings.HasPrefix(line, "#EXT-X-MEDIA:") || !strings.Contains(line, `GROUP-ID="`+match[1]+`"`) {
+					continue
+				}
+				for _, name := range masterPlaylists(line) {
+					audioPeak = max(audioPeak, audioPeaks[name])
+				}
+			}
+		}
+		lines[i-1] = setStreamBandwidth(lines[i-1], peak+audioPeak)
 	}
 	return []byte(strings.Join(lines, "\n"))
 }
 
 // originalBandwidth reads playlist text and indexed object sizes. It never
 // needs to download a video or audio slice to repair a master.
-func (s *Service) originalBandwidth(ctx context.Context, video sqlcgen.Video, open packageOpener, audio []string) (int64, int64, error) {
+func (s *Service) originalBandwidth(ctx context.Context, video sqlcgen.Video, open packageOpener, audio []string) (int64, map[string]int64, error) {
 	q := s.DB.Queries()
 	prefix := *video.S3Prefix
 	sizes := make(map[string]int64)
@@ -288,7 +303,7 @@ func (s *Service) originalBandwidth(ctx context.Context, video sqlcgen.Video, op
 			VideoID: video.ID, ArchiveFileID: archive.ArchiveFileID, PackagePrefix: prefix,
 		})
 		if listErr != nil {
-			return 0, 0, listErr
+			return 0, nil, listErr
 		}
 		for _, row := range rows {
 			if row.ArchiveFileID == archive.ArchiveFileID {
@@ -298,10 +313,10 @@ func (s *Service) originalBandwidth(ctx context.Context, video sqlcgen.Video, op
 	case store.IsNotFound(err):
 		sizes, err = s.Storage.List(ctx, prefix)
 		if err != nil {
-			return 0, 0, err
+			return 0, nil, err
 		}
 	default:
-		return 0, 0, err
+		return 0, nil, err
 	}
 	measure := func(name string) (int64, error) {
 		file, openErr := open(ctx, name)
@@ -318,17 +333,15 @@ func (s *Service) originalBandwidth(ctx context.Context, video sqlcgen.Video, op
 	}
 	mainPeak, err := measure("main.m3u8")
 	if err != nil {
-		return 0, 0, err
+		return 0, nil, err
 	}
-	var audioPeak int64
+	audioPeaks := make(map[string]int64, len(audio))
 	for _, name := range audio {
-		peak, measureErr := measure(name)
-		if measureErr != nil {
-			return 0, 0, measureErr
+		if audioPeaks[name], err = measure(name); err != nil {
+			return 0, nil, err
 		}
-		audioPeak = max(audioPeak, peak)
 	}
-	return mainPeak, audioPeak, nil
+	return mainPeak, audioPeaks, nil
 }
 
 // openFallbackFile handles the additional rendition only. New packages that
@@ -370,23 +383,30 @@ func (s *Service) openFallbackFile(ctx context.Context, video sqlcgen.Video, nam
 	return s.openArchivedFile(ctx, entry.ArchiveFileID, entry.ByteOffset, entry.SizeBytes, entry.PublishedAt, start)
 }
 
-// archivedFallbackMaster adds a variant while preserving the original
-// stream and its audio and subtitle declarations.
-func archivedFallbackMaster(master []byte, fallback model.VideoInfo, bandwidth int64) ([]byte, error) {
+// archivedFallbackMaster adds a variant beside each of the original stream's
+// (one for each audio group), preserving those and their audio and subtitle
+// declarations. The new variants' bandwidth is still to be set.
+func archivedFallbackMaster(master []byte, fallback model.VideoInfo) ([]byte, error) {
 	if hasBothVideoPlaylists(master) {
 		return preferFallbackVariant(master), nil
 	}
 	lines := strings.Split(string(master), "\n")
+	first, variants := -1, ""
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) != "main.m3u8" || !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
 			continue
 		}
-		groups := strings.Join(sharedRenditionAttributes.FindAllString(lines[i-1], -1), "")
-		lines[i-1] = fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8\n%s",
-			bandwidth, fallback.Width, fallback.Height, groups, lines[i-1])
-		return []byte(strings.Join(lines, "\n")), nil
+		if first < 0 {
+			first = i - 1
+		}
+		variants += fmt.Sprintf("#EXT-X-STREAM-INF:BANDWIDTH=0,RESOLUTION=%dx%d%s\nfallback.m3u8\n",
+			fallback.Width, fallback.Height, strings.Join(sharedRenditionAttributes.FindAllString(lines[i-1], -1), ""))
 	}
-	return nil, errors.New("archived master playlist has no original video variant")
+	if first < 0 {
+		return nil, errors.New("archived master playlist has no original video variant")
+	}
+	lines[first] = variants + lines[first]
+	return []byte(strings.Join(lines, "\n")), nil
 }
 
 // stageFallbackSource uses the archive index to read adjacent media slices in
