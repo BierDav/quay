@@ -214,6 +214,45 @@ class TvPlayerDockTest {
         assertTrue(harness.dock.full)
     }
 
+    @Test
+    fun `Play and Pause bring the docked player back where the host takes them before Compose`() {
+        for (key in listOf(RemoteMediaKey.PLAY_PAUSE, RemoteMediaKey.PLAY)) {
+            runDesktopComposeUiTest(960, 540) {
+                // As in the browser and on Tizen: one remote for the pages and the player, which hears its media keys.
+                val remote = TvRemote()
+                val dock = TvPlayerDock()
+                val heard = mutableListOf<RemoteMediaKey>()
+                setContent {
+                    TvRemoteScope(remote, onExit = {}) {
+                        TvPlayerDockHost(
+                            dock,
+                            player = { LaunchedEffect(remote) { remote.mediaKeys.collect { heard += it } } },
+                        ) { Button(onClick = {}) { Text("Play") } }
+                    }
+                }
+                dock.show("Big Buck Bunny")
+                waitForIdle()
+                dock.dock()
+                waitForIdle()
+
+                remote.press(RemoteMediaKey.PAUSE)
+                waitForIdle()
+                assertTrue(dock.docked, "Pause leaves it docked")
+                assertEquals(listOf(RemoteMediaKey.PAUSE), heard)
+
+                remote.press(key)
+                waitForIdle()
+                assertTrue(dock.full, "$key brings it back")
+                assertEquals(listOf(RemoteMediaKey.PAUSE), heard, "$key doesn't reach the player")
+
+                // Full screen, the key is the player's again.
+                remote.press(key)
+                waitForIdle()
+                assertEquals(listOf(RemoteMediaKey.PAUSE, key), heard)
+            }
+        }
+    }
+
     private class Harness {
         val remote = TvRemote()
         val back = RootBack()
