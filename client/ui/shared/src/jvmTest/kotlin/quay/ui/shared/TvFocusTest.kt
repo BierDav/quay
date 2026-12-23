@@ -190,7 +190,6 @@ class TvFocusTest {
             val rest = button.positionInRoot.x
             val leaving = SemanticsMatcher("the button of the title that leaves") { node -> node.id == button.id }
             fun left() = onAllNodes(leaving).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.x
-            val elsewhere = RAIL + focusedLabel() + ""
             leftToRail()
             mainClock.autoAdvance = false
             mainClock.advanceTimeBy(it.after - 500)
@@ -199,8 +198,9 @@ class TvFocusTest {
             assertTrue(rest - (left() ?: rest) >= it.moved, "the hero is turning when Right comes")
             capture("tv-focus-turn-${it.moved}")
             onRoot().performKeyInput { pressKey(Key.DirectionRight) }
-            advanceUntil { focusedLabel() !in elsewhere }
+            advanceUntil { focusedLabel() == it.to }
             capture("tv-focus-turn-${it.moved}-right")
+            assertEquals(it.to, focusedLabel(), "Right leads to the title that comes in")
             val whileTurning = left() != null
             motion.scale = 0f
             mainClock.autoAdvance = true
