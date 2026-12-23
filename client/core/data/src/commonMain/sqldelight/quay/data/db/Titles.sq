@@ -70,6 +70,14 @@ LEFT JOIN episodes e ON e.id = v.episode_id
 LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.id = ?;
 
+-- What plays on a device, by its title: the video's own row syncs only once it is ready, and goes when a new one
+-- replaces it, while a device may well play it.
+selectArtwork:
+SELECT t.backdrop, e.still
+FROM titles t
+LEFT JOIN episodes e ON e.title_id = t.id AND e.id = :episodeId
+WHERE t.id = :titleId;
+
 selectLibraryTmdbIds:
 SELECT id, kind, tmdb_id
 FROM titles;
