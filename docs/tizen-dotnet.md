@@ -302,6 +302,13 @@ player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the e
 ends; `tests/Host` checks that. `ScreenSaver.cs` then calls `screensaver_reset_timeout` of the TV's `libcapi-screensaver.so` every 30
 seconds, as Samsung's own Flutter plugins do. That library is on no computer, so whether a TV obeys is open; the log says if it refuses.
 
+**A TV without fonts that the app can read must not end it.** Quay's texts have their own font, but the player's subtitles name none
+(`ui/player` `PlayerScreen.kt:140`, with the player's own style). Compose then looks for "Noto Sans", "DejaVu Sans" and "Arial", takes
+any font of the system if there are none of these, and throws "Could not load font" if there is none at all. That happened under QEMU:
+Tizen's public files have fonts only in a package for the emulator (`default-fonts-sdk`), and a TV's own are not public. So `TvHost`
+gives Quay's font the names that Compose looks for last. A font of the system still comes first where it has one of the other names.
+Letters that neither has show as boxes. `tests/Screens` tries all kinds of fonts, natively without any font and with Tizen's.
+
 **Not needed:** the network's state (only downloads ask whether it is metered, and the TV has none), the app's version (no screen
 shows it), a safe area (`TvWindowInsets` is fixed), links into the app, and a second player for the muted previews on Home (their
 still picture stays).

@@ -558,6 +558,10 @@ fun main(args: Array<String>) {
         failures(pictures)
         end()
     }
+    if (args.size > 2 && args[2] == "fonts") {
+        fonts(pictures)
+        end()
+    }
     screen("the image loader is set up") {
         installImageLoader(Path.Combine(data, "images"))
         expect(1000L, NativeReleaseQueue.minPixelCollectIntervalMillis, "least time between collections for bitmaps")
@@ -627,7 +631,10 @@ fun main(args: Array<String>) {
     artworkFrom(server.Url + "/images")
     withTv(server.Url, data, pictures) { tv -> pages(tv) }
     server.Dispose()
-    if (args.size < 3) failures(pictures)
+    if (args.size < 3) {
+        failures(pictures)
+        fonts(pictures)
+    }
     end()
 }
 
