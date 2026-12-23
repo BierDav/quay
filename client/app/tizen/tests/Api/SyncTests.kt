@@ -1,3 +1,4 @@
+import Quay.FakeServer.TestLibrary
 import Quay.FakeSync.FakeSync
 import app.cash.sqldelight.async.coroutines.awaitAsList
 import com.powersync.PowerSyncException
@@ -188,6 +189,27 @@ internal fun syncTests() {
                 assertEquals(1, sync.OpenStreams)
                 assertEquals(1, sync.StreamCount)
                 pausing.cancel()
+            }
+        }
+    }
+
+    test("autoplay is on until it is turned off, which reaches the profile's other devices and comes back from them", DotKtBugs.X64_TYPESPEC) { dir ->
+        withSyncedQuay { quay, sync ->
+            quay.signIn()
+            withProfile(quay, dir) { host ->
+                val autoplay = checkNotNull(host.activeStore).autoplayNext
+                assertEquals(true, autoplay.enabled.first(), "at first")
+                assertEquals(true, autoplay.set(false), "saved")
+                assertEquals(false, autoplay.enabled.first(), "right after")
+                val body: String = quay.server.Bodies("putProfileSettings")
+                assertEquals(true, "\"autoplayNext\":false" in body, "asked: $body")
+                until("its return through the sync") { sync.SentOperations == 1L }
+                assertEquals(false, autoplay.enabled.first(), "synced")
+                TestLibrary.Profile(sync, "alice", true) // another device
+                until("the other device's choice") { autoplay.enabled.first() }
+                quay.server.FailNext("putProfileSettings", 503)
+                assertEquals(false, autoplay.set(false), "saved without the server")
+                assertEquals(false, autoplay.enabled.first(), "holds on this device")
             }
         }
     }

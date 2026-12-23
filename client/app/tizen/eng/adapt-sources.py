@@ -71,8 +71,10 @@ def adapt_client():
             name, parameters = starts[i].groups()
             begin, end = starts[i].end(), starts[i + 1].start() if i + 1 < len(starts) else len(text)
             body = text[begin:end]
-            for parameter, kind in re.findall(r"(\w+): ([^=]*?\b(?:Boolean|Double|Float)\b)", parameters):
-                if kind == "kotlin.Boolean":
+            for parameter, kind in (p.split(" = ")[0].split(": ", 1) for p in re.split(r", (?=\w+: )", parameters) if p):
+                if not re.search(r"\b(?:Boolean|Double|Float)\b", kind):
+                    continue
+                if kind.rstrip("?") == "kotlin.Boolean":
                     body, count = re.subn(rf'"\${parameter}"', f'(if ({parameter}) "true" else "false")', body)
                     written += [f"{file.stem}.{name}({parameter})"] * count
                 if re.search(rf"\$\{{?\s*{parameter}\b|\b{parameter}\??\.toString|{parameter}\?\.apply \{{[^}}]*this\.toString|toMultiValue\({parameter}", body):

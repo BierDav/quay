@@ -24,6 +24,7 @@ public sealed class FakeQuay : IDisposable
         ("DELETE", "/v1/auth/session", "revokeSession", false),
         ("POST", "/v1/auth/sync-token", "issueSyncToken", false),
         ("GET", "/v1/me", "getMe", false),
+        ("PUT", "/v1/me/settings", "putProfileSettings", false),
         ("GET", "/v1/home/hero", "listHomeHero", false),
         ("GET", "/v1/home/feed", "listHomeFeed", false),
         ("GET", "/v1/titles", "listTitles", false),
@@ -180,6 +181,11 @@ public sealed class FakeQuay : IDisposable
                 var uploaded = JsonNode.Parse((string)requests.Last(r => (string)r["operation"] == "uploadSyncTransaction")["body"])!;
                 foreach (var row in uploaded["operations"]!.AsArray())
                     Sync?.Put("profile:" + sessions[token![7..]], (string)row!["table"], (string)row["id"], row["data"]!.ToJsonString());
+                await Reply(context, 204, null);
+                break;
+            case "putProfileSettings":
+                var settings = JsonNode.Parse((string)requests.Last(r => (string)r["operation"] == "putProfileSettings")["body"])!;
+                if (Sync != null) TestLibrary.Profile(Sync, sessions[token![7..]], (bool)settings["autoplayNext"]);
                 await Reply(context, 204, null);
                 break;
             case "putProgress":

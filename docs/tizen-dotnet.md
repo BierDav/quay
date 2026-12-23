@@ -570,7 +570,12 @@ files of each run.
 
 ## Next steps
 
-1. **The player on a TV:** `TizenPlayer.kt` has only met fake players.
+1. **The player on a TV:** `TizenPlayer.kt` has only met fake players. One thing to watch for is what the Mac had: on a connection that
+   other downloads fill, AVPlayer gave up on the 720p rendition's segments, asked for the original instead and stood still
+   ([design.md](design.md), `StreamBandwidth.m`). The TV gets the same two renditions, and its player chooses between them by itself, by
+   rules that Samsung doesn't publish. So it may do the same. It says nothing of requests that time out, only that it buffers. After 15
+   seconds without progress Quay opens the stream anew, which doesn't make it choose the smaller one. If it happens on a TV, the host
+   can hold the player to 720p with TizenFX's `Player.AdaptiveVariants.SetMaxLimit(bandwidth, width, height)`.
 2. **Quay Connect,** so that a phone can operate the TV.
 3. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
    the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.
