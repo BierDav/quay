@@ -23,6 +23,7 @@ import quay.data.putTitle
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
+import quay.data.withStore
 import quay.data.withTempDir
 import java.io.File
 import java.nio.file.Path
@@ -60,6 +61,65 @@ class LocalTablesTest {
         store.assertInStep()
         assertEquals(1, store.title("film-2")?.summary?.availableCount)
         assertEquals(6, store.title("show-0")?.summary?.slotCount)
+    }
+
+    @Test
+    fun `a first sync that breaks off before its end leaves nothing behind, and the next one fills them`() =
+        withTempDir { dir ->
+            val server = FakeSyncServer().apply { putLibrary(films = 10, shows = 2) }
+            withStore(dir) { store ->
+                store.powerSync.execute(
+                    "CREATE TRIGGER killed AFTER INSERT ON ps_sync_state BEGIN SELECT RAISE(ABORT, 'killed'); END",
+                )
+            }
+            withSyncedStore(dir, server) { store ->
+                withTimeout(20.seconds) { store.powerSync.currentStatus.asFlow().first { it.downloadError != null } }
+                assertEquals(listOf(listOf("0")), store.powerSync.rows("SELECT count(*) FROM ps_data__titles"))
+                assertEquals(listOf(listOf("0")), store.powerSync.rows("SELECT count(*) FROM quay_titles"))
+
+                store.powerSync.execute("DROP TRIGGER killed")
+                store.awaitTitles(12)
+                store.assertInStep()
+            }
+            server.close()
+        }
+
+    @Test
+    fun `progress saved before the first sync shows at once, and stays`() = withTempDir { dir ->
+        val server = FakeSyncServer().apply { putLibrary(films = 10, shows = 2) }
+        val saved = withStore(dir) { store ->
+            OfflineFirstProgressRepository(store.session.database)
+                .saveProgress(TEST_PROFILE, TitleId("film-2"), null, 60.0, 6_000.0, false, now)
+                .also { assertEquals(it, store.progress().single().id) }
+        }
+        server.put(
+            "progress",
+            saved,
+            "profile_id" to TEST_PROFILE.value,
+            "title_id" to "film-2",
+            "position_seconds" to 60.0,
+            "duration_seconds" to 6_000.0,
+            "watched" to false,
+            "updated_at" to "2026-12-20 12:00:00+00",
+        )
+        withSyncedStore(dir, server) { store ->
+            store.awaitTitles(12)
+            store.assertInStep()
+            assertEquals(saved, store.progress().single().id)
+        }
+        server.close()
+    }
+
+    @Test
+    fun `they follow a sync that replaces every row of a table`() = withSyncedStore { server, store ->
+        store.awaitTitles(12)
+        store.setPaused(true)
+        repeat(10) { server.remove("titles", "film-$it") }
+        repeat(2) { server.remove("titles", "show-$it") }
+        listOf("a-film", "g-film", "z-film").forEach { server.putTitle(it, "movie", 700, "Film $it") }
+        store.setPaused(false)
+        store.awaitTitles(3)
+        store.assertInStep()
     }
 
     @Test

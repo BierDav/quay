@@ -9,6 +9,9 @@ import com.powersync.PowerSyncDatabase
  * the app versions before Room, so going back to one of those loses nothing. Triggers copy each change into the Room
  * table within the transaction that makes it, whoever makes it: a sync, a local write or a sign-out.
  *
+ * A trigger costs several times what the row itself does, so while a sync fills an empty table it copies nothing:
+ * the whole table is copied at once when that sync ends, still in its transaction.
+ *
  * @property values the SQL of each of [columns], reading from the row alias passed in, such as `new.`.
  */
 internal class LocalTable(
@@ -28,13 +31,16 @@ internal class LocalTable(
         val upsert = "INSERT INTO $name (${columns.joinToString()}) VALUES (${values("new.").joinToString()}) " +
             "ON CONFLICT(id) DO UPDATE SET " +
             columns.filter { it != "id" }.joinToString { "$it = excluded.$it" }
+        val hasRows = "EXISTS (SELECT 1 FROM $name)"
         mapOf(
-            "INSERT" to upsert,
-            "UPDATE" to upsert,
-            "DELETE" to "DELETE FROM $name WHERE id = old.id",
+            "insert" to "INSERT ON $source WHEN $hasRows OR NOT powersync_in_sync_operation() BEGIN $upsert",
+            "update" to "UPDATE ON $source BEGIN $upsert",
+            "delete" to "DELETE ON $source BEGIN DELETE FROM $name WHERE id = old.id",
+            // The last thing PowerSync writes when it applies a sync.
+            "sync" to "INSERT ON ps_sync_state WHEN NOT $hasRows BEGIN $fill",
         ).entries.associate { (change, copy) ->
-            val trigger = "$name$TRIGGER_INFIX${change.lowercase()}"
-            trigger to "CREATE TRIGGER $trigger AFTER $change ON $source BEGIN $copy; END"
+            val trigger = "$name$TRIGGER_INFIX$change"
+            trigger to "CREATE TRIGGER $trigger AFTER $copy; END"
         }
     }
 }
