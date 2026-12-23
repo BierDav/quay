@@ -14,13 +14,13 @@ generate: ## Regenerate sqlc queries, OpenAPI spec, PowerSync/Room schemas, and 
 	cd server && sqlc generate
 	cd server && go run ./cmd/quay openapi -o ../api/openapi.yaml
 	cd server && go run ./cmd/schemagen
-	cd client && ./gradlew :core:api:openApiGenerate :core:data:copyRoomSchemas
+	cd client && ./gradlew :core:api:openApiGenerate :core:data:kspKotlinJvm :core:data:copyRoomSchemas
 
 check-generated: ## Verify all generated artifacts are up to date (zero drift)
 	cd server && sqlc generate
 	cd server && go run ./cmd/quay openapi -o ../api/openapi.yaml
 	cd server && go run ./cmd/schemagen --check
-	cd client && ./gradlew :core:data:copyRoomSchemas
+	cd client && ./gradlew :core:data:kspKotlinJvm :core:data:copyRoomSchemas
 	git diff --exit-code -- server/internal/store/sqlcgen api/openapi.yaml $(CLIENT_GENERATED)
 	test -z "$$(git status --porcelain -- server/internal/store/sqlcgen api/openapi.yaml $(CLIENT_GENERATED))"
 
