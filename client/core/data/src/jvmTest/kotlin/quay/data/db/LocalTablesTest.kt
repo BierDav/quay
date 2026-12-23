@@ -110,6 +110,43 @@ class LocalTablesTest {
         server.close()
     }
 
+    /**
+     * A new profile's first progress and watchlist entry come from another device, long after its first sync left
+     * those tables empty. Only the trigger on `ps_sync_state` copies them, so this fails should a later PowerSync no
+     * longer write that table last, or update its row where it now replaces it.
+     */
+    @Test
+    fun `the first row of a table comes with a later sync than the first`() = withSyncedStore { server, store ->
+        store.awaitTitles(12)
+        val database = store.session.database
+        database.watch { progress().ofProfile(TEST_PROFILE) }.test {
+            assertEquals(emptyList(), awaitItem())
+            server.put(
+                "progress",
+                "slot",
+                "profile_id" to TEST_PROFILE.value,
+                "title_id" to "film-2",
+                "position_seconds" to 60.0,
+                "watched" to false,
+                "updated_at" to "2026-12-20 12:00:00+00",
+            )
+            assertEquals("slot", awaitItem().single().id)
+        }
+        database.watch { preferences().ofProfile(TEST_PROFILE) }.test {
+            assertEquals(emptyList(), awaitItem())
+            server.put(
+                "title_preferences",
+                "preference",
+                "profile_id" to TEST_PROFILE.value,
+                "title_id" to "film-2",
+                "watchlisted" to true,
+                "updated_at" to "2026-12-20 12:00:00+00",
+            )
+            assertEquals(TitleId("film-2"), awaitItem().single().titleId)
+        }
+        store.assertInStep()
+    }
+
     @Test
     fun `they follow a sync that replaces every row of a table`() = withSyncedStore { server, store ->
         store.awaitTitles(12)
