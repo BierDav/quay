@@ -28,10 +28,27 @@ internal data class HlsVariant(
 /** An alternative rendition of a master playlist (`#EXT-X-MEDIA`): an audio track or subtitles. */
 internal data class HlsRendition(val type: String, val groupId: String?, val uri: String)
 
-internal data class HlsMaster(val variants: List<HlsVariant>, val renditions: List<HlsRendition>)
+/**
+ * With surround sound, [variants] has every video playlist twice: with the stereo tracks, and with the surround ones
+ * ([Hls.SURROUND_GROUP]).
+ */
+internal data class HlsMaster(val variants: List<HlsVariant>, val renditions: List<HlsRendition>) {
+    /** How many renditions of the picture there are to choose from. */
+    val videoRenditions: Int get() = variants.distinctBy { it.uri }.size
+
+    /**
+     * What the smaller of Quay's two renditions of the picture takes with any sound a player may pick with it. Null
+     * when there is only one rendition.
+     */
+    val fallbackBandwidth: Long?
+        get() = variants.filter { it.uri == "fallback.m3u8" }.maxOfOrNull { it.bandwidth }?.takeIf { it > 0 }
+}
 
 /** Reads and rewrites the HLS playlists Quay's server packages (fMP4 segments, audio renditions, WebVTT subtitles). */
 internal object Hls {
+    /** The group the server lists surround sound in when asked to ([masterAddress]). */
+    const val SURROUND_GROUP = "group_surround"
+
     private val uriAttribute = Regex("""URI="([^"]*)"""")
 
     fun isMaster(text: String): Boolean = text.lineSequence().any { it.trim().startsWith("#EXT-X-STREAM-INF") }
@@ -93,7 +110,8 @@ internal object Hls {
     /**
      * Whether [new] is [old] as it is now: the same text, a growing playlist that lists more segments after the same
      * ones (and may have ended since), or a master playlist that retains the existing variant and rendition URIs.
-     * A package can gain subtitles when it finishes or a smaller video variant after backfill.
+     * A package can gain subtitles when it finishes or a smaller video variant after backfill, and the surround tracks
+     * come and go with whether this device asks for them.
      */
     fun continues(old: String, new: String): Boolean {
         if (old == new) return true
@@ -102,7 +120,8 @@ internal object Hls {
             val before = parseMaster(old)
             val after = parseMaster(new)
             return after.variants.map { it.uri }.containsAll(before.variants.map { it.uri }) &&
-                after.renditions.map { it.uri }.containsAll(before.renditions.map { it.uri })
+                after.renditions.map { it.uri }
+                    .containsAll(before.renditions.filter { it.groupId != SURROUND_GROUP }.map { it.uri })
         }
         val before = parseMedia(old)
         val after = parseMedia(new)
@@ -154,6 +173,23 @@ internal object Hls {
         }
         return out.joinToString("\n")
     }
+}
+
+/**
+ * Minimum measured bandwidth for surround sound, in bits per second. Surround adds up to 0.6 Mbit/s.
+ * Some players keep the same audio even when they switch to the smaller picture on a slow connection.
+ */
+const val SURROUND_BANDWIDTH = 5_000_000L
+
+/** The master playlist at [url], optionally with both stereo and surround tracks and a retry variant. */
+fun masterAddress(url: String, surround: Boolean, failover: Boolean = false): String =
+    masterAddress(url, if (surround) "true" else "", failover)
+
+/** [sound] can also request one group of codecs that the browser supports (see surround.mjs). */
+fun masterAddress(url: String, sound: String, failover: Boolean = false): String {
+    val query = listOfNotNull("surround=$sound".takeIf { sound.isNotEmpty() }, "failover=true".takeIf { failover })
+    val clean = url.substringBefore('#')
+    return if (query.isEmpty()) url else clean + (if ('?' in clean) '&' else '?') + query.joinToString("&")
 }
 
 /** [ref] resolved against [base] the way a player resolves a playlist's URIs. */

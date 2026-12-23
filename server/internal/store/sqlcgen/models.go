@@ -306,6 +306,8 @@ type Video struct {
 	Crop          *model.VideoCrop
 	CropCheckedAt *time.Time
 	LivePackaging *bool
+	// quay:type=VideoStorage
+	Storage *model.VideoStorage
 }
 
 type VideoArchive struct {
@@ -324,6 +326,15 @@ type VideoArchiveEntry struct {
 	Name       string
 	ByteOffset int64
 	SizeBytes  int64
+}
+
+type VideoConversion struct {
+	VideoID    uuid.UUID
+	Attempts   int32
+	LeaseID    *uuid.UUID
+	LeaseUntil *time.Time
+	Error      *string
+	CreatedAt  time.Time
 }
 
 type VideoFallback struct {

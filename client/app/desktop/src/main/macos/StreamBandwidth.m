@@ -1,6 +1,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 
 // Keeps a stream on Quay's smaller rendition while the larger one would stall it: right after a seek, and once
 // requests time out.
@@ -9,6 +10,9 @@
 // passes even for the smaller rendition. AVPlayer then tries the larger one, which needs several times the
 // bandwidth, and what it asked for and gave up on still holds up everything after it: playback stands still although
 // the connection would do for the smaller rendition.
+//
+// It also notes how fast streams arrive. AVPlayer decides between surround and stereo sound when it opens a stream and
+// never goes back on it, so the next one is opened without surround sound if the connection is too slow for that.
 
 /** A request that times out with this much still buffered costs nothing yet: AVPlayer may ask again. */
 static const double AmpleSeconds = 10.0;
@@ -96,14 +100,23 @@ void QuayHoldForSeek(AVPlayer *player, double bandwidth, double target) {
 
 /**
  * The bandwidth of the smaller of [asset]'s two renditions; 0 for any other stream. One with more, such as a
- * trailer's, has steps in between that AVPlayer takes on its own.
+ * trailer's, has steps in between that AVPlayer takes on its own. With surround sound, each rendition is listed again
+ * with that: the smaller one with it is then the one to hold to, and leaves out the larger one with either sound.
  */
 static double smallerOfTwo(AVURLAsset *asset) {
-    NSMutableSet<NSNumber *> *rates = [NSMutableSet set];
+    NSMutableDictionary<NSSet *, NSMutableSet<NSNumber *> *> *ratesBySound = [NSMutableDictionary dictionary];
     for (AVAssetVariant *variant in asset.variants) {
-        if (variant.videoAttributes && variant.peakBitRate > 0) [rates addObject:@(variant.peakBitRate)];
+        if (!variant.videoAttributes || variant.peakBitRate <= 0) continue;
+        NSSet *sound = [NSSet setWithArray:variant.audioAttributes.formatIDs ?: @[]];
+        if (!ratesBySound[sound]) ratesBySound[sound] = [NSMutableSet set];
+        [ratesBySound[sound] addObject:@(variant.peakBitRate)];
     }
-    return rates.count == 2 ? [[rates valueForKeyPath:@"@min.self"] doubleValue] : 0;
+    double bandwidth = 0;
+    for (NSSet<NSNumber *> *rates in ratesBySound.allValues) {
+        if (rates.count != 2) return 0;
+        bandwidth = MAX(bandwidth, [[rates valueForKeyPath:@"@min.self"] doubleValue]);
+    }
+    return bandwidth;
 }
 
 /**
@@ -118,8 +131,38 @@ static BOOL justTimedOut(AVPlayerItem *item) {
     return NO;
 }
 
+/** See QuayStreamBandwidth. */
+static _Atomic double streamBandwidth;
+
+/** An item says how fast it loads once it loaded this much: the first requests spend most of their time waiting. */
+static const long long MeasurableBytes = 1000000;
+
+// Set on an item while its bandwidth is followed, and NO once a request of it timed out.
+static char followedKey;
+
+/** The bandwidth the last stream from the network reached, or 0; see MacPip.streamBandwidth. */
+double QuayStreamBandwidth(void) { return atomic_load(&streamBandwidth); }
+
+static void followBandwidth(AVPlayerItem *item) {
+    if (![objc_getAssociatedObject(item, &followedKey) boolValue]) return;
+    AVPlayerItemAccessLogEvent *event = item.accessLog.events.lastObject;
+    // What the stream cache serves from this Mac says nothing about the connection.
+    BOOL remote = event.URI && ![[NSURL URLWithString:event.URI].host isEqual:@"127.0.0.1"];
+    if (remote && event.observedBitrate > 0 && event.numberOfBytesTransferred >= MeasurableBytes) {
+        atomic_store(&streamBandwidth, event.observedBitrate);
+    }
+    __weak AVPlayerItem *weakItem = item;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        AVPlayerItem *current = weakItem;
+        if (current) followBandwidth(current);
+    });
+}
+
 static void holdForTrouble(AVPlayerItem *item) {
     if (!justTimedOut(item)) return;
+    // However fast it is at other times.
+    atomic_store(&streamBandwidth, 1);
+    objc_setAssociatedObject(item, &followedKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     QuayBandwidthHold *hold = objc_getAssociatedObject(item, &holdKey);
     if (hold.troubledAt > 0) {
         hold.troubledAt = CACurrentMediaTime();
@@ -139,12 +182,21 @@ static void holdForTrouble(AVPlayerItem *item) {
     }];
 }
 
-/** Watches every stream this app plays for requests that time out, which AVPlayer notes in the item's error log. */
+/** Watches every stream this app plays: how fast it arrives, and requests that time out, both of which AVPlayer logs. */
 __attribute__((constructor)) static void watchStreams(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemNewErrorLogEntryNotification
                                                     object:nil
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
         if ([note.object isKindOfClass:AVPlayerItem.class]) holdForTrouble(note.object);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemNewAccessLogEntryNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) {
+        AVPlayerItem *item = note.object;
+        if (![item isKindOfClass:AVPlayerItem.class] || objc_getAssociatedObject(item, &followedKey)) return;
+        objc_setAssociatedObject(item, &followedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        followBandwidth(item);
     }];
 }

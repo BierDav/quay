@@ -12,6 +12,7 @@ import quay.data.model.TitleKind
 import quay.data.model.Track
 import quay.data.model.VideoInfo
 import quay.data.model.VideoState
+import quay.data.model.VideoStorage
 import kotlin.time.Instant
 
 private val dbJson = Json {
@@ -82,6 +83,16 @@ private val videoInfoAdapter = object : ColumnAdapter<VideoInfo, String> {
     override fun encode(value: VideoInfo): String = json.encode(value)
 }
 
+/** Sizes are a nicety as well: a row they can't be read from counts as not added up yet. */
+private val videoStorageAdapter = object : ColumnAdapter<VideoStorage, String> {
+    private val json = jsonAdapter(VideoStorage.serializer())
+
+    override fun decode(databaseValue: String): VideoStorage =
+        runCatching { json.decode(databaseValue) }.getOrDefault(VideoStorage())
+
+    override fun encode(value: VideoStorage): String = json.encode(value)
+}
+
 fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
     driver = driver,
     episodesAdapter = Episodes.Adapter(
@@ -126,6 +137,7 @@ fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
         videoAdapter = videoInfoAdapter,
         audioAdapter = trackListAdapter,
         subtitlesAdapter = trackListAdapter,
+        storageAdapter = videoStorageAdapter,
         created_atAdapter = InstantAdapter,
         updated_atAdapter = InstantAdapter,
     ),

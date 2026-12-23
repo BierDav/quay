@@ -34,8 +34,9 @@ type playbackOutput struct {
 type streamInput struct {
 	Token string `path:"token" doc:"Playback token from the authenticated playback operation."`
 	File  string `path:"file" doc:"Relative HLS package filename."`
-	// serveStreamFile reads it, as it answers before Huma parses the input.
-	Failover bool `query:"failover" doc:"For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."`
+	// serveStreamFile reads these, as it answers before Huma parses the input.
+	Surround string `query:"surround" enum:"true,only,ac3,eac3" doc:"For the master playlist: true also lists the surround sound of the package, for players that can decode it or pass it on, over a connection that carries it. With only, no audio track that has surround sound is listed in stereo too, for players that would pick that. With ac3 or eac3, that goes for packages whose surround sound is all in this codec, and others are listed in stereo. Without it, only stereo."`
+	Failover bool   `query:"failover" doc:"For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."`
 }
 
 var streamFilePattern = regexp.MustCompile("^[a-zA-Z0-9_-]+[.](m3u8|mp4|m4s|vtt)$")
@@ -162,8 +163,8 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Server-Timing", "quay-open;dur="+strconv.FormatInt(opened.Milliseconds(), 10))
-		if file == "master.m3u8" && ctx.Query("failover") == "true" {
-			master, readErr := media.FailoverMaster(object)
+		if file == "master.m3u8" {
+			master, readErr := media.MasterFor(object, media.Sound(ctx.Query("surround")), ctx.Query("failover") == "true")
 			if readErr != nil {
 				_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "stream file is unavailable")
 				return

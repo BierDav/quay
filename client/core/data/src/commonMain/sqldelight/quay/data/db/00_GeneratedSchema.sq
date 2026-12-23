@@ -151,6 +151,7 @@ CREATE TABLE videos (
     video TEXT AS quay.data.model.VideoInfo,
     audio TEXT AS kotlin.collections.List<quay.data.model.Track> NOT NULL,
     subtitles TEXT AS kotlin.collections.List<quay.data.model.Track> NOT NULL,
+    storage TEXT AS quay.data.model.VideoStorage,
     created_at TEXT AS kotlin.time.Instant NOT NULL,
     updated_at TEXT AS kotlin.time.Instant NOT NULL
 );
