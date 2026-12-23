@@ -64,6 +64,7 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
     @Volatile private var closed = false
 
     /** Runs [query] once. */
+    @Suppress("TooGenericExceptionCaught") // Platform drivers report a closed connection with different exceptions.
     suspend fun <T> read(query: suspend QuayDatabase.() -> T): T = try {
         room.query()
     } catch (failure: Exception) {
