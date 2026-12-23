@@ -31,7 +31,7 @@ func (q *Queries) DeferThumbnails(ctx context.Context, arg DeferThumbnailsParams
 }
 
 const findThumbnailJob = `-- name: FindThumbnailJob :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging FROM videos v
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, v.storage FROM videos v
 LEFT JOIN video_thumbnails t ON t.video_id = v.id AND t.package_prefix = v.s3_prefix
 LEFT JOIN video_archives a ON a.video_id = v.id
 WHERE v.state = 'ready' AND v.s3_prefix <> '' AND t.published_at IS NULL
@@ -76,6 +76,7 @@ func (q *Queries) FindThumbnailJob(ctx context.Context) (FindThumbnailJobRow, er
 		&i.Video.Crop,
 		&i.Video.CropCheckedAt,
 		&i.Video.LivePackaging,
+		&i.Video.Storage,
 	)
 	return i, err
 }
