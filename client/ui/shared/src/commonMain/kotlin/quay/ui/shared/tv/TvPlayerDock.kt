@@ -188,9 +188,9 @@ private fun ReturnFocusToPages(dock: TvPlayerDock, pages: FocusRequester) {
             // A frame on, once the player has let focus go.
             withFrameNanos {}
             // The page on top knows its own item. The group of all pages only knows that a page had focus, not which
-            // item in it, and would start at the first one, on the rail.
-            val restored = host?.lastInPage == true && host.restorePage?.invoke() == true
-            if (!restored) runCatching { pages.requestFocus() }
+            // item in it, and would start at the first one, on the rail. If the rail itself had focus, that group's
+            // restorer sends the page's request there.
+            if (host?.restorePage?.invoke() != true) runCatching { pages.requestFocus() }
         }
     }
 }

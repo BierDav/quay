@@ -150,6 +150,24 @@ class PlayerKeyboardTest {
         }
 
     @Test
+    fun `moving up and down between the controls keeps them up`() =
+        runDesktopComposeUiTest(WIDTH, HEIGHT, testTimeout = 6.minutes) {
+            showPlayer(TvRemote())
+            press(Key.DirectionUp)
+            assertEquals("Pause", focusedLabel(), "Up focuses the play button")
+            for ((key, control) in listOf(Key.DirectionDown to "Seek", Key.DirectionUp to "Pause")) {
+                // Shortly before the controls would hide, and on until after they would have.
+                idle(HUD_ALMOST_HIDDEN_MS)
+                press(key)
+                assertEquals(control, focusedLabel(), "the remote moves between the controls")
+                idle(HUD_TIMEOUT_MS - HUD_ALMOST_HIDDEN_MS)
+                assertEquals(control, focusedLabel(), "the controls stay up for a while after the last key")
+            }
+            idle(HUD_TIMEOUT_MS)
+            assertEquals(0, onAllNodesWithContentDescription("Pause").fetchSemanticsNodes().size, "then they hide")
+        }
+
+    @Test
     fun `docking the player while its controls show plays on`() =
         runDesktopComposeUiTest(WIDTH, HEIGHT, testTimeout = 6.minutes) {
             var docked by mutableStateOf(false)
@@ -245,6 +263,7 @@ class PlayerKeyboardTest {
         const val DURATION_MS = 2 * 60 * 60 * 1_000L
         const val START_MS = 12 * 60 * 1_000L
         const val HUD_TIMEOUT_MS = 3_500L
+        const val HUD_ALMOST_HIDDEN_MS = 2_600L
         const val TICK_MS = 300L
 
         /** How often the test's clock draws a frame. */
