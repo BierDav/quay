@@ -319,7 +319,7 @@ private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen
 
 /** Quay's pages, one after the other in the same run. */
 @Suppress("LongMethod") // One page after the other.
-private fun pages(tv: Tv, sync: FakeSync) {
+private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     val down = listOf(Key.DirectionDown)
     page(tv, "Home opens for the profile", null) {
         tv.waitForText("Bob")
@@ -365,6 +365,7 @@ private fun pages(tv: Tv, sync: FakeSync) {
         tv.picture("14-episodes")
         tv.back()
     }
+    nextEpisodes(tv, server)
     page(tv, "Search finds something", "Search") {
         tv.waitForText("Trending now")
         tv.picture("15-search")
@@ -390,6 +391,58 @@ private fun pages(tv: Tv, sync: FakeSync) {
         tv.picture("19-category")
         tv.back()
         tv.goTo("Im Trend", down)
+    }
+}
+
+/** From Home, plays the series from its first episode to its last. */
+private fun nextEpisodes(tv: Tv, server: FakeQuay) {
+    val player = tv.player
+    // The credits are the last 20 seconds: nobody marked them.
+    val beforeCredits = DURATION_MS - 21_000
+    page(tv, "in the credits, the next episode starts by itself", "Home") {
+        tv.goTo("Harbour", listOf(Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitForText("Low tide")
+        tv.goTo("High tide", listOf(Key.DirectionDown))
+        val before = player.opened
+        tv.press(Key.Enter)
+        tv.waitFor("first episode") { player.opened == before + 1 && player.playing && player.positionMs > 1_000 }
+        player.playedTo(beforeCredits)
+        tv.waitForText("Next episode")
+        tv.picture("21-next-episode")
+        tv.waitFor("second episode") { player.opened == before + 2 && player.playing && player.positionMs in 1_000..60_000 }
+    }
+    page(tv, "with autoplay turned off, the next episode waits", null) {
+        val before = player.opened
+        tv.media("XF86AudioPause")
+        tv.press(Key.DirectionDown)
+        tv.waitFor("focus on Play") { tv.focused() == "Play" }
+        tv.goTo("Playback settings", listOf(Key.DirectionUp, Key.DirectionRight, Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("Autoplay")
+        tv.goTo("Next episode", listOf(Key.DirectionDown))
+        tv.picture("22-autoplay-on")
+        tv.press(Key.Enter)
+        tv.waitFor("saved setting") { server.RequestCount("putProfileSettings") == 1 }
+        val body: String = server.Bodies("putProfileSettings")
+        check("\"autoplayNext\":false" in body) { "sent: $body" }
+        tv.frames(20)
+        tv.picture("23-autoplay-off")
+        tv.back()
+        tv.media("XF86AudioPlay")
+        player.playedTo(beforeCredits)
+        tv.waitForText("Next episode")
+        // It would count down for five seconds.
+        tv.frames(8_000 / FRAME_MS)
+        tv.picture("24-next-episode-waits")
+        expect(before, player.opened, "streams opened")
+        expect(true, player.playing, "the credits play")
+        tv.goTo("Next episode", listOf(Key.DirectionRight, Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitFor("third episode") { player.opened == before + 1 && player.playing }
+        tv.media("XF86AudioStop")
+        tv.waitFor("closed player") { !player.isOpen }
+        tv.back()
     }
 }
 
@@ -596,7 +649,7 @@ fun main(args: Array<String>) {
     }
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
-    withTv(server.Url, data, pictures) { tv -> pages(tv, sync) }
+    withTv(server.Url, data, pictures) { tv -> pages(tv, sync, server) }
     server.Dispose()
     sync.Dispose()
     if (args.size < 3) {

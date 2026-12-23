@@ -5,7 +5,8 @@ import tvscene.ScenePlayerState
 import tvscene.SceneTextInput
 import tvscene.SceneTrack
 
-private const val DURATION_MS = 7_200_000L
+/** Of every video. */
+internal const val DURATION_MS = 7_200_000L
 
 /** The TV host with a player that has no video: a clock which runs while it plays, two audio and two subtitle tracks. */
 internal class FakePlayer : SceneHost {
@@ -64,6 +65,14 @@ internal class FakePlayer : SceneHost {
             7 -> subtitle = command.track
         }
     }
+
+    /** As if it had played until there. */
+    fun playedTo(milliseconds: Long) {
+        positionMs = milliseconds
+    }
+
+    /** How many streams it got so far. */
+    val opened: Int get() = asked.count { it.startsWith("open ") }
 
     /** Once a frame. The TV says how it stands a few times a second. */
     fun frame(milliseconds: Int) {

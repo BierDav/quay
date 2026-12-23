@@ -8,7 +8,7 @@ public static class TestLibrary
 {
     // The film that the fake server's Home shows first.
     const string Film = "01950000-0000-7000-8000-000000000101", Series = "01950000-0000-7000-8000-000000000102";
-    const string Bob = "01950000-0000-7000-8000-000000000002";
+    const string Alice = "01950000-0000-7000-8000-000000000001", Bob = "01950000-0000-7000-8000-000000000002";
     const string Time = "2026-12-13 04:00:00+00";
 
     /// <param name="artwork">Whether the titles have pictures: the app asks TMDB for them, unless the test sends it elsewhere.</param>
@@ -39,6 +39,20 @@ public static class TestLibrary
     /// <summary>The film gets a text that is much longer.</summary>
     public static void ChangeOverview(FakeSync.FakeSync sync) => Title(sync, Film, "movie", 603, "The Matrix",
         "A hacker learns the truth, and then that there is a good deal more of it than anybody would have thought.", artwork: false);
+
+    /// <summary>The row of <paramref name="user"/>, "alice" or "bob", as the server keeps it once they chose whether the next episode starts by itself.</summary>
+    public static void Profile(FakeSync.FakeSync sync, string user, bool autoplayNext)
+    {
+        // Each change has its own time, by which the app knows that its choice has come back.
+        var data = new JsonObject
+        {
+            ["username"] = user, ["display_name"] = user, ["autoplay_next"] = autoplayNext ? 1 : 0, ["created_at"] = Time,
+            ["updated_at"] = $"2026-12-13 04:00:{Interlocked.Increment(ref _changes):00}+00",
+        };
+        sync.Put("profile:" + user, "profiles", user == "bob" ? Bob : Alice, data.ToJsonString());
+    }
+
+    static int _changes;
 
     static void Title(FakeSync.FakeSync sync, string id, string kind, int tmdb, string name, string overview, bool artwork) => Put(sync, "library", "titles", id, new()
     {
