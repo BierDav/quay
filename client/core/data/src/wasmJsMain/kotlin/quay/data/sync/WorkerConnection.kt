@@ -4,6 +4,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import com.powersync.db.driver.SQLiteConnectionLease
 import com.powersync.db.driver.SQLiteConnectionPool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -62,6 +63,9 @@ internal class WorkerConnection private constructor(
         return columnNames.getOrPut(sql.replace(PAGE, "")) {
             withLease(begins = false) { lease ->
                 lease.usePreparedAsync("SELECT * FROM ($sql) LIMIT 0") { statement ->
+                    // Room generates anonymous parameters. The worker checks their count even for a zero-row
+                    // metadata query, before Room binds the real values on the statement it will read.
+                    repeat(sql.count { it == '?' }) { statement.bindNull(it + 1) }
                     statement.step()
                     List(statement.getColumnCount(), statement::getColumnName)
                 }
@@ -98,7 +102,7 @@ internal class WorkerConnection private constructor(
         }
         return try {
             HeldLease(lent.await(), done)
-        } catch (cancelled: Throwable) {
+        } catch (cancelled: CancellationException) {
             done.complete(Unit)
             throw cancelled
         }
