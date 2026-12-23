@@ -16,8 +16,12 @@ internal object DotKtBugs {
         .takeIf { RuntimeFeature.IsDynamicCodeSupported && RuntimeInformation.ProcessArchitecture == Architecture.X64 }
 }
 
+/** Only tests whose name contains this run, when it is set. */
+private val only: String? = System.Environment.GetEnvironmentVariable("QUAY_TEST")
+
 /** Runs [body] with a new directory for its files and prints how it went. */
 internal fun test(name: String, bug: DotKtBug? = null, body: suspend (dir: String) -> Unit) {
+    if (only != null && !name.contains(only)) return
     val dir = System.IO.Directory.CreateTempSubdirectory("quay-clr-").FullName
     val failure = try {
         runBlocking { withTimeout(30.seconds) { body(dir) } }

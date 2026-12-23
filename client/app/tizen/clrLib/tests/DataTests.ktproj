@@ -1,6 +1,6 @@
 <Project Sdk="DotKt.Sdk">
   <!--
-    The SQLDelight port, its driver and the PowerSync façade, run against Quay's own generated QuayDatabase and
+    The SQLDelight port and PowerSync's SDK, run against a fake sync service (FakeSync/) and Quay's own generated QuayDatabase and
     repositories. A plain program instead of a test framework, so that the same tests also run compiled ahead of time:
       dotnet run      -c Release
       dotnet publish  -c Release -r <rid> -p:PublishAot=true, then run the binary
@@ -14,7 +14,7 @@
     <_CoreData>$(QuayClientDir)core/data/</_CoreData>
   </PropertyGroup>
   <ItemGroup>
-    <KotlinCompile Remove="Aot/**" />
+    <KotlinCompile Remove="Aot/**;FakeSync/**" />
     <KotlinCompile Include="$(_CoreData)build/generated/sqldelight/code/QuayDatabase/commonMain/**/*.kt" />
     <!-- What of core/data needs neither ktor, koin nor core/api. -->
     <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/db/*.kt" />
@@ -28,7 +28,9 @@
     <ProjectReference Include="../SqlDelight/SqlDelight.ktproj" />
     <ProjectReference Include="../Sqlite/Sqlite.ktproj" />
     <ProjectReference Include="../PowerSync/PowerSync.ktproj" />
+    <ProjectReference Include="FakeSync/FakeSync.csproj" />
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
   </ItemGroup>
+  <Import Project="../../eng/PowerSyncCore.targets" />
 </Project>

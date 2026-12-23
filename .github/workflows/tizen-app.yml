@@ -100,7 +100,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
-          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - uses: actions/download-artifact@v4
         with: { name: tools, path: client/app/tizen }
       - name: Install the linker
@@ -124,7 +124,7 @@ jobs:
           grep -E 'AotRoots:|NativeAOT:' build.log; ls -l out
           mkdir lib && cp out/*.so lib/
           if [ ${{ matrix.rid }} = linux-armel ]; then
-            dotnet publish clrLib/tests/Aot -c Release -o data "${options[@]}" -p:OwnSqlite=true > build.log 2>&1 \
+            dotnet publish clrLib/tests/Aot -c Release -o data "${options[@]}" > build.log 2>&1 \
               || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; exit 1; }
           fi
       - name: Check that the TV can load the libraries
@@ -176,7 +176,7 @@ jobs:
           mkdir build pack && tar -xzf rootfs-build.tar.gz -C build
           gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
           dotnet publish tests/Screens/Aot -c Release -o screens -r linux-arm -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build \
-            -p:OwnSqlite=true -p:SkikoDir=$PWD/artifacts/skiko/linux-armel -p:QuayOnlyAvailablePackages=true > build.log 2>&1 \
+            -p:SkikoDir=$PWD/artifacts/skiko/linux-armel -p:QuayOnlyAvailablePackages=true > build.log 2>&1 \
             || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; eng/report-errors.py build.log all; exit 1; }
           cp artifacts/skiko/linux-armel/libskiko.so screens/ && ls -l screens
       - uses: actions/cache@v4
@@ -203,10 +203,10 @@ jobs:
         with: { name: pages-linux-armel, path: client/app/tizen/pictures }
 
   test:
-    name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }})
+    name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }}${{ matrix.from && format(', updated from {0}', matrix.from) || '' }})
     needs: library
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -215,6 +215,8 @@ jobs:
           # Tizen's .NET, and nothing else an app may want.
           - { rid: linux-armel }
           - { rid: linux-armel, system: true }
+          # The published version signs in, and this one goes on with its data.
+          - { rid: linux-armel, from: ci-clr-quay-0.2.0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -249,16 +251,21 @@ jobs:
         with: { name: data-linux-armel, path: client/app/tizen/data }
       # With this computer's time zones: from Tizen's files .NET gets Chile's day of 25 hours wrong (docs/tizen-dotnet.md).
       - name: Test the data layer, with the SQLite that the library contains
-        if: matrix.rid == 'linux-armel' && !matrix.system
+        if: matrix.rid == 'linux-armel' && !matrix.system && !matrix.from
         run: |
           chmod +x qemu-arm data/DataTestsAot
           timeout 600 ./qemu-arm -L /tmp/tizen9 data/DataTestsAot
       - name: Test
         if: ${{ !cancelled() }}
-        run: app/test/run.sh ${{ matrix.rid }} lib out-test pictures
+        run: |
+          if [ -n "${{ matrix.from }}" ]; then
+            gh release download "${{ matrix.from }}" -R BierDav/dotktx.compose.tizen -p Quay.tpk -O published.tpk
+            unzip -q published.tpk 'lib/*' -d published && export QUAY_FROM=$PWD/published/lib
+          fi
+          app/test/run.sh ${{ matrix.rid }} lib out-test pictures
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}", path: client/app/tizen/pictures }
+        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && '-update' || '' }}", path: client/app/tizen/pictures }
 
   tpk:
     name: TPK

@@ -28,8 +28,8 @@
   <ItemGroup>
     <Compile Include="$(_TizenHost)kotlin/SceneLib/Exports.cs;$(_TizenHost)src/TvScene/NativeSceneAbi.cs" LinkBase="Host" />
     <ProjectReference Include="../scene/QuayScene.ktproj" />
-    <!-- What kotlinx.serialization's functions without a serializer look up by name (AotRoots' README). -->
-    <TrimmerRootAssembly Include="Quay.Tizen;DotKt.Stdlib;DotKtX.Serialization.Core;DotKtX.Serialization.Json" />
+    <!-- What kotlinx.serialization's functions without a serializer look up by name (AotRoots' README); eng/AotRoots.targets has the rest. -->
+    <TrimmerRootAssembly Include="Quay.Tizen" />
   </ItemGroup>
 
   <!-- Strings, font and logo, under the paths Compose's resource reader asks for: the library doesn't know the TPK's folder. -->

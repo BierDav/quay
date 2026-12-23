@@ -20,6 +20,6 @@
   </ItemGroup>
   <Import Project="../../../eng/NativeAot.targets" />
   <Import Project="../../../artifacts/tizen-host/samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
-  <Import Project="../../../eng/Sqlite.targets" Condition="'$(OwnSqlite)' == 'true'" />
+  <Import Project="../../../eng/Sqlite.targets" />
   <Import Project="../../../eng/AotRoots.targets" />
 </Project>

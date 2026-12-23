@@ -24,13 +24,13 @@ import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.screens.ProfileChoice
 import kotlin.time.Duration.Companion.milliseconds
 
-private const val ALICE = "01950000-0000-7000-8000-000000000001"
-private const val BOB = "01950000-0000-7000-8000-000000000002"
+internal const val ALICE = "01950000-0000-7000-8000-000000000001"
+internal const val BOB = "01950000-0000-7000-8000-000000000002"
 
 /** One run of the app on a TV whose data folder is [dir], built with the address [builtIn]. */
-private class Tv(builtIn: String, dir: String, name: String = "Wohnzimmer") {
+internal class Tv(builtIn: String, dir: String, name: String = "Wohnzimmer") {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val host = ActiveProfileHost()
+    val host = ActiveProfileHost()
     private val runner = TvPairingRunner(scope)
     val auth = TizenAuth(host, QuayConnectionFactory(dir), ProfileStore(dir), ServerAddress(dir, builtIn), name)
 
@@ -52,9 +52,9 @@ private class Tv(builtIn: String, dir: String, name: String = "Wohnzimmer") {
     }
 }
 
-private suspend fun withTv(server: FakeQuay, dir: String, body: suspend (Tv) -> Unit) = withTv(server.Url, dir, body)
+internal suspend fun withTv(server: FakeQuay, dir: String, body: suspend (Tv) -> Unit) = withTv(server.Url, dir, body)
 
-private suspend fun withTv(builtIn: String, dir: String, body: suspend (Tv) -> Unit) {
+internal suspend fun withTv(builtIn: String, dir: String, body: suspend (Tv) -> Unit) {
     val tv = Tv(builtIn, dir)
     try {
         body(tv)
@@ -63,7 +63,7 @@ private suspend fun withTv(builtIn: String, dir: String, body: suspend (Tv) -> U
     }
 }
 
-private fun TizenAuth.signedIn() = state.value as? TizenAuthState.SignedIn ?: throw AssertionError("Not signed in: ${describe()}")
+internal fun TizenAuth.signedIn() = state.value as? TizenAuthState.SignedIn ?: throw AssertionError("Not signed in: ${describe()}")
 
 private fun TizenAuth.signedOut() = state.value as? TizenAuthState.SignedOut ?: throw AssertionError("Not signed out: ${describe()}")
 
