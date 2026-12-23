@@ -61,13 +61,36 @@ internal sealed partial class Program
             Handlers("start");
             var result = ((delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(library, "testport_watch_crashes"))();
             TestLog.Write(result == 0 ? 'I' : 'W', $"crashes are written down: {result}");
-            Handlers("recorder set");
+            if (!Handlers("recorder set").StartsWith("SEGV libtestport")) WatchBehindCoreClr(library);
         }
         catch (Exception e) { TestLog.Write('W', $"crashes are not written down: {e.Message}"); }
     }
 
+    /// <summary>
+    /// The TV's kernel keeps CoreCLR's handler for SEGV whatever anybody asks for. CoreCLR passes on what it can't explain to the handler
+    /// it has replaced, Samsung's; the recorder takes that one's place. Where CoreCLR keeps it is only known for this one version of it
+    /// (sigsegv_handler, the operand of its last calls), so it must look like that handler.
+    /// </summary>
+    private static unsafe void WatchBehindCoreClr(IntPtr library)
+    {
+        var coreClr = Convert.ToUInt32(File.ReadLines("/proc/self/maps").First(l => l.EndsWith("/libcoreclr.so")).Split('-')[0], 16);
+        var previous = (uint*)(coreClr + 0x43d474);
+        if (!File.ReadLines("/proc/self/maps").Any(l => l.Contains("rw-p") && Within(l, (uint)previous)) || !Place(*previous).StartsWith("libdotnet_plugin.so"))
+        {
+            TestLog.Write('W', "crashes are not written down: another CoreCLR");
+            return;
+        }
+        ((delegate* unmanaged[Cdecl]<int, uint*, void>)NativeLibrary.GetExport(library, "testport_after"))(11, previous);
+        TestLog.Write('I', $"crashes are written down behind CoreCLR: {Place(*previous)}");
+    }
+
+    private static bool Within(string map, uint address)
+    {
+        var range = map.Split(' ', 2)[0].Split('-');
+        return address >= Convert.ToUInt32(range[0], 16) && address < Convert.ToUInt32(range[1], 16);
+    }
+
     private static unsafe delegate* unmanaged[Cdecl]<int, uint*, uint*, int> _signal;
-    private static uint[]? _libraryHandler;
 
     /// <summary>Who gets a signal first, as the kernel and as the C library say.</summary>
     private static string Handlers(string when)
@@ -81,24 +104,16 @@ internal sealed partial class Program
         if (_signal == null) return "";
         var said = new List<string>();
         uint* kernel = stackalloc uint[5], c = stackalloc uint[40];
-        foreach (var (name, signal) in new[] { ("SEGV", 11), ("ABRT", 6), ("BUS", 7), ("FPE", 8), ("ILL", 4), ("RTMIN", 34) })
+        foreach (var (name, signal) in new[] { ("SEGV", 11), ("ABRT", 6), ("BUS", 7), ("FPE", 8), ("ILL", 4), ("RTMIN", 34), ("RTMIN+1", 35) })
         {
             _signal(signal, null, kernel);
             sigaction(signal, null, c);
             said.Add($"{name} {Place(kernel[0])} flags {kernel[1]:x}{(c[0] == kernel[0] ? "" : $", C says {Place(c[0])}")}");
-            if (signal == 11 && Place(kernel[0]).StartsWith("libtvscene")) _libraryHandler = new[] { kernel[0], kernel[1], kernel[2], kernel[3], kernel[4] };
         }
         said.Add($"sigaction is in {Place((uint)(int)dlsym(IntPtr.Zero, "sigaction"))}");
         var text = string.Join("; ", said);
         TestLog.Write('I', $"handlers, {when}: {text}");
         return text;
-    }
-
-    /// <summary>The library's own handler first again, as it was.</summary>
-    private static unsafe Answer LibraryFirst()
-    {
-        if (_libraryHandler == null) throw new CannotException("the library's handler was never the first");
-        fixed (uint* handler = _libraryHandler) return Answer.Text($"{_signal(11, handler, null)}: {Handlers("library first")}");
     }
 
     private static string Place(uint address)
@@ -108,9 +123,8 @@ internal sealed partial class Program
         foreach (var line in File.ReadLines("/proc/self/maps"))
         {
             var parts = line.Split(' ', 6);
-            var range = parts[0].Split('-');
-            if (Convert.ToUInt64(parts[2], 16) == 0) start = Convert.ToUInt32(range[0], 16);
-            if (address >= Convert.ToUInt32(range[0], 16) && address < Convert.ToUInt32(range[1], 16))
+            if (Convert.ToUInt64(parts[2], 16) == 0) start = Convert.ToUInt32(parts[0].Split('-')[0], 16);
+            if (Within(line, address))
                 return $"{(parts.Length > 5 ? System.IO.Path.GetFileName(parts[5].Trim()) : "?")}+0x{address - start:x}";
         }
         return $"0x{address:x}";
@@ -157,7 +171,6 @@ internal sealed partial class Program
         ("POST", "/play") => Play(),
         ("POST", "/faults") => Fault(request),
         ("GET", "/handlers") => Answer.Text(Handlers("asked").Replace("; ", "\n")),
-        ("POST", "/library-first") => LibraryFirst(),
         ("POST", "/key") => PressKey(request),
         ("POST", "/text") => TypeText(request),
         _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100", 404),
