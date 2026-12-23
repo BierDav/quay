@@ -88,7 +88,7 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
      * original title, whatever the accents and capitals. The best match comes first.
      */
     suspend fun searchTitles(text: String, limit: Int): List<FoundTitle> {
-        val words = text.map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter { it != "" }
+        val words = wordsOf(text)
         return if (words.isEmpty()) {
             emptyList()
         } else {
@@ -131,3 +131,20 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
     private fun cancellationIfClosed(failure: Throwable): Throwable =
         if (closed) CancellationException("The profile's database is closed", failure) else failure
 }
+
+/** Characters that belong to the letter before them, such as an accent typed on its own or a Hindi vowel sign. */
+private val MARKS =
+    setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK)
+
+/**
+ * The words in what someone typed to search for. A surrogate pair stays whole, whether it is a letter or an emoji:
+ * SQLite splits each word again as it split the titles, and knows. Half a pair would only break the statement.
+ */
+private fun wordsOf(text: String): List<String> = text.mapIndexed { index, char ->
+    val paired = when {
+        char.isHighSurrogate() -> text.getOrNull(index + 1)?.isLowSurrogate() == true
+        char.isLowSurrogate() -> text.getOrNull(index - 1)?.isHighSurrogate() == true
+        else -> false
+    }
+    if (paired || char.isLetterOrDigit() || char.category in MARKS) char else ' '
+}.joinToString("").split(' ').filter { it.isNotEmpty() }
