@@ -423,11 +423,16 @@ private fun playing(tv: Tv) {
         val before = player.positionMs
         tv.press(Key.DirectionDown)
         tv.waitFor("running clock") { tv.texts().any { it.startsWith("00:0") && !it.startsWith("00:00") } }
+        tv.waitFor("focus on Pause") { tv.focused() == "Pause" }
         tv.back()
         for (i in 1..3) tv.press(Key.DirectionRight)
         tv.waitFor("seek ahead") { player.positionMs > before + 20_000 }
+        // The seeker keeps Left, Right and Down to itself; Back leaves it, and Down then goes to the play button.
+        tv.waitFor("focus on Seek") { tv.focused() == "Seek" }
+        tv.back()
         tv.press(Key.DirectionDown)
-        tv.goTo("ubtitle", listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight, Key.DirectionUp, Key.DirectionLeft, Key.DirectionLeft, Key.DirectionLeft))
+        tv.waitFor("focus on Pause") { tv.focused() == "Pause" }
+        tv.goTo("Audio and subtitles", listOf(Key.DirectionUp, Key.DirectionRight, Key.DirectionRight))
         tv.press(Key.Enter)
         tv.frames(30)
         tv.picture("12-player-options")
@@ -435,7 +440,8 @@ private fun playing(tv: Tv) {
         tv.press(Key.Enter)
         tv.waitForText("in two lines")
         tv.back()
-        tv.back()
+        // Unless the controls hid by themselves meanwhile: then Back would already dock the player.
+        if (tv.focused() == "Audio and subtitles") tv.back()
         tv.picture("12-player-subtitle")
     }
     page(tv, "Back docks the player, and Back at Home brings it back", null) {
