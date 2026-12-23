@@ -143,6 +143,8 @@ class OfflineFirstRepositoriesTest {
         title("bee", "Bees", """{"de":"Bienen","en":"Bees at Work"}""")
         title("tea", "茶の時間", """{"en":"Tea O'Clock: Part 2"}""")
         title("beef", "𠮷野家", """{"en":"Caféine","hi":"हिन्दी"}""")
+        title("doll", "M³GAN", """{"en":"M³GAN Ⅱ"}""")
+        title("mermaid", "H₂O: Just Add Water", """{"de":"H₂O Plötzlich Meerjungfrau"}""")
 
         suspend fun search(text: String) = store.session.database.searchTitles(text, 10).map { it.summary.id.value }
         assertEquals(listOf("bay"), search("traume"), "without its accent")
@@ -156,6 +158,9 @@ class OfflineFirstRepositoriesTest {
         assertEquals(listOf("beef"), search("हिन्दी"), "vowel signs, which are no letters")
         assertEquals(listOf("beef"), search("𠮷野家"), "a character outside the basic plane")
         assertEquals(listOf("beef"), search("𠮷野"))
+        assertEquals(listOf("doll"), search("M³GAN"), "a number that is no digit, inside a word")
+        assertEquals(listOf("mermaid"), search("H₂O Plötzlich Meerjungfrau"))
+        assertEquals(listOf("doll"), search("m³gan Ⅱ"), "a Roman numeral that is one character")
         assertEquals(listOf("bay"), search("bay 😀"), "an emoji is no word")
         assertEquals(listOf("tea"), search("tea😀o'clock"), "nor part of one")
         assertEquals(emptyList(), search("dreams at"), "one word of each title is no match")

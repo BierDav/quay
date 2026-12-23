@@ -74,6 +74,7 @@ fun SharedCategoryScreen(
     onOpenTitle: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSummary: (TitleSummary) -> Unit = { onOpenTitle(it.id.value) },
 ) {
     val isLocal = source == LOCAL_LIBRARY_SOURCE || source == LOCAL_WATCHLIST_SOURCE
     ProvideTitleActions(store, platform, onOpenTitle) {
@@ -87,7 +88,7 @@ fun SharedCategoryScreen(
                 LocalCategoryGrid(
                     source = source,
                     titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else rememberLibrary(store),
-                    onOpenTitle = onOpenTitle,
+                    onOpen = onOpenSummary,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -133,7 +134,7 @@ internal fun PageTopBar(title: String, onBack: () -> Unit, modifier: Modifier = 
 private fun LocalCategoryGrid(
     source: String,
     titles: LazyPagingItems<TitleSummary>,
-    onOpenTitle: (String) -> Unit,
+    onOpen: (TitleSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
@@ -175,7 +176,7 @@ private fun LocalCategoryGrid(
                             LibraryThumbnailCard(
                                 title = titles[place],
                                 language = language,
-                                onSelect = onOpenTitle,
+                                onSelect = onOpen,
                                 modifier = Modifier.weight(1f),
                             )
                         }

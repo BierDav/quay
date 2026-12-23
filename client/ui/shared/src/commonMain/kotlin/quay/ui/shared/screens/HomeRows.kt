@@ -360,7 +360,7 @@ internal fun LibraryShelfRow(
     cardWidth: Dp,
     horizontalPadding: Dp,
     language: String,
-    onSelect: (String) -> Unit,
+    onSelect: (TitleSummary) -> Unit,
     onSeeAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -388,7 +388,7 @@ internal fun LibraryShelfRow(
 internal fun LibraryThumbnailCard(
     title: TitleSummary?,
     language: String,
-    onSelect: (String) -> Unit,
+    onSelect: (TitleSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (title == null) {
@@ -396,7 +396,7 @@ internal fun LibraryThumbnailCard(
         return
     }
     val motion = rememberCardMotion()
-    MediaCard(motion, { onSelect(title.id.value) }, libraryCardMenu(title, language), modifier) {
+    MediaCard(motion, { onSelect(title) }, libraryCardMenu(title, language), modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
                 TitleArtwork(title = title, modifier = Modifier.fillMaxSize().cardArtworkZoom(motion))

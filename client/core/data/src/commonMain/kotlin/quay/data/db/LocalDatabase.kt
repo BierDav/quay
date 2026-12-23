@@ -145,9 +145,17 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
         if (closed) CancellationException("The profile's database is closed", failure) else failure
 }
 
-/** Characters that belong to the letter before them, such as an accent typed on its own or a Hindi vowel sign. */
-private val MARKS =
-    setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK)
+/**
+ * What SQLite keeps in a word besides letters and digits: marks that belong to the letter before them, such as an
+ * accent typed on its own or a Hindi vowel sign, and other numbers, as in "M³GAN".
+ */
+private val IN_WORDS = setOf(
+    CharCategory.NON_SPACING_MARK,
+    CharCategory.COMBINING_SPACING_MARK,
+    CharCategory.ENCLOSING_MARK,
+    CharCategory.LETTER_NUMBER,
+    CharCategory.OTHER_NUMBER,
+)
 
 /**
  * The words in what someone typed to search for. A surrogate pair stays whole, whether it is a letter or an emoji:
@@ -159,5 +167,5 @@ private fun wordsOf(text: String): List<String> = text.mapIndexed { index, char 
         char.isLowSurrogate() -> text.getOrNull(index - 1)?.isHighSurrogate() == true
         else -> false
     }
-    if (paired || char.isLetterOrDigit() || char.category in MARKS) char else ' '
+    if (paired || char.isLetterOrDigit() || char.category in IN_WORDS) char else ' '
 }.joinToString("").split(' ').filter { it.isNotEmpty() }
