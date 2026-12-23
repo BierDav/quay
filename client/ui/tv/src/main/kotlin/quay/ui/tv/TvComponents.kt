@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -152,8 +153,9 @@ internal fun ScrollToRestoredFocus(
     indexOf: suspend (key: String) -> Int?,
 ) {
     val restore = memory.restoreKey
+    val findIndex by rememberUpdatedState(indexOf)
     LaunchedEffect(state, restore, items) {
-        val index = restore?.let { indexOf(it) } ?: return@LaunchedEffect
+        val index = restore?.let { findIndex(it) } ?: return@LaunchedEffect
         // Laid out first, so what the row shows is known.
         withFrameNanos {}
         if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)

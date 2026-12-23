@@ -110,8 +110,8 @@ class HomePages : ViewModel() {
 }
 
 /**
- * Loads the Home hero and feed rows; without a hero from the server, some of [newest] are featured. The next page loads once the list item keyed [feedPageKey] for it is visible
- * in [listState].
+ * Loads the Home hero and feed rows. Without a hero from the server, some of [newest] are featured.
+ * The next page loads once the list item keyed [feedPageKey] for it is visible in [listState].
  */
 @Composable
 fun rememberHomeFeedState(

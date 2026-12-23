@@ -197,7 +197,8 @@ class CarryOverTest {
     /**
      * Tries the update on a database of one's own, best with the app closed:
      *
-     * `QUAY_DATABASE=<file> ./gradlew :core:data:jvmTest --tests '*CarryOverTest*' --rerun; cat core/data/build/carry-over.txt`
+     * `QUAY_DATABASE=<file> ./gradlew :core:data:jvmTest --tests '*CarryOverTest*' --rerun`
+     * `cat core/data/build/carry-over.txt`
      *
      * It works on a copy, which it deletes, and reports counts only, never what is in the rows.
      */

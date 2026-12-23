@@ -53,7 +53,7 @@ fun profileDatabaseFilename(profileId: ProfileId): String {
     return "quay_$normalized.db"
 }
 
-/** Every file [profileId]'s database may leave behind, to delete once the profile signed out: SQLite's and Room's lock. */
+/** The SQLite files and Room lock to delete after [profileId] signs out. */
 fun profileDatabaseFiles(profileId: ProfileId): List<String> =
     listOf("", "-wal", "-shm", "-journal", ".lck").map { profileDatabaseFilename(profileId) + it }
 

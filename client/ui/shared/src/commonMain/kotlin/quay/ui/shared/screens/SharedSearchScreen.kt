@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -91,19 +92,11 @@ fun SharedSearchScreen(
     val lang = tmdbLanguageTag()
     val contentLanguage = contentLanguage()
 
-    LaunchedEffect(query, lang, store) {
+    LaunchedEffect(query, lang, store, contentLanguage) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) delay(280)
         loading = true
-        results = runCatching {
-            platform.withApi { api ->
-                if (trimmed.isEmpty()) {
-                    api.catalog.listTrendingCatalog(lang = lang).body().items
-                } else {
-                    api.catalog.searchCatalog(q = trimmed, lang = lang).body().items
-                }.map { SearchResult(it) }
-            }
-        }.getOrElse { store?.searchLibrary(trimmed, contentLanguage).orEmpty() }
+        results = platform.search(trimmed, lang, store, contentLanguage)
         loading = false
         // New results start from their top, as a fresh list would.
         gridState.requestScrollToItem(0)
@@ -184,6 +177,24 @@ fun SharedSearchScreen(
             }
         }
     }
+}
+
+private suspend fun QuayPlatformBridge.search(
+    query: String,
+    lang: String,
+    store: ProfileSyncStore?,
+    contentLanguage: String,
+): List<SearchResult> = runCatching {
+    withApi { api ->
+        if (query.isEmpty()) {
+            api.catalog.listTrendingCatalog(lang = lang).body().items
+        } else {
+            api.catalog.searchCatalog(q = query, lang = lang).body().items
+        }.map { SearchResult(it) }
+    }
+}.getOrElse { failure ->
+    if (failure is CancellationException) throw failure
+    store?.searchLibrary(query, contentLanguage).orEmpty()
 }
 
 /** What a search found: in TMDB's catalog, or as [titleId] in the library. */

@@ -106,7 +106,7 @@ class OfflineFirstRepositoriesTest {
         assertEquals(emptyList(), search("dreams at"), "one word of each title is no match")
         for (none in listOf("", "  ", "\"", "*", "-", "' OR 1=1")) assertEquals(emptyList(), search(none), none)
 
-        store.powerSync.execute("UPDATE titles SET name = '{\"en\":\"Renamed\"}' WHERE id = 'bay'")
+        store.powerSync.execute("""UPDATE titles SET name = '{"en":"Renamed"}' WHERE id = 'bay'""")
         assertEquals(emptyList(), search("dreams"))
         assertEquals(listOf("bay"), search("renamed"))
         store.powerSync.execute("DELETE FROM titles WHERE id = 'bay'")
