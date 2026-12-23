@@ -18,6 +18,13 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 
 /**
  * How many frames (three seconds at 60 Hz) a new page keeps trying to take focus while its content loads, unless
@@ -72,6 +79,21 @@ internal fun Modifier.tvRememberFocus(): Modifier {
 }
 
 /**
+ * The rail beside the pages on a TV: the key towards them (Right, or Left right to left) gives focus back to the page
+ * on top. Pages draw under the rail to the window's edge, so Compose finds nothing beside it to move focus to. Nothing
+ * off a TV.
+ */
+@Composable
+internal fun Modifier.tvRailFocus(): Modifier {
+    val host = LocalTvFocusHost.current ?: return this
+    val towardsPage = if (LocalLayoutDirection.current == LayoutDirection.Ltr) Key.DirectionRight else Key.DirectionLeft
+    return onFocusChanged { if (it.hasFocus) host.lastInPage = false }
+        .onKeyEvent { event ->
+            event.type == KeyEventType.KeyDown && event.key == towardsPage && host.restorePage?.invoke() == true
+        }
+}
+
+/**
  * One page of the page stack on a TV. When it arrives on top it takes focus: the item its screen marked with
  * [tvInitialFocus], or else its first item, trying again while its content loads until the remote moves focus.
  * When it comes back to the top (the page above it closed) it gives focus back to the item that last had it, the
@@ -113,7 +135,9 @@ internal fun TvPageFocus(
         onDispose { if (host?.restorePage === restore) host.restorePage = null }
     }
     CompositionLocalProvider(LocalTvInitialFocus provides initial, LocalTvFocusMemory provides memory) {
-        Box(modifier.focusRequester(group).focusGroup()) { content() }
+        Box(
+            modifier.onFocusChanged { if (it.hasFocus) host?.lastInPage = true }.focusRequester(group).focusGroup(),
+        ) { content() }
     }
 }
 

@@ -534,8 +534,10 @@ private fun HeroCopy(
     val hasPreview = item.previewVideoId != null
     val copy = item.tagline?.takeIf { it.isNotBlank() } ?: item.overview
     val textAlign = if (wide) TextAlign.Start else TextAlign.Center
+    // The page before stays pinned, unseen, in the same place: a TV remote's focus must not find its buttons there.
+    val unseen = LocalTvMode.current && !leading
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().focusProperties { if (unseen) canFocus = false },
         horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

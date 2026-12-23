@@ -50,6 +50,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.Uri
+import coil3.fetch.Fetcher
+import coil3.request.Options
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
@@ -63,6 +69,7 @@ import quay.ui.shared.navigation.TopLevelDestination
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.theme.QuayTheme
 import java.io.File
+import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -364,6 +371,36 @@ class QuayRailTest {
         }
     }
 
+    @Test
+    fun `Account keeps the colour of the rail's other icons when the profile's photo can't be loaded`() {
+        SingletonImageLoader.setUnsafe(
+            ImageLoader.Builder(PlatformContext.INSTANCE).components { add(MissingPhotos) }.build(),
+        )
+        val icons = try {
+            listOf(null, "https://quay.test/photo.jpg").map { photo ->
+                var pixels: PixelMap? = null
+                val name = if (photo == null) "rail-account-no-photo" else "rail-account-missing-photo"
+                renderRail(name, 1280, 800, Page.Busy, accountIcon = { AccountNavigationIcon(photo) }) {
+                    pixels = onRoot().captureToImage().toPixelMap()
+                }
+                requireNotNull(pixels)
+            }
+        } finally {
+            SingletonImageLoader.reset()
+        }
+        // Account's icon, 24dp wide above its label at the bottom of the rail.
+        val left = (QuayRail.Width.value.toInt() / 2 - 12) * SCALE
+        val (plain, replacement) = icons.map { pixels ->
+            (730 * SCALE until 760 * SCALE).flatMap { y ->
+                (left until left + 24 * SCALE).map { x -> pixels[x, y].luminance() }
+            }
+        }
+        val icon = QuayDarkColors.onSurfaceVariant.luminance()
+        assertEquals(icon, plain.max(), 0.02f, "the icon is where this looks")
+        val worst = plain.zip(replacement).maxOf { (a, b) -> abs(a - b) }
+        assertTrue(worst < 0.02f, "the replacement icon differs by $worst from the icon of a profile without a photo")
+    }
+
     /** The white page shows through the scrim at [pixel]: lighter than the bare page, but darkened. */
     private fun assertPageUnderScrim(pixel: Color) {
         val page = QuayDarkColors.background
@@ -389,6 +426,7 @@ class QuayRailTest {
         rowScroll: Int = 0,
         bar: Boolean = false,
         tv: Boolean = false,
+        accountIcon: (@Composable () -> Unit)? = null,
         checks: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width * SCALE, height * SCALE, testTimeout = 2.minutes) {
         val image = if (page == Page.White) whiteImage() else busyImage()
@@ -397,7 +435,7 @@ class QuayRailTest {
             CompositionLocalProvider(LocalDensity provides Density(SCALE.toFloat()), LocalTvMode provides tv) {
                 QuayTheme {
                     Surface {
-                        val items = if (withItems) testItems() else emptyList()
+                        val items = if (withItems) testItems(accountIcon) else emptyList()
                         val chrome = ShellChrome(windowInsets = insets)
                         if (bar) {
                             BarShell(items, TopLevelDestination.HOME, {}, chrome) { TestPage(image, row) }
@@ -455,7 +493,7 @@ private fun contrast(a: Color, b: Color): Double {
 }
 
 @Composable
-private fun testItems(): List<NavItem> = listOf(
+private fun testItems(accountIcon: (@Composable () -> Unit)? = null): List<NavItem> = listOf(
     NavItem(TopLevelDestination.HOME, QuayRoute.Home, Res.string.nav_home) { TestIcon(Icons.Rounded.Home, "Home") },
     NavItem(TopLevelDestination.SEARCH, QuayRoute.Search, Res.string.nav_search) {
         TestIcon(Icons.Rounded.Search, "Search")
@@ -464,9 +502,15 @@ private fun testItems(): List<NavItem> = listOf(
         TestIcon(Icons.Rounded.Download, "Downloads")
     },
     NavItem(TopLevelDestination.ACCOUNT, QuayRoute.Account, Res.string.nav_account) {
-        TestIcon(Icons.Rounded.AccountCircle, "Account")
+        if (accountIcon != null) accountIcon() else TestIcon(Icons.Rounded.AccountCircle, "Account")
     },
 )
+
+/** A server that has none of the pictures asked for. */
+private object MissingPhotos : Fetcher.Factory<Uri> {
+    override fun create(data: Uri, options: Options, imageLoader: ImageLoader) =
+        Fetcher { throw IOException("HTTP 404") }
+}
 
 @Composable
 private fun TestIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) =
