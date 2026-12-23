@@ -336,6 +336,11 @@ func (s *Service) cleanMedia(ctx context.Context, logger *slog.Logger) {
 	}); err != nil && ctx.Err() == nil {
 		logger.Warn("could not expire abandoned upload", "error", err)
 	}
+	if ended, err := s.endCrashedConversion(ctx); err != nil && ctx.Err() == nil {
+		logger.Warn("could not end a crashed conversion", "error", err)
+	} else if ended {
+		logger.Info("cleaning up after a crashed conversion")
+	}
 	rows, err := s.DB.Queries().ListMediaCleanup(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
