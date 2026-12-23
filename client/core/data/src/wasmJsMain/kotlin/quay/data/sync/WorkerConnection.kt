@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /** The tables and triggers Room notes changed tables in, for this connection. */
-private const val ROOM_TRACKING = "room_table_modification_"
+internal const val ROOM_TRACKING = "room_table_modification_"
 private val PAGE = Regex("""LIMIT \d+ OFFSET \d+$""")
 
 /**

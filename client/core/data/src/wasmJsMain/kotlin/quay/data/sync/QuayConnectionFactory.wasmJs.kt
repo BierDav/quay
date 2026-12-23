@@ -57,10 +57,15 @@ internal actual fun openDatabase(
             },
         )
         .build()
+    val otherTabs = OtherTabs(identifier) { scope.launch(roomJob) { room.refreshAll() } }
+    roomJob.invokeOnCompletion { otherTabs.close() }
     // Room hears of what PowerSync changed, in this tab, from the worker.
     scope.launch(roomJob) {
         worker.updates.collect { changed ->
-            if (changed.any { it.startsWith("quay_") }) room.invalidationTracker.refreshAsync()
+            if (changed.any { it.startsWith("quay_") }) {
+                room.invalidationTracker.refreshAsync()
+                otherTabs.changed()
+            }
         }
     }
     val powerSync = PowerSyncDatabase.opened(
