@@ -65,7 +65,8 @@ before the second command. The name labels the report. The focused button determ
 ```
 
 The test needs two distinct frames from the TV's player, a still picture on pause and a clear area where the video goes.
-An unavailable check gives a nonzero exit status. The combined picture places a player frame under the app's drawing.
+An unavailable check gives a nonzero exit status. Some TVs do not support raw video and give no frames: the checks of
+pictures are then "unknown", the others still count, and only the panel shows whether there is a video. The combined picture places a player frame under the app's drawing.
 They are captured separately. Only looking at the panel can confirm what the TV actually displays.
 
 The script records the first observed position in `began-at.txt` and tries to return there even after Ctrl+C. The report
