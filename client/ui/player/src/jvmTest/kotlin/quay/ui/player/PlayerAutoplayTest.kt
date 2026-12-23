@@ -176,7 +176,7 @@ class PlayerAutoplayTest {
         runDesktopComposeUiTest(if (tv) 960 else 915, if (tv) 540 else 412, testTimeout = 6.minutes, block = test)
 
     /**
-     * Plays the first episode from ten seconds before its end until the next one is offered. From then on only [idle]
+     * Plays the first episode from the start of its credits until the next one is offered. From then on only [idle]
      * moves the clock: waiting for the player to come to rest would run the countdown to its end.
      */
     private fun DesktopComposeUiTest.playIntoCredits(tv: Boolean): FakePlayer {
@@ -257,7 +257,7 @@ class PlayerAutoplayTest {
             videoId = "first-video",
             title = "Show",
             subtitle = null,
-            startPositionSeconds = (DURATION_MS - 10_000) / 1_000.0,
+            startPositionSeconds = (DURATION_MS - NextEpisodeTiming.FALLBACK_CREDITS_MS) / 1_000.0,
         )
     }
 }

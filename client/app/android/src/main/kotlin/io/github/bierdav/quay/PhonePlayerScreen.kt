@@ -96,12 +96,7 @@ internal fun PhonePlayerScreen(
 ) {
     val remote = remember { TvRemote() }
     // A docked TV player cannot offer the credits controls. Advancing there would reopen it full screen.
-    val skips = rememberPlayerSkips(
-        playback.store,
-        playback.slot.videoId,
-        isEpisode = playback.slot.episodeId != null,
-        playback,
-    )
+    val skips = rememberPlayerSkips(playback.store, playback.slot.videoId, playback)
     // Setting a skip at the end of an episode is no time to leave it.
     val offersNext = playNext != null && !(tv && pip) && !skips.editing
     val next = rememberPhoneNextEpisode(playback, skips.outroStartMs, enabled = offersNext) { following ->

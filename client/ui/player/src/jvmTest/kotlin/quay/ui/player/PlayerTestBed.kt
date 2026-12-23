@@ -33,9 +33,11 @@ import com.powersync.connectors.PowerSyncCredentials
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +82,12 @@ internal class PlayerTestBed : AutoCloseable {
     /** What SkipDB makes of the next contribution. */
     var contribution = HttpStatusCode.OK to """{"status":"approved"}"""
 
+    /** While set, the server only answers a change once this completes. */
+    var answers: CompletableDeferred<Unit>? = null
+
+    /** The changes the server does not take, by their method. */
+    var refused: HttpMethod? = null
+
     /** Whether the server has thumbnails of the video. */
     var hasThumbnails = true
 
@@ -102,10 +110,11 @@ internal class PlayerTestBed : AutoCloseable {
                 path.startsWith("/v1/videos/") || path == "/v1/me/settings" -> {
                     val body = (request.body as? TextContent)?.text.orEmpty()
                     requests += "${request.method.value} $path $body".trim()
-                    if (path.endsWith("/contribution")) {
-                        respond(contribution.second, contribution.first, json)
-                    } else {
-                        respond("", HttpStatusCode.NoContent)
+                    answers?.await()
+                    when {
+                        request.method == refused -> respond("", HttpStatusCode.ServiceUnavailable)
+                        path.endsWith("/contribution") -> respond(contribution.second, contribution.first, json)
+                        else -> respond("", HttpStatusCode.NoContent)
                     }
                 }
 
