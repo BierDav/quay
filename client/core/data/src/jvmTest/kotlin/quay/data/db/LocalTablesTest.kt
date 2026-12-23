@@ -25,10 +25,13 @@ import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.data.withStore
 import quay.data.withTempDir
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -211,6 +214,19 @@ class LocalTablesTest {
             assertEquals(1901, store.title("film-2")?.summary?.year)
         }
         server.close()
+    }
+
+    @Test
+    fun `a sync logs none of the rows it brings`() {
+        val log = ByteArrayOutputStream()
+        val stdout = System.out
+        System.setOut(PrintStream(log, true))
+        try {
+            withSyncedStore { _, store -> store.awaitTitles(12) }
+        } finally {
+            System.setOut(stdout)
+        }
+        assertFalse("Film Number" in log.toString(), log.toString().take(2_000))
     }
 
     @Test
