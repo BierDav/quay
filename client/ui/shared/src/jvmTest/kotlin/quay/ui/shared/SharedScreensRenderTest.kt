@@ -11,7 +11,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeTracingApi
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -35,17 +34,21 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -336,13 +339,21 @@ private fun homeFeedReplies(feed: String, retry: Boolean): (String?) -> Pair<Str
     }
 }
 
+private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.captureScreenshot(name: String) {
+    val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+        .encodeToData(EncodedImageFormat.PNG)
+    File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
+}
+
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class SharedScreensRenderTest {
     private lateinit var dbDir: File
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -457,6 +468,31 @@ class SharedScreensRenderTest {
             waitForIdle()
             expect("Top 10 series today")
             assertEquals(1, feedLoads)
+        }
+    }
+
+    @Test
+    fun `the library page shows its titles wherever it is scrolled, with Home under it`() {
+        runBlocking {
+            store.powerSync.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " +
+                    "INSERT INTO titles (id, kind, original_title, added_at) " +
+                    "SELECT printf('film-%04d', i), 'movie', printf('Film %04d', i), '$TS' FROM n",
+            )
+        }
+        render("library-far-down", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            // Home stays in use under the page, and its row asks for the first titles whenever its list changes.
+            for ((row, title) in listOf(0 to "Film 1990", 600 to "Film 0800", 950 to "Film 0100", 0 to "Film 1990")) {
+                onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(row)
+                waitUntil(timeoutMillis = 10_000) {
+                    onAllNodesWithText(title, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+            captureScreenshot("library-far-down")
         }
     }
 
@@ -976,12 +1012,6 @@ class SharedScreensRenderTest {
         checks()
     }
 
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
-    }
-
     private fun ComposeUiTest.expect(vararg texts: String) {
         for (text in texts) {
             assertTrue(
@@ -1106,7 +1136,6 @@ class TitleThemeRenderTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -1291,12 +1320,6 @@ class TitleThemeRenderTest {
                 )
             }.build(),
         )
-    }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 }
 
@@ -1507,7 +1530,6 @@ class TvRemoteRenderTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -1647,11 +1669,5 @@ class TvRemoteRenderTest {
             captureScreenshot(name)
         }
         checks()
-    }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 }

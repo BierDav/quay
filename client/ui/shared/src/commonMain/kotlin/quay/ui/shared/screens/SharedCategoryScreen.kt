@@ -69,7 +69,6 @@ import quay.ui.shared.tv.tvSnapScroll
 fun SharedCategoryScreen(
     title: String,
     source: String,
-    library: LazyPagingItems<TitleSummary>,
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
@@ -87,7 +86,7 @@ fun SharedCategoryScreen(
             if (isLocal) {
                 LocalCategoryGrid(
                     source = source,
-                    titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else library,
+                    titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else rememberLibrary(store),
                     onOpenTitle = onOpenTitle,
                     modifier = Modifier.weight(1f),
                 )

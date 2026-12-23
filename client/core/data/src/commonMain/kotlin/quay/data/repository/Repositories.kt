@@ -52,7 +52,7 @@ interface ProgressRepository {
 }
 
 class OfflineFirstLibraryRepository(private val database: LocalDatabase) : LibraryRepository {
-    override fun watchLibrary(): Flow<PagingData<TitleSummary>> = database.pages { titles().library() }
+    override fun watchLibrary(): Flow<PagingData<TitleSummary>> = database.library()
 
     override fun watchNewest(limit: Int): Flow<List<TitleSummary>> = database.watch { titles().newest(limit) }
 

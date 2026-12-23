@@ -326,10 +326,18 @@ fun rememberContinueWatching(store: ProfileSyncStore, language: String): List<Co
     return items
 }
 
-/** Observes the library titles on the profile's watchlist, loaded as they are scrolled. */
+/**
+ * Observes the library, loaded as it is scrolled, for one list alone. A page under another one stays in use, so two
+ * lists on the same titles would load them back and forth without end.
+ */
+@Composable
+fun rememberLibrary(store: ProfileSyncStore): LazyPagingItems<TitleSummary> =
+    remember(store) { store.session.database.library() }.collectAsLazyPagingItems()
+
+/** Observes the library titles on the profile's watchlist, loaded as they are scrolled, for one list alone. */
 @Composable
 fun rememberWatchlist(store: ProfileSyncStore): LazyPagingItems<TitleSummary> =
-    remember(store) { store.session.database.pages { titles().watchlist(store.profileId) } }
+    remember(store) { store.session.database.watchlist(store.profileId) }
         .collectAsLazyPagingItems()
 
 private data class HomeScreenCallbacks(
