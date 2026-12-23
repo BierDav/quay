@@ -85,5 +85,15 @@ nothing arrives any more, once every connection fails. That is only the app's ow
 ./longrun.py standby --title "Its name" --parts standby       # says when to switch the TV off and on
 ```
 
+`formats.py` plays short clips that need no server and no title: HEVC with E-AC-3 and with AC-3 in 5.1, HDR10 in 1080p and 4K, and one that
+is in HEVC and H.264 at once, over a line that gets slow, so that the player has to change between them. It says what somebody in front of
+the TV should see and hear. `clips/make.sh` makes the clips on a Mac, with the packaging code of Quay's server; the build takes them from
+`$TestPortDir/clips`. For any film, `state` and `log` tell which formats its playlist names.
+
+```
+clips/make.sh /tmp/clips <checkout of Quay's main> && cp -R /tmp/clips/clips testport/      # before the test build
+./formats.py formats
+```
+
 `tv.py openings` tells where the time from OK to the picture goes. After Stop, it opens the last film again in a player of its own, silent
 and out of sight, eight times in about two minutes: as Quay does it, with an inexact seek, with less to load first, and with both.

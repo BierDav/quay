@@ -1,0 +1,40 @@
+package media
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestPackageClips is no test: make.sh lays this file over the server's package to
+// have the server's own code make a package of each clip, with the master
+// playlist the TV app gets (surround=only).
+func TestPackageClips(t *testing.T) {
+	from, to := os.Getenv("CLIPS_FROM"), os.Getenv("CLIPS_TO")
+	sources, err := filepath.Glob(filepath.Join(from, "*.mp4"))
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("no clips in %s (%v)", from, err)
+	}
+	for _, source := range sources {
+		name := strings.TrimSuffix(filepath.Base(source), ".mp4")
+		made, _, _, _ := packageLocal(t.Context(), t, source)
+		if err := os.CopyFS(filepath.Join(to, name), os.DirFS(made)); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(to, name, "master.m3u8")
+		whole, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		master, err := MasterFor(bytes.NewReader(whole), SurroundOnly, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, master, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s\n%s", name, master)
+	}
+}

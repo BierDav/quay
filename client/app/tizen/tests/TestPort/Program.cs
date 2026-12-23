@@ -205,6 +205,45 @@ using (var server = new TestServer(0, r => r.Path switch
 }
 
 {
+    var variants = Variants.Of("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"s\",URI=\"https://example.org/a.m3u8\"\n"
+        + "#EXT-X-STREAM-INF:BANDWIDTH=8140000,RESOLUTION=1920x1080,CODECS=\"hvc1.2.4.L120.B0,ec-3\",AUDIO=\"s\"\nhttps://example.org/main.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\r\nx\n");
+    Check("a film's formats", variants.SequenceEqual(new[] { "1920x1080 hvc1.2.4.L120.B0,ec-3 8.1 Mbit/s", "1280x720 ? ?" }), string.Join(" / ", variants));
+}
+
+{
+    var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"test-clips-{Environment.ProcessId}")).FullName;
+    Directory.CreateDirectory(Path.Combine(folder, "one"));
+    File.WriteAllText(Path.Combine(folder, "secret.mp4"), "no");
+    foreach (var name in new[] { "master.m3u8", "segment-main-000001.m4s", "segment-main-000002.m4s", "segment-fallback-000003.m4s", "segment-audio-0-000001.m4s" })
+        File.WriteAllBytes(Path.Combine(folder, "one", name), Enumerable.Range(0, 40_000).Select(i => (byte)i).ToArray());
+    using var clips = new Clips(folder);
+    using var http = new HttpClient();
+    byte[] Get(string address, long? from = null, long? to = null)
+    {
+        using var ask = new HttpRequestMessage(HttpMethod.Get, address);
+        if (from != null) ask.Headers.Range = new(from, to);
+        using var answer = http.Send(ask);
+        return answer.IsSuccessStatusCode ? answer.Content.ReadAsByteArrayAsync().Result : Array.Empty<byte>();
+    }
+    string Of(string clip, string file) => new Uri(new Uri(clip), file).ToString();
+    var clip = clips.Open("one", (600, 80_000), (1_800, 400));
+    Check("a clip, whole", Get(clip).Length == 40_000);
+    Check("a part of it", Get(clip, 10, 13).SequenceEqual(new byte[] { 10, 11, 12, 13 }) && Get(clip, 39_999).Length == 1);
+    Check("nothing beside the clips", Get(Of(clip, "%2e%2e/secret.mp4")).Length == 0 && Get(Of(clip, "/one/master.m3u8")).Length == 0);
+    var clock = Stopwatch.StartNew();
+    foreach (var name in new[] { "segment-main-000001.m4s", "segment-audio-0-000001.m4s", "segment-main-000002.m4s" }) Get(Of(clip, name));
+    Check("a fast line", clock.ElapsedMilliseconds < 400, clock.ElapsedMilliseconds);
+    Thread.Sleep(700);
+    clock.Restart();
+    Get(Of(clip, "segment-fallback-000003.m4s"));
+    Check("a slow line: 40 kB at 400 kbit/s", clock.ElapsedMilliseconds is > 600 and < 1_600, clock.ElapsedMilliseconds);
+    Check("which picture it took", clips.Asked == "main x2, fallback x1", clips.Asked);
+    try { clips.Open("../one"); Check("no such clip", false); }
+    catch (CannotException e) { Check("no such clip", e.Message.EndsWith("there are: one"), e.Message); }
+    Directory.Delete(folder, true);
+}
+
+{
     // 4x2, bottom row first: red covers all, half a white, nothing, nothing; the upper row is blue.
     var rgba = new byte[] { 255, 0, 0, 255, 128, 128, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255 };
     var picture = new Picture(rgba, 4, 2);

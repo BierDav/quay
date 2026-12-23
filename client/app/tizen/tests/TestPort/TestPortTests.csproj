@@ -12,6 +12,7 @@
   <ItemGroup>
     <Compile Include="../../app/host/TestPort/TestServer.cs;../../app/host/TestPort/Picture.cs;../../app/host/TestPort/FrameTimes.cs;../../app/host/TestPort/OpenFilm.cs" />
     <Compile Include="../../app/host/TestPort/TestNetwork.cs;../../app/host/TestPort/RemoteUse.cs;../../app/host/TestPort/Stalls.cs" />
+    <Compile Include="../../app/host/TestPort/Clips.cs;../../app/host/TestPort/Variants.cs" />
     <Compile Include="../../app/host/TestPort/TestLog.cs;../../app/host/TestPort/TestScene.cs" />
     <ProjectReference Include="$(_TizenHost)src/TvScene/TvScene.csproj" />
   </ItemGroup>
