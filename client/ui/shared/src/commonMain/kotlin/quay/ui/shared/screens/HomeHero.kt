@@ -266,6 +266,7 @@ internal fun HeroPager(
                 offset = offset,
                 active = visible && pagerState.settledPage == page && !pagerState.isScrollInProgress,
                 leading = pagerState.settledPage == page,
+                onShow = { pagerState.currentPage == page },
                 wideLayout = wideLayout,
                 scrim = scrim,
                 horizontalPadding = horizontalPadding,
@@ -397,6 +398,7 @@ private fun HeroPage(
     offset: () -> Float,
     active: Boolean,
     leading: Boolean,
+    onShow: () -> Boolean,
     wideLayout: Boolean,
     scrim: HeroScrim,
     horizontalPadding: Dp,
@@ -487,6 +489,7 @@ private fun HeroPage(
             offset = offset,
             wide = wideLayout,
             leading = leading,
+            onShow = onShow,
             onOpenDetails = onOpenDetails,
             onPlay = onPlay,
             modifier = if (wideLayout) {
@@ -527,6 +530,7 @@ private fun HeroCopy(
     offset: () -> Float,
     wide: Boolean,
     leading: Boolean,
+    onShow: () -> Boolean,
     onOpenDetails: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
@@ -534,8 +538,11 @@ private fun HeroCopy(
     val hasPreview = item.previewVideoId != null
     val copy = item.tagline?.takeIf { it.isNotBlank() } ?: item.overview
     val textAlign = if (wide) TextAlign.Start else TextAlign.Center
+    // The page before stays pinned, unseen, in the same place: a TV remote's focus must not find its buttons there,
+    // and moves on to the next page's halfway through a turn, when that is the one to see.
+    val tv = LocalTvMode.current
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().focusProperties { if (tv && !onShow()) canFocus = false },
         horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
