@@ -7,6 +7,7 @@ import androidx.room3.RoomDatabase
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
 import com.powersync.PowerSyncDatabase
+import com.powersync.db.driver.SQLiteConnectionLease
 import com.powersync.db.driver.SQLiteConnectionPool
 import com.powersync.db.schema.Schema
 import com.powersync.utils.generateLogger
@@ -39,7 +40,7 @@ internal actual fun openDatabase(
     scope: CoroutineScope,
 ): OpenDatabase {
     val identifier = dbDirectory.orEmpty() + dbFilename
-    val worker = factory.connections(scope).openPool { open(identifier) }
+    val worker = FinishingPool(factory.connections(scope).openPool { open(identifier) })
     val roomJob = Job(scope.coroutineContext.job)
     val room = Room.databaseBuilder<QuayDatabase>(identifier, factory = QuayDatabaseConstructor::initialize)
         .setDriver(
@@ -83,4 +84,17 @@ internal actual fun openDatabase(
         logger = generateLogger(null),
     )
     return OpenDatabase(powerSync, room)
+}
+
+/** The worker's connection, lent to PowerSync and Room only as a [FinishingLease]. */
+private class FinishingPool(private val pool: SQLiteConnectionPool) : SQLiteConnectionPool by pool {
+    override suspend fun <T> read(callback: suspend (SQLiteConnectionLease) -> T): T =
+        pool.read { callback(FinishingLease(it)) }
+
+    override suspend fun <T> write(callback: suspend (SQLiteConnectionLease) -> T): T =
+        pool.write { callback(FinishingLease(it)) }
+
+    override suspend fun <R> withAllConnections(
+        action: suspend (writer: SQLiteConnectionLease, readers: List<SQLiteConnectionLease>) -> R,
+    ) = pool.withAllConnections { writer, readers -> action(FinishingLease(writer), readers.map(::FinishingLease)) }
 }
