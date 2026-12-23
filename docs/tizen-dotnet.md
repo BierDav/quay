@@ -304,6 +304,10 @@ list. The Tizen APIs behind it compile, and the host's logic is tested without t
 - **OK opens the keyboard, focus alone doesn't:** it takes the arrow keys, so nobody could get past a field. Back closes the keyboard only.
 - **A key that is missing at one start may be back at the next,** so data that can't be decrypted must not be deleted.
 - **After "hidden" the system may end the app** without another call. What must be saved starts before the call returns.
+- **The sync pauses a minute after "hidden"** and goes on with "shown", as on Android's phones (`SyncWhileInUse.kt`). Until then it
+  uploads what was just written, such as how far a film was watched. A video that plays keeps the app in sight; when something else comes
+  in front, the player pauses. An Android TV never pauses its sync, because it stays a target for Quay Connect; once this app is one too,
+  that has to change here.
 
 **The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
 player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
@@ -446,7 +450,7 @@ fail in another way, so that the name gets removed.
 
 **The TV app for the TV's processor,** in Tizen 9.0's own .NET 6.0.9 under QEMU: `app/test` signs in two profiles, opens Home and
 Account, hides and shows the app and replaces the GL context, then syncs a library over HTTPS, plays its film and uploads how far it was
-watched; `tests/Screens` goes through all pages, the player and the error page as a
+watched, also when another app comes in front; `tests/Screens` goes through all pages, the player and the error page as a
 native program. Only a rough guide to a TV, which has a GPU and a slower processor:
 
 | | under QEMU (ARM) | Linux x64 |

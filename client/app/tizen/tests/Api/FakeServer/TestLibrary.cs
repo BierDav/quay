@@ -14,46 +14,50 @@ public static class TestLibrary
     /// <param name="artwork">Whether the titles have pictures: the app asks TMDB for them, unless the test sends it elsewhere.</param>
     public static void Fill(FakeSync.FakeSync sync, bool artwork)
     {
-        Title(Series, "show", 1399, "Harbour", "A town by the sea.");
-        Video("01950000-0000-7000-8000-000000000201", Film, null);
-        Put("library", "seasons", "s1", new() { ["title_id"] = Series, ["number"] = 1, ["name"] = Text("Season 1"), ["overview"] = "{}" });
+        Title(sync, Series, "show", 1399, "Harbour", "A town by the sea.", artwork);
+        Video(sync, "01950000-0000-7000-8000-000000000201", Film, null);
+        Put(sync, "library", "seasons", "s1", new() { ["title_id"] = Series, ["number"] = 1, ["name"] = Text("Season 1"), ["overview"] = "{}" });
         string[] episodes = ["High tide", "Low tide", "Ebb"];
         for (var number = 1; number <= episodes.Length; number++)
         {
-            Put("library", "episodes", $"e{number}", new()
+            Put(sync, "library", "episodes", $"e{number}", new()
             {
                 ["season_id"] = "s1", ["title_id"] = Series, ["number"] = number, ["name"] = Text(episodes[number - 1]), ["overview"] = "{}",
                 ["runtime_minutes"] = 45,
             });
-            Video($"v{number}", Series, $"e{number}");
+            Video(sync, $"v{number}", Series, $"e{number}");
         }
-        Put("profile:bob", "progress", "p1", new()
+        Put(sync, "profile:bob", "progress", "p1", new()
         {
             ["profile_id"] = Bob, ["title_id"] = Series, ["episode_id"] = "e2", ["position_seconds"] = 900, ["duration_seconds"] = 2700,
             ["watched"] = 0,
         });
         // Last: Home shows its length without scrolling, so a test knows that all of it has come.
-        Title(Film, "movie", 603, "The Matrix", "A hacker learns the truth.");
+        Title(sync, Film, "movie", 603, "The Matrix", "A hacker learns the truth.", artwork);
+    }
 
-        void Title(string id, string kind, int tmdb, string name, string overview) => Put("library", "titles", id, new()
-        {
-            ["kind"] = kind, ["tmdb_id"] = tmdb, ["original_title"] = name, ["name"] = Text(name), ["overview"] = Text(overview),
-            ["original_language"] = "en", ["tagline"] = "{}", ["genres"] = "[" + Text("Drama") + "]", ["year"] = 2026, ["runtime_minutes"] = 136,
-            ["poster"] = artwork ? Text($"/{kind}.png") : "{}", ["backdrop"] = artwork ? $"/{kind}.png" : null, ["logo"] = "{}",
-            ["fetched_at"] = Time, ["added_at"] = Time,
-        });
+    /// <summary>The film gets a text that is much longer.</summary>
+    public static void ChangeOverview(FakeSync.FakeSync sync) => Title(sync, Film, "movie", 603, "The Matrix",
+        "A hacker learns the truth, and then that there is a good deal more of it than anybody would have thought.", artwork: false);
 
-        void Video(string id, string title, string episode) => Put("library", "videos", id, new()
-        {
-            ["title_id"] = title, ["episode_id"] = episode, ["state"] = "ready", ["size_bytes"] = 1, ["audio"] = "[]", ["subtitles"] = "[]",
-        });
+    static void Title(FakeSync.FakeSync sync, string id, string kind, int tmdb, string name, string overview, bool artwork) => Put(sync, "library", "titles", id, new()
+    {
+        ["kind"] = kind, ["tmdb_id"] = tmdb, ["original_title"] = name, ["name"] = Text(name), ["overview"] = Text(overview),
+        ["original_language"] = "en", ["tagline"] = "{}", ["genres"] = "[" + Text("Drama") + "]", ["year"] = 2026, ["runtime_minutes"] = 136,
+        ["poster"] = artwork ? Text($"/{kind}.png") : "{}", ["backdrop"] = artwork ? $"/{kind}.png" : null, ["logo"] = "{}",
+        ["fetched_at"] = Time, ["added_at"] = Time,
+    });
 
-        void Put(string bucket, string table, string row, JsonObject data)
-        {
-            data["created_at"] = Time;
-            data["updated_at"] = Time;
-            sync.Put(bucket, table, row, data.ToJsonString());
-        }
+    static void Video(FakeSync.FakeSync sync, string id, string title, string episode) => Put(sync, "library", "videos", id, new()
+    {
+        ["title_id"] = title, ["episode_id"] = episode, ["state"] = "ready", ["size_bytes"] = 1, ["audio"] = "[]", ["subtitles"] = "[]",
+    });
+
+    static void Put(FakeSync.FakeSync sync, string bucket, string table, string row, JsonObject data)
+    {
+        data["created_at"] = Time;
+        data["updated_at"] = Time;
+        sync.Put(bucket, table, row, data.ToJsonString());
     }
 
     /// <summary>A text in several languages is JSON inside the row's JSON.</summary>
