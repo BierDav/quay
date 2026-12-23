@@ -7,10 +7,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import quay.data.db.WatchProgress
 import quay.data.di.ActiveProfileHost
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
-import quay.data.model.WatchProgress
 import quay.data.model.progressSlotId
 import quay.data.sync.syncWhileInUse
 import kotlin.time.Duration.Companion.milliseconds
@@ -39,7 +39,7 @@ private suspend fun ActiveProfileHost.progress(profile: String = ALICE): List<Wa
     progressRepository.watchProfileProgress(ProfileId(profile)).first()
 
 private suspend fun ActiveProfileHost.names(): String =
-    libraryRepository.watchLibrary().first().map { it.originalTitle }.sorted().joinToString(",")
+    libraryRepository.watchNewest(100).first().map { it.originalTitle }.sorted().joinToString(",")
 
 private suspend fun ActiveProfileHost.waiting(): Boolean = checkNotNull(activeStore).powerSync.getNextCrudTransaction() != null
 

@@ -18,6 +18,7 @@ https://go.microsoft.com
 https://goo.gle
 https://image.tmdb.org
 https://kotlinlang.org
+https://issuetracker.google.com
 https://ktor.io
 https://mozilla.org
 https://openfontlicense.orghttps
