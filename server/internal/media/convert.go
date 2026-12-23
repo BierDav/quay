@@ -449,7 +449,6 @@ func (s *Service) checkConversion(
 			args = append(args, "-hwaccel", "vaapi", "-hwaccel_device", s.VAAPIDevice, "-hwaccel_output_format", "vaapi")
 		}
 		args = append(args, "-protocol_whitelist", "file", "-i", path, "-map", "0:v:0", "-f", "null", "-")
-		//nolint:gosec // Fixed executable and flags, with a scratch file and the operator's device.
 		if output, runErr := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); runErr != nil {
 			return fmt.Errorf("%s does not decode: %w: %s", name, runErr, lastLine(output))
 		}

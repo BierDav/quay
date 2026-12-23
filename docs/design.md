@@ -316,7 +316,8 @@ libx265 on the processor.
   Jobs have leases like packaging; three failures leave the video as it is.
 - **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
   3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
-  source's bitrate. HEVC is copied, so HDR10 and Dolby Vision stay untouched.
+  source's bitrate. HEVC is copied, so HDR10 stays as it is and Dolby Vision
+  keeps what packaging left of it, its HDR10 or HLG base layer.
 - **Small rendition:** 720p HEVC with about 1 Mbit/s, in ten bits and HDR when
   the source is. Players do not switch between codecs, or between HDR and SDR,
   so it always has those of the full picture. Dolby Vision profile 5 gets none.

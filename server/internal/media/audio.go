@@ -331,9 +331,10 @@ const (
 	// surround sound. hls.js picks the variants of one set of codecs when it
 	// starts and prefers the one with fewer codecs, which is stereo.
 	SurroundOnly Sound = "only"
-	// With just one Dolby decoder, hls.js can play a surround group only
-	// when every track in it is supported.
-	AC3Sound  Sound = "ac3"
+	// AC3Sound is for a browser that decodes only AC-3: hls.js can play a
+	// surround group only when every track in it is supported.
+	AC3Sound Sound = "ac3"
+	// EAC3Sound is the same for a browser that decodes only E-AC-3.
 	EAC3Sound Sound = "eac3"
 )
 
