@@ -1994,6 +1994,13 @@ paths:
           schema:
             description: Relative HLS package filename.
             type: string
+        - description: "For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."
+          explode: false
+          in: query
+          name: failover
+          schema:
+            description: "For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."
+            type: boolean
       responses:
         "200":
           content:
