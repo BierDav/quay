@@ -59,6 +59,7 @@ import quay.data.sync.ProfileSyncStoreOptions
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
+import quay.ui.theme.QuayTheme
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -207,7 +208,8 @@ internal class PlayerTestBed : AutoCloseable {
                 playNext = { advanced = it },
             )
         }
-        setContent { if (tv) TvRemoteScope(remote, onExit = {}) { player() } else player() }
+        // Without the app's font, each system measures the player in one of its own.
+        setContent { QuayTheme { if (tv) TvRemoteScope(remote, onExit = {}) { player() } else player() } }
         waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.engine.sessions.isNotEmpty() }
         waitForIdle()
         mainClock.autoAdvance = false
