@@ -1,3 +1,4 @@
+import dotktx.compose.tizen.player.ERROR_CODEC
 import dotktx.compose.tizen.player.TvPlayers
 import tvscene.SceneHost
 import tvscene.ScenePlayerCommand
@@ -22,6 +23,10 @@ internal class FakePlayer : SceneHost {
         private set
     var playing = false
         private set
+
+    /** Fails every stream with surround sound, as a TV without a decoder for it. */
+    var stereoOnly = false
+    private var refuses = false
     private var request = 0
     private var command = 0L
     private var seek = 0L
@@ -42,6 +47,7 @@ internal class FakePlayer : SceneHost {
                 seek = 0
                 audio = 0
                 subtitle = -1
+                refuses = stereoOnly && "surround=" in command.url.orEmpty()
             }
             2 -> {
                 asked.add("close")
@@ -66,6 +72,21 @@ internal class FakePlayer : SceneHost {
         }
     }
 
+    private fun refuse() {
+        TvPlayers.deliver(
+            ScenePlayerState(
+                requestId = request, phase = 4, playWhenReady = false, buffering = false, videoWidth = 0, videoHeight = 0,
+                selectedAudio = -1, selectedSubtitle = -1, volume = 1f, rate = 1f, positionMs = 0, durationMs = 0,
+                audioTracks = emptyArray(), subtitleTracks = emptyArray(),
+                cue = null, error = "AudioCodecNotSupported", errorKind = ERROR_CODEC, commandId = command, seekId = 0,
+                bufferedStartMs = 0, bufferedEndMs = 0, isLive = false, seekableStartMs = 0, seekableEndMs = 0,
+            ),
+        )
+        request = 0
+        playing = false
+        refuses = false
+    }
+
     /** As if it had played until there. */
     fun playedTo(milliseconds: Long) {
         positionMs = milliseconds
@@ -77,6 +98,7 @@ internal class FakePlayer : SceneHost {
     /** Once a frame. The TV says how it stands a few times a second. */
     fun frame(milliseconds: Int) {
         if (request == 0) return
+        if (refuses) return refuse()
         if (playing) positionMs += milliseconds
         ticks++
         if (ticks % 6 != 0) return
