@@ -1,7 +1,9 @@
 package media
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -25,15 +27,18 @@ type converterFixture struct {
 	q       *sqlcgen.Queries
 	root    string
 	logger  *slog.Logger
+	log     *bytes.Buffer
 }
 
 func newConverterFixture(t *testing.T) *converterFixture {
 	t.Helper()
 	needTools(t, "initdb")
-	db, root := storetest.OpenTestStore(t), t.TempDir()
+	db, root, log := storetest.OpenTestStore(t), t.TempDir(), new(bytes.Buffer)
 	return &converterFixture{
-		service: &Service{DB: db, Storage: dirStorage{root: root}}, q: db.Queries(), root: root,
-		logger: slog.New(slog.NewTextHandler(testWriter{t}, nil)),
+		// QUAY_VAAPI_DEVICE runs these tests on a graphics chip.
+		service: &Service{DB: db, Storage: dirStorage{root: root}, VAAPIDevice: os.Getenv("QUAY_VAAPI_DEVICE")},
+		q:       db.Queries(), root: root,
+		logger: slog.New(slog.NewTextHandler(io.MultiWriter(testWriter{t}, log), nil)), log: log,
 	}
 }
 
@@ -43,6 +48,9 @@ func (f *converterFixture) convert(t *testing.T, id uuid.UUID) (sqlcgen.Video, e
 	worked, err := f.service.convertNext(t.Context(), t.TempDir(), f.logger)
 	if !worked {
 		t.Fatal("the finished upload was not queued for conversion")
+	}
+	if strings.Contains(f.log.String(), "decoding on the processor") {
+		t.Error("the graphics chip did not decode the video")
 	}
 	video, getErr := f.q.GetVideo(t.Context(), id)
 	if getErr != nil {
@@ -260,7 +268,8 @@ func TestHEVCArgumentsOnAGraphicsChip(t *testing.T) {
 	// 4K goes to 1080p on the chip, then to 720p on the processor.
 	filter := "scale_vaapi=w=1920:h=1080:format=p010,hwdownload,format=p010,scale=1280:720:flags=bicubic,format=p010,hwupload"
 	for _, want := range [][]string{
-		{"-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128"},
+		{"-init_hw_device", "vaapi=chip:/dev/dri/renderD128", "-filter_hw_device", "chip"},
+		{"-hwaccel", "vaapi", "-hwaccel_device", "chip"},
 		{"-c:v:0", "copy"},
 		{"-filter:v:1", filter},
 		{"-c:v:1", "hevc_vaapi"},
