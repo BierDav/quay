@@ -38,13 +38,13 @@ tables:
       - [title_id]
   videos:
     entity: VideoEntity
-    columns: [title_id, episode_id, state, video]
+    columns: [title_id, episode_id, state, size_bytes, duration_seconds, video, audio, subtitles, storage]
     indexes:
       - [title_id, state]
       - [episode_id]
   markers:
     entity: MarkerEntity
-    columns: [video_id, kind, start_seconds, end_seconds, source]
+    columns: [video_id, kind, start_seconds, end_seconds, source, updated_at]
     indexes:
       - [video_id, kind]
   image_placeholders:
@@ -59,7 +59,7 @@ tables:
       - [path]
   profiles:
     entity: ProfileEntity
-    columns: [autoplay_next, updated_at]
+    columns: [autoplay_next, skip_tools, updated_at]
   progress:
     entity: WatchProgress
     columns: [profile_id, title_id, episode_id, position_seconds, duration_seconds, watched, updated_at]

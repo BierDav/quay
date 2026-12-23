@@ -8,13 +8,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /** The tables and triggers Room notes changed tables in, for this connection. */
-private const val ROOM_TRACKING = "room_table_modification_"
+internal const val ROOM_TRACKING = "room_table_modification_"
 private val PAGE = Regex("""LIMIT \d+ OFFSET \d+$""")
+private val ROLLBACK = Regex("ROLLBACK( TRANSACTION)?", RegexOption.IGNORE_CASE)
 
 /**
  * Room's connection to PowerSync's SQLite worker, which nobody publishes a Room driver for.
@@ -61,10 +63,10 @@ internal class WorkerConnection private constructor(
     private suspend fun readColumnNames(sql: String): List<String> {
         if (!sql.trimStart().startsWith("SELECT", ignoreCase = true)) return emptyList()
         return columnNames.getOrPut(sql.replace(PAGE, "")) {
-            withLease(begins = false) { lease ->
-                // The worker sends names only with a row. A left join against an empty result gives us one
-                // row of NULLs even for an empty library, without running the underlying query twice.
-                val metadata = "SELECT q.* FROM (SELECT 1) LEFT JOIN (SELECT * FROM ($sql) LIMIT 0) AS q ON 0"
+            // The worker sends names only with a row. A left join against an empty result gives us one
+            // row of NULLs even for an empty library, without running the underlying query twice.
+            val metadata = "SELECT q.* FROM (SELECT 1) LEFT JOIN (SELECT * FROM ($sql) LIMIT 0) AS q ON 0"
+            withLease(metadata) { lease ->
                 lease.usePreparedAsync(metadata) { statement ->
                     // Room generates anonymous parameters. The worker checks their count even for this probe.
                     repeat(sql.count { it == '?' }) { statement.bindNull(it + 1) }
@@ -75,13 +77,21 @@ internal class WorkerConnection private constructor(
         }
     }
 
-    private suspend fun <T> withLease(begins: Boolean, block: suspend (SQLiteConnectionLease) -> T): T {
-        if (held == null && !begins) return pool.write(block)
+    /** Runs [sql] in [block], on the connection held for a transaction or else on one borrowed for it alone. */
+    private suspend fun <T> withLease(sql: String, block: suspend (SQLiteConnectionLease) -> T): T {
+        if (!scope.isActive) {
+            // The database closes, and [hold] rolls back. A statement after that would run alone, and be kept.
+            transaction = false
+            release()
+            throw CancellationException("The profile's database is closed")
+        }
+        if (held == null && !sql.isBegin()) return pool.write(block)
         val lease = (held ?: hold().also { held = it }).connection
         try {
             return block(lease)
         } finally {
-            transaction = lease.isInTransaction()
+            // After an error SQLite may have rolled back by itself. A ROLLBACK then fails, but ends it all the same.
+            transaction = lease.isInTransaction() && !sql.matches(ROLLBACK)
             if (!transaction && !opening) release()
         }
     }
@@ -91,11 +101,16 @@ internal class WorkerConnection private constructor(
         val done = CompletableDeferred<Unit>()
         scope.launch {
             pool.write { lease ->
+                var stopped = true
                 try {
                     lent.complete(lease)
                     done.await()
+                    stopped = false
                 } finally {
-                    if (lease.isInTransaction()) withContext(NonCancellable) { lease.execSQL("ROLLBACK") }
+                    // Stopped while a transaction began, the lease doesn't know of it yet.
+                    if (stopped || lease.isInTransaction()) {
+                        withContext(NonCancellable) { runCatching { lease.execSQL("ROLLBACK") } }
+                    }
                 }
             }
         }.invokeOnCompletion { cause ->
@@ -124,8 +139,9 @@ internal class WorkerConnection private constructor(
         private var firstRow: Boolean? = null
 
         suspend fun run() {
-            withLease(begins = sql.startsWith("BEGIN", ignoreCase = true)) { lease ->
-                lease.usePreparedAsync(sql) { statement ->
+            val exact = if (columns.isEmpty()) sql else withExactLongs(sql, columns.size)
+            withLease(sql) { lease ->
+                lease.usePreparedAsync(exact) { statement ->
                     bindings.values.forEach { it(statement) }
                     firstRow = statement.step()
                     result = statement
@@ -154,7 +170,7 @@ internal class WorkerConnection private constructor(
 
         override fun getDouble(index: Int): Double = rows().getDouble(index)
 
-        override fun getLong(index: Int): Long = rows().getLong(index)
+        override fun getLong(index: Int): Long = rows().getExactLong(index)
 
         override fun getText(index: Int): String = rows().getText(index)
 

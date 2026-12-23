@@ -42,13 +42,12 @@ import quay.data.download.StreamHold
 import quay.data.download.StreamSession
 import quay.data.download.StreamUrl
 import quay.data.model.EpisodeId
-import quay.data.model.MarkerKind
-import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.model.VideoDetail
 import quay.data.model.VideoId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.data.video.VideoThumbnails
 import quay.player.PlayAction
 import quay.player.PlaybackFailure
 import quay.player.PlaybackReading
@@ -60,7 +59,6 @@ import quay.player.StallCause
 import quay.player.playbackFailureOf
 import quay.player.playbackFailureOfStatus
 import quay.player.playbackStatus
-import quay.ui.player.IntroInterval
 import quay.ui.player.PlayerPlayback
 import quay.ui.player.PlayerPreview
 import quay.ui.player.PlayerTrack
@@ -72,7 +70,6 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PhonePlayback(
@@ -122,14 +119,6 @@ internal class PhonePlayback(
     var castable by mutableStateOf(false)
         private set
 
-    override val intro = store.session.database
-        .watch { markers().marker(VideoId(slot.videoId), MarkerKind.INTRO) }
-        .map { marker ->
-            marker?.let {
-                IntroInterval(it.startSeconds.millis(), it.endSeconds.millis(), it.source == MarkerSource.MANUAL)
-            }
-        }
-
     /**
      * Tries the stream again after it failed, from where it stood and with a new link, for as long as the player is
      * open: an error never closes it.
@@ -174,17 +163,7 @@ internal class PhonePlayback(
 
     /** The player's tracks as of its last report, and which the profile chose; see [tracks]. */
     private var playerTracks by mutableStateOf(Tracks.EMPTY)
-    private var selection by mutableStateOf(player.trackSelectionParameters)
-    override var introStart by mutableStateOf<Long?>(null)
-        private set
-    override var introOverride by mutableStateOf<IntroInterval?>(null)
-        private set
-    override var introMessage by mutableStateOf<String?>(null)
-        private set
-    override var introSaving by mutableStateOf(false)
-        private set
-    override var ignoreSyncedManualIntro by mutableStateOf(false)
-        private set
+    private val selection = PhoneTrackSelection(player) { reports.asked(StallCause.TRACK) }
 
     /** Where a seek asked for before the video could seek goes, once it can. */
     private var pendingSeekMs: Long? = null
@@ -212,6 +191,9 @@ internal class PhonePlayback(
     /** Whether the video plays from a finished download, all of it on disk. */
     private var downloaded = false
 
+    override var thumbnails by mutableStateOf<VideoThumbnails?>(null)
+        private set
+
     /** The video's size, for the screen's zoom and the ambient glow. */
     var videoSize by mutableStateOf(player.videoSize)
         private set
@@ -231,6 +213,7 @@ internal class PhonePlayback(
         set(value) {
             player.setPlaybackSpeed(value)
             speedState = value
+            limitSound()
         }
 
     private val audio = app.getSystemService(AudioManager::class.java)
@@ -273,10 +256,9 @@ internal class PhonePlayback(
         }
 
     /** Whether only the sound plays, as with the screen off; see [playSoundOnly]. */
-    var soundOnly = false
-        private set
+    val soundOnly: Boolean get() = selection.soundOnly
 
-    /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
+    /** A YouTube trailer: it neither resumes nor saves progress, and has nothing to skip. */
     override val trailer: Boolean get() = slot.trailer
 
     /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
@@ -316,6 +298,7 @@ internal class PhonePlayback(
             val shown = rendered || isCasting || soundOnly
             PlaybackReading(status.phase, status.playWhenReady, shown, livePlayer.atLiveEdge)
         }
+        scope.launch { PhoneDownloads.slowConnection.collect { limitSound() } }
         scope.launch {
             while (isActive) {
                 delay(10_000)
@@ -402,6 +385,7 @@ internal class PhonePlayback(
                 downloaded = source.downloaded
                 castable = source.castable
                 livePlayer.fullDurationMs = source.liveDurationMs
+                loadThumbnails(source)
                 val saved = savedProgress(slot)
                 watched = watched || saved?.watched == true
                 val metadata = metadata(slot, title, episode)
@@ -411,6 +395,7 @@ internal class PhonePlayback(
                 startingPosition = requestedStartMs
                 val item = mediaItem(slot, source, metadata)
                 restoreMs = startingPosition.takeIf { source.liveDurationMs != null }
+                limitSound()
                 player.setMediaItem(item, LivePackagePlayer.startPositionMs(item, startingPosition))
                 loaded = true
                 player.playWhenReady = wantsPlay
@@ -453,6 +438,7 @@ internal class PhonePlayback(
         downloaded = ready.source.downloaded
         castable = ready.source.castable
         livePlayer.fullDurationMs = ready.source.liveDurationMs
+        loadThumbnails(ready.source)
         watched = ready.watched
         startingPosition = ready.startMs
         loaded = true
@@ -463,7 +449,15 @@ internal class PhonePlayback(
         videoSize = player.videoSize
         rendered = player.videoSize.width > 0
         sample()
+        limitSound()
         player.playWhenReady = wantsPlay
+    }
+
+    /** Fetches the thumbnails the server keeps beside [source]; a download and a trailer have none. */
+    private fun loadThumbnails(source: Source) {
+        if (trailer || source.downloaded) return
+        // Those of a stream opened before a retry still fit.
+        scope.launch { store.thumbnails(source.uri.toString())?.let { thumbnails = it } }
     }
 
     private fun releaseSource() {
@@ -543,7 +537,12 @@ internal class PhonePlayback(
         var opened = false
         try {
             val playback = app.phoneAuth.startPlayback(slot.videoId, slot.profileId)
-            session = PhoneDownloads.streamCache.open(slot.videoId, playback.streamUrl, playback.packageId) {
+            session = PhoneDownloads.streamCache.open(
+                slot.videoId,
+                playback.streamUrl,
+                playback.packageId,
+                surround = !PhoneDownloads.slowConnection.value,
+            ) {
                 app.phoneAuth.startPlayback(slot.videoId, slot.profileId).let { StreamUrl(it.streamUrl, it.packageId) }
             }
             // A package the cache cannot read plays straight from the server.
@@ -707,28 +706,15 @@ internal class PhonePlayback(
      * player picks one itself ([automaticTrack]) or subtitles are off.
      */
     override val tracks: List<PlayerTrack>
-        get() = playerTracks.playable(selection)
+        get() = playerTracks.playable(selection.preferred)
 
-    override fun selectTrack(track: PlayerTrack) {
-        val chosen = track.key as? TrackSelectionOverride ?: return
-        choose(chosen.type) { setOverrideForType(chosen) }
-    }
+    override fun selectTrack(track: PlayerTrack) = selection.selectTrack(track)
 
-    override fun turnOffSubtitles() = choose(C.TRACK_TYPE_TEXT, off = true) {}
+    override fun turnOffSubtitles() = selection.turnOffSubtitles()
 
-    override fun automaticTrack(kind: PlayerTrackKind): Boolean {
-        val type = kind.mediaType()
-        return type !in selection.disabledTrackTypes && selection.overrides.values.none { it.type == type }
-    }
+    override fun automaticTrack(kind: PlayerTrackKind) = selection.automaticTrack(kind)
 
-    override fun selectAutomaticTrack(kind: PlayerTrackKind) = choose(kind.mediaType()) {}
-
-    /** Chooses [type]'s track afresh: none of the profile's, on unless [off], then whatever [choice] sets. */
-    private fun choose(type: Int, off: Boolean = false, choice: TrackSelectionParameters.Builder.() -> Unit) {
-        selection =
-            selection.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, off).apply(choice).build()
-        applySelection()
-    }
+    override fun selectAutomaticTrack(kind: PlayerTrackKind) = selection.selectAutomaticTrack(kind)
 
     /**
      * Plays only the sound, or the picture again. With the screen off the player drops its video track, so it
@@ -737,15 +723,12 @@ internal class PhonePlayback(
      */
     fun playSoundOnly(on: Boolean) {
         if (soundOnly == on) return
-        soundOnly = on
-        applySelection()
+        selection.soundOnly = on
         cacheSession?.fetchVideo(!on)
     }
 
-    /** The profile's tracks, without the picture while only the sound plays. */
-    private fun applySelection() {
-        reports.asked(StallCause.TRACK)
-        player.trackSelectionParameters = if (soundOnly) withoutPicture(selection) else selection
+    private fun limitSound() {
+        selection.limitSound(speed, streamHold != null && PhoneDownloads.slowConnection.value)
     }
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
@@ -759,58 +742,6 @@ internal class PhonePlayback(
 
     private suspend fun video(slot: PlaybackSlot): VideoDetail? =
         runCatching { store.session.database.read { titles().video(VideoId(slot.videoId)) } }.getOrNull()
-
-    override fun markIntroStart() {
-        introStart = player.currentPosition
-        introMessage = "Seek to the end of the intro, then mark the end."
-    }
-
-    override fun markIntroEnd() {
-        val start = introStart ?: return
-        val end = player.currentPosition
-        if (end <= start || end >= player.duration) {
-            introMessage = "Choose an end after the start and before the video ends."
-            return
-        }
-        saveIntro(IntroInterval(start, end, manual = true))
-    }
-
-    override fun clearIntro() = saveIntro(null)
-
-    override fun cancelIntro() {
-        introStart = null
-        introMessage = null
-    }
-
-    private fun saveIntro(interval: IntroInterval?) {
-        if (introSaving) return
-        introSaving = true
-        introMessage = null
-        scope.launch {
-            try {
-                app.phoneAuth.setIntro(
-                    slot.videoId,
-                    interval?.let {
-                        IntroRequest(
-                            it.startMs / 1_000.0,
-                            it.endMs / 1_000.0,
-                        )
-                    },
-                    slot.profileId,
-                )
-                introOverride = interval
-                ignoreSyncedManualIntro = interval == null
-                introStart = null
-                introMessage = if (interval == null) "Custom intro removed." else "Intro saved."
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                introMessage = "Could not save the intro. Try again."
-            } finally {
-                introSaving = false
-            }
-        }
-    }
 
     fun savePosition(finished: Boolean = false) {
         if (trailer) return
@@ -935,28 +866,83 @@ internal class PhonePreload(
     }
 }
 
-/** The audio and subtitle tracks the player can play, those [selection] picks marked as selected. */
+/** Keeps the profile's track choices while the picture or surround sound is temporarily off. */
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun Tracks.playable(selection: TrackSelectionParameters): List<PlayerTrack> = groups.flatMap { group ->
-    val kind = when (group.type) {
-        C.TRACK_TYPE_AUDIO -> PlayerTrackKind.AUDIO
-        C.TRACK_TYPE_TEXT -> PlayerTrackKind.TEXT
-        else -> return@flatMap emptyList()
+private class PhoneTrackSelection(private val player: Player, private val changed: () -> Unit) {
+    var preferred by mutableStateOf(player.trackSelectionParameters)
+        private set
+
+    var soundOnly = false
+        set(value) {
+            field = value
+            applySelection()
+        }
+
+    private var slowStream = false
+    private var stereoOnly = false
+
+    /** A receiver needs normal speed. Once bandwidth runs low, stay in stereo to avoid repeated interruptions. */
+    fun limitSound(speed: Float, slow: Boolean) {
+        slowStream = slowStream || slow
+        val stereo = slowStream || speed != 1f
+        if (stereo == stereoOnly) return
+        stereoOnly = stereo
+        applySelection()
     }
-    val override = selection.overrides[group.mediaTrackGroup]
-    val off = group.type in selection.disabledTrackTypes
-    (0 until group.length).filter(group::isTrackSupported).map { index ->
-        val format = group.getTrackFormat(index)
-        val selected = !off && override != null && index in override.trackIndices
-        PlayerTrack(
-            kind,
-            format.language,
-            format.label,
-            selected,
-            TrackSelectionOverride(group.mediaTrackGroup, index),
-        )
+
+    fun selectTrack(track: PlayerTrack) {
+        val chosen = track.key as? TrackSelectionOverride ?: return
+        choose(chosen.type) { setOverrideForType(chosen) }
+    }
+
+    fun turnOffSubtitles() = choose(C.TRACK_TYPE_TEXT, off = true) {}
+
+    fun automaticTrack(kind: PlayerTrackKind): Boolean {
+        val type = kind.mediaType()
+        return type !in preferred.disabledTrackTypes && preferred.overrides.values.none { it.type == type }
+    }
+
+    fun selectAutomaticTrack(kind: PlayerTrackKind) = choose(kind.mediaType()) {}
+
+    /** Chooses [type]'s track afresh: none of the profile's, on unless [off], then whatever [choice] sets. */
+    private fun choose(type: Int, off: Boolean = false, choice: TrackSelectionParameters.Builder.() -> Unit) {
+        preferred =
+            preferred.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, off).apply(choice).build()
+        applySelection()
+    }
+
+    private fun applySelection() {
+        changed()
+        val heard = if (stereoOnly) inStereo(preferred) else preferred
+        player.trackSelectionParameters = if (soundOnly) withoutPicture(heard) else heard
     }
 }
+
+/**
+ * The audio and subtitle tracks the player can play, those [selection] picks marked as selected. An audio track is
+ * listed once, however many versions of it there are ([audioChoice]).
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun Tracks.playable(selection: TrackSelectionParameters): List<PlayerTrack> = groups.flatMap { group ->
+    val off = group.type in selection.disabledTrackTypes
+    val picked = if (off) emptyList() else selection.overrides[group.mediaTrackGroup]?.trackIndices.orEmpty()
+    when (group.type) {
+        C.TRACK_TYPE_AUDIO -> listOfNotNull(
+            group.audioChoice(this)?.let { group.playerTrack(PlayerTrackKind.AUDIO, it, picked.isNotEmpty()) },
+        )
+
+        C.TRACK_TYPE_TEXT -> (0 until group.length).filter(group::isTrackSupported).map { index ->
+            val choice = TrackSelectionOverride(group.mediaTrackGroup, index)
+            group.playerTrack(PlayerTrackKind.TEXT, choice, index in picked)
+        }
+
+        else -> emptyList()
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun Tracks.Group.playerTrack(kind: PlayerTrackKind, choice: TrackSelectionOverride, selected: Boolean) =
+    getTrackFormat(choice.trackIndices.first()).let { PlayerTrack(kind, it.language, it.label, selected, choice) }
 
 private fun PlayerTrackKind.mediaType(): Int = when (this) {
     PlayerTrackKind.AUDIO -> C.TRACK_TYPE_AUDIO

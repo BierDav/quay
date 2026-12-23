@@ -12,13 +12,16 @@ SELECT pg_try_advisory_xact_lock(hashtextextended(sqlc.arg(video_id)::uuid::text
 
 -- name: ReservedMediaBytes :one
 -- Archived packages do not count: the worker evicts them from S3 for room.
+-- A conversion needs room for a second package until it replaces the first.
 SELECT COALESCE(sum(CASE WHEN v.state = 'ready' AND a.video_id IS NULL THEN v.package_bytes
                          WHEN v.state IN ('uploading','queued','packaging') THEN
                               v.size_bytes + CASE WHEN fu.video_id IS NULL THEN v.size_bytes
                                                   ELSE LEAST(v.size_bytes, 134217728) END
-                         ELSE 0 END), 0)::bigint
+                         ELSE 0 END
+                    + COALESCE(c.reserved_bytes, 0)), 0)::bigint
 FROM videos v LEFT JOIN video_archives a ON a.video_id = v.id
-LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id;
+LEFT JOIN video_fragment_uploads fu ON fu.video_id = v.id
+LEFT JOIN video_conversions c ON c.video_id = v.id;
 
 -- name: InsertUpload :one
 INSERT INTO videos (id, title_id, episode_id, state, s3_upload_id, file_name, size_bytes, uploaded_by, client_key)
@@ -169,10 +172,21 @@ UPDATE videos SET crop_checked_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = $2;
 
 -- name: ReplaceVideoPackage :execrows
--- Swaps in a package made again from the current one (with its bars cut out).
+-- Swaps in a package made again from the current one: with its bars cut out, or as HEVC.
 UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration_seconds = $3,
-    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
+    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = $8, storage = NULL, updated_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
+
+-- name: ListVideosWithUnknownRange :many
+-- Ready HEVC videos not known to be HDR, which includes those packaged before that was recorded.
+SELECT * FROM videos
+WHERE state = 'ready' AND s3_prefix IS NOT NULL AND video->>'codec' = 'hevc' AND NOT COALESCE((video->>'hdr')::boolean, false)
+ORDER BY created_at, id;
+
+-- name: SetVideoInfo :execrows
+-- Corrects what is known of a package, unless it was replaced in the meantime.
+UPDATE videos SET video = $2, updated_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $3;
 
 -- name: NotifyPackagingProgress :exec
 SELECT pg_notify('quay_packaging_progress', sqlc.arg(payload)::text);

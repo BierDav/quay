@@ -60,6 +60,9 @@ type Server struct {
 	// connection's peer is the client, and nobody can claim another address.
 	TrustedProxies []netip.Prefix
 	ClientSentry   ClientSentry
+	// SkipDBKey is the API key skips are contributed to SkipDB with; empty
+	// leaves contributing off.
+	SkipDBKey string
 }
 
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
@@ -123,6 +126,9 @@ const (
 	// WorkerRolePackage only packages videos and cleans up S3 objects, which
 	// any number of workers can do side by side.
 	WorkerRolePackage WorkerRole = "package"
+	// WorkerRoleConvert only stores finished uploads as HEVC, on the machine
+	// with a graphics chip for it.
+	WorkerRoleConvert WorkerRole = "convert"
 )
 
 // Worker holds configuration for the `quay worker` packaging role.
@@ -135,7 +141,11 @@ type Worker struct {
 	S3SecretKey  string
 	ScratchDir   string
 	StorageLimit int64
+	CacheLimit   int64
 	Drive        Drive
+	// VAAPIDevice is the graphics chip the convert role encodes on; without
+	// one it encodes on the processor.
+	VAAPIDevice string
 }
 
 // LookupFunc resolves an environment variable by key (default os.LookupEnv).
@@ -238,6 +248,7 @@ func LoadServer(lookup LookupFunc) (Server, error) {
 		WebDir:           getString(lookup, "QUAY_WEB_DIR", ""),
 		TrustedProxies:   proxies,
 		ClientSentry:     clientSentry,
+		SkipDBKey:        getString(lookup, "QUAY_SKIPDB_KEY", ""),
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -287,6 +298,10 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	cacheLimit, err := getInt64(lookup, "QUAY_CACHE_LIMIT", 0)
+	if err != nil {
+		return Worker{}, err
+	}
 	drive, err := loadDrive(lookup)
 	if err != nil {
 		return Worker{}, err
@@ -297,8 +312,8 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if v, ok := lookup("QUAY_WORKER_ROLE"); ok {
 		role = WorkerRole(strings.TrimSpace(v))
 	}
-	if role != WorkerRoleAll && role != WorkerRolePackage {
-		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, role)
+	if role != WorkerRoleAll && role != WorkerRolePackage && role != WorkerRoleConvert {
+		return Worker{}, fmt.Errorf("QUAY_WORKER_ROLE must be %q, %q or %q, got %q", WorkerRoleAll, WorkerRolePackage, WorkerRoleConvert, role)
 	}
 	cfg := Worker{
 		Common:       common,
@@ -309,10 +324,15 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 		S3SecretKey:  getString(lookup, "QUAY_S3_SECRET_KEY", ""),
 		ScratchDir:   getString(lookup, "QUAY_SCRATCH_DIR", os.TempDir()),
 		StorageLimit: limit,
+		CacheLimit:   cacheLimit,
 		Drive:        drive,
+		VAAPIDevice:  getString(lookup, "QUAY_VAAPI_DEVICE", ""),
 	}
 	if cfg.StorageLimit < 0 {
 		return Worker{}, fmt.Errorf("QUAY_STORAGE_LIMIT must be non-negative, got %d", cfg.StorageLimit)
+	}
+	if cfg.CacheLimit < 0 {
+		return Worker{}, fmt.Errorf("QUAY_CACHE_LIMIT must be non-negative, got %d", cfg.CacheLimit)
 	}
 	return cfg, nil
 }

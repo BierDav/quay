@@ -10,13 +10,16 @@ import quay.ui.shared.tv.TvSeek
  * whole run of presses.
  */
 @Stable
-internal class TvSeeker(playback: PlayerPlayback) {
+internal class TvSeeker(playback: PlayerPlayback, seekTo: (Long) -> Unit) {
     val focus = FocusRequester()
 
-    private val seek = TvSeek({ playback.positionMs }, { playback.durationMs }, playback::seekTo)
+    private val seek = TvSeek({ playback.positionMs }, { playback.durationMs }, seekTo)
 
     /** Where the thumb has been moved to and the video hasn't followed yet; null while it shows the playhead. */
     val pendingMs: Long? get() = seek.pendingMs
+
+    /** How far a single press goes. */
+    val stepMs: Long get() = seek.stepMs
 
     /** Counts presses, so the wait for the remote to rest starts over on each. */
     val presses: Int get() = seek.presses

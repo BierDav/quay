@@ -103,8 +103,10 @@ import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeId
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
+import quay.data.model.MediaQuality
 import quay.data.model.PlayableVideo
 import quay.data.model.ShowEpisode
+import quay.data.model.StoredVideo
 import quay.data.model.TitleDetail
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
@@ -136,7 +138,6 @@ import quay.ui.resources.title_download_episode
 import quay.ui.resources.title_downloads_on
 import quay.ui.resources.title_episode
 import quay.ui.resources.title_genres
-import quay.ui.resources.title_important_information
 import quay.ui.resources.title_keep_next
 import quay.ui.resources.title_less
 import quay.ui.resources.title_like
@@ -158,7 +159,6 @@ import quay.ui.resources.title_watched
 import quay.ui.resources.title_watchlist
 import quay.ui.resources.title_watchlisted
 import quay.ui.shared.ArtworkImage
-import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.ReportTitleSeed
@@ -190,6 +190,8 @@ data class TitleScreenData(
     val progress: List<WatchProgress>,
     val syncedPref: TitlePreferenceEntity?,
     val processing: Map<String?, VideoProcessing> = emptyMap(),
+    val quality: MediaQuality = MediaQuality(),
+    val stored: List<StoredVideo> = emptyList(),
 )
 
 /** The current profile's connection for online-only library updates. */
@@ -212,6 +214,12 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
     val syncedPref by remember(store, titleId) {
         store.session.database.watch { preferences().ofTitle(store.profileId, TitleId(titleId)) }
     }.collectAsStateWithLifecycle(initialValue = null)
+    val stored by remember(store, titleId) {
+        store.session.database.watch { titles().storedVideos(TitleId(titleId)) }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val quality = remember(stored) {
+        MediaQuality.of(stored.mapNotNull { it.picture }, stored.flatMap { it.audio })
+    }
     val connect = LocalLibraryConnect.current
     val liveState = connect?.processing?.collectAsStateWithLifecycle()?.value.orEmpty()
     val slots = remember(liveState, titleId) { liveState.filter { it.titleId == titleId }.latestBySlot() }
@@ -246,7 +254,7 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
                 }
         }
     }
-    return TitleScreenData(title, videos, episodes, progress, syncedPref, processing)
+    return TitleScreenData(title, videos, episodes, progress, syncedPref, processing, quality, stored)
 }
 
 /**
@@ -439,6 +447,7 @@ fun SharedTitleScreen(
             ),
             rottenTomatoes = ratings?.rottenTomatoes,
             ageRating = ratings?.let { ageRatingText(it.minimumAge, it.ageRating) },
+            quality = data.quality,
             overview = title?.overview?.resolve(language).orEmpty(),
             watchNowLabel = quayString(
                 if (hasInProgress) Res.string.title_continue_watching else Res.string.title_watch_now,
@@ -561,12 +570,17 @@ fun SharedTitleScreen(
                         }
                     }
                     item {
-                        TitleImportantInfo(
-                            originalTitle = artwork?.originalTitle,
-                            year = artwork?.year,
-                            runtimeMinutes = title?.runtimeMinutes,
-                            status = title?.status,
-                            genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
+                        TitleDetails(
+                            facts = TitleFacts(
+                                originalTitle = artwork?.originalTitle,
+                                year = artwork?.year,
+                                runtimeMinutes = title?.runtimeMinutes,
+                                status = title?.status,
+                                genres = title?.genres.orEmpty()
+                                    .map { it.resolve(language) }
+                                    .filter { it.isNotBlank() },
+                            ),
+                            stored = data.stored,
                             modifier = Modifier.padding(pageSides()),
                         )
                     }
@@ -732,6 +746,7 @@ private fun TitleSummaryHeader(
     metadata: List<String>,
     rottenTomatoes: Int?,
     ageRating: String?,
+    quality: MediaQuality,
     overview: String,
     watchNowLabel: String,
     watchNow: Pair<String, () -> Unit>?,
@@ -768,6 +783,11 @@ private fun TitleSummaryHeader(
             textColor = MaterialTheme.colorScheme.onSurface,
             secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
             arrangement = Arrangement.spacedBy(10.dp, alignment),
+        )
+        MediaBadges(
+            quality = quality,
+            textColor = MaterialTheme.colorScheme.onSurface,
+            alignment = alignment,
         )
         if (overview.isNotBlank()) {
             val expandable = overview.length > 140
@@ -944,45 +964,6 @@ private fun ActionIconButton(
             )
         }
         Text(label, style = MaterialTheme.typography.bodySmall, color = tint)
-    }
-}
-
-@Composable
-private fun TitleImportantInfo(
-    originalTitle: String?,
-    year: Int?,
-    runtimeMinutes: Int?,
-    status: String?,
-    genres: List<String>,
-    modifier: Modifier = Modifier,
-) {
-    val rows = listOfNotNull(
-        originalTitle?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_original_title) to it },
-        year?.let { quayString(Res.string.title_release_year) to it.toString() },
-        runtimeMinutes?.takeIf { it > 0 }?.let {
-            quayString(Res.string.title_runtime) to
-                quayString(Res.string.title_minutes, it)
-        },
-        status?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_status) to it },
-        genres.takeIf { it.isNotEmpty() }?.let { quayString(Res.string.title_genres) to it.joinToString(", ") },
-    )
-    if (rows.isEmpty()) return
-    Column(
-        modifier = modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(quayString(Res.string.title_important_information), style = MaterialTheme.typography.titleMedium)
-        for ((label, value) in rows) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(16.dp))
-                Text(value, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
-            }
-        }
     }
 }
 

@@ -20,12 +20,14 @@ import quay.data.model.TitleSummary
  */
 internal const val QUAY_DATABASE_VERSION = 2
 
-/** Finds a title by any word of its names, whatever its accents. */
+/**
+ * Finds a title by any word of its names, whatever its accents. It keeps where each word stands (`detail=full`, the
+ * default): what someone types as one word can be several to SQLite, which is an error without that.
+ */
 @Fts5(
     contentEntity = TitleEntity::class,
     tokenizer = FtsOptions.TOKENIZER_UNICODE61,
     tokenizerArgs = ["remove_diacritics", "2"],
-    detail = FtsOptions.Detail.NONE,
 )
 @Entity(tableName = "quay_titles_search")
 data class TitleSearchEntity(@ColumnInfo(name = "search_text") val searchText: String)

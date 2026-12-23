@@ -326,14 +326,22 @@ fun rememberContinueWatching(store: ProfileSyncStore, language: String): List<Co
     return items
 }
 
-/** Observes the library titles on the profile's watchlist, loaded as they are scrolled. */
+/**
+ * Observes the library, loaded as it is scrolled, for one list alone. A page under another one stays in use, so two
+ * lists on the same titles would load them back and forth without end.
+ */
+@Composable
+fun rememberLibrary(store: ProfileSyncStore): LazyPagingItems<TitleSummary> =
+    remember(store) { store.session.database.library() }.collectAsLazyPagingItems()
+
+/** Observes the library titles on the profile's watchlist, loaded as they are scrolled, for one list alone. */
 @Composable
 fun rememberWatchlist(store: ProfileSyncStore): LazyPagingItems<TitleSummary> =
-    remember(store) { store.session.database.pages { titles().watchlist(store.profileId) } }
+    remember(store) { store.session.database.watchlist(store.profileId) }
         .collectAsLazyPagingItems()
 
 private data class HomeScreenCallbacks(
-    val onSelectTitle: (String) -> Unit,
+    val onOpenSummary: (TitleSummary) -> Unit,
     val onOpenCategory: (title: String, source: String) -> Unit,
     val onOpenCatalogItem: (CatalogItemDTO) -> Unit,
     val onOpenHeroDetails: (HeroItemDTO) -> Unit,
@@ -348,6 +356,7 @@ fun SharedHomeScreen(
     onSelectTitle: (String) -> Unit,
     onOpenCategory: (title: String, source: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSummary: (TitleSummary) -> Unit = { onSelectTitle(it.id.value) },
 ) {
     val language = contentLanguage()
     val langTag = tmdbLanguageTag()
@@ -364,7 +373,7 @@ fun SharedHomeScreen(
     }
 
     val callbacks = HomeScreenCallbacks(
-        onSelectTitle = onSelectTitle,
+        onOpenSummary = onOpenSummary,
         onOpenCategory = onOpenCategory,
         onOpenCatalogItem = { item ->
             scope.launch { importCatalogItem(platform, item)?.let(onSelectTitle) }
@@ -468,7 +477,7 @@ private fun HomeScreenBody(
                             cardWidth = cardWidth,
                             horizontalPadding = pad,
                             language = language,
-                            onSelect = callbacks.onSelectTitle,
+                            onSelect = callbacks.onOpenSummary,
                         )
                     }
                 }
@@ -481,7 +490,7 @@ private fun HomeScreenBody(
                             cardWidth = libraryCardWidth,
                             horizontalPadding = pad,
                             language = language,
-                            onSelect = callbacks.onSelectTitle,
+                            onSelect = callbacks.onOpenSummary,
                             onSeeAll = { callbacks.onOpenCategory(watchlistTitle, LOCAL_WATCHLIST_SOURCE) },
                         )
                     }
@@ -499,7 +508,7 @@ private fun HomeScreenBody(
                             cardWidth = libraryCardWidth,
                             horizontalPadding = pad,
                             language = language,
-                            onSelect = callbacks.onSelectTitle,
+                            onSelect = callbacks.onOpenSummary,
                             onSeeAll = { callbacks.onOpenCategory(libraryTitle, LOCAL_LIBRARY_SOURCE) },
                         )
                     }
@@ -560,7 +569,7 @@ private fun ContinueWatchingRow(
     cardWidth: Dp,
     horizontalPadding: Dp,
     language: String,
-    onSelect: (String) -> Unit,
+    onSelect: (TitleSummary) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -576,7 +585,7 @@ private fun ContinueWatchingRow(
                 ContinueWatchingCard(
                     entry = entry,
                     language = language,
-                    onClick = { onSelect(entry.title.id.value) },
+                    onClick = { onSelect(entry.title) },
                     modifier = Modifier.width(cardWidth),
                 )
             }

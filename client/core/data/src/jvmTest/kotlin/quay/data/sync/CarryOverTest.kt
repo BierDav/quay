@@ -6,6 +6,7 @@ import androidx.sqlite.SQLiteStatement
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PersistentConnectionFactory
 import com.powersync.PowerSyncDatabase
+import com.powersync.db.schema.Schema
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,6 +20,7 @@ import quay.data.db.assertInStep
 import quay.data.db.rows
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
+import quay.data.model.VideoStorage
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.withStore
 import quay.data.withTempDir
@@ -47,7 +49,7 @@ class CarryOverTest {
 
     @Test
     fun `an update keeps the queued writes, the queue id and everything synced`() = withReleasedDatabase { dir ->
-        val before = withoutRoom(dir) { it.contents() }
+        val before = contentsOf(dir)
         assertEquals(3, before.getValue("ps_crud").size)
 
         withStore(dir) { store ->
@@ -59,6 +61,7 @@ class CarryOverTest {
             assertEquals(8, database.watch { titles().newest(100) }.first().size)
             assertEquals(6, database.read { titles().episodes(TitleId("show-0")) }.count { it.videoId != null })
             assertFalse(store.autoplayNext.enabled.first())
+            assertFalse(store.skipTools.enabled.first(), "a profile synced before the server had the setting")
             val progress = database.watch { progress().ofProfile(TEST_PROFILE) }.first()
             assertEquals(
                 listOf("show-0-s1e2" to 90.0, "show-0-s1e1" to 2500.0, null to 1830.5),
@@ -69,14 +72,36 @@ class CarryOverTest {
     }
 
     @Test
+    fun `an update reads what the released version synced without knowing it`() = withReleasedDatabase { dir ->
+        // PowerSync keeps a row as the server sent it, here with what v0.1.337 has no column for or doesn't read.
+        withoutRoom(dir) { released ->
+            released.execute(
+                "UPDATE ps_data__videos SET data = json_set(data, '$.storage', ?) WHERE id = 'film-1-video'",
+                listOf("""{"video":4000,"stereo":20}"""),
+            )
+            released.execute("UPDATE ps_data__profiles SET data = json_set(data, '$.skip_tools', 1)")
+        }
+
+        withStore(dir) { store ->
+            store.assertInStep()
+            assertTrue(store.skipTools.enabled.first())
+            assertFalse(store.autoplayNext.enabled.first(), "as before")
+            suspend fun sizes(title: String) =
+                store.session.database.watch { titles().storedVideos(TitleId(title)) }.first().map { it.storage }
+            assertEquals(listOf(VideoStorage(video = 4000, stereo = 20)), sizes("film-1"))
+            assertEquals(listOf(null), sizes("film-0"), "a video synced before the server had sizes")
+        }
+    }
+
+    @Test
     fun `an update killed at any statement starts over and loses nothing`() = withReleasedDatabase { released ->
-        val before = withoutRoom(released) { it.contents() }
+        val before = contentsOf(released)
         val statements = withCopyOf(released) { dir ->
             DyingConnections(Int.MAX_VALUE).also { factory -> openUntilKilled(dir, factory) }.ran
         }
         assertTrue(statements > 50, "opening ran $statements statements")
 
-        for (lastStatement in 0..statements step 5) {
+        for (lastStatement in 0..statements) {
             withCopyOf(released) { dir ->
                 openUntilKilled(dir, DyingConnections(lastStatement))
                 withStore(dir) { store ->
@@ -90,7 +115,7 @@ class CarryOverTest {
 
     @Test
     fun `two starts at once on one database both find it whole`() = withReleasedDatabase { dir ->
-        val before = withoutRoom(dir) { it.contents() }
+        val before = contentsOf(dir)
         List(2) {
             async(Dispatchers.IO) {
                 withStore(dir) { store ->
@@ -142,13 +167,23 @@ class CarryOverTest {
             store.powerSync.execute("ALTER TABLE quay_titles ADD COLUMN mood TEXT")
             store.powerSync.execute("DROP TRIGGER quay_titles_follows_insert")
             store.powerSync.execute(upsert.replaceFirst("(id,", "(mood, id,").replaceFirst("(new.id,", "('', new.id,"))
+            // And a table this version doesn't sync, whose rows PowerSync therefore drops, with what copies them.
+            store.powerSync.execute("CREATE TABLE ps_data__moods (id TEXT PRIMARY KEY, data TEXT)")
+            store.powerSync.execute("CREATE TABLE quay_moods (id TEXT PRIMARY KEY)")
+            store.powerSync.execute(
+                "CREATE TRIGGER quay_moods_follows_sync AFTER INSERT ON ps_sync_state " +
+                    "WHEN NOT EXISTS (SELECT 1 FROM quay_moods) " +
+                    "BEGIN INSERT INTO quay_moods SELECT id FROM ps_data__moods; END",
+            )
             store.powerSync.execute("UPDATE room_master_table SET identity_hash = 'later'")
             store.powerSync.execute("PRAGMA user_version = 9")
-            store.powerSync.contents()
+            store.powerSync.contents() - "ps_data__moods"
         }
         withStore(dir) { store ->
             assertEquals(before, store.powerSync.contents())
             store.assertInStep()
+            // As the end of a sync does.
+            store.powerSync.execute("INSERT OR REPLACE INTO ps_sync_state VALUES (1, 1798200000)")
             store.powerSync.execute(
                 "INSERT INTO titles (id, kind, original_title) VALUES ('t', 'movie', 'Still syncs')",
             )
@@ -267,12 +302,15 @@ class CarryOverTest {
         }
     }
 
-    /** Opens the database as v0.1.337 does: with the same PowerSync, tables and settings, but without Room. */
+    /** What v0.1.337 finds in [released]. Looks at a copy: opening it would write the WAL into the database. */
+    private suspend fun contentsOf(released: Path) = withCopyOf(released) { dir -> withoutRoom(dir) { it.contents() } }
+
+    /** Opens the database as v0.1.337 does: with the same PowerSync, its tables and settings, and without Room. */
     private suspend fun <T> withoutRoom(dir: Path, block: suspend (PowerSyncDatabase) -> T): T {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val database = PowerSyncDatabase(
             factory = DatabaseDriverFactory(),
-            schema = QuayClientSchema,
+            schema = Schema(ReleasedPowerSyncSchema.tables + QuayLocalMetadataTable),
             dbFilename = profileDatabaseFilename(TEST_PROFILE),
             scope = scope,
             dbDirectory = dir.toString(),

@@ -52,19 +52,27 @@ type Storage interface {
 
 // Service handles uploads, packages and playback.
 type Service struct {
-	DB        *store.Store
-	Storage   Storage
+	DB      *store.Store
+	Storage Storage
+	// Limit bounds what S3 holds: packages, unfinished uploads and the
+	// package of a running conversion. 0 is no limit.
 	Limit     int64
 	StreamKey []byte
 	PublicURL string
 	// Archive, when set, keeps every package on Google Drive as well; S3
-	// then holds a cache of them within Limit.
+	// then holds a cache of them within Limit and CacheLimit.
 	Archive Archive
+	// CacheLimit bounds the archived packages in S3 alone, so that Limit can
+	// leave room for a large upload without the cache filling it. 0 is no limit.
+	CacheLimit int64
 	// PackageOnly makes RunWorker package videos only, leaving S3 cleanup,
 	// archiving, restoring and evicting to the one worker without it: two
 	// would upload a pack twice, restore a package twice, evict one the other
 	// is restoring, or delete files a restore just wrote back.
 	PackageOnly bool
+	// VAAPIDevice is the graphics chip RunConverter encodes on, such as
+	// /dev/dri/renderD128; empty encodes on the processor.
+	VAAPIDevice string
 	// FragmentScratch holds the staged opening and the current HLS output.
 	FragmentScratch string
 
@@ -381,6 +389,9 @@ func scheduleDelete(ctx context.Context, q *sqlcgen.Queries, video sqlcgen.Video
 	}
 	if err := scheduleSourceCleanup(ctx, q, video.ID, video.S3UploadID); err != nil {
 		return fmt.Errorf("schedule source cleanup: %w", err)
+	}
+	if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: thumbnailRoot + video.ID.String(), Prefix: true}); err != nil {
+		return fmt.Errorf("schedule thumbnail cleanup: %w", err)
 	}
 	return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: videoPrefix(video.ID), Prefix: true})
 }
