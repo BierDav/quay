@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What of app/host needs no TV. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <Nullable>enable</Nullable>
+    <LangVersion>10</LangVersion>
+    <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/host/AwakePlayer.cs" />
+    <Compile Include="$(_TizenHost)src/QuayTv/Host/PlayerBridge.cs" />
+    <ProjectReference Include="$(_TizenHost)src/TvScene/TvScene.csproj" />
+    <ProjectReference Include="$(_TizenHost)src/DotKtX.Compose.Tizen.Player.Core/DotKtX.Compose.Tizen.Player.Core.csproj" />
+  </ItemGroup>
+</Project>
