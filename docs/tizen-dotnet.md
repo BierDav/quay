@@ -251,8 +251,10 @@ The app has no web page to sign in on, so another device approves the TV's code,
 - **After a screen with nothing to focus, the arrow keys do nothing.** `TvRemoteScope` (ui/shared) passes focus on once. If nothing
   can take it then, as on the loading screen or while every button of `SharedTvSignInScreen` waits for the code, it stays on the
   root, from where Compose's arrow keys don't lead to a child. The TV build avoids it: `QuayTizenApp` gives focus to each new screen,
-  and `TizenSignIn`'s own button is always enabled. By its code the browser app on a TV has the same problem with "Sign in on this
-  TV"; nobody has tried that yet.
+  and `TizenSignIn`'s own button is always enabled. The page with the address counts as a screen of its own: its field and button
+  are disabled while it saves, and when that took longer than about two frames, the page with the code had no focus and no key
+  did anything (seen once in CI; `tests/Screens` has a slow save for it). By its code the browser app on a TV has the same problem
+  with "Sign in on this TV"; nobody has tried that yet.
 - **There is no token refresh.** A session ended on the server shows as failing requests, as in the browser app. Signing out
   still works then.
 - **HTTPS** works without anything from the TV ([below](#what-the-app-takes-from-the-tv)).
