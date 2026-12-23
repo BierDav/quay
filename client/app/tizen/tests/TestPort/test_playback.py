@@ -68,6 +68,20 @@ class PlaybackTest(unittest.TestCase):
         self.assertFalse(self.test.go())
         self.assertIsNone(self.test.report["checks"][-1]["ok"])
 
+    def test_stop_between_automatic_retries(self):
+        # On the TV a failed open closes the native player until the next retry.
+        opening = dict(film(0, playing=False), phase="Opening", durationMs=0)
+        for last in (None, dict(opening, phase="Failed", error="Track count unavailable")):
+            with self.subTest(last=last):
+                states = [None, opening, None, last]
+                self.test.ask.side_effect = [(json.dumps(dict(startedUtc="run", nowUtc="now", player=p,
+                                                               message=None)).encode(), None) for p in states] + [(b"", None)]
+                self.test.key.reset_mock()
+                with patch.object(playback.time, "monotonic", side_effect=[0, 0, 0, 41]):
+                    self.assertFalse(self.test.go())
+                self.assertEqual([c.args[0] for c in self.test.key.call_args_list], ["Enter", "Stop"])
+                self.assertNotIn("endMs", self.test.report)
+
     def test_disconnect_leaves_a_record_for_manual_recovery(self):
         self.test.player = Mock(side_effect=[{}, ConnectionError()])
         self.test.wait = Mock(side_effect=[film(), ConnectionError()])
