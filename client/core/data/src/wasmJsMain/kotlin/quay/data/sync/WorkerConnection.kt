@@ -124,8 +124,9 @@ internal class WorkerConnection private constructor(
         private var firstRow: Boolean? = null
 
         suspend fun run() {
+            val exact = if (columns.isEmpty()) sql else withExactLongs(sql, columns.size)
             withLease(begins = sql.startsWith("BEGIN", ignoreCase = true)) { lease ->
-                lease.usePreparedAsync(sql) { statement ->
+                lease.usePreparedAsync(exact) { statement ->
                     bindings.values.forEach { it(statement) }
                     firstRow = statement.step()
                     result = statement
@@ -154,7 +155,7 @@ internal class WorkerConnection private constructor(
 
         override fun getDouble(index: Int): Double = rows().getDouble(index)
 
-        override fun getLong(index: Int): Long = rows().getLong(index)
+        override fun getLong(index: Int): Long = rows().getExactLong(index)
 
         override fun getText(index: Int): String = rows().getText(index)
 
