@@ -53,8 +53,10 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
   the sign-in code after 4 s to 3 minutes: both runtimes stop their threads with the same signal, and the TV's CoreCLR crashes when it gets
   it on a thread of the library's. QEMU has another build of CoreCLR and never showed it. The library now uses a signal of its own; the
   reasons are in dotktx.compose.tizen, docs/clr-notes.md, "Two .NET runtimes in one process".
-- **Still open: a null dereference in the library ends the app on a TV** instead of becoming an exception, because the TV's kernel lets
-  nobody but CoreCLR handle it.
+- **A null dereference in the library ends the app on a TV** instead of becoming an exception, because the TV's kernel lets nobody but
+  CoreCLR handle it. Kotlin's `!!` and its checks of parameters are safe: they throw without a fault. QEMU does make exceptions out of
+  such faults, so a page can pass there and end the app on a TV: `tests/Faults/qemu-count.sh` counts them, and the ARM tests fail on the
+  first one. There is none so far.
 - **Publish with .NET 11 and its compiler (ilc) 11.0.1 or newer.** ilc 10.0.x crashes on `DotKtX.Coroutines`. A program built with
   ilc 11.0.0 ends with SIGTRAP when it compares two maps (dotnet/runtime#136073, a .NET bug), which every
   `MutableStateFlow` with a map does at each update; Quay has 12 of those. `eng/NativeAot.targets` asks for 11.0.1 and fails the
