@@ -1,9 +1,9 @@
 package quay.ui.shared.screens
 
-import quay.data.model.TitleId
-import quay.data.model.ShowEpisode
 import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeRef
+import quay.data.model.ShowEpisode
+import quay.data.model.TitleId
 import quay.data.model.smartDownloadPlan
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.QuayPlatformBridge

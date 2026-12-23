@@ -1,6 +1,5 @@
 package quay.ui.shared
 
-import quay.ui.shared.home.rememberHomeLibrary
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -88,6 +87,7 @@ import quay.ui.shared.connect.connectBarClearance
 import quay.ui.shared.connect.connectTouchpad
 import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
 import quay.ui.shared.restore.KeepUiState

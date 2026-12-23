@@ -149,7 +149,9 @@ class CarryOverTest {
         withStore(dir) { store ->
             assertEquals(before, store.powerSync.contents())
             store.assertInStep()
-            store.powerSync.execute("INSERT INTO titles (id, kind, original_title) VALUES ('t', 'movie', 'Still syncs')")
+            store.powerSync.execute(
+                "INSERT INTO titles (id, kind, original_title) VALUES ('t', 'movie', 'Still syncs')",
+            )
             store.assertInStep()
         }
     }
@@ -216,7 +218,9 @@ class CarryOverTest {
                 for (table in before.keys + after.keys) {
                     val kept = before[table].orEmpty() == after[table].orEmpty()
                     same = same && kept
-                    report.appendLine("$table: ${before[table]?.size} rows before, ${after[table]?.size} after, same: $kept")
+                    report.appendLine(
+                        "$table: ${before[table]?.size} rows before, ${after[table]?.size} after, same: $kept",
+                    )
                 }
                 for (table in QuayLocalTables) {
                     val wanted = store.powerSync.rows("${table.rows} ORDER BY id")
@@ -225,7 +229,9 @@ class CarryOverTest {
                     report.appendLine("${table.name}: ${held.size} rows, in step: ${wanted == held}")
                 }
                 same = same && queueId == store.queueId
-                report.appendLine("queued writes: ${after["ps_crud"]?.size}, queue id kept: ${queueId == store.queueId}")
+                report.appendLine(
+                    "queued writes: ${after["ps_crud"]?.size}, queue id kept: ${queueId == store.queueId}",
+                )
             }
         }
         report.appendLine("everything kept: $same, checked in ${took.inWholeMilliseconds} ms")

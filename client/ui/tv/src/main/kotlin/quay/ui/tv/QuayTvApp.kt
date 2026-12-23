@@ -1,6 +1,5 @@
 package quay.ui.tv
 
-import quay.ui.shared.home.rememberHomeLibrary
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -22,6 +21,7 @@ import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.ProfileActions

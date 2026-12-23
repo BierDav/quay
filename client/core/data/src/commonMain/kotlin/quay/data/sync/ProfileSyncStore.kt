@@ -16,8 +16,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
 import quay.data.db.LocalDatabase
-import quay.data.db.QuayPowerSyncSchema
 import quay.data.db.QuayLocalTables
+import quay.data.db.QuayPowerSyncSchema
 import quay.data.db.follow
 import quay.data.di.ProfileSession
 import quay.data.model.ProfileId

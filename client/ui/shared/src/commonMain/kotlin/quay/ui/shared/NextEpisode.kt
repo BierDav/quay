@@ -1,10 +1,5 @@
 package quay.ui.shared
 
-import quay.data.model.MarkerKind
-import quay.data.model.VideoId
-import quay.data.model.EpisodeId
-import quay.data.model.TitleId
-import quay.data.model.ShowEpisode
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -49,6 +44,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.model.EpisodeId
+import quay.data.model.MarkerKind
+import quay.data.model.ShowEpisode
+import quay.data.model.TitleId
+import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res

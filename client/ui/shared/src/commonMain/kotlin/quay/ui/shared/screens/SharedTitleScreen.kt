@@ -1,11 +1,5 @@
 package quay.ui.shared.screens
 
-import quay.data.model.VideoId
-import quay.data.model.EpisodeId
-import quay.data.model.ShowEpisode
-import quay.data.model.PlayableVideo
-import quay.data.db.WatchProgress
-import quay.data.db.TitlePreferenceEntity
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -103,13 +97,19 @@ import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.TitleRatingsOutputBody
 import quay.api.generated.models.TitleTrailerOutputBody
+import quay.data.db.TitlePreferenceEntity
+import quay.data.db.WatchProgress
 import quay.data.download.DownloadOrder
+import quay.data.model.EpisodeId
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
+import quay.data.model.PlayableVideo
+import quay.data.model.ShowEpisode
 import quay.data.model.TitleDetail
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
+import quay.data.model.VideoId
 import quay.data.model.VideoProcessing
 import quay.data.model.latestBySlot
 import quay.data.model.resolvePlayablePivot
@@ -253,10 +253,7 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
  * The episode Watch now plays: the next unwatched or in-progress one, or the latest available episode once the
  * profile has caught up.
  */
-fun resolveNextEpisode(
-    episodes: List<ShowEpisode>,
-    episodeProgress: Map<EpisodeId, WatchProgress>,
-): ShowEpisode? {
+fun resolveNextEpisode(episodes: List<ShowEpisode>, episodeProgress: Map<EpisodeId, WatchProgress>): ShowEpisode? {
     val refs = episodes.map { it.ref() }
     val progressRefs = episodeProgress.entries.associate { (episodeId, row) ->
         episodeId.value to

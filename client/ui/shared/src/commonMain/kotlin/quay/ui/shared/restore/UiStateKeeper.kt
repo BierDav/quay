@@ -2,8 +2,6 @@
 
 package quay.ui.shared.restore
 
-import quay.data.model.VideoId
-import quay.data.model.TitleId
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +22,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import quay.data.model.TitleId
+import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.ForwardHistory
 import quay.ui.shared.IoDispatcher

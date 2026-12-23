@@ -1,9 +1,5 @@
 package quay.ui.tv
 
-import quay.data.model.EpisodeId
-import quay.data.model.ShowEpisode
-import quay.data.model.PlayableVideo
-import quay.data.db.WatchProgress
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +39,10 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.data.db.WatchProgress
+import quay.data.model.EpisodeId
+import quay.data.model.PlayableVideo
+import quay.data.model.ShowEpisode
 import quay.data.model.TitleKind
 import quay.data.model.VideoProcessing
 import quay.ui.i18n.quayString

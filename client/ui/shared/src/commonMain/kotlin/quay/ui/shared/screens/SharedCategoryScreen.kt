@@ -1,7 +1,5 @@
 package quay.ui.shared.screens
 
-import quay.ui.shared.home.loadingFirstPage
-import androidx.paging.compose.LazyPagingItems
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.compose.LazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -57,6 +56,7 @@ import quay.ui.resources.category_library_empty
 import quay.ui.resources.category_retry
 import quay.ui.resources.category_watchlist_empty
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.tv.tvSnapScroll
