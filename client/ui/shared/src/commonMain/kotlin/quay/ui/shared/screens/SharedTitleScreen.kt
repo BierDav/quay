@@ -605,7 +605,9 @@ fun SharedTitleScreen(
                                 year = artwork?.year,
                                 runtimeMinutes = title?.runtimeMinutes,
                                 status = title?.status,
-                                genres = title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() },
+                                genres = title?.genres.orEmpty()
+                                    .map { it.resolve(language) }
+                                    .filter { it.isNotBlank() },
                             ),
                             stored = data.stored,
                             modifier = Modifier.padding(pageSides()),

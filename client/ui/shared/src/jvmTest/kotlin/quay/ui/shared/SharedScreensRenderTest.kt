@@ -481,12 +481,25 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
         }
     }
 
-    /** What the hero's badges say to a screen reader. */
     @Test
     fun `the details show what a film takes and what it is made of`() {
         runBlocking {
-            store.setMedia(MOVIE_VIDEO, video(1920, 800), stereo("eng"), stereo("deu"), stereo("fra"), surround("eng", 6, true))
-            store.setStorage(MOVIE_VIDEO, uploaded = 7_730_000_000, video = 2_790_000_000, small = 920_000_000, stereo = 460_000_000, surround = 690_000_000)
+            store.setMedia(
+                MOVIE_VIDEO,
+                video(1920, 800),
+                stereo("eng"),
+                stereo("deu"),
+                stereo("fra"),
+                surround("eng", 6, true),
+            )
+            store.setStorage(
+                MOVIE_VIDEO,
+                uploaded = 7_730_000_000,
+                video = 2_790_000_000,
+                small = 920_000_000,
+                stereo = 460_000_000,
+                surround = 690_000_000,
+            )
         }
         for ((name, width, height) in listOf(Triple("phone", 412, 1960), Triple("desktop", 1280, 1290))) {
             render("details-movie-$name", width, height, waitFor = "Storage", content = {
@@ -517,7 +530,13 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
             store.powerSync.execute("UPDATE episodes SET season_id = 'season-2' WHERE number > 4")
             for (n in 1..7) {
                 store.setMedia(episodeVideo(n), video(1920, 1080), stereo("eng"))
-                store.setStorage(episodeVideo(n), uploaded = 900_000_000, video = 1_150_000_000, small = 330_000_000, stereo = 50_000_000)
+                store.setStorage(
+                    episodeVideo(n),
+                    uploaded = 900_000_000,
+                    video = 1_150_000_000,
+                    small = 330_000_000,
+                    stereo = 50_000_000,
+                )
             }
         }
         for ((name, width, height) in listOf(Triple("phone", 412, 2080), Triple("desktop", 1280, 1660))) {
@@ -532,6 +551,7 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
         }
     }
 
+    /** What the hero's badges say to a screen reader. */
     private fun ComposeUiTest.badges(): List<String> =
         onAllNodes(hasAnyAncestor(hasTestTag(MEDIA_BADGES_TAG)), useUnmergedTree = true).fetchSemanticsNodes()
             .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }

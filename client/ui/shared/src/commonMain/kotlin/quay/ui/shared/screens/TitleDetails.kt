@@ -1,3 +1,5 @@
+@file:Suppress("MatchingDeclarationName") // The page's end is what the file is about, not its facts.
+
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.background
@@ -105,7 +107,11 @@ internal fun TitleDetails(facts: TitleFacts, stored: List<StoredVideo>, modifier
                 if (wide && use != null && technical.isNotEmpty()) {
                     Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StorageCard(use, Modifier.weight(1f).fillMaxHeight())
-                        FactsCard(quayString(Res.string.title_technical), technical, Modifier.weight(1f).fillMaxHeight())
+                        FactsCard(
+                            quayString(Res.string.title_technical),
+                            technical,
+                            Modifier.weight(1f).fillMaxHeight(),
+                        )
                     }
                 } else {
                     use?.let { StorageCard(it) }
@@ -122,7 +128,7 @@ internal fun TitleDetails(facts: TitleFacts, stored: List<StoredVideo>, modifier
 private const val COLUMNS = 2
 private const val WIDE_COLUMNS = 5
 
-/** A card of the details, in the look of the downloads page. A TV's remote can stop at it, which scrolls it into view. */
+/** A card of the details, in the look of the downloads page. A TV's remote stops at it, which scrolls it into view. */
 @Composable
 private fun DetailsCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(16.dp)
@@ -215,7 +221,7 @@ private fun StorageCard(use: StorageUse, modifier: Modifier = Modifier) {
     }
 }
 
-/** [parts] side by side, each as wide as its share of [whole]; the rest of the track stays empty. The legend says it all. */
+/** [parts] side by side, each as wide as its share of [whole]; the rest stays empty. The legend says it all. */
 @Composable
 private fun StorageBar(parts: List<StoragePart>, whole: Long) {
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -343,29 +349,32 @@ private fun codecName(codec: String): String = when (codec) {
     else -> codec.uppercase()
 }
 
+/** What languages call themselves, by their ISO 639 codes of three letters (some have two) and of two. */
+private val languageNames: Map<String, String> = listOf(
+    "English" to listOf("eng", "en"),
+    "Deutsch" to listOf("deu", "ger", "de"),
+    "Français" to listOf("fra", "fre", "fr"),
+    "Español" to listOf("spa", "es"),
+    "Italiano" to listOf("ita", "it"),
+    "Português" to listOf("por", "pt"),
+    "Nederlands" to listOf("nld", "dut", "nl"),
+    "Svenska" to listOf("swe", "sv"),
+    "Norsk" to listOf("nor", "nob", "no", "nb"),
+    "Dansk" to listOf("dan", "da"),
+    "Suomi" to listOf("fin", "fi"),
+    "Polski" to listOf("pol", "pl"),
+    "Čeština" to listOf("ces", "cze", "cs"),
+    "Magyar" to listOf("hun", "hu"),
+    "Türkçe" to listOf("tur", "tr"),
+    "Русский" to listOf("rus", "ru"),
+    "Українська" to listOf("ukr", "uk"),
+    "日本語" to listOf("jpn", "ja"),
+    "한국어" to listOf("kor", "ko"),
+    "中文" to listOf("zho", "chi", "zh"),
+    "العربية" to listOf("ara", "ar"),
+    "हिन्दी" to listOf("hin", "hi"),
+).flatMap { (name, codes) -> codes.map { it to name } }.toMap()
+
 /** How the language with this ISO 639 code calls itself, which needs no translation; the code for one not listed. */
-internal fun languageName(code: String): String = when (code.lowercase().substringBefore('-')) {
-    "eng", "en" -> "English"
-    "deu", "ger", "de" -> "Deutsch"
-    "fra", "fre", "fr" -> "Français"
-    "spa", "es" -> "Español"
-    "ita", "it" -> "Italiano"
-    "por", "pt" -> "Português"
-    "nld", "dut", "nl" -> "Nederlands"
-    "swe", "sv" -> "Svenska"
-    "nor", "nob", "no", "nb" -> "Norsk"
-    "dan", "da" -> "Dansk"
-    "fin", "fi" -> "Suomi"
-    "pol", "pl" -> "Polski"
-    "ces", "cze", "cs" -> "Čeština"
-    "hun", "hu" -> "Magyar"
-    "tur", "tr" -> "Türkçe"
-    "rus", "ru" -> "Русский"
-    "ukr", "uk" -> "Українська"
-    "jpn", "ja" -> "日本語"
-    "kor", "ko" -> "한국어"
-    "zho", "chi", "zh" -> "中文"
-    "ara", "ar" -> "العربية"
-    "hin", "hi" -> "हिन्दी"
-    else -> code.uppercase()
-}
+internal fun languageName(code: String): String =
+    languageNames[code.lowercase().substringBefore('-')] ?: code.uppercase()

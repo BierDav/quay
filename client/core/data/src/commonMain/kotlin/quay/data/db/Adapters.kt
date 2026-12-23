@@ -11,8 +11,8 @@ import quay.data.model.MarkerSource
 import quay.data.model.TitleKind
 import quay.data.model.Track
 import quay.data.model.VideoInfo
-import quay.data.model.VideoStorage
 import quay.data.model.VideoState
+import quay.data.model.VideoStorage
 import kotlin.time.Instant
 
 private val dbJson = Json {

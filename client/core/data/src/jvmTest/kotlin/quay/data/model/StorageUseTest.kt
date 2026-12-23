@@ -5,12 +5,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class StorageUseTest {
-    private fun video(
-        storage: VideoStorage?,
-        uploaded: Long = 1_000,
-        seconds: Double? = 100.0,
-        season: Int? = null,
-    ) = StoredVideo(season, null, emptyList(), emptyList(), storage, uploaded, seconds)
+    private fun video(storage: VideoStorage?, uploaded: Long = 1_000, seconds: Double? = 100.0, season: Int? = null) =
+        StoredVideo(season, null, emptyList(), emptyList(), storage, uploaded, seconds)
 
     @Test
     fun addsUpWhatTheServerCounted() {
