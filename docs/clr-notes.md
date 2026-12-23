@@ -34,11 +34,9 @@ Besides that:
   operations) mark code that NativeAOT can break by trimming.
 - **NativeAOT needs .NET 11 and rooted assemblies.** The ahead-of-time compiler of .NET 10.0.x crashes on `DotKtX.Coroutines`.
   Without rooting, `runBlocking` waits forever, because a helper that DotKt reaches through reflection is missing.
-  - The compiler still warns that `Query.execute` in SQLDelight "will always throw" (invalid metadata). The tests, which run
-    many queries, never reach that method.
 - **x64 with a JIT: "Could not load TypeSpec from assembly …"** (`TypeLoadException`) when calling a generic interface method
   that has function-typed parameters and more arguments than x64 passes in registers (six, counting `this` and one for
-  the type argument). SQLDelight's `SqlDriver.executeQuery` is one.
+  the type argument). SQLDelight's `SqlDriver.executeQuery` was one; nothing that Quay uses now is.
   - DotKt marks function types with a custom modifier made of a generic type (`modopt` with a TypeSpec). .NET seems
     to fail on it in the stub it generates for such a call.
   - Removing those modifiers from a small example's own methods fixes it. The same call without function types, with one
