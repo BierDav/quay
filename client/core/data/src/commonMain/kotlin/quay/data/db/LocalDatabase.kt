@@ -21,14 +21,15 @@ import kotlin.time.Instant
 
 /**
  * Pages of titles. The widest window shows about 60 cards at once, and a page is loaded a screenful before it is
- * scrolled to. The list has its full length from the start, so a jump far down it loads only what is shown there, and
- * a list scrolled for long keeps a few screenfuls in memory rather than everything it passed.
+ * scrolled to. The list has its full length from the start, so a jump far down it loads only what is shown there.
+ *
+ * Without a maxSize: with one, Paging 3.5.1 to at least 3.5.3 ends the app when rows are loaded again just after it
+ * dropped the page a list asked for last. So a list keeps what it passed, until a sync or a jump loads it again.
  */
 private val PAGES = PagingConfig(
     pageSize = 60,
     prefetchDistance = 60,
     initialLoadSize = 120,
-    maxSize = 600,
     jumpThreshold = 240,
 )
 
