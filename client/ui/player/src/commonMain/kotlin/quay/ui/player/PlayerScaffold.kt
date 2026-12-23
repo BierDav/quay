@@ -281,6 +281,8 @@ fun PlayerScaffold(
     // Down from the video goes straight to Next episode during the credits. Up still opens the playback controls.
     TvVerticalKeys { event ->
         if (onControls || videoOnly) {
+            // Between the controls the D-pad takes these keys before the player sees them; they keep the HUD up too.
+            if (!videoOnly) hud.reveal()
             false
         } else if (event.key == Key.DirectionDown && next?.visible == true) {
             enterControls(nextEpisodeFocus)
@@ -356,7 +358,8 @@ fun PlayerScaffold(
         // A TV's web engine can't afford the HUD's live blur: its controls sit on their plain tint there. Picture in
         // picture shows none of the HUD.
         Box(Modifier.fillMaxSize().hazeSourceUnless(tv || videoOnly, haze)) {
-            video(PlayerVideoFrame(hud.zoom, subtitleBottom), Modifier.fillMaxSize())
+            // The spring that lowers the subtitles swings past its target, which is 0 as the player docks.
+            video(PlayerVideoFrame(hud.zoom, subtitleBottom.coerceAtLeast(0.dp)), Modifier.fillMaxSize())
             PlayerCover(preview.coverUrl, extras.elsewhere != null, playback.showsVideo, Modifier.matchParentSize())
         }
         if (videoOnly) return@Box

@@ -1059,7 +1059,7 @@ internal suspend fun seed(store: ProfileSyncStore) {
  * Scales every animation's duration by [scale], read each frame: 0 finishes animations on their next frame, so
  * waiting for idle doesn't draw each of their frames on the CPU, and 1 plays them as the app does.
  */
-private class TestMotion(var scale: Float = 0f) : MotionDurationScale {
+internal class TestMotion(var scale: Float = 0f) : MotionDurationScale {
     override val scaleFactor: Float get() = scale
 }
 
