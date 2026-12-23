@@ -353,8 +353,9 @@ libx265 on the processor.
   brings 4K down to 1080p and the processor does the rest. In a test with one
   clip that raised the VMAF score of the 720p picture from 74 to 88.
 - **Check:** both renditions must have as many pictures as the source and decode
-  without an error, picture and sound must last as long as in the old package,
-  and no track or kind of HDR may be missing.
+  without an error, picture and sound must last as long as in the old package's
+  files, and no track or kind of HDR may be missing. The old playlists are no
+  measure: those of a fragmented upload can list seconds less than a film lasts.
   Only then does the new package replace the old one, like after `trim-bars`,
   and not while a profile is watching the video (for at most four hours). A
   player that still holds the old link asks for a new one and resumes. A
