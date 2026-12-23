@@ -94,7 +94,7 @@ class Playback:
         self.report["keys"].append([round(time.monotonic() - self.clock, 1), name])
         self.ask("/key", body=b"", name=name)
 
-    def player(self, name=None):
+    def player(self, name=None, *, allow_failed=False):
         state = json.loads(self.ask("/state")[0])
         if self.run not in (None, state["startedUtc"]):
             raise Stopped("the app has started anew: it ended in between (tv.py log --previous)")
@@ -106,7 +106,7 @@ class Playback:
             self.report["samples"].append({
                 "utc": state["nowUtc"], "positionMs": position(player), "phase": player["phase"], "plays": player["playWhenReady"],
                 "buffering": player["buffering"], "rect": player["rect"], "tv": player["tv"]})
-        if state["message"] or player.get("phase") == "Failed":
+        if state["message"] or (not allow_failed and player.get("phase") == "Failed"):
             raise Stopped(f"the app says: {state['message'] or player['error']}")
         return player
 
@@ -296,9 +296,13 @@ class Playback:
 
     def leave(self):
         """Also after a failure: the title goes back to where it was, as far as the player still can."""
-        player = self.player()
-        if not player:
-            raise Stopped("the film is no longer open, cannot confirm its position")
+        player = self.player(allow_failed=True)
+        if not player or player.get("phase") == "Failed":
+            # Quay closes the native player while counting down to another attempt.
+            if self.report["samples"]:
+                self.key("Stop")
+                raise Stopped("sent Stop to cancel retries, cannot confirm the position")
+            raise Stopped("no player was seen, cannot confirm the position")
         if self.begin is None:
             self.key("Stop")
             raise Stopped("sent Stop before the starting position was available")
