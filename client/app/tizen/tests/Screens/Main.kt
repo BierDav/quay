@@ -415,18 +415,18 @@ private fun playing(tv: Tv) {
         expect(false, player.playing, "playing after Pause")
         tv.media("XF86PlayBack")
         expect(true, player.playing, "playing after Play/Pause")
-        val before = player.positionMs
-        tv.press(Key.DirectionDown)
+        tv.waitFor("film that goes on") { player.positionMs > 2_000 }
+        // Playing, the player hides its controls after three seconds, however few pictures those are under QEMU. Paused, they stay.
+        tv.media("XF86AudioPause")
         tv.waitFor("running clock") { tv.texts().any { it.startsWith("00:0") && !it.startsWith("00:00") } }
-        tv.waitFor("focus on Pause") { tv.focused() == "Pause" }
-        tv.back()
+        val before = player.positionMs
         for (i in 1..3) tv.press(Key.DirectionRight)
         tv.waitFor("seek ahead") { player.positionMs > before + 20_000 }
         // The seeker keeps Left, Right and Down to itself; Back leaves it, and Down then goes to the play button.
         tv.waitFor("focus on Seek") { tv.focused() == "Seek" }
         tv.back()
         tv.press(Key.DirectionDown)
-        tv.waitFor("focus on Pause") { tv.focused() == "Pause" }
+        tv.waitFor("focus on Play") { tv.focused() == "Play" }
         tv.goTo("Audio and subtitles", listOf(Key.DirectionUp, Key.DirectionRight, Key.DirectionRight))
         tv.press(Key.Enter)
         tv.frames(30)
@@ -435,8 +435,11 @@ private fun playing(tv: Tv) {
         tv.press(Key.Enter)
         tv.waitForText("in two lines")
         tv.back()
-        // Unless the controls hid by themselves meanwhile: then Back would already dock the player.
-        if (tv.focused() == "Audio and subtitles") tv.back()
+        tv.waitFor("focus back on the button") { tv.focused() == "Audio and subtitles" }
+        tv.media("XF86AudioPlay")
+        tv.waitFor("controls that hide while it plays, and the focus back on the video") {
+            "Video" in tv.focused() && "Pause" !in tv.focused() && tv.isHole(50, 50)
+        }
         tv.picture("12-player-subtitle")
     }
     page(tv, "Back docks the player, and Back at Home brings it back", null) {
