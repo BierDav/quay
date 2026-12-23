@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks on a TV that a video really shows, in a test build (README.md), and leaves the title where it was.
+"""Checks video playback in a test build (README.md) and tries to leave the title where it was.
 
   playback.py <new folder> --open Down,Enter     from Home: presses these keys and takes a picture. Look at it: is the watch button of
                                                  the right title focused?
@@ -49,9 +49,10 @@ def difference(first, second):
 
 
 def spread(png):
-    """Brightest minus darkest value, without the outer hundredths: near 0 for a black or one-coloured picture."""
-    values = sorted(pixels(png)[1])
-    return values[len(values) * 99 // 100] - values[len(values) // 100]
+    """Contrast within a colour channel, ignoring the outer hundredths. A solid red frame has none."""
+    rgb = pixels(png)[1]
+    return max(values[len(values) * 99 // 100] - values[len(values) // 100]
+               for values in (sorted(rgb[i::3]) for i in range(3)))
 
 
 def position(player):
@@ -154,7 +155,13 @@ class Playback:
         second = self.video(f"{name}-2")
         return (difference(first, second), min(spread(first), spread(second))) if first and second else (None, None)
 
+    def require_idle(self):
+        # Tizen has no automatic previews. Even a paused or short video belongs to the viewer.
+        if self.player("before"):
+            raise Stopped("a video is already open or loading")
+
     def open(self):
+        self.require_idle()
         self.folder.mkdir(mode=0o700, parents=True)
         for key in self.options.open.split(","):
             self.key(key)
@@ -163,22 +170,21 @@ class Playback:
         print(self.folder / "0-title.png")
 
     def play(self):
-        before = self.player("before")
-        if position(before) and playing(before) and before["durationMs"] > 600_000:
-            raise Stopped("a film plays already")
+        self.require_idle()
+        self.started = True
         self.key("Enter")
         pressed = time.monotonic()
         # Not one of the app's own short videos.
         opened = self.wait("opened", lambda p: p.get("phase") == "Ready" and p["durationMs"] > 600_000 and size(p, self.window) == 1, 40)
         self.begin = position(opened)
+        self.duration = opened["durationMs"]
+        self.report["startMs"], self.report["durationMs"] = self.begin, self.duration
         # At once: if the app ends before this is over, somebody has to put it back by hand.
         (self.folder / "began-at.txt").write_text(f"{self.options.title}: {self.begin} ms, {self.begin // 60_000} min {self.begin // 1000 % 60} s\n")
-        began = self.wait("plays", lambda p: playing(p) and position(p) > self.begin + 300, 30)
-        self.duration = began["durationMs"]
-        self.report["startMs"], self.report["durationMs"] = self.begin, self.duration
-        self.check("the title starts", True, f"{time.monotonic() - pressed:.1f} s after OK, at {self.begin / 1000:.0f} of {self.duration / 1000:.0f} s")
         if self.begin + 120_000 > self.duration * 0.85:
             raise Stopped("too near its end: Quay would mark it as watched")
+        self.wait("plays", lambda p: playing(p) and position(p) > self.begin + 300, 30)
+        self.check("the title starts", True, f"{time.monotonic() - pressed:.1f} s after OK, at {self.begin / 1000:.0f} of {self.duration / 1000:.0f} s")
 
         time.sleep(4.5)  # until the controls have gone
         self.frames()
@@ -210,6 +216,7 @@ class Playback:
 
     def frames(self):
         first = self.player("moving")
+        start = self.report["samples"][-1]
         end, stood, buffered = time.monotonic() + 5, 0, 0
         last = first
         while time.monotonic() < end:
@@ -218,14 +225,14 @@ class Playback:
             stood += position(now) <= position(last)
             buffered += now["buffering"]
             last = now
-        at = [datetime.fromisoformat(s["utc"][:26].rstrip("Z")) for s in (self.report["samples"][-1], self.first_sample(first))]
-        rate = (position(last) - position(first)) / ((at[0] - at[1]).total_seconds() * 1000)
+        at = [datetime.fromisoformat(s["utc"][:26].rstrip("Z")) for s in (self.report["samples"][-1], start)]
+        elapsed = (at[0] - at[1]).total_seconds()
+        if elapsed <= 0:
+            raise Stopped("the TV's clock did not advance")
+        rate = (position(last) - position(first)) / (elapsed * 1000)
         self.check("c. the position moves with the clock", 0.9 < rate < 1.1 and not stood, f"{rate:.3f} of real time, stood still {stood} times, buffering {buffered} times")
         native = last["tv"] or {}
         self.check("c. the TV's player says it plays", native.get("state") == "Playing", json.dumps(native))
-
-    def first_sample(self, player):
-        return next(s for s in reversed(self.report["samples"]) if s["positionMs"] == position(player))
 
     def nothing_over_it(self):
         info = self.shot("2-app-alone", width=1280, video=0)
@@ -272,7 +279,10 @@ class Playback:
         at = self.wait("docked", small)
         time.sleep(1)
         info = self.shot("6-docked", width=1280)
-        self.check("docked, it plays on in its place", True, f"{at['rect']}, {info['clearInRect']:.1%} see-through")
+        self.check("docked, it plays on in its place",
+                   info["video"].startswith("put into") and info["clearInRect"] > 0.98
+                   and (at.get("tv") or {}).get("visible") is True and not info["keyboardOnTop"] and not info["messageOnTop"],
+                   f"{at['rect']}, {info['clearInRect']:.1%} see-through, {info['video']}")
         # From the title's page to Home, and there back to the player. While one is docked, Back never leaves the app.
         for _ in range(4):
             if size(self.player(), self.window) == 1:
@@ -286,18 +296,25 @@ class Playback:
     def leave(self):
         """Also after a failure: the title goes back to where it was, as far as the player still can."""
         player = self.player()
-        if not player or player["durationMs"] <= 600_000:
-            return
-        fresh = self.begin is not None and self.begin < 1_500
+        if not player:
+            raise Stopped("the film is no longer open, cannot confirm its position")
+        if self.begin is None:
+            self.key("Stop")
+            raise Stopped("sent Stop before the starting position was available")
+        if abs(player["durationMs"] - self.duration) > 2_000:
+            raise Stopped("the duration changed, cannot tell whether it is still the same film")
+        fresh = self.begin < 1_500
         try:
             if fresh:
                 self.key("Pause")
                 self.wait("paused at the end", paused)
                 self.rewind(position(self.player()) + 1)
                 time.sleep(1.5)
-            elif self.begin is not None:
-                if position(player) > self.begin + 5_000:
+            else:
+                if position(player) > self.begin + 1_500:
                     self.rewind(position(player) - self.begin + 2_000)
+                    self.key("Play")
+                elif position(player) < self.begin - 400 and not player["playWhenReady"]:
                     self.key("Play")
                 self.wait("where it began", lambda p: position(p) >= self.begin - 400, 75)
         except Stopped as e:
@@ -306,24 +323,25 @@ class Playback:
         self.key("Stop")
         self.wait("stopped", lambda p: not p or p.get("tv") is None)
         self.report["endMs"] = last
-        if self.begin is not None:
-            self.check("the title is where it was", last == 0 if fresh else abs(last - self.begin) < 2_000, f"{self.begin / 1000:.3f} s before, about {last / 1000:.3f} s now")
+        self.check("position just before Stop", last == 0 if fresh else abs(last - self.begin) < 2_000, f"{self.begin / 1000:.3f} s before, about {last / 1000:.3f} s now")
         time.sleep(1.5)
         self.shot("8-stopped", width=1280, video=0)
 
     def go(self):
-        self.begin = failed = None
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.begin = None
+        self.started = False
         try:
             try:
                 self.play()
-            except (Stopped, OSError, ValueError, KeyError) as e:
-                failed = e
+            except (Stopped, OSError, ValueError, KeyError, KeyboardInterrupt) as e:
                 self.check("went to its end", False, f"{type(e).__name__}: {e}")
-            try:
-                self.leave()
-            except (Stopped, OSError) as e:
-                failed = e
-                self.check("the title is where it was", None, f"{type(e).__name__}: {e}")
+            finally:
+                if self.started:
+                    try:
+                        self.leave()
+                    except (Stopped, OSError, ValueError, KeyError, KeyboardInterrupt) as e:
+                        self.check("restored the position", None, f"{type(e).__name__}: {e}")
         finally:
             self.save()
             print(self.folder / "report.json")
@@ -331,7 +349,7 @@ class Playback:
                 (self.folder / "log.txt").write_bytes(self.ask("/log", lines=400)[0])
             except OSError as e:
                 print(f"no log: {e}")
-        return failed is None and all(c["ok"] is not False for c in self.report["checks"])
+        return "endMs" in self.report and all(c["ok"] is True for c in self.report["checks"])
 
 
 def main():
@@ -349,7 +367,10 @@ def main():
     tv.forward(options)
     playback = Playback(options)
     if options.open:
-        playback.open()
+        try:
+            playback.open()
+        except Stopped as e:
+            sys.exit(str(e))
     else:
         sys.exit(0 if playback.go() else 1)
 
