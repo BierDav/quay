@@ -1,5 +1,7 @@
 package quay.ui.shared.home
 
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.testing.asSnapshot
 import app.cash.turbine.test
@@ -68,7 +70,8 @@ class HomeViewModelTest {
 
     private class FakeLibraryRepository(initial: List<TitleSummary>) : LibraryRepository {
         val titles = MutableStateFlow(initial)
-        override fun watchLibrary(): Flow<PagingData<TitleSummary>> = titles.map { PagingData.from(it) }
+        private val loaded = LoadState.NotLoading(endOfPaginationReached = true).let { LoadStates(it, it, it) }
+        override fun watchLibrary(): Flow<PagingData<TitleSummary>> = titles.map { PagingData.from(it, loaded) }
         override fun watchNewest(limit: Int): Flow<List<TitleSummary>> = titles.map { it.take(limit) }
         override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = titles.map { null }
     }
