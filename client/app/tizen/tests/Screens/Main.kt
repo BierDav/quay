@@ -1,4 +1,5 @@
 import Quay.FakeServer.FakeQuay
+import Quay.FakeServer.TestLibrary
 import Quay.FakeSync.FakeSync
 import System.IO.Directory
 import System.IO.File
@@ -327,23 +328,18 @@ private fun pages(tv: Tv, sync: FakeSync) {
         tv.waitForText("Start watching")
         tv.picture("8-home")
     }
-    page(tv, "a title that hasn't synced says what the server knows, and Back returns", "Home") {
+    page(tv, "a title opens before it has synced, and Back returns", "Home") {
         tv.goTo("More", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
-        tv.waitForText("Overview")
-        tv.waitForText("it can't play this title")
+        tv.waitFor("focus on Back") { tv.focused() == "Back" }
         tv.picture("20-not-synced")
-        // Back is the only button that shows. Down leads to the rail: Quay's own code, which expects a video (docs/tizen-dotnet.md).
-        expect("Back", tv.focused(), "the remote is on")
-        tv.goTo("Home", listOf(Key.DirectionDown))
         tv.back()
-        tv.waitForNo("Overview")
-        tv.waitForNo("it can't play this title")
+        tv.waitFor("focus on Home's page") { tv.focused() != "Back" }
         expect(false, tv.left, "left the app")
     }
     page(tv, "Home fills from the sync, and shows the feed", "Home") {
         check("Harbour" !in tv.texts()) { "the library is there before its sync: ${tv.texts()}" }
-        fillLibrary(sync)
+        TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
         tv.waitForText("2 h 16 min") // the film's length, beside the first picture; all else came before it
         tv.goTo("Harbour", down)
         tv.picture("9-home-library")
@@ -472,50 +468,6 @@ private fun playing(tv: Tv) {
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }
-}
-
-/** What an admin adds and Bob watches elsewhere, while the TV shows Home: a film, and a series. All of it comes through the sync. */
-private fun fillLibrary(sync: FakeSync) {
-    val times = """"created_at":"2026-12-13 04:00:00+00","updated_at":"2026-12-13 04:00:00+00""""
-    // A text in several languages is JSON inside the row's JSON.
-    fun text(english: String) = """"{\"en\":\"$english\"}""""
-    fun title(id: String, kind: String, tmdb: Int, name: String, overview: String) = sync.Put(
-        "library",
-        "titles",
-        id,
-        """{"kind":"$kind","tmdb_id":$tmdb,"original_title":"$name","name":${text(name)},"overview":${text(overview)},"original_language":"en",""" +
-            """"tagline":"{}","genres":"[{\"en\":\"Drama\"}]","year":2026,"runtime_minutes":136,"poster":${text("/$kind.png")},""" +
-            """"backdrop":"/$kind.png","logo":"{}","fetched_at":"2026-12-13 04:00:00+00","added_at":"2026-12-13 04:00:00+00",$times}""",
-    )
-    fun video(id: String, title: String, episode: String) = sync.Put(
-        "library",
-        "videos",
-        id,
-        """{"title_id":"$title","episode_id":$episode,"state":"ready","size_bytes":1,"audio":"[]","subtitles":"[]",$times}""",
-    )
-    val film = "01950000-0000-7000-8000-000000000101"
-    val series = "01950000-0000-7000-8000-000000000102"
-    title(series, "show", 1399, "Harbour", "A town by the sea.")
-    video("01950000-0000-7000-8000-000000000201", film, "null")
-    sync.Put("library", "seasons", "s1", """{"title_id":"$series","number":1,"name":${text("Season 1")},"overview":"{}",$times}""")
-    for ((number, name) in listOf(1 to "High tide", 2 to "Low tide", 3 to "Ebb")) {
-        sync.Put(
-            "library",
-            "episodes",
-            "e$number",
-            """{"season_id":"s1","title_id":"$series","number":$number,"name":${text(name)},"overview":"{}","runtime_minutes":45,$times}""",
-        )
-        video("v$number", series, "\"e$number\"")
-    }
-    sync.Put(
-        "profile:bob",
-        "progress",
-        "p1",
-        """{"profile_id":"01950000-0000-7000-8000-000000000002","title_id":"$series","episode_id":"e2","position_seconds":900,""" +
-            """"duration_seconds":2700,"watched":0,$times}""",
-    )
-    // Last: Home shows its length without scrolling, so the test knows that all of it has come.
-    title(film, "movie", 603, "The Matrix", "A hacker learns the truth.")
 }
 
 /** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */

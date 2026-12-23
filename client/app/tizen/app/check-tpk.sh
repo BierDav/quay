@@ -5,7 +5,7 @@ set -euo pipefail
 tpk=$1; expected=${2:-}
 files=$(unzip -l "$tpk"); echo "$files"
 for f in bin/Quay.dll bin/DotKtX.Compose.Tizen.Scene.dll bin/DotKtX.Compose.Tizen.Player.dll bin/DotKtX.Compose.Tizen.Player.Core.dll \
-    lib/libtvscene.so lib/libskiko.so lib/libquay-ssl.so lib/libquay-crypto.so res/openssl-license.txt shared/res/Quay.png tizen-manifest.xml; do
+    lib/libtvscene.so lib/libskiko.so lib/libquay-ssl.so lib/libquay-crypto.so res/openssl-license.txt res/powersync-license.txt shared/res/Quay.png tizen-manifest.xml; do
   grep -q " $f$" <<< "$files" || { echo "$f is missing"; exit 1; }
 done
 [ "$(grep -c '\.dll$' <<< "$files")" = 4 ] || { echo "other assemblies than expected"; exit 1; }

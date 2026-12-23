@@ -87,6 +87,9 @@ public sealed class FakeQuay : IDisposable
     /// </summary>
     public FakeSync.FakeSync Sync { get; set; }
 
+    /// <summary>The address that sync tokens name instead of <see cref="Sync"/>'s own, such as one with HTTPS in front of it.</summary>
+    public string SyncAddress { get; set; }
+
     /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
     public byte[] Picture { get; set; }
 
@@ -166,7 +169,7 @@ public sealed class FakeQuay : IDisposable
                 var name = Sync == null ? "sync-token" : sessions[token![7..]];
                 var issued = JsonNode.Parse(Response("issueSyncToken"))!;
                 issued["token"] = $"{name}-{Interlocked.Increment(ref syncTokens)}";
-                if (Sync != null) issued["endpoint"] = Sync.Url;
+                if (Sync != null) issued["endpoint"] = SyncAddress ?? Sync.Url;
                 await Reply(context, 200, issued.ToJsonString());
                 break;
             case "revokeSession":

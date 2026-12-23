@@ -54,6 +54,11 @@ POWERSYNC_NAMES = {"linux-x64": "x64.linux", "linux-arm64": "aarch64.linux", "os
 # The same sources, built for the TV: PowerSync's own library for ARMv7 has the hard-float calling convention.
 POWERSYNC_ARMEL = ("https://github.com/BierDav/powersync-sqlite-core/releases/download/ci-armel-0.5.5-1/libpowersync_armv7-softfloat.linux.a",
                    "068894c8c56a725922047a4cad9eb93e1b21da17ed1ae7f1e262e91d531e9fd2")
+# Which whoever passes the app on has to pass on as well.
+POWERSYNC_LICENSE = [("https://github.com/BierDav/powersync-sqlite-core/releases/download/ci-armel-0.5.5-1/NOTICE",
+                      "028e51bfcfd35acea0dac4598d9d83af3234d9a0e29d0c057c979e7e3e2c284c"),
+                     ("https://github.com/BierDav/powersync-sqlite-core/releases/download/ci-armel-0.5.5-1/LICENSE",
+                      "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0")]
 
 
 def gh(*args):
@@ -182,7 +187,7 @@ def unpacked(package, name):
 
 
 def fetch_app():
-    """What only the app needs (app/): libskiko.so, OpenSSL for the TV and the certificates. Needs bsdtar (libarchive)."""
+    """What only the app needs (app/): libskiko.so, OpenSSL for the TV, the certificates and licences. Needs bsdtar (libarchive)."""
     tls = HERE / "artifacts" / "tls"
     tls.mkdir(parents=True, exist_ok=True)
     (tls / "cacert.pem").write_bytes(checked(*CERTIFICATES))
@@ -195,6 +200,9 @@ def fetch_app():
         # bsdtar reads RPM packages. The names are for library/SceneFactory.cs, which prefers the TV's own.
         (tls / f"libquay-{name}.so").write_bytes(unpacked(package, f"*/lib{name}.so.3*"))
     (tls / "openssl-license.txt").write_bytes(unpacked(package, "*/LICENSE.txt"))
+    licenses = HERE / "artifacts" / "licenses"
+    licenses.mkdir(parents=True, exist_ok=True)
+    (licenses / "powersync-license.txt").write_bytes(b"\n".join(checked(*file) for file in POWERSYNC_LICENSE))
 
 
 # NuGet.config names it.

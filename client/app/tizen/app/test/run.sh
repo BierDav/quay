@@ -2,6 +2,7 @@
 # run.sh <linux-x64 | linux-armel> <folder with libtvscene.so> <folder with test/ and server/> <folder for the pictures>
 # All parts of QuaySceneTest against QuayTestServer. linux-armel runs in Tizen 9.0's own .NET 6.0.9 under QEMU (/tmp/tizen9 from
 # tools/tizen9-armel/fetch.sh of BierDav/dotktx.compose.tizen); softpipe is slow there, so its frames are smaller.
+# QUAY_FROM=<folder with an older version's libtvscene.so>: only an update from it. That version signs in, this one goes on.
 set -uo pipefail
 rid=$1 lib=$(realpath "$2") programs=$(realpath "$3"); mkdir -p "$4"; pictures=$(realpath "$4")
 work=$(mktemp -d); height=1080
@@ -20,13 +21,21 @@ trap 'touch "$work/server/stop"; wait' EXIT
 for _ in $(seq 100); do [ -s "$work/server/polls.txt" ] && break; sleep 0.1; done
 [ -s "$work/server/address.txt" ] || { cat "$work/server.txt"; exit 1; }
 
-failed=0
+failed=0 from=${QUAY_FROM:+$(realpath "$QUAY_FROM")}
 part() { # <name> <data folder> [NAME=value]...
   local name=$1 data=$2; shift 2
   ( [ $# = 0 ] || export "$@"; run "$name" "$work/$data" $height "$pictures" "$work/server" ) > "$work/$name.txt" 2>&1 || echo "exit code $?" >> "$work/$name.txt"
   grep -q "^Quay scene test passed: $name" "$work/$name.txt"
 }
 trust="SSL_CERT_DIR=$work/server/certificates"
+pages() { # one after the other, with the same data
+  part sign-in data "$trust" "lib=${from:-$lib}" && part library data "$trust" && part restart data || failed=1
+}
+finish() {
+  for name in "$@"; do echo "== $name"; cut -c1-1500 "$work/$name.txt" 2>/dev/null || echo "did not run"; done
+  exit $failed
+}
+[ -z "$from" ] || { pages; finish sign-in library restart; }
 mkdir "$work/website" && echo -n https://example.com > "$work/website/server.txt"
 part ask empty & ask=$!
 # Before the others sign in: it checks that the server hears nothing.
@@ -34,8 +43,7 @@ part untrusted untrusted || failed=1
 # Only with the certificates in the app: under QEMU a file that Tizen's root lacks is taken from this computer.
 mkdir "$work/no-certificates"
 part website website "SSL_CERT_DIR=$work/no-certificates" & website=$!
-{ part sign-in data "$trust" && part restart data; } || failed=1
+pages
 wait $ask || failed=1
 wait $website || failed=1
-for name in ask untrusted website sign-in restart; do echo "== $name"; cut -c1-1500 "$work/$name.txt" 2>/dev/null || echo "did not run"; done
-exit $failed
+finish ask untrusted website sign-in library restart
