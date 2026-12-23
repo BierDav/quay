@@ -30,7 +30,7 @@ REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coi
 # tests fail, and keeps only the newest build.
 PINNED = {"dotktx.compose": "ci-clr-compose-ui-94"}
 # BierDav/dotktx.compose.tizen, branch t3/own-gc-signal on clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
-TIZEN_HOST = "943ba62d0386da5d13974d30c6c667ac2e100d6d"
+TIZEN_HOST = "0e3d221d45603e499d7e90a12b49f860e1438c4c"
 # The same, branch clr/aotroots-constructors: the tool that lists what NativeAOT must keep. Used until the branch above has it.
 AOT_ROOTS = "9c15b8bb5004f76f75e7184e3796375952db73f0"
 # Mozilla's certificates, for a TV whose own the app can't read.

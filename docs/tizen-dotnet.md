@@ -2,7 +2,8 @@
 
 Status: **all of Quay's shared code compiles to .NET, and its pages open there:** signing in, profiles, Home, films and series, Search,
 Account and Settings, and the player, all with the TV's remote. The library and the watch progress come through PowerSync, as in the
-other apps. So far against fake servers and a fake player only; **nothing has run on a TV** ([next steps](#next-steps)).
+other apps. On a Samsung TV with Tizen 9.0 the app has reached the sign-in page and renewed its code against a real server.
+The tests of sync and playback use a fake service and player ([next steps](#next-steps)).
 
 - `client/app/tizen/clrLib/` compiles SQLDelight and PowerSync's Kotlin SDK. They run Quay's own generated `QuayDatabase` and sync it
   with a fake sync service ([data layer](#powersync-and-sqldelight)). They have never met a real one.
@@ -40,19 +41,20 @@ today, the browser app in a Tizen launcher, is no longer maintained ([samsung-tv
 
 ### Runtime on the TV
 
-**The Kotlin code runs as a NativeAOT library inside the TV's own .NET 6.** The `aot` lane has run DotKt's Compose runtime
-that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. Nothing has run on a TV.
+**The Kotlin code runs as a NativeAOT library inside the TV's own .NET 6.** Quay has run this way on a Samsung TV
+with Tizen 9.0 and in Tizen's public packages under QEMU.
 
-- **The TV most likely has .NET 6.** Community reports put .NET 6.0.9 on Tizen 9 TVs. DotKt's output needs .NET 10, so
+- **The TV we tested has .NET 6.0.9.** DotKt's output needs .NET 10, so
   the TV's runtime cannot load it as a managed assembly. A NativeAOT library brings its own runtime, and the .NET 6
   host only sees C functions.
-- **The TV is most likely armel:** 32-bit ARM with the soft-float calling convention (`ld-linux.so.3`). SkiaSharp's
+- **The TV runs armel**, 32-bit ARM with the soft-float calling convention (`ld-linux.so.3`). SkiaSharp's
   library for Tizen is built that way. Hard-float libraries (`linux-arm`, armhf) cannot be loaded there. Every native
   library must be soft-float and need glibc 2.30 or older.
 - **Garbage collection with both runtimes in one process on armel: settled on a TV.** 0.3.0 died at random there, such as on the page with
   the sign-in code after 4 s to 3 minutes: both runtimes stop their threads with the same signal, and the TV's CoreCLR crashes when it gets
-  it on a thread of the library's. QEMU has another build of CoreCLR and never showed it. The library now uses a signal of its own; the
-  reasons are in dotktx.compose.tizen, docs/clr-notes.md, "Two .NET runtimes in one process".
+  it on a thread of the library's. QEMU has another build of CoreCLR and never showed it. With signal 35 for the library and 34 for
+  the host, the app survived 20 starts with forced collections and 15 minutes on the code page. See "Two .NET runtimes in one
+  process" in dotktx.compose.tizen's docs/clr-notes.md.
 - **Still open: a null dereference in the library ends the app on a TV** instead of becoming an exception, because the TV's kernel lets
   nobody but CoreCLR handle it.
 - **Publish with .NET 11 and its compiler (ilc) 11.0.1 or newer.** ilc 10.0.x crashes on `DotKtX.Coroutines`. A program built with
@@ -296,7 +298,7 @@ include QEMU and Mesa's software renderer. It is a measure of growth, not of wha
 ## What the host provides
 
 Version 3 of `tvscene.h` (dotktx.compose.tizen, `clr/scene-v3`; its `docs/clr-notes.md` describes the text input) was made from Quay's
-list. The Tizen APIs behind it compile, and the host's logic is tested without them; none of them has been tried on a TV.
+list. On the TV we tested the window, rendering, key input and keyboard while entering the server address and requesting a code.
 
 | | Quay's use | Without it | Host's source |
 |---|---|---|---|
