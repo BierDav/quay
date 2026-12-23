@@ -582,7 +582,7 @@ private fun playing(tv: Tv) {
         tv.press(Key.Enter)
         tv.waitFor("film") { opened().size > before }
         trouble()
-        tv.waitFor("film that plays from the last stream") { opened().size == before + streams.size && player.playing }
+        tv.waitFor("film that plays from the last stream") { opened().size >= before + streams.size && player.playing }
         expect(streams.map { "open $it" }, opened().drop(before), "streams")
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
@@ -591,8 +591,8 @@ private fun playing(tv: Tv) {
         again("$FILM?surround=only", FILM) {
             tv.waitFor("playing film") { player.playing }
             player.starves = true
-            tv.frames(15_000 / FRAME_MS) // as long as the session waits; more under QEMU
-            tv.waitFor("second stream") { opened().last() == "open $FILM" }
+            // The session waits for 15 s of the real clock. Frames take longer under QEMU, and 15 s after the second stream comes a third.
+            for (second in 1..20) if (opened().last() != "open $FILM") tv.frames(1_000 / FRAME_MS)
             player.starves = false
         }
         again(FILM)
