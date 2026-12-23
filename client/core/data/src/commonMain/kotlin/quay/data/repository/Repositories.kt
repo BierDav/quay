@@ -1,29 +1,27 @@
 package quay.data.repository
 
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
-import app.cash.sqldelight.coroutines.mapToOneOrNull
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
+import androidx.paging.PagingData
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
-import quay.data.db.QuayDatabase
+import quay.data.db.LocalDatabase
+import quay.data.db.WatchProgress
 import quay.data.model.EpisodeId
 import quay.data.model.ProfileId
 import quay.data.model.TitleDetail
 import quay.data.model.TitleId
 import quay.data.model.TitleSummary
-import quay.data.model.WatchProgress
 import quay.data.model.progressSlotId
 import kotlin.time.Instant
 
 /**
- * Local-first reactive library repository backed by PowerSync + SQLDelight.
+ * Local-first reactive library repository backed by PowerSync + Room.
  * Every read observes SQLite directly and updates automatically when PowerSync replicates.
  */
 interface LibraryRepository {
-    fun watchLibrary(): Flow<List<TitleSummary>>
+    /** The whole library, the latest added first, loaded as it is scrolled. */
+    fun watchLibrary(): Flow<PagingData<TitleSummary>>
+
+    /** The [limit] titles added last. */
+    fun watchNewest(limit: Int): Flow<List<TitleSummary>>
     fun watchTitle(titleId: TitleId): Flow<TitleDetail?>
 }
 
@@ -53,85 +51,20 @@ interface ProgressRepository {
     ): String
 }
 
-class OfflineFirstLibraryRepository(
-    private val database: QuayDatabase,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
-) : LibraryRepository {
-    override fun watchLibrary(): Flow<List<TitleSummary>> = database.titlesQueries
-        .selectAllSummaries()
-        .asFlow()
-        .mapToList(ioDispatcher)
-        .map { rows ->
-            rows.map { row ->
-                TitleSummary(
-                    id = TitleId(row.id),
-                    kind = row.kind,
-                    name = row.name,
-                    originalTitle = row.original_title,
-                    year = row.year?.toInt(),
-                    poster = row.poster,
-                    backdrop = row.backdrop,
-                    logo = row.logo,
-                    availableCount = row.available_count.toInt(),
-                    slotCount = row.slot_count.toInt(),
-                )
-            }
-        }
+class OfflineFirstLibraryRepository(private val database: LocalDatabase) : LibraryRepository {
+    override fun watchLibrary(): Flow<PagingData<TitleSummary>> = database.library()
 
-    override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = database.titlesQueries
-        .selectById(titleId.value)
-        .asFlow()
-        .mapToOneOrNull(ioDispatcher)
-        .map { row ->
-            row?.let {
-                TitleDetail(
-                    summary = TitleSummary(
-                        id = TitleId(it.id),
-                        kind = it.kind,
-                        name = it.name,
-                        originalTitle = it.original_title,
-                        year = it.year?.toInt(),
-                        poster = it.poster,
-                        backdrop = it.backdrop,
-                        logo = it.logo,
-                        availableCount = it.available_count.toInt(),
-                        slotCount = it.slot_count.toInt(),
-                    ),
-                    tmdbId = it.tmdb_id.toInt(),
-                    imdbId = it.imdb_id,
-                    overview = it.overview,
-                    tagline = it.tagline,
-                    genres = it.genres,
-                    runtimeMinutes = it.runtime_minutes?.toInt(),
-                    status = it.status,
-                )
-            }
-        }
+    override fun watchNewest(limit: Int): Flow<List<TitleSummary>> = database.watch { titles().newest(limit) }
+
+    override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = database.watch { titles().detail(titleId) }
 }
 
 class OfflineFirstProgressRepository(
-    private val database: QuayDatabase,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val database: LocalDatabase,
     private val idGenerator: (ProfileId, TitleId, EpisodeId?) -> String = ::progressSlotId,
 ) : ProgressRepository {
-    override fun watchProfileProgress(profileId: ProfileId): Flow<List<WatchProgress>> = database.progressQueries
-        .selectByProfile(profileId.value)
-        .asFlow()
-        .mapToList(ioDispatcher)
-        .map { rows ->
-            rows.map { row ->
-                WatchProgress(
-                    id = row.id,
-                    profileId = ProfileId(row.profile_id),
-                    titleId = TitleId(row.title_id),
-                    episodeId = row.episode_id?.let(::EpisodeId),
-                    positionSeconds = row.position_seconds,
-                    durationSeconds = row.duration_seconds,
-                    watched = row.watched,
-                    updatedAt = row.updated_at,
-                )
-            }
-        }
+    override fun watchProfileProgress(profileId: ProfileId): Flow<List<WatchProgress>> =
+        database.watch { progress().ofProfile(profileId) }
 
     override suspend fun saveProgress(
         profileId: ProfileId,
@@ -143,20 +76,10 @@ class OfflineFirstProgressRepository(
         now: Instant,
     ): String {
         // The slot's row keeps its ID; the fields it carries over are read by the write itself, so nothing synced in
-        // between can be overwritten (a SQLDelight transaction can't do this on PowerSync; see `rejectTransactions`).
-        val rowId = database.progressQueries
-            .selectSlot(profileId = profileId.value, titleId = titleId.value, episodeId = episodeId?.value)
-            .awaitAsOneOrNull()?.id ?: idGenerator(profileId, titleId, episodeId)
-        database.progressQueries.saveSlot(
-            id = rowId,
-            profileId = profileId.value,
-            titleId = titleId.value,
-            episodeId = episodeId?.value,
-            positionSeconds = positionSeconds,
-            durationSeconds = durationSeconds,
-            now = now,
-            watched = watched,
-        )
+        // between can be overwritten.
+        val rowId = database.read { progress().slot(profileId, titleId, episodeId) }?.id
+            ?: idGenerator(profileId, titleId, episodeId)
+        database.saveProgress(rowId, profileId, titleId, episodeId, positionSeconds, durationSeconds, watched, now)
         return rowId
     }
 }

@@ -1,7 +1,8 @@
 plugins {
     alias(libs.plugins.quay.kmp.library)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.sqldelight)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 
 kotlin {
@@ -17,30 +18,38 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             implementation(libs.koin.core)
             implementation(libs.powersync.core)
-            implementation(libs.sqldelight.runtime)
-            implementation(libs.sqldelight.coroutines)
+            implementation(libs.sqlite.async)
+            api(libs.paging.common)
+            api(libs.room.runtime)
+            implementation(libs.room.paging)
         }
-        jvmMain.dependencies {
-            implementation(libs.powersync.sqldelight)
+        // PowerSync works on Room's connections there; the browser's are the SQLite worker's (wasmJsMain).
+        val nonWebMain by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.powersync.room)
+            }
         }
-        androidMain.dependencies {
-            implementation(libs.powersync.sqldelight)
+        androidMain {
+            dependsOn(nonWebMain)
+        }
+        jvmMain {
+            dependsOn(nonWebMain)
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
-            implementation(libs.sqldelight.sqlite.driver)
+            implementation(libs.paging.testing)
             implementation(libs.turbine)
         }
     }
 }
 
-sqldelight {
-    databases {
-        create("QuayDatabase") {
-            packageName.set("quay.data.db")
-            generateAsync.set(true)
-        }
-    }
+dependencies {
+    listOf("kspJvm", "kspAndroid", "kspWasmJs").forEach { add(it, libs.room.compiler) }
+}
+
+room3 {
+    schemaDirectory("$projectDir/schemas")
 }
