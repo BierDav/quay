@@ -57,6 +57,15 @@ SELECT video, audio
 FROM videos
 WHERE title_id = :titleId AND state = 'ready';
 
+-- What the ready videos are made of and take, for the details at the end of the title's page.
+selectStoredMedia:
+SELECT s.number AS season_number, v.video, v.audio, v.subtitles, v.storage, v.size_bytes, v.duration_seconds
+FROM videos v
+LEFT JOIN episodes e ON e.id = v.episode_id
+LEFT JOIN seasons s ON s.id = e.season_id
+WHERE v.title_id = :titleId AND v.state = 'ready'
+ORDER BY s.number, e.number, v.id;
+
 selectShowEpisodes:
 SELECT e.id, s.number AS season_number, e.number AS episode_number, e.name,
     e.still, e.air_date, e.runtime_minutes, v.id AS video_id, (v.id IS NULL AND v.id IS NOT NULL) AS live

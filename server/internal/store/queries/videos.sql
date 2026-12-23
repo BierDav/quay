@@ -171,7 +171,7 @@ WHERE id = $1 AND state = 'ready' AND s3_prefix = $2;
 -- name: ReplaceVideoPackage :execrows
 -- Swaps in a package made again from the current one: with its bars cut out, or as HEVC.
 UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration_seconds = $3,
-    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = $8, updated_at = now()
+    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = $8, storage = NULL, updated_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
 
 -- name: ListVideosWithUnknownRange :many

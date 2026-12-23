@@ -51,6 +51,10 @@ type Querier interface {
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	// The lease that stays keeps the next attempt away for a while.
 	FailConversion(ctx context.Context, arg FailConversionParams) error
+	// Adds up the parts of a few archived packages that were not yet. The names
+	// are those packaging gives its files; fragmented uploads put a prefix before.
+	// A package swapped in meanwhile has another prefix.
+	FillVideoStorage(ctx context.Context) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored
 	// and those played (or archived) since played_before.
@@ -96,6 +100,7 @@ type Querier interface {
 	HotMediaBytes(ctx context.Context) (int64, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
+	// The rendition changes what the video takes: FillVideoStorage adds it up anew.
 	InsertFallbackEntries(ctx context.Context, arg InsertFallbackEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	InsertVideoArchive(ctx context.Context, arg InsertVideoArchiveParams) (int64, error)
