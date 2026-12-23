@@ -197,9 +197,13 @@ upstream's library beside the program (`eng/PowerSyncCore.targets`). In a native
 - The core and the SDK are under the Apache License 2.0 (core: "Copyright 2023 Journey Mobile, Inc."). The TPK has the core's licence
   and notice in `res/powersync-license.txt`.
 
-**An older TV build's database is replaced.** Before the sync, this app kept plain tables in the same file, which PowerSync can't take
+**An update keeps the database of 0.3.0 and later,** which SQLDelight made: Room adds its tables beside PowerSync's. `tizen-app.yml` tests
+that with the published 0.3.0. It syncs a library, plays a film while the server refuses what it uploads, and ends. Then this version starts
+without the server, `app/test/compare-databases.py` compares every table row by row, and with the server back it uploads what waited.
+
+**Only 0.2.0's database is replaced.** Before the sync, this app kept plain tables in the same file, which PowerSync can't take
 over. Such a file is deleted and a new one made when it opens. Progress saved only there is lost; no such build could play anything. The
-sign-in and the profiles are in other files and stay: `tizen-app.yml` signs in with the published 0.2.0 and goes on with this version.
+sign-in and the profiles are in other files and stay, which `tizen-app.yml` tests as well.
 
 Two others were considered. PowerSync's .NET SDK uses Newtonsoft.Json and reflection throughout, and NativeAOT removes what only
 reflection reaches. A client of our own on the core would repeat what the Kotlin SDK does.
@@ -434,7 +438,7 @@ function references, constructor references to private nested classes, and `try 
 
 Runs of 2026-12-22 with DotKt 0.9.42-bierdav.6.
 
-**Data layer**: PowerSync's SDK against a fake sync service in C# (`clrLib/tests/FakeSync`), and core/data's own tests, 67 of them:
+**Data layer**: PowerSync's SDK against a fake sync service in C# (`clrLib/tests/FakeSync`), and 168 of core/data's own 170 tests:
 
 | | .NET runtime | NativeAOT |
 |---|---|---|
@@ -450,7 +454,10 @@ and clearing, and the end of the app's scope. The native programs keep only what
 **core/data's tests** are those in its `src/jvmTest`, the same ones that check the other apps. `eng/adapt-tests.py` copies them, replaces the few
 things that Java has and .NET doesn't, and lists them, since DotKt has no test framework. Among them are the update from the version before
 Room with a database that version wrote, also when it is killed at any statement, first syncs that break off, and closing a profile while its
-pages still show. Left out are the downloads, which a TV has not, and two tests that read files of the computer they run on.
+pages still show. The downloads are tested too, although a TV has none. Left out are two tests that read files of the computer they run on:
+
+- `LocalTablesTest`, "no query writes to them": reads the source code of the DAOs, which is the same for every app.
+- `CarryOverTest`, "a database of one's own is carried over": takes a database from `QUAY_DATABASE`, and does nothing without one.
 
 **core/api and core/data** compile, and `tests/Api` runs them against a fake server, on real sockets, through ktor's CLR engine.
 The server is C#, so that DotKt can't make the same mistake on both ends. `eng/check-contract.py` then compares its answers and
