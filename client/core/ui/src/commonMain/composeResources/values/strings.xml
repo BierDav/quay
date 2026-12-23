@@ -113,6 +113,16 @@
     <string name="title_dislike">Dislike</string>
     <string name="title_original_title">Original title</string>
     <string name="title_release_year">Release year</string>
+    <string name="title_quality_4k">4K Ultra HD video</string>
+    <string name="title_quality_2k">2K video</string>
+    <string name="title_quality_full_hd">Full HD video</string>
+    <string name="title_quality_hd">HD video</string>
+    <string name="title_quality_sd">Standard definition video</string>
+    <string name="title_quality_hdr">High dynamic range video</string>
+    <string name="title_quality_dolby_vision">Dolby Vision video</string>
+    <string name="title_quality_dolby_atmos">Dolby Atmos sound</string>
+    <string name="title_quality_surround">Dolby surround sound, %1$s</string>
+    <string name="title_quality_surround_plain">Dolby surround sound</string>
     <string name="title_runtime">Runtime</string>
     <string name="title_minutes">%1$d min</string>
     <string name="title_status">Status</string>

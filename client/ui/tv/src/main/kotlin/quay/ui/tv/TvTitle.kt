@@ -42,6 +42,7 @@ import quay.api.generated.models.CatalogItemDTO
 import quay.data.db.SelectForTitle
 import quay.data.db.SelectPlayableVideos
 import quay.data.db.SelectShowEpisodes
+import quay.data.model.MediaQuality
 import quay.data.model.TitleKind
 import quay.data.model.VideoProcessing
 import quay.ui.i18n.quayString
@@ -50,6 +51,7 @@ import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.restore.rememberPageSeason
+import quay.ui.shared.screens.MediaBadges
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
@@ -159,6 +161,7 @@ internal fun TvTitleScreen(
                         summary?.year?.toString(),
                         data.title?.runtimeMinutes?.takeIf { !show && it > 0 }?.let { "$it min" },
                     ) + data.title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }.take(3),
+                    quality = data.quality,
                     overview = data.title?.overview?.resolve(language).orEmpty(),
                     action = action,
                     onOpenTrailer = openTrailer,
@@ -243,6 +246,7 @@ private fun TvTitleHeader(
     name: String,
     logoPath: String?,
     metadata: List<String>,
+    quality: MediaQuality,
     overview: String,
     action: TitleAction,
     onOpenTrailer: (() -> Unit)?,
@@ -265,6 +269,12 @@ private fun TvTitleHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        MediaBadges(
+            quality = quality,
+            textColor = MaterialTheme.colorScheme.onSurface,
+            outlineColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            textStyle = MaterialTheme.typography.labelMedium,
+        )
         if (overview.isNotBlank()) {
             Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
