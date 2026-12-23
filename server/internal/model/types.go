@@ -106,6 +106,12 @@ const (
 	MarkerKindPreview MarkerKind = "preview"
 )
 
+// RunsToEnd reports whether a skip of this kind may last until the video ends.
+// An intro or a recap leads into the programme, so it has to end before.
+func (k MarkerKind) RunsToEnd() bool {
+	return k == MarkerKindOutro || k == MarkerKindPreview
+}
+
 // MarkerSource identifies whether a skip marker came from SkipDB or manual entry.
 type MarkerSource string
 

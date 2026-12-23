@@ -326,9 +326,17 @@ func TestTrimBarsRepackagesStoredVideos(t *testing.T) {
 	if luma := firstRowLuma(t, filepath.Join(newDir, "main.m3u8"), 640); luma < 40 {
 		t.Fatalf("the new package's top row is dark (%d)", luma)
 	}
+	// The replaced package goes, and its thumbnails with it.
 	cleanup, err := q.ListMediaCleanup(ctx)
-	if err != nil || len(cleanup) != 1 || cleanup[0].ObjectKey != *boxed.S3Prefix || !cleanup[0].Prefix {
-		t.Fatalf("cleanup %+v %v", cleanup, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := map[string]bool{}
+	for _, object := range cleanup {
+		replaced[object.ObjectKey] = object.Prefix
+	}
+	if !reflect.DeepEqual(replaced, map[string]bool{*boxed.S3Prefix: true, thumbnailPrefix(*boxed.S3Prefix): true}) {
+		t.Fatalf("cleanup %+v", cleanup)
 	}
 
 	untouched, err := q.GetVideo(ctx, plain.ID)

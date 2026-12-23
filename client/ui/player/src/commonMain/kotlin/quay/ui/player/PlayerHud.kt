@@ -38,6 +38,13 @@ class PlayerHud internal constructor(internal val playback: PlayerPlayback, zoom
     internal var titleOnly by mutableStateOf(true)
         private set
 
+    /** Whether only the timeline shows, as a TV remote moves along the video without having brought up the HUD. */
+    internal var timelineOnly by mutableStateOf(false)
+        private set
+
+    /** Whether a skip is being set at the timeline, which then stays. */
+    internal var editing by mutableStateOf(false)
+
     /** How many HUD parts (top bar, play button, timeline) the pointer is over. */
     internal var hoveredParts by mutableIntStateOf(0)
     internal var scrubbing by mutableStateOf(false)
@@ -55,13 +62,25 @@ class PlayerHud internal constructor(internal val playback: PlayerPlayback, zoom
 
     /** Brings up the whole HUD, past the title-only start, for a while: a host's key for it (Android's Menu). */
     fun reveal() {
+        timelineOnly = false
+        keepUp()
+    }
+
+    /** Brings up only the timeline, unless the whole HUD shows already. */
+    internal fun revealTimeline() {
+        if (!controls || titleOnly) timelineOnly = true
+        keepUp()
+    }
+
+    /** Keeps what shows for a while longer. */
+    internal fun keepUp() {
         titleOnly = false
         controls = true
         touch++
     }
 
     internal fun hideNow() {
-        if (panel == null && !scrubbing) controls = false
+        if (panel == null && !scrubbing && !editing) controls = false
     }
 
     /** Hides the HUD, or brings the whole of it up while it is hidden or only shows the title: a tap on the video. */
@@ -101,8 +120,20 @@ class PlayerHud internal constructor(internal val playback: PlayerPlayback, zoom
     /** The play button, where a TV remote's focus lands when it moves from the video onto the HUD. */
     internal val controlsFocus = FocusRequester()
 
+    /** The button at the timeline's end, which skips what plays or goes on to the next episode. */
+    internal val offerFocus = FocusRequester()
+
     /** The seeker as a TV remote drives it. */
-    internal val seeker = TvSeeker(playback)
+    internal val seeker = TvSeeker(playback, ::seekTo)
+
+    /** Told of every seek the user makes here: from where, and where to. */
+    internal var onSought: (fromMs: Long, toMs: Long) -> Unit = { _, _ -> }
+
+    /** Seeks to [positionMs], as the user asked for on the seeker. */
+    internal fun seekTo(positionMs: Long) {
+        onSought(playback.positionMs, positionMs)
+        playback.seekTo(positionMs)
+    }
 
     internal fun media(key: RemoteMediaKey, close: () -> Unit) {
         when (key) {
@@ -110,15 +141,22 @@ class PlayerHud internal constructor(internal val playback: PlayerPlayback, zoom
             RemoteMediaKey.PLAY -> playback.play()
             RemoteMediaKey.PAUSE -> playback.pause()
             RemoteMediaKey.STOP -> close()
-            RemoteMediaKey.REWIND -> seeker.step(forward = false, now = nowMillis())
-            RemoteMediaKey.FAST_FORWARD -> seeker.step(forward = true, now = nowMillis())
+            RemoteMediaKey.REWIND, RemoteMediaKey.FAST_FORWARD -> return stepSeeker(key == RemoteMediaKey.FAST_FORWARD)
         }
         reveal()
+    }
+
+    /** A TV remote moves the seeker [forward] or back, over nothing but the timeline unless the HUD was up. */
+    internal fun stepSeeker(forward: Boolean) {
+        seeker.step(forward, nowMillis())
+        revealTimeline()
     }
 
     /** Seeks [by] that much, which a cue at the side it went shows, adding up a quick run of seeks the same way. */
     fun seek(by: Long) {
         if (playback.durationMs <= 0) return
+        val from = playback.positionMs
+        onSought(from, (from + by).coerceIn(0, playback.durationMs))
         playback.seekBy(by)
         val now = nowMillis()
         val previous = cue as? PlayerCue.Seek
@@ -162,9 +200,9 @@ internal fun PlayerHudEffects(hud: PlayerHud, videoOnly: Boolean) {
     // on it; paused or stalled it stays.
     val seeking = hud.seeker.pendingMs
     val playing = hud.playback.status.playing
-    LaunchedEffect(hud.touch, hud.panel, hud.scrubbing, hud.hoveredParts, seeking, playing, videoOnly) {
-        val canAutoHide = hud.panel == null && !hud.scrubbing && hud.hoveredParts == 0 && seeking == null
-        if (playing && canAutoHide && !videoOnly) {
+    val held = hud.panel != null || hud.scrubbing || hud.hoveredParts > 0 || hud.editing || seeking != null
+    LaunchedEffect(hud.touch, held, playing, videoOnly) {
+        if (playing && !held && !videoOnly) {
             val touch = hud.touch
             delay(CONTROLS_TIMEOUT_MS)
             // A key pressed since the last frame restarts this effect only with the next one, but it counts already.

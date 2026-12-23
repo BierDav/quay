@@ -128,7 +128,7 @@ func TestConverterStoresAnUploadAsHEVC(t *testing.T) {
 	if !hasBothVideoPlaylists([]byte(master)) || strings.Contains(master, "avc1") || strings.Count(master, "hvc1") < 2 {
 		t.Errorf("master playlist:\n%s", master)
 	}
-	if objects := f.cleanup(t); !slices.Equal(objects, []string{*before.S3Prefix}) {
+	if objects := f.cleanup(t); !slices.Equal(objects, []string{thumbnailPrefix(*before.S3Prefix), *before.S3Prefix}) {
 		t.Errorf("cleanup deletes %v", objects)
 	}
 	if f.queued(t) {
@@ -248,7 +248,7 @@ func TestLostAnswerToTheSwapKeepsTheConvertedVideo(t *testing.T) {
 	if err != nil || !converted {
 		t.Errorf("the swap counts as failed: %v %v", converted, err)
 	}
-	if objects := f.cleanup(t); !slices.Equal(objects, []string{*before.S3Prefix}) {
+	if objects := f.cleanup(t); !slices.Equal(objects, []string{thumbnailPrefix(*before.S3Prefix), *before.S3Prefix}) {
 		t.Errorf("cleanup deletes %v, the video is at %s", objects, *after.S3Prefix)
 	}
 }

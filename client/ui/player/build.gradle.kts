@@ -40,6 +40,7 @@ kotlin {
             implementation(libs.compose.ui.test)
             implementation(libs.compose.desktop.jvm)
             implementation(libs.powersync.core)
+            implementation(libs.ktor.client.mock)
         }
         wasmJsMain.dependencies {
             // Registers hls.js with the browser engine; Quay's streams are HLS.

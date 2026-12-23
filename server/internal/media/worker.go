@@ -47,8 +47,8 @@ var errLeaseLost = errors.New("packaging lease lost")
 
 // RunWorker packages queued uploads until ctx ends. Any number of workers can
 // package side by side, since each claims a video of its own. Unless
-// PackageOnly is set, it also retries object cleanup and runs the archive
-// tiers, which only one worker may do.
+// PackageOnly is set, it also retries object cleanup, makes the seek bar's
+// thumbnails and runs the archive tiers, which only one worker may do.
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
 	var tiers sync.WaitGroup
 	defer tiers.Wait()
@@ -66,6 +66,7 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 	if s.PackageOnly {
 		return
 	}
+	tiers.Go(telemetry.Guarded(func() { s.runThumbnails(ctx, logger) }))
 	// Only the archiving worker may clean media. A stale cleanup row could
 	// otherwise delete files restored by another worker.
 	ticker := time.NewTicker(5 * time.Second)
