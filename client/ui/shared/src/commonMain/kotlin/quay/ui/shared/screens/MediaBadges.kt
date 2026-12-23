@@ -1,7 +1,7 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -44,26 +44,24 @@ import quay.ui.resources.title_quality_surround_plain
 internal const val MEDIA_BADGES_TAG = "media-badges"
 
 /**
- * What a title has to offer, as outlined badges like [AgeRatingBadge]: how sharp its picture is ("4K"), HDR or Dolby
- * Vision, and Dolby Atmos or other surround sound. They wrap where one line is too narrow, starting from [alignment].
- * Draws nothing while nothing is known.
+ * The hero's picture and sound formats. Keep the outline for [AgeRatingBadge] alone. Short formats have
+ * a tonal backing and Dolby names sit directly on the artwork. Wrap from [alignment] on small screens.
  */
 @Composable
 fun MediaBadges(
     quality: MediaQuality,
     textColor: Color,
-    outlineColor: Color,
     modifier: Modifier = Modifier,
     alignment: Alignment.Horizontal = Alignment.Start,
     textStyle: TextStyle = MaterialTheme.typography.labelMedium,
 ) {
     if (quality == MediaQuality()) return
     val badge = @Composable { text: String, description: String, dolby: Boolean ->
-        MediaBadge(text, description, dolby, outlineColor, textColor, textStyle)
+        MediaBadge(text, description, dolby, textColor, textStyle)
     }
     FlowRow(
         modifier = modifier.testTag(MEDIA_BADGES_TAG),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, alignment),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, alignment),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         quality.resolution?.let { badge(it.shortName, quayString(it.description), false) }
@@ -86,7 +84,7 @@ fun MediaBadges(
     }
 }
 
-private val Resolution.shortName: String
+internal val Resolution.shortName: String
     get() = when (this) {
         Resolution.SD -> "SD"
         Resolution.HD -> "HD"
@@ -105,34 +103,29 @@ private val Resolution.description
     }
 
 /** Its speakers as people write them, one of them the subwoofer; null for layouts nobody names. */
-private val SurroundSound.layout: String?
+internal val SurroundSound.layout: String?
     get() = when (channels) {
         6 -> "5.1"
         8 -> "7.1"
         else -> null
     }
 
-/** One badge: [text] in an outline, after Dolby's symbol if it names something of [dolby]'s. */
 @Composable
-private fun MediaBadge(
-    text: String,
-    description: String,
-    dolby: Boolean,
-    outlineColor: Color,
-    textColor: Color,
-    textStyle: TextStyle,
-) {
+private fun MediaBadge(text: String, description: String, dolby: Boolean, textColor: Color, textStyle: TextStyle) {
+    val backing = if (dolby) {
+        Modifier
+    } else {
+        Modifier.background(textColor.copy(alpha = 0.16f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp)
+    }
     Row(
-        modifier = Modifier
-            .clearAndSetSemantics { contentDescription = description }
-            .border(1.dp, outlineColor, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 1.dp),
+        modifier = Modifier.clearAndSetSemantics { contentDescription = description }
+            .then(backing).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         // As tall as the capitals beside it, whatever size the user reads text at.
         if (dolby) DolbySymbol(textColor, with(LocalDensity.current) { (textStyle.fontSize * CAP_HEIGHT).toDp() })
-        Text(text, style = textStyle.copy(fontWeight = FontWeight.SemiBold), color = textColor, maxLines = 1)
+        Text(text, style = textStyle.copy(fontWeight = FontWeight.Bold), color = textColor, maxLines = 1)
     }
 }
 

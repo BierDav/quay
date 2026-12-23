@@ -3,7 +3,6 @@
 package quay.ui.shared.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -11,10 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,9 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,25 +29,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import quay.data.model.Resolution
 import quay.data.model.StorageUse
 import quay.data.model.StoredVideo
-import quay.data.model.SurroundSound
+import quay.data.model.VideoInfo
 import quay.data.model.soundByLanguage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_about
-import quay.ui.resources.title_details
+import quay.ui.resources.title_full_hd
 import quay.ui.resources.title_genres
-import quay.ui.resources.title_minutes
 import quay.ui.resources.title_original_title
 import quay.ui.resources.title_release_year
 import quay.ui.resources.title_runtime
 import quay.ui.resources.title_season
 import quay.ui.resources.title_status
 import quay.ui.resources.title_storage
+import quay.ui.resources.title_storage_per_hour
 import quay.ui.resources.title_storage_picture
 import quay.ui.resources.title_storage_saved
 import quay.ui.resources.title_storage_small
@@ -61,15 +60,16 @@ import quay.ui.resources.title_storage_stereo
 import quay.ui.resources.title_storage_subtitles
 import quay.ui.resources.title_storage_surround
 import quay.ui.resources.title_storage_uploaded
+import quay.ui.resources.title_storage_video
 import quay.ui.resources.title_storage_videos
 import quay.ui.resources.title_technical
 import quay.ui.resources.title_technical_bitrate
 import quay.ui.resources.title_technical_more
-import quay.ui.resources.title_technical_per_hour
 import quay.ui.resources.title_technical_picture
 import quay.ui.resources.title_technical_small
 import quay.ui.resources.title_technical_sound
 import quay.ui.resources.title_technical_subtitles
+import quay.ui.resources.title_up_to
 import quay.ui.shared.tv.LocalTvMode
 import kotlin.math.roundToInt
 
@@ -82,68 +82,60 @@ internal data class TitleFacts(
     val genres: List<String>,
 )
 
-/**
- * The end of a title's page: how much room its videos take on the server and what for, what they are made of, and
- * what the catalogue knows. The first two stand side by side where there is room, and are left out for a title
- * without videos.
- */
+/** Catalogue facts come first. The summaries below them only appear once a video has something to show. */
 @Composable
 internal fun TitleDetails(facts: TitleFacts, stored: List<StoredVideo>, modifier: Modifier = Modifier) {
-    val use = remember(stored) { StorageUse.of(stored) }
-    val technical = technicalFacts(stored, use)
     val about = aboutFacts(facts)
-    if (use == null && technical.isEmpty() && about.isEmpty()) return
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            quayString(Res.string.title_details),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        )
-        BoxWithConstraints(Modifier.widthIn(max = 1440.dp)) {
-            val wide = maxWidth >= 720.dp
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (wide && use != null && technical.isNotEmpty()) {
-                    Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StorageCard(use, Modifier.weight(1f).fillMaxHeight())
-                        FactsCard(
-                            quayString(Res.string.title_technical),
-                            technical,
-                            Modifier.weight(1f).fillMaxHeight(),
-                        )
-                    }
-                } else {
-                    use?.let { StorageCard(it) }
-                    if (technical.isNotEmpty()) FactsCard(quayString(Res.string.title_technical), technical)
+    val storage = remember(stored) { StorageUse.of(stored) }
+    val media = remember(stored) { MediaInfo(stored) }
+    if (about.isEmpty() && storage == null && !media.available) return
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).widthIn(max = 1440.dp)) {
+        val wide = maxWidth >= 720.dp
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (about.isNotEmpty()) {
+                About(about, columns = if (wide) about.size else 2)
+            }
+            if (wide && media.available && storage != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    VideoDetails(media, storage, Modifier.weight(1f))
+                    StorageDetails(storage, Modifier.weight(1f))
                 }
-                if (about.isNotEmpty()) {
-                    FactsCard(quayString(Res.string.title_about), about, columns = if (wide) WIDE_COLUMNS else COLUMNS)
-                }
+            } else {
+                if (media.available) VideoDetails(media, storage)
+                if (storage != null) StorageDetails(storage)
             }
         }
     }
 }
 
-private const val COLUMNS = 2
-private const val WIDE_COLUMNS = 5
-
-/** A card of the details, in the look of the downloads page. A TV's remote stops at it, which scrolls it into view. */
 @Composable
-private fun DetailsCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+private fun About(facts: List<Pair<String, String>>, columns: Int) {
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val remote = if (LocalTvMode.current) Modifier.focusable(interactionSource = interactions) else Modifier
-    Surface(
-        modifier = modifier.fillMaxWidth().then(remote)
-            .then(if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Column(
+        modifier = Modifier.fillMaxWidth().then(remote).padding(bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            content()
+        Text(
+            quayString(Res.string.title_about),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
+        )
+        for (line in facts.chunked(columns)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                for ((label, value) in line) {
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(value, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+                    }
+                }
+            }
         }
     }
 }
@@ -172,67 +164,89 @@ private fun storageParts(use: StorageUse): List<StoragePart> {
     ).filter { it.bytes > 0 }
 }
 
-/** What the videos take: the sum, a bar of its parts as long as the uploads were, and a show's seasons compared. */
 @Composable
-private fun StorageCard(use: StorageUse, modifier: Modifier = Modifier) {
+private fun StorageDetails(use: StorageUse, modifier: Modifier = Modifier) {
     val parts = storageParts(use)
+    DetailDisclosure(
+        title = quayString(Res.string.title_storage),
+        modifier = modifier,
+        summary = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    formatFileBytes(use.total),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                StorageBar(parts, whole = maxOf(use.total, use.uploadedBytes))
+            }
+        },
+    ) {
+        StorageBreakdown(use, parts)
+    }
+}
+
+@Composable
+private fun StorageBreakdown(use: StorageUse, parts: List<StoragePart>) {
     val saved = use.saved?.let { (it * PERCENT).roundToInt() }?.takeIf { it > 0 }
-    DetailsCard(quayString(Res.string.title_storage), modifier) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                formatFileBytes(use.total),
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
-            val notes = listOfNotNull(
-                if (use.seasons.isNotEmpty()) quayString(Res.string.title_storage_videos, use.videos) else null,
-                if (use.uploadedBytes > 0) {
-                    quayString(Res.string.title_storage_uploaded, formatFileBytes(use.uploadedBytes))
-                } else {
-                    null
-                },
-                saved?.let { quayString(Res.string.title_storage_saved, it) },
-            )
+    val notes = listOfNotNull(
+        when {
+            use.seasons.isEmpty() -> null
+            use.videos == 1 -> quayString(Res.string.title_storage_video)
+            else -> quayString(Res.string.title_storage_videos, use.videos)
+        },
+        use.uploadedBytes.takeIf { it > 0 }?.let { quayString(Res.string.title_storage_uploaded, formatFileBytes(it)) },
+        saved?.let { quayString(Res.string.title_storage_saved, it) },
+        use.bytesPerHour?.let { quayString(Res.string.title_storage_per_hour, formatFileBytes(it)) },
+    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (notes.isNotEmpty()) {
             Text(
                 notes.joinToString(" · "),
-                modifier = Modifier.padding(bottom = 4.dp),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        StorageBar(parts, whole = maxOf(use.total, use.uploadedBytes))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (part in parts) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(part.color, CircleShape))
-                    Text(
-                        part.label,
-                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        formatFileBytes(part.bytes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        for (part in parts) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(9.dp).background(part.color, CircleShape))
+                Text(
+                    part.label,
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(partSize(part.bytes), style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (use.seasons.size > 1) SeasonBars(use.seasons)
     }
 }
 
+/** Subtitle tracks are often far smaller than the 1 MB minimum shown for downloads. */
+private fun partSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> formatFileBytes(bytes)
+}
+
 /** [parts] side by side, each as wide as its share of [whole]; the rest stays empty. The legend says it all. */
 @Composable
 private fun StorageBar(parts: List<StoragePart>, whole: Long) {
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    Row(
-        modifier = Modifier.fillMaxWidth().height(14.dp).clip(CircleShape).background(track).clearAndSetSemantics {},
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        val shares = parts.map { maxOf(it.bytes.toFloat() / whole, SMALLEST_SHARE) }
-        parts.forEachIndexed { i, part -> Box(Modifier.weight(shares[i]).fillMaxHeight().background(part.color)) }
-        val rest = 1f - shares.sum()
-        if (rest > SMALLEST_SHARE) Spacer(Modifier.weight(rest))
+    val used = parts.sumOf { it.bytes }
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(track).clearAndSetSemantics {}) {
+        // Keep the saved space to scale even when a tiny part needs a minimum width to be visible.
+        Row(
+            modifier = Modifier.fillMaxWidth(used.toFloat() / whole),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            for (part in parts) {
+                val share = maxOf(part.bytes.toFloat() / used, SMALLEST_SHARE)
+                Box(Modifier.weight(share).fillMaxHeight().background(part.color))
+            }
+        }
     }
 }
 
@@ -267,60 +281,102 @@ private fun SeasonBars(seasons: List<Pair<Int, Long>>) {
 private const val SMALLEST_SHARE = 0.012f
 private const val PERCENT = 100
 
-/** [facts] as values over their labels, [columns] to a line. */
 @Composable
-private fun FactsCard(
-    title: String,
-    facts: List<Pair<String, String>>,
-    modifier: Modifier = Modifier,
-    columns: Int = COLUMNS,
-) {
-    DetailsCard(title, modifier) {
-        for (line in facts.chunked(columns)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                for ((label, value) in line) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(value, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+private fun aboutFacts(facts: TitleFacts): List<Pair<String, String>> = listOfNotNull(
+    facts.originalTitle?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_original_title) to it },
+    facts.year?.let { quayString(Res.string.title_release_year) to it.toString() },
+    facts.runtimeMinutes?.takeIf { it > 0 }?.let {
+        quayString(Res.string.title_runtime) to formatDuration(it)
+    },
+    facts.status?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_status) to it },
+    facts.genres.takeIf { it.isNotEmpty() }?.let { quayString(Res.string.title_genres) to it.joinToString(", ") },
+)
+
+/** Keep a mixed season's distinct formats, without repeating a track for every episode. */
+private class MediaInfo(stored: List<StoredVideo>) {
+    val pictures = stored.mapNotNull { it.picture }.filter { it.width > 0 && it.height > 0 }
+        .distinct().sortedByDescending { it.width * it.height }
+    val resolutions = pictures.map { Resolution.of(it.width, it.height) }.distinct()
+    val tracks = stored.flatMap { it.audio }.distinct()
+    val audio = soundByLanguage(tracks)
+    val subtitles = stored.flatMap { it.subtitles }.map { languageName(it.language) }.distinct()
+    val available = pictures.isNotEmpty() || audio.isNotEmpty() || subtitles.isNotEmpty()
+}
+
+@Composable
+private fun VideoDetails(media: MediaInfo, use: StorageUse?, modifier: Modifier = Modifier) {
+    val resolution = media.resolutions.maxOrNull()?.let {
+        val name = if (it == Resolution.FULL_HD) quayString(Res.string.title_full_hd) else it.shortName
+        if (media.resolutions.size > 1) quayString(Res.string.title_up_to, name) else name
+    }
+    val languages = shortList(media.audio.keys.map(::languageName))
+        ?: shortList(media.subtitles)?.let { "${quayString(Res.string.title_technical_subtitles)} · $it" }
+    DetailDisclosure(
+        title = quayString(Res.string.title_technical),
+        modifier = modifier,
+        summary = {
+            Text(
+                listOfNotNull(resolution, languages).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (media.pictures.isNotEmpty()) {
+                FormatRow(
+                    quayString(Res.string.title_technical_picture),
+                    media.pictures.joinToString("\n", transform = VideoInfo::format),
+                )
+            }
+            use?.pictureBitrate?.let { FormatRow(quayString(Res.string.title_technical_bitrate), formatBitrate(it)) }
+            use?.smallBitrate?.let { FormatRow(quayString(Res.string.title_technical_small), formatBitrate(it)) }
+            if (media.audio.isNotEmpty()) {
+                FormatRow(quayString(Res.string.title_technical_sound), media.audioFormats())
+            }
+            if (media.subtitles.isNotEmpty()) {
+                FormatRow(quayString(Res.string.title_technical_subtitles), media.subtitles.joinToString(", "))
             }
         }
     }
 }
 
 @Composable
-private fun aboutFacts(facts: TitleFacts): List<Pair<String, String>> = listOfNotNull(
-    facts.originalTitle?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_original_title) to it },
-    facts.year?.let { quayString(Res.string.title_release_year) to it.toString() },
-    facts.runtimeMinutes?.takeIf { it > 0 }?.let {
-        quayString(Res.string.title_runtime) to quayString(Res.string.title_minutes, it)
-    },
-    facts.status?.takeIf { it.isNotBlank() }?.let { quayString(Res.string.title_status) to it },
-    facts.genres.takeIf { it.isNotEmpty() }?.let { quayString(Res.string.title_genres) to it.joinToString(", ") },
-)
+private fun FormatRow(label: String, value: String) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        if (maxWidth < 300.dp * LocalDensity.current.fontScale) {
+            Column {
+                Text(label, style = type.bodySmall, color = colors.onSurfaceVariant)
+                Text(value, style = type.bodyMedium)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(label, Modifier.widthIn(max = 112.dp), style = type.bodyMedium, color = colors.onSurfaceVariant)
+                Text(value, Modifier.weight(1f), style = type.bodyMedium, textAlign = TextAlign.End)
+            }
+        }
+    }
+}
 
-@Composable
-private fun technicalFacts(stored: List<StoredVideo>, use: StorageUse?): List<Pair<String, String>> {
-    val picture = stored.mapNotNull { it.picture }.filter { it.width > 0 }.maxByOrNull { it.width * it.height }
-    val sound = soundByLanguage(stored.flatMap { it.audio })
-        .map { (language, surround) -> listOfNotNull(languageName(language), surround?.label).joinToString(" ") }
-    val subtitles = stored.flatMap { it.subtitles }.map { languageName(it.language) }.distinct()
-    return listOfNotNull(
-        picture?.let {
-            quayString(Res.string.title_technical_picture) to "${it.width} × ${it.height} · ${codecName(it.codec)}"
-        },
-        use?.pictureBitrate?.let { quayString(Res.string.title_technical_bitrate) to formatBitrate(it) },
-        use?.smallBitrate?.let { quayString(Res.string.title_technical_small) to formatBitrate(it) },
-        use?.bytesPerHour?.let { quayString(Res.string.title_technical_per_hour) to formatFileBytes(it) },
-        shortList(sound)?.let { quayString(Res.string.title_technical_sound) to it },
-        shortList(subtitles)?.let { quayString(Res.string.title_technical_subtitles) to it },
-    )
+private fun VideoInfo.format(): String {
+    val range = when {
+        !hdr -> null
+        hdrFormat == VideoInfo.DOLBY_VISION -> "Dolby Vision"
+        else -> hdrFormat?.uppercase() ?: "HDR"
+    }
+    return listOfNotNull("$width × $height", codecName(codec).ifBlank { null }, range).joinToString(" · ")
+}
+
+private fun MediaInfo.audioFormats() = audio.entries.joinToString("\n") { (language, sound) ->
+    val formats = tracks.filter { it.language == language }.mapNotNull { it.codec?.let(::codecName) }.distinct()
+    val format = listOfNotNull(
+        formats.joinToString(" / ").ifBlank { null },
+        sound?.layout,
+        "Atmos".takeIf { sound?.atmos == true },
+    ).joinToString(" ")
+    listOfNotNull(languageName(language), format.ifBlank { null }).joinToString(" · ")
 }
 
 /** The first two of [names] and how many more there are, or null for none. */
@@ -331,14 +387,6 @@ private fun shortList(names: List<String>): String? {
     return if (names.size > 2) quayString(Res.string.title_technical_more, first, names.size - 2) else first
 }
 
-private val SurroundSound.label: String
-    get() = when {
-        atmos -> "Atmos"
-        channels == 6 -> "5.1"
-        channels == 8 -> "7.1"
-        else -> "Surround"
-    }
-
 private fun formatBitrate(bits: Long): String {
     val tenths = (bits / 100_000.0).roundToInt().coerceAtLeast(1)
     return "${tenths / 10}.${tenths % 10} Mbit/s"
@@ -346,6 +394,8 @@ private fun formatBitrate(bits: Long): String {
 
 private fun codecName(codec: String): String = when (codec) {
     "h264" -> "H.264"
+    "ac3" -> "AC-3"
+    "eac3" -> "E-AC-3"
     else -> codec.uppercase()
 }
 
