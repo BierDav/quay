@@ -3,15 +3,19 @@ package quay.data.sync
 import androidx.paging.LoadState
 import androidx.paging.PagingDataEvent
 import androidx.paging.PagingDataPresenter
+import androidx.room3.useReaderConnection
 import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteException
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PersistentConnectionFactory
 import com.powersync.PowerSyncException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -33,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -127,6 +132,39 @@ class ClosedProfileQueriesTest {
     }
 
     @Test
+    fun `closing waits for a query even while SQLite opens no more connections`() {
+        val connections = CountingConnections()
+        withTempDir { dir ->
+            withStore(dir, connections = connections) { store ->
+                val started = CompletableDeferred<Unit>()
+                val goOn = CompletableDeferred<Unit>()
+                val query = async(Dispatchers.IO) {
+                    store.session.database.read {
+                        useReaderConnection { reader ->
+                            started.complete(Unit)
+                            goOn.await()
+                            reader.usePrepared("SELECT count(*) FROM quay_titles") { it.step() to it.getLong(0) }
+                        }
+                    }
+                }
+                started.await()
+                val before = connections.open.get()
+                connections.refuse = true
+
+                val closing = launch(Dispatchers.IO) { store.close() }
+                delay(300.milliseconds)
+                assertTrue(closing.isActive, "closed while a query had a connection")
+                assertEquals(before, connections.open.get(), "connections open while the query runs")
+
+                goOn.complete(Unit)
+                assertEquals(true to 0L, query.await())
+                withTimeout(10.seconds) { closing.join() }
+            }
+            assertEquals(0, connections.open.get(), "of ${connections.opened.get()} connections")
+        }
+    }
+
+    @Test
     fun `no connection outlives the profile, not even one whose query was cancelled while it opened`() = repeat(20) {
         val connections = CountingConnections()
         withTempDir { dir ->
@@ -165,11 +203,15 @@ private class CountingConnections : PersistentConnectionFactory {
     val opened = AtomicInteger()
     val open = AtomicInteger()
 
+    /** Set to have SQLite open no more connections to a file, as when the process has no file handles left. */
+    @Volatile var refuse = false
+
     override fun resolveDefaultDatabasePath(dbFilename: String) = real.resolveDefaultDatabasePath(dbFilename)
 
     override fun openInMemoryConnection() = real.openInMemoryConnection()
 
     override fun openConnection(path: String, openFlags: Int): SQLiteConnection {
+        if (refuse) throw SQLiteException("unable to open database file")
         val connection = real.openConnection(path, openFlags)
         opened.incrementAndGet()
         open.incrementAndGet()
