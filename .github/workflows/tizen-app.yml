@@ -192,8 +192,12 @@ jobs:
         if: always()
         run: |
           python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 default-fonts-sdk default-fonts-fc-sdk
+          # Links to absolute paths, which QEMU follows on this computer: without its configuration, no font has a name anyone asks for.
+          for link in /tmp/tizen9/etc/fonts/conf.d/*.conf; do
+            file=/tmp/tizen9$(readlink "$link") && [ -f "$file" ] && cp --remove-destination "$file" "$link"
+          done
           mkdir -p pictures/tizen-fonts
-          timeout 600 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/tizen-fonts 540 fonts
+          timeout 600 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/tizen-fonts 540 system-fonts
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pages-linux-armel, path: client/app/tizen/pictures }
