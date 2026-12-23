@@ -129,6 +129,7 @@ import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.screens.TITLE_HERO_TAG
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.tmdbLanguageTag
@@ -775,13 +776,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
 
     @Test
     fun `the library page shows its titles wherever it is scrolled, with Home under it`() {
-        runBlocking {
-            store.powerSync.execute(
-                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " +
-                    "INSERT INTO titles (id, kind, original_title, added_at) " +
-                    "SELECT printf('film-%04d', i), 'movie', printf('Film %04d', i), '$TS' FROM n",
-            )
-        }
+        addFilms()
         render("library-far-down", 412, 2000, waitFor = "Your library", content = {
             val viewModel = remember { HomeViewModel(session.library) }
             QuayApp(viewModel, session, platform, applyTheme = false)
@@ -796,6 +791,39 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
             }
             captureScreenshot("library-far-down")
         }
+    }
+
+    @Test
+    fun `a title opened far down the library page has its name in its page's first frame`() {
+        useFakeArtwork()
+        addFilms()
+        render("title-from-far-down", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(600)
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Film 0800", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            mainClock.autoAdvance = false
+            onNodeWithText("Film 0800", useUnmergedTree = true).performClick()
+            val page = hasTestTag(TITLE_HERO_TAG)
+            var frames = 0
+            while (onAllNodes(page).fetchSemanticsNodes().isEmpty() && frames++ < 60) mainClock.advanceTimeByFrame()
+            captureScreenshot("title-from-far-down")
+            onNode(hasText("Film 0800") and hasAnyAncestor(page), useUnmergedTree = true).assertExists()
+            mainClock.autoAdvance = true
+        }
+    }
+
+    private fun addFilms() = runBlocking {
+        store.powerSync.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " +
+                "INSERT INTO titles (id, kind, original_title, added_at, backdrop) " +
+                "SELECT printf('film-%04d', i), 'movie', printf('Film %04d', i), '$TS', '/backdrop.jpg' FROM n",
+        )
     }
 
     @Test

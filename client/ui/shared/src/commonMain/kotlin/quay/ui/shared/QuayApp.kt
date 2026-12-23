@@ -73,6 +73,7 @@ import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
 import org.jetbrains.compose.resources.StringResource
 import quay.data.model.ProfileId
+import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -544,6 +545,18 @@ internal fun AccountNavigationIcon(avatarUrl: String?) {
     }
 }
 
+/** What cards knew of the titles opened from them, so a title's page has its name and artwork from the first frame. */
+private class OpenedTitles {
+    private val summaries = mutableMapOf<String, TitleSummary>()
+
+    /** Keeps [title] for its page, and returns its ID. */
+    fun keep(title: TitleSummary): String = title.id.value.also { summaries[it] = title }
+
+    /** What is known of the title with this [id]: from its card, or because Home's [library] has it loaded. */
+    fun summary(id: String, library: HomeLibrary): TitleSummary? =
+        summaries[id] ?: library.titles.itemSnapshotList.items.firstOrNull { it.id.value == id }
+}
+
 @Composable
 private fun QuayNavHost(
     backStack: androidx.navigation3.runtime.NavBackStack<NavKey>,
@@ -559,6 +572,7 @@ private fun QuayNavHost(
     val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
     val goHome: () -> Unit = { switchTab(backStack, QuayRoute.Home) }
     val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
+    val opened = remember { OpenedTitles() }
     PageStack(
         backStack = backStack,
         onBack = goBack,
@@ -570,6 +584,7 @@ private fun QuayNavHost(
         ),
         entryProvider = entryProvider {
             val openTitle: (String) -> Unit = { id -> openPage(backStack, QuayRoute.TitleDetail(id)) }
+            val openSummary: (TitleSummary) -> Unit = { openTitle(opened.keep(it)) }
             val openCategory: (String, String) -> Unit = { title, source ->
                 openPage(backStack, QuayRoute.CategoryList(title, source))
             }
@@ -581,6 +596,7 @@ private fun QuayNavHost(
                         platform = platform,
                         onSelectTitle = openTitle,
                         onOpenCategory = openCategory,
+                        onOpenSummary = openSummary,
                     )
                 }
             }
@@ -593,6 +609,7 @@ private fun QuayNavHost(
                         platform = platform,
                         onOpenTitle = openTitle,
                         onBack = { backFrom(route) },
+                        onOpenSummary = openSummary,
                     )
                 }
             }
@@ -640,8 +657,7 @@ private fun QuayNavHost(
                     TitleTheme(LocalTitleThemes.current?.scheme(route.titleId)) {
                         SharedTitleScreen(
                             titleId = route.titleId,
-                            summary = library.titles.itemSnapshotList.items
-                                .firstOrNull { it.id.value == route.titleId },
+                            summary = opened.summary(route.titleId, library),
                             store = session.store,
                             library = session.library,
                             platform = platform,

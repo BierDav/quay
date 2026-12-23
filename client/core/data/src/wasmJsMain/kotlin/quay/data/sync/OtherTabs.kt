@@ -25,11 +25,10 @@ internal class OtherTabs(database: String, onChange: () -> Unit) {
 
 /**
  * Has Room look again at every table someone watches, for a change its triggers can't see. They would note a changed
- * table in this list of theirs, which [WorkerConnection] knows too.
+ * table in this list of theirs, which [WorkerConnection] knows too. Room reads the list after each use of its writer.
  */
 internal suspend fun QuayDatabase.refreshAll() {
     useWriterConnection { connection ->
         connection.usePrepared("UPDATE ${ROOM_TRACKING}log SET invalidated = 1") { it.step() }
     }
-    invalidationTracker.refreshAsync()
 }
