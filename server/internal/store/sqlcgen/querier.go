@@ -15,6 +15,8 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
+	// Oldest upload first. Three failed attempts leave the video as it was packaged.
+	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (VideoConversion, error)
 	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
 	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
@@ -45,7 +47,10 @@ type Querier interface {
 	// What FindEvictionCandidate could free with the same arguments.
 	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
 	ExpireCatalogImages(ctx context.Context) error
+	ExtendConversionLease(ctx context.Context, arg ExtendConversionLeaseParams) (int64, error)
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
+	// The lease that stays keeps the next attempt away for a while.
+	FailConversion(ctx context.Context, arg FailConversionParams) error
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored
 	// and those played (or archived) since played_before.
@@ -58,6 +63,7 @@ type Querier interface {
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
 	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
 	FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error)
+	FinishConversion(ctx context.Context, arg FinishConversionParams) (int64, error)
 	FinishFragmentUpload(ctx context.Context, arg FinishFragmentUploadParams) (int64, error)
 	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
@@ -166,6 +172,8 @@ type Querier interface {
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
+	// Gives an interrupted conversion back without counting the attempt.
+	ReleaseConversion(ctx context.Context, arg ReleaseConversionParams) error
 	// Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
 	// the upload is complete (requeued at once when it already is), NULL lets another worker try again.
 	ReleaseLivePackaging(ctx context.Context, arg ReleaseLivePackagingParams) (int64, error)
