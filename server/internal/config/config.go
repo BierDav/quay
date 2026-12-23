@@ -141,6 +141,7 @@ type Worker struct {
 	S3SecretKey  string
 	ScratchDir   string
 	StorageLimit int64
+	CacheLimit   int64
 	Drive        Drive
 	// VAAPIDevice is the graphics chip the convert role encodes on; without
 	// one it encodes on the processor.
@@ -297,6 +298,10 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
+	cacheLimit, err := getInt64(lookup, "QUAY_CACHE_LIMIT", 0)
+	if err != nil {
+		return Worker{}, err
+	}
 	drive, err := loadDrive(lookup)
 	if err != nil {
 		return Worker{}, err
@@ -319,11 +324,15 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 		S3SecretKey:  getString(lookup, "QUAY_S3_SECRET_KEY", ""),
 		ScratchDir:   getString(lookup, "QUAY_SCRATCH_DIR", os.TempDir()),
 		StorageLimit: limit,
+		CacheLimit:   cacheLimit,
 		Drive:        drive,
 		VAAPIDevice:  getString(lookup, "QUAY_VAAPI_DEVICE", ""),
 	}
 	if cfg.StorageLimit < 0 {
 		return Worker{}, fmt.Errorf("QUAY_STORAGE_LIMIT must be non-negative, got %d", cfg.StorageLimit)
+	}
+	if cfg.CacheLimit < 0 {
+		return Worker{}, fmt.Errorf("QUAY_CACHE_LIMIT must be non-negative, got %d", cfg.CacheLimit)
 	}
 	return cfg, nil
 }

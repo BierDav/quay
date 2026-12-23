@@ -54,8 +54,8 @@ func TestFragmentUploadStorageBudget(t *testing.T) {
 	if got, err := q.ReservedMediaBytes(f.ctx); err != nil || got != reservation+1000 {
 		t.Fatalf("reserved bytes = %d, %v, want %d", got, err, reservation+1000)
 	}
-	if got, err := q.HotMediaBytes(f.ctx); err != nil || got != reservation+1000 {
-		t.Fatalf("hot bytes = %d, %v, want %d", got, err, reservation+1000)
+	if got, err := q.HotMediaBytes(f.ctx); err != nil || got.Total != reservation+1000 || got.Packages != 0 {
+		t.Fatalf("hot bytes = %+v, %v, want %d for uploads", got, err, reservation+1000)
 	}
 }
 

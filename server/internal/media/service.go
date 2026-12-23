@@ -52,14 +52,19 @@ type Storage interface {
 
 // Service handles uploads, packages and playback.
 type Service struct {
-	DB        *store.Store
-	Storage   Storage
+	DB      *store.Store
+	Storage Storage
+	// Limit bounds what S3 holds: packages, unfinished uploads and the
+	// package of a running conversion. 0 is no limit.
 	Limit     int64
 	StreamKey []byte
 	PublicURL string
 	// Archive, when set, keeps every package on Google Drive as well; S3
-	// then holds a cache of them within Limit.
+	// then holds a cache of them within Limit and CacheLimit.
 	Archive Archive
+	// CacheLimit bounds the archived packages in S3 alone, so that Limit can
+	// leave room for a large upload without the cache filling it. 0 is no limit.
+	CacheLimit int64
 	// PackageOnly makes RunWorker package videos only, leaving S3 cleanup,
 	// archiving, restoring and evicting to the one worker without it: two
 	// would upload a pack twice, restore a package twice, evict one the other
