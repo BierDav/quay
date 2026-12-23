@@ -70,7 +70,7 @@ class ProfileSyncStorePauseTest {
             options = ProfileSyncStoreOptions(dbDirectory = dir.toString()),
         )
         try {
-            val artwork = ArtworkRepository(store.session.database, Dispatchers.IO)
+            val artwork = ArtworkRepository(store.session.database)
             store.setPaused(true)
             store.connect(
                 SyncOptions(

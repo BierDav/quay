@@ -1,7 +1,10 @@
 package quay.ui.shared
 
-import quay.data.db.SelectShowEpisodes
+import quay.data.model.EpisodeId
 import quay.data.model.LocalizedText
+import quay.data.model.ShowEpisode
+import quay.data.model.TitleId
+import quay.data.model.VideoId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,15 +35,16 @@ class NextEpisodeTest {
         assertEquals(2, attempts)
     }
 
-    private fun episode(season: Long, number: Long, video: Boolean = true) = SelectShowEpisodes(
-        id = "e$season-$number",
-        season_number = season,
-        episode_number = number,
+    private fun episode(season: Int, number: Int, video: Boolean = true) = ShowEpisode(
+        id = EpisodeId("e$season-$number"),
+        titleId = TitleId("show"),
+        seasonNumber = season,
+        episodeNumber = number,
         name = LocalizedText(en = "Episode $number"),
         still = null,
-        air_date = null,
-        runtime_minutes = 50,
-        video_id = if (video) "v$season-$number" else null,
+        airDate = null,
+        runtimeMinutes = 50,
+        videoId = if (video) VideoId("v$season-$number") else null,
         live = false,
     )
 
@@ -63,9 +67,13 @@ class NextEpisodeTest {
             episode(1, 3, video = false),
             episode(2, 1),
         )
-        assertEquals("e1-2", followingEpisode(episodes, "e1-1")?.id)
-        assertEquals("e2-1", followingEpisode(episodes, "e1-2")?.id, "skips the episode without a video")
-        assertNull(followingEpisode(episodes, "e2-1"), "the last episode has none")
-        assertNull(followingEpisode(episodes, "elsewhere"))
+        assertEquals("e1-2", followingEpisode(episodes, EpisodeId("e1-1"))?.id?.value)
+        assertEquals(
+            "e2-1",
+            followingEpisode(episodes, EpisodeId("e1-2"))?.id?.value,
+            "skips the episode without a video",
+        )
+        assertNull(followingEpisode(episodes, EpisodeId("e2-1")), "the last episode has none")
+        assertNull(followingEpisode(episodes, EpisodeId("elsewhere")))
     }
 }

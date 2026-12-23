@@ -2,12 +2,22 @@
 
 package quay.data.sync
 
-import app.cash.sqldelight.db.SqlDriver
+import androidx.room3.Room
+import androidx.room3.RoomDatabase
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteDriver
 import co.touchlab.kermit.Logger
 import com.powersync.PowerSyncDatabase
+import com.powersync.db.driver.SQLiteConnectionPool
 import com.powersync.db.schema.Schema
 import com.powersync.web.WebConnectionFactory
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import quay.data.db.QuayDatabase
+import quay.data.db.recreatingTables
 
 /** Opens databases in PowerSync's SQLite web worker (OPFS or IndexedDB, whichever the browser offers). */
 actual interface QuayConnectionFactory {
@@ -19,22 +29,51 @@ fun QuayConnectionFactory(): QuayConnectionFactory = object : QuayConnectionFact
     override fun connections(scope: CoroutineScope): WebConnectionFactory = WebConnectionFactory(scope)
 }
 
-internal actual fun openPowerSyncDatabase(
+/** The worker owns the connection here: PowerSync uses it as without Room, and Room through [WorkerConnection]. */
+internal actual fun openDatabase(
     factory: QuayConnectionFactory,
     schema: Schema,
     dbFilename: String,
     dbDirectory: String?,
     scope: CoroutineScope,
-): PowerSyncDatabase {
+): OpenDatabase {
     val identifier = dbDirectory.orEmpty() + dbFilename
-    return PowerSyncDatabase.opened(
-        pool = factory.connections(scope).openPool { open(identifier) },
+    val worker = factory.connections(scope).openPool { open(identifier) }
+    val roomJob = Job(scope.coroutineContext.job)
+    val room = Room.databaseBuilder<QuayDatabase>(identifier)
+        .setDriver(
+            object : SQLiteDriver {
+                override suspend fun open(fileName: String): SQLiteConnection =
+                    WorkerConnection.open(worker, CoroutineScope(scope.coroutineContext + roomJob))
+            },
+        )
+        .setSingleConnectionPool()
+        .setQueryCoroutineContext(Dispatchers.Default + roomJob)
+        .recreatingTables()
+        .addCallback(
+            object : RoomDatabase.Callback() {
+                override suspend fun onOpen(connection: SQLiteConnection) = (connection as WorkerConnection).opened()
+            },
+        )
+        .build()
+    // Room hears of what PowerSync changed, in this tab, from the worker.
+    scope.launch(roomJob) {
+        worker.updates.collect { changed ->
+            if (changed.any { it.startsWith("quay_") }) room.invalidationTracker.refreshAsync()
+        }
+    }
+    val powerSync = PowerSyncDatabase.opened(
+        pool = object : SQLiteConnectionPool by worker {
+            // Room's own close would wait for its queries in a busy loop, on the tab's only thread.
+            override suspend fun close() {
+                roomJob.cancel()
+                worker.close()
+            }
+        },
         scope = scope,
         schema = schema,
         identifier = identifier,
         logger = Logger,
     )
+    return OpenDatabase(powerSync, room)
 }
-
-internal actual fun powerSyncSqlDriver(db: PowerSyncDatabase, scope: CoroutineScope): SqlDriver =
-    WebPowerSyncDriver(db = db, scope = scope)

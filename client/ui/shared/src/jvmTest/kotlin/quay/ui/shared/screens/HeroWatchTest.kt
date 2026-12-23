@@ -1,8 +1,12 @@
 package quay.ui.shared.screens
 
-import quay.data.db.SelectForTitle
-import quay.data.db.SelectShowEpisodes
+import quay.data.db.WatchProgress
+import quay.data.model.EpisodeId
 import quay.data.model.LocalizedText
+import quay.data.model.ProfileId
+import quay.data.model.ShowEpisode
+import quay.data.model.TitleId
+import quay.data.model.VideoId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -10,28 +14,28 @@ import kotlin.time.Instant
 class HeroWatchTest {
     private val at = Instant.parse("2026-12-13T04:00:00Z")
 
-    private fun episode(season: Long, number: Long) = SelectShowEpisodes(
-        id = "e$season-$number",
-        season_number = season,
-        episode_number = number,
+    private fun episode(season: Int, number: Int) = ShowEpisode(
+        id = EpisodeId("e$season-$number"),
+        titleId = TitleId("title"),
+        seasonNumber = season,
+        episodeNumber = number,
         name = LocalizedText(en = "Episode $number"),
         still = null,
-        air_date = null,
-        runtime_minutes = 50,
-        video_id = "v$season-$number",
+        airDate = null,
+        runtimeMinutes = 50,
+        videoId = VideoId("v$season-$number"),
         live = false,
     )
 
-    private fun progress(episodeId: String?, position: Double, duration: Double?, watched: Boolean) = SelectForTitle(
+    private fun progress(episodeId: String?, position: Double, duration: Double?, watched: Boolean) = WatchProgress(
         id = "p-$episodeId",
-        profile_id = "profile",
-        title_id = "title",
-        episode_id = episodeId,
-        position_seconds = position,
-        duration_seconds = duration,
+        profileId = ProfileId("profile"),
+        titleId = TitleId("title"),
+        episodeId = episodeId?.let(::EpisodeId),
+        positionSeconds = position,
+        durationSeconds = duration,
         watched = watched,
-        created_at = at,
-        updated_at = at,
+        updatedAt = at,
     )
 
     private val episodes = listOf(episode(1, 1), episode(1, 2), episode(2, 1), episode(2, 2))

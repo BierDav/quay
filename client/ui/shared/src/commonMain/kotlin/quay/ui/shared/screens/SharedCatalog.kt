@@ -32,8 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.ImportTMDBInputBody
@@ -43,7 +41,6 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.catalog_see_all
 import quay.ui.shared.ArtworkImage
-import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
@@ -58,14 +55,12 @@ data class DislikedTitles(val libraryIds: Set<String>, val catalogIds: Set<Pair<
 @Composable
 fun dislikedTitles(store: ProfileSyncStore): DislikedTitles {
     val disliked by remember(store) {
-        store.session.database.preferencesQueries.selectDislikedCatalogTitles(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
+        store.session.database.watch { preferences().disliked(store.profileId) }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     return remember(disliked) {
         DislikedTitles(
-            libraryIds = disliked.map { it.title_id }.toSet(),
-            catalogIds = disliked.map { it.kind.wireValue to it.tmdb_id.toInt() }.toSet(),
+            libraryIds = disliked.map { it.id.value }.toSet(),
+            catalogIds = disliked.map { it.kind.wireValue to it.tmdbId }.toSet(),
         )
     }
 }

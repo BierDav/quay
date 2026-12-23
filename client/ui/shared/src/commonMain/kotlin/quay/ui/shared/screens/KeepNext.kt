@@ -1,23 +1,21 @@
 package quay.ui.shared.screens
 
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import kotlinx.coroutines.withContext
-import quay.data.db.SelectShowEpisodes
+import quay.data.model.TitleId
+import quay.data.model.ShowEpisode
 import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeRef
 import quay.data.model.smartDownloadPlan
 import quay.data.sync.ProfileSyncStore
-import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
 
-internal fun SelectShowEpisodes.ref() = EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id)
+internal fun ShowEpisode.ref() = EpisodeRef(id.value, seasonNumber, episodeNumber, videoId?.value)
 
 /**
- * [ref] for downloads: an episode whose package is still being made ([SelectShowEpisodes.live]) plays, but has
+ * [ref] for downloads: an episode whose package is still being made ([ShowEpisode.live]) plays, but has
  * nothing to download until it is ready.
  */
-internal fun SelectShowEpisodes.downloadRef() =
-    EpisodeRef(id, season_number.toInt(), episode_number.toInt(), video_id.takeUnless { live })
+internal fun ShowEpisode.downloadRef() =
+    EpisodeRef(id.value, seasonNumber, episodeNumber, videoId?.value.takeUnless { live })
 
 /** How notifications name an episode's download. */
 internal fun episodeDownloadLabel(showName: String, episode: EpisodeRef) =
@@ -39,9 +37,7 @@ internal suspend fun keepNextFrom(
     showName: String,
 ) {
     if (!platform.supportsDownloads || !platform.isSeriesTracked(titleId)) return
-    val episodes = withContext(IoDispatcher) {
-        store.session.database.titlesQueries.selectShowEpisodes(titleId).awaitAsList()
-    }.map { it.downloadRef() }
+    val episodes = store.session.database.read { titles().episodes(TitleId(titleId)) }.map { it.downloadRef() }
     // Keep next may have been turned off while the episodes loaded.
     if (!platform.isSeriesTracked(titleId)) return
     val plan = smartDownloadPlan(episodes, episodeId, platform.downloads.value.keys, SMART_DOWNLOAD_WINDOW)

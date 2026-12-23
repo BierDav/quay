@@ -14,7 +14,8 @@ kotlin {
             api(project(":core:data"))
             api(project(":core:player"))
             api(project(":core:ui"))
-            implementation(libs.sqldelight.coroutines)
+            // api: the TV build shows the same paged lists.
+            api(libs.paging.compose)
             implementation(libs.powersync.core)
             implementation(libs.compose.runtime)
             implementation(libs.compose.animation)
@@ -51,6 +52,7 @@ kotlin {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.turbine)
+            implementation(libs.paging.testing)
         }
         jvmTest.dependencies {
             implementation(libs.compose.ui.test)
