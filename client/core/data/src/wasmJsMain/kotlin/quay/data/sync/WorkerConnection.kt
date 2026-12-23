@@ -62,11 +62,13 @@ internal class WorkerConnection private constructor(
         if (!sql.trimStart().startsWith("SELECT", ignoreCase = true)) return emptyList()
         return columnNames.getOrPut(sql.replace(PAGE, "")) {
             withLease(begins = false) { lease ->
-                lease.usePreparedAsync("SELECT * FROM ($sql) LIMIT 0") { statement ->
-                    // Room generates anonymous parameters. The worker checks their count even for a zero-row
-                    // metadata query, before Room binds the real values on the statement it will read.
+                // The worker sends names only with a row. A left join against an empty result gives us one
+                // row of NULLs even for an empty library, without running the underlying query twice.
+                val metadata = "SELECT q.* FROM (SELECT 1) LEFT JOIN (SELECT * FROM ($sql) LIMIT 0) AS q ON 0"
+                lease.usePreparedAsync(metadata) { statement ->
+                    // Room generates anonymous parameters. The worker checks their count even for this probe.
                     repeat(sql.count { it == '?' }) { statement.bindNull(it + 1) }
-                    statement.step()
+                    check(statement.step())
                     List(statement.getColumnCount(), statement::getColumnName)
                 }
             }
@@ -158,9 +160,9 @@ internal class WorkerConnection private constructor(
 
         override fun isNull(index: Int): Boolean = rows().isNull(index)
 
-        override fun getColumnCount(): Int = result?.getColumnCount() ?: columns.size
+        override fun getColumnCount(): Int = if (columns.isNotEmpty()) columns.size else result?.getColumnCount() ?: 0
 
-        override fun getColumnName(index: Int): String = result?.getColumnName(index) ?: columns[index]
+        override fun getColumnName(index: Int): String = columns.getOrNull(index) ?: rows().getColumnName(index)
 
         override fun getColumnType(index: Int): Int = rows().getColumnType(index)
 
