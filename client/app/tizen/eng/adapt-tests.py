@@ -20,6 +20,9 @@ RESOURCE = '''        ZipInputStream(checkNotNull(javaClass.getResourceAsStream(
             generateSequence { zip.nextEntry }.forEach { Files.copy(zip, dir.resolve(it.name)) }
         }
 '''
+# .NET's timers may fire up to a millisecond early (docs/clr-notes.md). The stream cache then finds nothing to do and looks again
+# after ten seconds, which is as long as its tests wait.
+PATIENCE = ("        withTimeout(10_000) {\n            while (!check()) delay(20)\n", "        withTimeout(20_000) {\n            while (!check()) delay(20)\n")
 # What a test prints, as .NET catches it.
 CONSOLE = [("ByteArrayOutputStream()", "System.IO.StringWriter()"), ("System.setOut(PrintStream(log, true))", "System.Console.SetOut(log)"),
            ("val stdout = System.out", "val stdout = System.Console.Out"), ("System.setOut(stdout)", "System.Console.SetOut(stdout)")]
@@ -72,7 +75,12 @@ TARGET.mkdir(parents=True)
 tests = []
 for file in sorted((SOURCE / "kotlin/quay/data").rglob("*.kt")):
     name = file.relative_to(SOURCE / "kotlin/quay/data")
-    text = adapt(file.read_text())
+    text = file.read_text()
+    if file.stem == "StreamCacheTest":
+        if PATIENCE[0] not in text:
+            sys.exit("StreamCacheTest waits differently now")
+        text = text.replace(*PATIENCE)
+    text = adapt(text)
     (TARGET / "_".join(name.parts)).write_text(text)
     package = re.search(r"^package (.+)", text, re.M).group(1)
     found = re.findall(r"^    @Test\n    fun (`[^`]+`|\w+)\(\)", text, re.M)
