@@ -19,6 +19,8 @@ using static Screen;
 ///              comes in front: the server still gets how far it was watched, a minute later the sync pauses, and once Quay shows again
 ///              it catches up
 ///   restart    afterwards, without the server: shows the profiles, and opens one
+///   leave      after sign-in, by an older version: its library comes, and it plays the film while the server refuses what it uploads
+///   updated    after leave and restart, by this version: uploads that, and goes on with the film where the older version stopped
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
@@ -63,6 +65,8 @@ internal static class Program
             case "sign-in": SignIn(before); break;
             case "library": Library(); break;
             case "restart": Restart(); break;
+            case "leave": Leave(); break;
+            case "updated": Updated(); break;
             case "untrusted": Untrusted(); break;
             case "website": Website(); break;
             default: throw new ArgumentException(args[1]);
@@ -280,6 +284,69 @@ internal static class Program
         See("restart-2-signed-in");
     }
 
+    private static void Leave()
+    {
+        OpenFilm("leave", library: true);
+        PlayTo(650);
+        Check("the server gets how far it was watched", Wait(() => Uploaded(650)));
+        Answer("refuse");
+        Thread.Sleep(1000); // The server looks for answers twenty times a second.
+        PlayTo(700);
+        Check("the server refuses the next one", Wait(() => Refused() > 0));
+        PlayTo(750);
+        See("leave-3-stopped");
+        Press(RemoteKey.Back);
+        Rest();
+        Press(RemoteKey.Back);
+        Check("Back leaves the film, then the app", Host.Exited);
+        Check("the server has nothing of the last two", !Uploaded(700) && !Uploaded(750));
+    }
+
+    private static void Updated()
+    {
+        Check("the server has nothing yet", !Uploaded(700) && !Uploaded(750));
+        Answer("accept");
+        OpenFilm("updated");
+        Check("the server gets what the older version left", Wait(() => Uploaded(750)));
+        Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
+        PlayTo(800, from: 750);
+        Check("... and what comes after", Wait(() => Uploaded(800)));
+    }
+
+    /// <summary>From the profiles to the film's page, where the remote is on "Watch now".</summary>
+    private static void OpenFilm(string pictures, bool library = false)
+    {
+        Shows("choosing a profile");
+        Rest();
+        Press(RemoteKey.Enter);
+        Shows("signed in");
+        Rest();
+        var before = _drawn;
+        if (library)
+        {
+            Answer("library");
+            Check("Home changes when the library comes", Wait(() => _drawn > before));
+            Rest(200);
+        }
+        See($"{pictures}-1-home");
+        Press(RemoteKey.Right); // "More", beside "Start watching"
+        Press(RemoteKey.Enter);
+        Rest(100);
+        See($"{pictures}-2-film");
+    }
+
+    private static void PlayTo(int second, int? from = null)
+    {
+        Press(RemoteKey.Enter);
+        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+        if (from != null) Check($"... from second {Host.Playing!.PositionMs / 1000}", Host.Playing.PositionMs == from * 1000);
+        for (var at = second - 5; at <= second; at++) Plays(at);
+        Heard();
+        Press(RemoteKey.Stop);
+        Check($"Stop closes the player at {second} s", Wait(() => Host.Playing == null));
+        Rest(100);
+    }
+
     private static void Untrusted()
     {
         Shows("showing a code");
@@ -414,6 +481,8 @@ internal static class Program
         "\"position_seconds\":\\s*([0-9]+)").Select(m => m.Groups[1].Value));
 
     private static bool Uploaded(int second) => Uploads().Split(' ').Contains($"{second}");
+
+    private static int Refused() => int.Parse(File.ReadAllText(Path.Combine(_server, "refused.txt")));
 
     private static int Polls() => int.Parse(File.ReadAllText(Path.Combine(_server, "polls.txt")));
 

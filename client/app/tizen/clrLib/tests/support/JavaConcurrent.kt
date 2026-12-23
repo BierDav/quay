@@ -1,6 +1,8 @@
 /** As much of java.util.concurrent as Quay's data tests use. */
 package java.util.concurrent
 
+import kotlin.concurrent.Volatile
+
 inline fun <T> synchronized(lock: Any, block: () -> T): T {
     System.Threading.Monitor.Enter(lock)
     try {
@@ -33,13 +35,27 @@ class ConcurrentLinkedQueue<T> {
     fun toList(): List<T> = synchronized(this) { items.toList() }
 }
 
-/** Not a list as Java's is: compare [toList]. */
-class CopyOnWriteArrayList<T> {
-    private val items = mutableListOf<T>()
-    operator fun plusAssign(item: T) {
-        synchronized(this) { items.add(item) }
+class ConcurrentHashMap<K, V> {
+    private val items = mutableMapOf<K, V>()
+    operator fun get(key: K): V? = synchronized(this) { items[key] }
+    operator fun set(key: K, value: V) {
+        synchronized(this) { items[key] = value }
     }
-    fun toList(): List<T> = synchronized(this) { items.toList() }
+    fun getOrPut(key: K, value: () -> V): V = synchronized(this) { items.getOrPut(key, value) }
+    fun remove(key: K) {
+        synchronized(this) { items.remove(key) }
+    }
+    fun clear() = synchronized(this) { items.clear() }
+}
+
+class CopyOnWriteArrayList<T> : AbstractList<T>() {
+    @Volatile
+    private var items = listOf<T>()
+    override val size: Int get() = items.size
+    override fun get(index: Int): T = items[index]
+    operator fun plusAssign(item: T) {
+        synchronized(this) { items = items + listOf(item) }
+    }
 }
 
 enum class TimeUnit(val milliseconds: Int) { SECONDS(1000) }
