@@ -222,6 +222,7 @@ jobs:
           - { rid: linux-armel, system: true }
           # The published version signs in, and this one goes on with its data.
           - { rid: linux-armel, from: ci-clr-quay-0.2.0 }
+          - { rid: linux-armel, from: ci-clr-quay-0.3.0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -273,7 +274,7 @@ jobs:
           app/test/run.sh ${{ matrix.rid }} lib out-test pictures
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && '-update' || '' }}", path: client/app/tizen/pictures }
+        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && format('-from-{0}', matrix.from) || '' }}", path: client/app/tizen/pictures }
 
   tpk:
     name: TPK

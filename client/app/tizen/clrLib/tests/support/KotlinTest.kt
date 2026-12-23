@@ -8,6 +8,13 @@ import kotlin.contracts.contract
 @Target(AnnotationTarget.FUNCTION)
 annotation class Test
 
+@Target(AnnotationTarget.FUNCTION)
+annotation class AfterTest
+
+fun assertContentEquals(expected: ByteArray?, actual: ByteArray?, message: String? = null) {
+    if (!expected.contentEquals(actual)) fail(message, "Expected <${expected?.toList()}>, actual <${actual?.toList()}>.")
+}
+
 private fun fail(message: String?, what: String): Nothing = throw AssertionError(if (message == null) what else "$message. $what")
 
 fun assertTrue(actual: Boolean, message: String? = null) {
@@ -22,6 +29,10 @@ fun assertFalse(actual: Boolean, message: String? = null) {
 
 fun <T> assertEquals(expected: T, actual: T, message: String? = null) {
     if (expected != actual) fail(message, "Expected <$expected>, actual <$actual>.")
+}
+
+fun assertEquals(expected: Float, actual: Float, absoluteTolerance: Float) {
+    if (!(kotlin.math.abs(expected - actual) <= absoluteTolerance)) fail(null, "Expected <$expected>, actual <$actual>.")
 }
 
 fun <T> assertNotEquals(illegal: T, actual: T, message: String? = null) {
@@ -51,6 +62,15 @@ internal fun noFailure(type: String, message: String?): Nothing = fail(message, 
 @PublishedApi
 internal fun otherFailure(type: String, message: String?, caught: Throwable): Nothing =
     throw AssertionError((if (message == null) "" else "$message. ") + "Expected $type, but was $caught", caught)
+
+inline fun assertFails(block: () -> Unit): Throwable {
+    try {
+        block()
+    } catch (e: Throwable) {
+        return e
+    }
+    noFailure("an exception", null)
+}
 
 inline fun <reified T : Throwable> assertFailsWith(message: String? = null, block: () -> Unit): T {
     val type = T::class.toString()
