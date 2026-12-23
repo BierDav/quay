@@ -213,7 +213,8 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   (`libx264 -crf 20`), which should be rare. Every video also gets a 720p
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
-  and some minutes of CPU per film. `videos.video` records the kind of HDR a
+  and some minutes of CPU per film. A converter later replaces
+  both ([Conversion to HEVC](#conversion-to-hevc)). `videos.video` records the kind of HDR a
   player gets (`hdr10`, `hlg`, `dolby_vision`), read from the finished init
   segment. `quay fill-hdr [-dry-run]` does that for packages from before it
   was recorded.
@@ -302,6 +303,33 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
   pack and the row; the slot stays.
+
+## Conversion to HEVC
+
+Packaging is made for speed: an upload plays while it arrives. A `quay worker`
+with `QUAY_WORKER_ROLE=convert` then makes finished uploads small, one at a
+time, on a graphics chip (`QUAY_VAAPI_DEVICE`, VA-API) or, without one, with
+libx265 on the processor.
+
+- **Queue:** a trigger adds a row to `video_conversions` when a video becomes
+  ready. Videos from before that migration have none and stay as they are.
+  Jobs have leases like packaging; three failures leave the video as it is.
+- **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
+  3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
+  source's bitrate. HEVC is copied, so HDR10 and Dolby Vision stay untouched.
+- **Small rendition:** 720p HEVC with about 1 Mbit/s, in ten bits and HDR when
+  the source is. Players do not switch between codecs, or between HDR and SDR,
+  so it always has those of the full picture. Dolby Vision profile 5 gets none.
+- **Scaling:** the chip skips pixels when it shrinks a picture a lot, so it only
+  brings 4K down to 1080p and the processor does the rest. In a test with one
+  clip that raised the VMAF score of the 720p picture from 74 to 88.
+- **Check:** both renditions must have as many pictures as the source, last as
+  long and decode without an error, and no track or kind of HDR may be missing.
+  Only then does the new package replace the old one, like after `trim-bars`,
+  and not while a profile is watching the video (for at most four hours). A
+  player that still holds the old link asks for a new one and resumes.
+- **Browsers** without an HEVC decoder cannot play converted videos; the web
+  app says so.
 
 ## Archive
 
@@ -786,7 +814,8 @@ scale and fail over by replica count alone.
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
-| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) or `package` (packages only; any number); other values stop the worker at startup |
+| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) `package` (packages only; any number) or `convert` (only converts finished uploads to HEVC); other values stop the worker at startup |
+| `QUAY_VAAPI_DEVICE` | worker with the `convert` role: the graphics chip to encode on, such as `/dev/dri/renderD128`; without it, the processor encodes |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
