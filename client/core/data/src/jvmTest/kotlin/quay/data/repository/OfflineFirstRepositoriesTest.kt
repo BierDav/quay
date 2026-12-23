@@ -95,6 +95,7 @@ class OfflineFirstRepositoriesTest {
         title("bay", "La Baie", """{"de":"Die Bucht der Träume","en":"The Bay of Dreams"}""")
         title("bee", "Bees", """{"de":"Bienen","en":"Bees at Work"}""")
         title("tea", "茶の時間", """{"en":"Tea O'Clock: Part 2"}""")
+        title("beef", "𠮷野家", """{"en":"Caféine","hi":"हिन्दी"}""")
 
         suspend fun search(text: String) = store.session.database.searchTitles(text, 10).map { it.summary.id.value }
         assertEquals(listOf("bay"), search("traume"), "without its accent")
@@ -103,8 +104,16 @@ class OfflineFirstRepositoriesTest {
         assertEquals(setOf("bay", "bee"), search("b").toSet())
         assertEquals(listOf("tea"), search("o'clock - 2"))
         assertEquals(listOf("tea"), search("茶"))
+        assertEquals(listOf("bay"), search("Tra\u0308ume"), "an accent typed as a character of its own")
+        assertEquals(listOf("beef"), search("Cafe\u0301ine"))
+        assertEquals(listOf("beef"), search("हिन्दी"), "vowel signs, which are no letters")
+        assertEquals(listOf("beef"), search("𠮷野家"), "a character outside the basic plane")
+        assertEquals(listOf("beef"), search("𠮷野"))
+        assertEquals(listOf("bay"), search("bay 😀"), "an emoji is no word")
+        assertEquals(listOf("tea"), search("tea😀o'clock"), "nor part of one")
         assertEquals(emptyList(), search("dreams at"), "one word of each title is no match")
-        for (none in listOf("", "  ", "\"", "*", "-", "' OR 1=1")) assertEquals(emptyList(), search(none), none)
+        val nothing = listOf("", "  ", "\"", "*", "-", "' OR 1=1", "😀", "\u0308", "\uD842", "\uDFB7 \uD842")
+        for (none in nothing) assertEquals(emptyList(), search(none), none)
 
         store.powerSync.execute("""UPDATE titles SET name = '{"en":"Renamed"}' WHERE id = 'bay'""")
         assertEquals(emptyList(), search("dreams"))
