@@ -29,8 +29,8 @@ enum class RemoteMediaKey {
 
 /**
  * The keys of a TV's remote that don't reach Compose as key events of their own: the platform's Back key and its
- * media keys. The host (the browser app on a Samsung TV, say) feeds them in; [TvRemoteScope] answers Back, and the
- * player listens to [mediaKeys].
+ * media keys. The host (the browser app on a Samsung TV, say) feeds them in; [TvRemoteScope] answers Back,
+ * [TvPlayerDockHost] the keys that bring a docked player back, and the player listens to [mediaKeys].
  */
 @Stable
 class TvRemote {
@@ -41,12 +41,15 @@ class TvRemote {
 
     internal var onBack: (() -> Unit)? = null
 
+    /** Asked first about each media key: true when it took the key, which the player then doesn't get. */
+    internal var onMediaKey: ((RemoteMediaKey) -> Boolean)? = null
+
     /** The remote's Back: goes back one step in the app, and leaves it (through the scope's `onExit`) at its root. */
     fun back() {
         onBack?.invoke()
     }
 
     fun press(key: RemoteMediaKey) {
-        media.tryEmit(key)
+        if (onMediaKey?.invoke(key) != true) media.tryEmit(key)
     }
 }
