@@ -72,3 +72,18 @@ They are captured separately. Only looking at the panel can confirm what the TV 
 The script records the first observed position in `began-at.txt` and tries to return there even after Ctrl+C. The report
 gives the position just before Stop. A lost connection or a crash can leave playback or saved progress changed.
 Check the title again in that case. Keep the report, pictures and diagnostic logs private.
+
+`longrun.py` plays a title for hours and writes a line a minute: position, stalls, errors, memory, processor. It stops at the first key of
+the remote that it did not press itself, and leaves the title where it was. It can also take the network away for a minute, twice: once
+nothing arrives any more, once every connection fails. That is only the app's own network, which then goes through the test port
+(`host/TestPort/TestNetwork.cs`); the TV keeps its connection. Standby needs somebody with the remote, the rest nobody.
+
+```
+./playback.py night --open Down,Enter && ./longrun.py night --title "Its name" --parts watch --minutes 100
+./tv.py network through && ./tv.py stop && ./tv.py start      # then open the title again
+./longrun.py gone --title "Its name" --parts network && ./tv.py network usual
+./longrun.py standby --title "Its name" --parts standby       # says when to switch the TV off and on
+```
+
+`tv.py openings` tells where the time from OK to the picture goes. After Stop, it opens the last film again in a player of its own, silent
+and out of sight, eight times in about two minutes: as Quay does it, with an inexact seek, with less to load first, and with both.

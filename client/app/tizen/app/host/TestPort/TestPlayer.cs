@@ -14,19 +14,27 @@ internal sealed class TestPlayer : IScenePlayer
     private readonly IScenePlayer _player;
     private volatile MmPlayer? _native;
     private readonly OpenFilm _film = new();
+    private readonly Stalls _stalls = new();
+    private readonly Func<string, string> _way;
     private int _buffering = -1, _streamChanges;
 
-    public TestPlayer(IScenePlayer player)
+    /// <param name="way">the address that a film opens from instead of its own</param>
+    public TestPlayer(IScenePlayer player, Func<string, string> way)
     {
-        _player = player;
+        (_player, _way) = (player, way);
         player.StateChanged += s =>
         {
+            _stalls.Heard(s, Environment.TickCount64);
             if (_film.Heard(s)) TestLog.Write('I', $"player: {s.Phase}{(s.ErrorKind != SceneErrorKind.None ? $", {s.ErrorKind}: {s.Error}" : "")}");
             StateChanged?.Invoke(s);
         };
     }
 
     public VideoRect Rect { get; private set; }
+
+    /// <summary>The film that the scene opened last, and the first position it sought in it.</summary>
+    public (string Url, long Position)? Last { get; private set; }
+
     public event Action<ScenePlayerState>? StateChanged;
 
     public void Execute(PlayerCommand command)
@@ -34,6 +42,14 @@ internal sealed class TestPlayer : IScenePlayer
         TestLog.Write('I', $"player command: {command.Type}");
         if (command.Type is PlayerCommandType.Close or PlayerCommandType.Open) _native = null;
         _film.Sent(command);
+        _stalls.Sent(command, Environment.TickCount64);
+        if (command is { Type: PlayerCommandType.Open, Url: { } url })
+        {
+            command = command with { Url = _way(url) };
+            Last = (command.Url, 0);
+        }
+        // Where Quay goes first in it: to the saved position.
+        if (command.Type == PlayerCommandType.Seek && Last is { Position: 0 } last) Last = (last.Url, command.PositionMs);
         _player.Execute(command);
     }
 
@@ -64,6 +80,15 @@ internal sealed class TestPlayer : IScenePlayer
     }
 
     public bool IsPlaying => _film.State is { Phase: ScenePlayerPhase.Ready, PlayWhenReady: true, Buffering: false };
+
+    public Stalled Stalled
+    {
+        get
+        {
+            var stalled = _stalls.Report(Environment.TickCount64);
+            return stalled with { LastFailure = stalled.LastFailure is { } f ? TestLog.WithoutAddresses(f) : null };
+        }
+    }
 
     public object? Report()
     {

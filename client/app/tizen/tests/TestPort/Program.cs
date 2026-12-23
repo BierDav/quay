@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -70,6 +72,136 @@ using (var server = new TestServer(0, r => r.Path switch
     film.Heard(State(1, ScenePlayerPhase.Failed));
     film.Heard(State(2, ScenePlayerPhase.Opening));
     Check("the next film's state, not the one before's", film.State is { RequestId: 2, Phase: ScenePlayerPhase.Opening }, film.State);
+}
+
+{
+    var stalls = new Stalls();
+    void Send(PlayerCommandType type, int request, long at) => stalls.Sent(new PlayerCommand(type, null, 0, request, 0, 0, false), at);
+    void Heard(int request, long at, bool buffering, ScenePlayerPhase phase = ScenePlayerPhase.Ready, bool wants = true) =>
+        stalls.Heard(new() { RequestId = request, Phase = phase, PlayWhenReady = wants, Buffering = buffering, ErrorKind = SceneErrorKind.Network, Error = "gone" }, at);
+    Send(PlayerCommandType.Open, 1, 0);
+    Heard(1, 100, true);
+    Heard(1, 900, false);
+    Check("opening is no stall", stalls.Report(1_000) == new Stalled(1, 0, 0, 0, 0, null), stalls.Report(1_000));
+    Heard(1, 2_000, true);
+    Heard(1, 2_100, true);
+    Check("a stall counts while it lasts", stalls.Report(2_500) == new Stalled(1, 1, 500, 500, 0, null), stalls.Report(2_500));
+    Heard(1, 3_000, false);
+    Heard(1, 4_000, true);
+    Heard(1, 4_200, true, wants: false);
+    Check("two stalls, the second ends with a pause", stalls.Report(9_000) == new Stalled(1, 2, 1_200, 1_000, 0, null), stalls.Report(9_000));
+    Heard(1, 9_100, false, ScenePlayerPhase.Failed);
+    Heard(1, 9_200, false, ScenePlayerPhase.Failed);
+    Send(PlayerCommandType.Close, 1, 9_300);
+    Heard(1, 9_400, true);
+    Send(PlayerCommandType.Open, 2, 10_000);
+    Heard(2, 10_100, false, ScenePlayerPhase.Failed);
+    Check("each failure counts once", stalls.Report(20_000) == new Stalled(2, 2, 1_200, 1_000, 2, "Network: gone"), stalls.Report(20_000));
+}
+
+{
+    var remote = new RemoteUse();
+    remote.Pressing("Down", true, 0);
+    remote.Pressing("Down", false, 80);
+    remote.Came("Down", true, 10);
+    remote.Came("Down", false, 90);
+    Check("our own keys are nobody's", remote.Presses == 0, remote.Presses);
+    remote.Pressing("Down", true, 1_000);
+    remote.Came("Up", true, 1_001);
+    remote.Came("Up", false, 1_050);
+    Check("somebody's key between ours", remote.Presses == 1, remote.Presses);
+    remote.Came("Down", true, 9_000);
+    Check("a key of ours that never came hides nobody's later on", remote.Presses == 2, remote.Presses);
+}
+
+{
+    // A server that answers with what was asked, and one that says back what it hears.
+    var web = new TcpListener(IPAddress.Loopback, 0);
+    web.Start();
+    new Thread(() =>
+    {
+        while (true)
+        {
+            TcpClient client;
+            try { client = web.AcceptTcpClient(); }
+            catch (Exception) { return; }
+            new Thread(() =>
+            {
+                try
+                {
+                    using var _ = client;
+                    var stream = client.GetStream();
+                    var reader = new StreamReader(stream);
+                    var first = reader.ReadLine() ?? "";
+                    if (first == "echo") while (reader.ReadLine() is { } line) stream.Write(Encoding.ASCII.GetBytes($"{line}!\n"));
+                    var range = "";
+                    while (reader.ReadLine() is { Length: > 0 } header) if (header.StartsWith("Range:")) range = header;
+                    var body = $"{first} {range}";
+                    stream.Write(Encoding.ASCII.GetBytes($"HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes 0-1/2\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
+                }
+                catch (IOException) { }
+            }) { IsBackground = true }.Start();
+        }
+    }) { IsBackground = true }.Start();
+    var server = $"127.0.0.1:{((IPEndPoint)web.LocalEndpoint).Port}";
+
+    using var network = new TestNetwork();
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(1) };
+    var film = network.Through($"http://{server}/stream/token/master.m3u8?surround=only");
+    async Task<string> Get(string address)
+    {
+        using var ask = new HttpRequestMessage(HttpMethod.Get, address);
+        ask.Headers.TryAddWithoutValidation("Range", "bytes=0-1");
+        try
+        {
+            using var answer = await http.SendAsync(ask);
+            return $"{(int)answer.StatusCode} {answer.Content.Headers.ContentType} {answer.Content.Headers.ContentRange} {await answer.Content.ReadAsStringAsync()}";
+        }
+        catch (TaskCanceledException) { return "nothing"; }
+        catch (HttpRequestException) { return "refused"; }
+    }
+    const string Expected = "206 video/mp4 bytes 0-1/2 GET /stream/token/";
+    var got = await Get(film);
+    Check("the film comes through the test network", got == Expected + "master.m3u8?surround=only HTTP/1.1 Range: bytes=0-1", got);
+    got = await Get(new Uri(new Uri(film), "segment-1.m4s").ToString());
+    Check("and what its playlists name", got == Expected + "segment-1.m4s HTTP/1.1 Range: bytes=0-1", got);
+    got = await Get(new Uri(new Uri(film), "/0/0/stream").ToString());
+    Check("nobody else's requests", got.StartsWith("404"), got);
+    Check("a file stays a file", network.Through("/opt/film.mp4") == "/opt/film.mp4", network.Through("/opt/film.mp4"));
+
+    var proxy = new Uri(network.Proxy);
+    using var tunnel = new TcpClient(proxy.Host, proxy.Port) { ReceiveTimeout = 400 };
+    var talk = new StreamReader(tunnel.GetStream());
+    void Tell(string line) => tunnel.GetStream().Write(Encoding.ASCII.GetBytes(line));
+    string Hear()
+    {
+        try { return talk.ReadLine() ?? "the end"; }
+        catch (IOException) { return "nothing"; }
+    }
+    Tell($"CONNECT {server} HTTP/1.1\r\nHost: {server}\r\n\r\necho\none\n");
+    Check("a tunnel for the app", Hear().Contains(" 200 ") && Hear() == "" && Hear() == "one!");
+
+    network.Cut(TimeSpan.FromSeconds(2), refuse: false);
+    Tell("two\n");
+    var heard = Hear();
+    Check("gone: nothing arrives", heard == "nothing", heard);
+    got = await Get(film);
+    Check("gone: a new request gets no answer", got == "nothing", got);
+    Thread.Sleep((int)network.CutMsLeft + 100);
+    heard = Hear();
+    Check("back: the connection goes on where it was", heard == "two!", heard);
+    got = await Get(film);
+    Check("back: the film comes again", got.StartsWith("206"), got);
+
+    network.Cut(TimeSpan.FromMilliseconds(500), refuse: true);
+    heard = Hear();
+    Check("without a route: connections end", heard == "the end", heard);
+    got = await Get(film);
+    Check("without a route: new ones are refused", got == "refused", got);
+    Thread.Sleep((int)network.CutMsLeft + 100);
+    got = await Get(film);
+    Check("and the film comes again", got.StartsWith("206"), got);
+    web.Stop();
 }
 
 {
