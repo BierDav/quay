@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import quay.data.db.QuayDatabase
+import quay.data.db.QuayDatabaseConstructor
 import quay.data.db.recreatingTables
 
 /** Opens databases in PowerSync's SQLite web worker (OPFS or IndexedDB, whichever the browser offers). */
@@ -40,7 +41,7 @@ internal actual fun openDatabase(
     val identifier = dbDirectory.orEmpty() + dbFilename
     val worker = factory.connections(scope).openPool { open(identifier) }
     val roomJob = Job(scope.coroutineContext.job)
-    val room = Room.databaseBuilder<QuayDatabase>(identifier)
+    val room = Room.databaseBuilder<QuayDatabase>(identifier, factory = QuayDatabaseConstructor::initialize)
         .setDriver(
             object : SQLiteDriver {
                 override suspend fun open(fileName: String): SQLiteConnection =

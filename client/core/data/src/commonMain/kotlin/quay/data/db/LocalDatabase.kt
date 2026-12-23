@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import quay.data.model.EpisodeId
 import quay.data.model.FoundTitle
 import quay.data.model.ProfileId
@@ -77,7 +78,10 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
 
     /** What [query] finds, loaded as it is scrolled, and again after every change to a table it reads. */
     fun <T : Any> pages(query: QuayDatabase.() -> PagingSource<Int, T>): Flow<PagingData<T>> =
-        Pager(PAGES) { room.query() }.flow
+        Pager(PAGES) { room.query() }.flow.onEach {
+            // A Pager can emit a new generation without reading a single row from the closed database.
+            if (closed) throw CancellationException("The profile's database is closed")
+        }
 
     /**
      * The titles that have a word for each of [text]'s that begins like it, in their name in any language or their

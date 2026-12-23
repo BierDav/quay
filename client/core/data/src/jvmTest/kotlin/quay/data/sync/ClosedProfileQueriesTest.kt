@@ -1,18 +1,28 @@
 package quay.data.sync
 
+import androidx.paging.LoadState
+import androidx.paging.PagingDataEvent
+import androidx.paging.PagingDataPresenter
 import androidx.sqlite.SQLiteConnection
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PersistentConnectionFactory
 import com.powersync.PowerSyncException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import quay.data.TEST_PROFILE
 import quay.data.db.LocalDatabase
 import quay.data.model.TitleId
+import quay.data.model.TitleSummary
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.withNewStore
 import quay.data.withStore
@@ -24,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** Signing out closes the database while its pages are still on screen, and one may ask again just then. */
@@ -33,11 +44,45 @@ class ClosedProfileQueriesTest {
     @Test
     fun `a query on a closed profile is cancelled, a write still fails`() = withNewStore { store ->
         val database = store.session.database
+        val library = database.pages { titles().library() }
         store.close()
 
         assertFailsWith<CancellationException> { database.read { titles().episodes(title) } }
         assertFailsWith<CancellationException> { database.watch { titles().watchEpisodes(title) }.first() }
+        assertFailsWith<CancellationException> { library.first() }
+        assertFailsWith<CancellationException> { database.pages { titles().watchlist(TEST_PROFILE) }.first() }
         assertFailsWith<PowerSyncException> { database.save() }
+    }
+
+    @Test
+    fun `a list on screen keeps its cards while its profile closes, and ends quietly`() = withNewStore { store ->
+        store.powerSync.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) " +
+                "INSERT INTO titles (id, kind, original_title) SELECT 'film-' || i, 'movie', 'Film ' || i FROM n",
+        )
+        val failures = ConcurrentLinkedQueue<Throwable>()
+        val screen = CoroutineScope(
+            SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, failure -> failures += failure },
+        )
+        val list = object : PagingDataPresenter<TitleSummary>(Dispatchers.Default) {
+            override suspend fun presentPagingDataEvent(event: PagingDataEvent<TitleSummary>) = Unit
+        }
+        val showing = screen.launch {
+            store.session.database.pages { titles().library() }.collectLatest { list.collectFrom(it) }
+        }
+        withTimeout(10.seconds) { list.loadStateFlow.first { it?.append is LoadState.NotLoading && list.size == 500 } }
+        val shown = list.snapshot().items
+        store.close()
+
+        list[shown.lastIndex] // Scrolled to the end of what is loaded.
+        withTimeout(10.seconds) { list.loadStateFlow.first { it?.append is LoadState.Error } }
+        assertEquals(shown, list.snapshot().items)
+
+        list[499] // Jumped far past it, which starts the list anew.
+        withTimeout(10.seconds) { showing.join() }
+        assertEquals(shown, list.snapshot().items)
+        assertEquals(emptyList(), failures.toList())
+        screen.cancel()
     }
 
     @Test

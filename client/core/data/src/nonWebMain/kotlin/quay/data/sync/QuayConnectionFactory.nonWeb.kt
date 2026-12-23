@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import quay.data.db.QuayDatabase
+import quay.data.db.QuayDatabaseConstructor
 import quay.data.db.recreatingTables
 import kotlin.concurrent.Volatile
 
@@ -42,7 +43,7 @@ internal actual fun openDatabase(
 ): OpenDatabase {
     val path = dbDirectory?.let { "$it/$dbFilename" } ?: factory.resolveDefaultDatabasePath(dbFilename)
     val driver = PowerSyncExtensionDriver(factory, dbFilename, dbDirectory)
-    val room = Room.databaseBuilder<QuayDatabase>(path)
+    val room = Room.databaseBuilder<QuayDatabase>(path, factory = QuayDatabaseConstructor::initialize)
         .setDriver(driver)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setMultipleConnectionPool(maxNumOfReaders = READERS, maxNumOfWriters = 1)
