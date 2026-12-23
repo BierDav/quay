@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import quay.data.model.EpisodeId
+import quay.data.model.FoundTitle
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
 import kotlin.concurrent.Volatile
@@ -76,6 +77,15 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
     /** What [query] finds, loaded as it is scrolled, and again after every change to a table it reads. */
     fun <T : Any> pages(query: QuayDatabase.() -> PagingSource<Int, T>): Flow<PagingData<T>> =
         Pager(PAGES) { room.query() }.flow
+
+    /**
+     * The titles that have a word for each of [text]'s that begins like it, in their name in any language or their
+     * original title, whatever the accents and capitals. The best match comes first.
+     */
+    suspend fun searchTitles(text: String, limit: Int): List<FoundTitle> {
+        val words = text.map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter { it != "" }
+        return if (words.isEmpty()) emptyList() else read { titles().search(words.joinToString(" ") { "\"$it\"*" }, limit) }
+    }
 
     /** Saves how far a film or episode was watched as the row [id], and queues that row for upload. */
     internal suspend fun saveProgress(

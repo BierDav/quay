@@ -338,9 +338,10 @@ internal class PhoneAuth(
                 }
                 // Named after the profile alone: the same one, signed in at another address, uses it too.
                 if (left.profiles.none { it.profileId == session.profileId }) {
-                    SQLiteDatabase.deleteDatabase(
-                        File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
-                    )
+                    val database = File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId)))
+                    SQLiteDatabase.deleteDatabase(database)
+                    // Room's lock for opening it, always empty.
+                    File("${database.path}.lck").delete()
                 }
                 when {
                     !open && before is PhoneAuthState.SignedIn -> before.copy(error = null)

@@ -87,6 +87,33 @@ class OfflineFirstRepositoriesTest {
     }
 
     @Test
+    fun `a search finds titles by the start of any of their words, in any language`() = withNewStore { store ->
+        suspend fun title(id: String, original: String, names: String) = store.powerSync.execute(
+            "INSERT INTO titles (id, kind, tmdb_id, original_title, name) VALUES (?, 'movie', 7, ?, ?)",
+            listOf(id, original, names),
+        )
+        title("bay", "La Baie", """{"de":"Die Bucht der Träume","en":"The Bay of Dreams"}""")
+        title("bee", "Bees", """{"de":"Bienen","en":"Bees at Work"}""")
+        title("tea", "茶の時間", """{"en":"Tea O'Clock: Part 2"}""")
+
+        suspend fun search(text: String) = store.session.database.searchTitles(text, 10).map { it.summary.id.value }
+        assertEquals(listOf("bay"), search("traume"), "without its accent")
+        assertEquals(listOf("bay"), search("  DREA bay "), "two words in any order")
+        assertEquals(listOf("bay"), search("baie"), "the original title")
+        assertEquals(setOf("bay", "bee"), search("b").toSet())
+        assertEquals(listOf("tea"), search("o'clock - 2"))
+        assertEquals(listOf("tea"), search("茶"))
+        assertEquals(emptyList(), search("dreams at"), "one word of each title is no match")
+        for (none in listOf("", "  ", "\"", "*", "-", "' OR 1=1")) assertEquals(emptyList(), search(none), none)
+
+        store.powerSync.execute("UPDATE titles SET name = '{\"en\":\"Renamed\"}' WHERE id = 'bay'")
+        assertEquals(emptyList(), search("dreams"))
+        assertEquals(listOf("bay"), search("renamed"))
+        store.powerSync.execute("DELETE FROM titles WHERE id = 'bay'")
+        assertEquals(emptyList(), search("renamed"))
+    }
+
+    @Test
     fun `two offline devices creating progress for the same slot generate the same deterministic ID`() {
         val titleId = TitleId("01950000-0000-7000-8000-000000000001")
         val episodeId = EpisodeId("01950000-0000-7000-8000-000000000004")

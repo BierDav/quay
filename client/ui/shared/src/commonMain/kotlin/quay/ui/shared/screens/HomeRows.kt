@@ -2,6 +2,7 @@ package quay.ui.shared.screens
 
 import androidx.paging.compose.itemKey
 import androidx.paging.compose.LazyPagingItems
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

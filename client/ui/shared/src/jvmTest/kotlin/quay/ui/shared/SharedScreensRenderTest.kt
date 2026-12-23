@@ -11,7 +11,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeTracingApi
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -105,6 +104,7 @@ import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
@@ -122,6 +122,7 @@ import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.QuayTheme
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -819,6 +820,26 @@ class SharedScreensRenderTest {
         }) {
             expect("Continue to sign in")
         }
+    }
+
+    @Test
+    fun `while the server can't be reached the search finds titles of the library and opens them`() {
+        val offline = MockEngine.create {
+            dispatcher = Dispatchers.Unconfined
+            addHandler { throw IOException("offline") }
+        }
+        platform = FakePlatform(QuayApiClient("https://quay.test", { "secret" }, offline))
+        val opened = mutableListOf<String>()
+        render("search-offline", 412, 915, waitFor = "Search movies and shows", content = {
+            SharedSearchScreen(platform, onOpenTitle = opened::add, store = store)
+        }) {
+            onNodeWithText("Search movies and shows").performTextInput("mov tes")
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(0, onAllNodesWithText("Test Show").fetchSemanticsNodes().size)
+            onNodeWithText("Test Movie").performClick()
+            waitForIdle()
+        }
+        assertEquals(listOf(MOVIE), opened)
     }
 
     @Test

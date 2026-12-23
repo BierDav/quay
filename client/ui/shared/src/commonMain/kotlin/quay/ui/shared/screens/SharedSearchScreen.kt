@@ -48,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.data.model.TitleKind
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -79,7 +80,7 @@ fun SharedSearchScreen(
     store: ProfileSyncStore? = null,
 ) {
     var query by rememberPageQuery()
-    var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -88,8 +89,9 @@ fun SharedSearchScreen(
     KeyboardFollowsScroll(gridState, searchFocus)
 
     val lang = tmdbLanguageTag()
+    val contentLanguage = contentLanguage()
 
-    LaunchedEffect(query, lang) {
+    LaunchedEffect(query, lang, store) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) delay(280)
         loading = true
@@ -99,9 +101,9 @@ fun SharedSearchScreen(
                     api.catalog.listTrendingCatalog(lang = lang).body().items
                 } else {
                     api.catalog.searchCatalog(q = trimmed, lang = lang).body().items
-                }
+                }.map { SearchResult(it) }
             }
-        }.getOrDefault(emptyList())
+        }.getOrElse { store?.searchLibrary(trimmed, contentLanguage).orEmpty() }
         loading = false
         // New results start from their top, as a fresh list would.
         gridState.requestScrollToItem(0)
@@ -160,15 +162,15 @@ fun SharedSearchScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                             contentPadding = PaddingValues(bottom = 24.dp),
                         ) {
-                            items(results, key = ::searchResultKey) { item ->
+                            items(results, key = SearchResult::key) { result ->
                                 CatalogPosterCard(
-                                    item = item,
-                                    modifier = resultModifier(searchResultKey(item)),
+                                    item = result.item,
+                                    modifier = resultModifier(result.key),
                                     onClick = {
                                         if (!opening) {
                                             opening = true
                                             scope.launch {
-                                                val titleId = importCatalogItem(platform, item)
+                                                val titleId = result.titleId ?: importCatalogItem(platform, result.item)
                                                 opening = false
                                                 if (titleId != null) onOpenTitle(titleId)
                                             }
@@ -184,7 +186,27 @@ fun SharedSearchScreen(
     }
 }
 
-private fun searchResultKey(item: CatalogItemDTO): String = "${item.kind}-${item.tmdbId}"
+/** What a search found: in TMDB's catalog, or as [titleId] in the library. */
+private class SearchResult(val item: CatalogItemDTO, val titleId: String? = null) {
+    val key: String get() = "${item.kind}-${item.tmdbId}"
+}
+
+/** Searches the titles on this device, for while the server can't be reached. */
+private suspend fun ProfileSyncStore.searchLibrary(query: String, language: String): List<SearchResult> =
+    session.database.searchTitles(query, limit = 60).map { (title, tmdbId) ->
+        val item = CatalogItemDTO(
+            kind = if (title.kind == TitleKind.SHOW) CatalogItemDTO.Kind.SHOW else CatalogItemDTO.Kind.MOVIE,
+            name = title.name.resolve(language, title.originalTitle),
+            originalTitle = title.originalTitle,
+            overview = "",
+            tmdbId = tmdbId,
+            voteAverage = 0.0,
+            backdrop = title.backdrop,
+            poster = title.poster.resolve(language),
+            year = title.year,
+        )
+        SearchResult(item, title.id.value)
+    }
 
 /**
  * While the on-screen keyboard is up for the search field ([field]), scrolling the results away from their top puts

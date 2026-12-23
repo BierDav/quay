@@ -238,6 +238,9 @@ data class VideoDetail(
 /** A title's artwork, with the [still] of the episode asked for. */
 data class TitleArtwork(val backdrop: String?, val still: String?)
 
+/** A library title a search found, and where TMDB's catalog has it. */
+data class FoundTitle(@Embedded val summary: TitleSummary, val tmdbId: Int)
+
 /** Where a library title is found in TMDB's catalog. */
 data class CatalogKey(val id: TitleId, val kind: TitleKind, val tmdbId: Int)
 

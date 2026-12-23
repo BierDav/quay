@@ -9,6 +9,7 @@ import androidx.room3.paging.PagingSourceDaoReturnTypeConverter
 import kotlinx.coroutines.flow.Flow
 import quay.data.model.CatalogKey
 import quay.data.model.EpisodeId
+import quay.data.model.FoundTitle
 import quay.data.model.PlayableVideo
 import quay.data.model.ProfileId
 import quay.data.model.ShowEpisode
@@ -129,11 +130,11 @@ interface TitleDao {
     )
     fun artwork(titleId: TitleId, episodeId: EpisodeId?): Flow<TitleArtwork?>
 
-    /** The titles whose name in any language has a word beginning with each of [match]'s, the best match first. */
+    /** See [LocalDatabase.searchTitles]. */
     @Query(
-        "SELECT s.* FROM quay_titles_search f JOIN quay_titles t ON t.rowid = f.rowid " +
+        "SELECT s.*, t.tmdb_id AS tmdbId FROM quay_titles_search f JOIN quay_titles t ON t.rowid = f.rowid " +
             "JOIN quay_title_summaries s ON s.id = t.id " +
             "WHERE quay_titles_search MATCH :match ORDER BY rank LIMIT :limit",
     )
-    suspend fun search(match: String, limit: Int): List<TitleSummary>
+    suspend fun search(match: String, limit: Int): List<FoundTitle>
 }
