@@ -61,6 +61,7 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 		tiers.Go(telemetry.Guarded(func() { s.runRestore(ctx, logger) }))
 		tiers.Go(telemetry.Guarded(func() { s.runEvict(ctx, logger) }))
 		tiers.Go(telemetry.Guarded(func() { s.runFallbackWarm(ctx, logger) }))
+		tiers.Go(telemetry.Guarded(func() { s.runStorageCount(ctx, logger) }))
 	}
 	if s.PackageOnly {
 		return

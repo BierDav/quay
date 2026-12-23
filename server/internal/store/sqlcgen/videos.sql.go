@@ -34,7 +34,7 @@ SET state = CASE WHEN v.state = 'uploading' THEN v.state ELSE 'packaging' END,
     attempts = v.attempts + 1, packaging_id = $1::uuid,
     lease_until = now() + interval '3 minutes', updated_at = now()
 FROM job WHERE v.id = job.id
-RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, job.old_packaging_id
+RETURNING v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, v.storage, job.old_packaging_id
 `
 
 type ClaimVideoRow struct {
@@ -63,6 +63,7 @@ type ClaimVideoRow struct {
 	Crop            *model.VideoCrop
 	CropCheckedAt   *time.Time
 	LivePackaging   *bool
+	Storage         *model.VideoStorage
 	OldPackagingID  *uuid.UUID
 }
 
@@ -98,6 +99,7 @@ func (q *Queries) ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimV
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 		&i.OldPackagingID,
 	)
 	return i, err
@@ -151,7 +153,7 @@ func (q *Queries) ExtendPackagingLease(ctx context.Context, arg ExtendPackagingL
 }
 
 const findAbandonedUpload = `-- name: FindAbandonedUpload :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos
 WHERE state = 'uploading' AND (lease_until IS NULL OR lease_until <= now())
   AND (updated_at < now() - interval '24 hours' OR (
     -- Ferry can recreate an empty reservation or resend the initialization.
@@ -195,12 +197,13 @@ func (q *Queries) FindAbandonedUpload(ctx context.Context) (Video, error) {
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
 
 const findReadyVideoForSlot = `-- name: FindReadyVideoForSlot :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos WHERE title_id = $1 AND episode_id IS NOT DISTINCT FROM $2::uuid
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos WHERE title_id = $1 AND episode_id IS NOT DISTINCT FROM $2::uuid
     AND state = 'ready'
 `
 
@@ -238,6 +241,7 @@ func (q *Queries) FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoF
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
@@ -355,7 +359,7 @@ func (q *Queries) GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (Vid
 }
 
 const getPlayableVideo = `-- name: GetPlayableVideo :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, p.duration_seconds AS live_duration_seconds, p.playable_seconds,
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, v.storage, p.duration_seconds AS live_duration_seconds, p.playable_seconds,
     (f.video_id IS NOT NULL)::boolean AS fragmented
 FROM videos v LEFT JOIN video_processing p ON p.id = v.id
 LEFT JOIN video_fragment_uploads f ON f.video_id = v.id
@@ -400,6 +404,7 @@ func (q *Queries) GetPlayableVideo(ctx context.Context, id uuid.UUID) (GetPlayab
 		&i.Video.Crop,
 		&i.Video.CropCheckedAt,
 		&i.Video.LivePackaging,
+		&i.Video.Storage,
 		&i.LiveDurationSeconds,
 		&i.PlayableSeconds,
 		&i.Fragmented,
@@ -408,7 +413,7 @@ func (q *Queries) GetPlayableVideo(ctx context.Context, id uuid.UUID) (GetPlayab
 }
 
 const getUploadByClientKey = `-- name: GetUploadByClientKey :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos WHERE uploaded_by = $1 AND client_key = $2 ORDER BY created_at DESC LIMIT 1
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos WHERE uploaded_by = $1 AND client_key = $2 ORDER BY created_at DESC LIMIT 1
 `
 
 type GetUploadByClientKeyParams struct {
@@ -445,6 +450,7 @@ func (q *Queries) GetUploadByClientKey(ctx context.Context, arg GetUploadByClien
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
@@ -461,7 +467,7 @@ func (q *Queries) GetUploadMetadata(ctx context.Context, videoID uuid.UUID) (str
 }
 
 const getVideo = `-- name: GetVideo :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos WHERE id = $1
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos WHERE id = $1
 `
 
 func (q *Queries) GetVideo(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -493,6 +499,7 @@ func (q *Queries) GetVideo(ctx context.Context, id uuid.UUID) (Video, error) {
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
@@ -541,7 +548,7 @@ func (q *Queries) HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUp
 const insertUpload = `-- name: InsertUpload :one
 INSERT INTO videos (id, title_id, episode_id, state, s3_upload_id, file_name, size_bytes, uploaded_by, client_key)
 VALUES ($1, $2, $3, 'uploading', $4, $5, $6, $7, $8)
-RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging
+RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage
 `
 
 type InsertUploadParams struct {
@@ -593,12 +600,13 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) (Vid
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
 
 const listCropCandidates = `-- name: ListCropCandidates :many
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos
 WHERE state = 'ready' AND s3_prefix IS NOT NULL
   AND (crop_checked_at IS NULL OR $1::boolean)
   AND ($2::uuid IS NULL OR id = $2::uuid)
@@ -648,6 +656,7 @@ func (q *Queries) ListCropCandidates(ctx context.Context, arg ListCropCandidates
 			&i.Crop,
 			&i.CropCheckedAt,
 			&i.LivePackaging,
+			&i.Storage,
 		); err != nil {
 			return nil, err
 		}
@@ -783,7 +792,7 @@ func (q *Queries) ListVideoProcessing(ctx context.Context) ([]ListVideoProcessin
 }
 
 const listVideosWithUnknownRange = `-- name: ListVideosWithUnknownRange :many
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos
 WHERE state = 'ready' AND s3_prefix IS NOT NULL AND video->>'codec' = 'hevc' AND NOT COALESCE((video->>'hdr')::boolean, false)
 ORDER BY created_at, id
 `
@@ -824,6 +833,7 @@ func (q *Queries) ListVideosWithUnknownRange(ctx context.Context) ([]Video, erro
 			&i.Crop,
 			&i.CropCheckedAt,
 			&i.LivePackaging,
+			&i.Storage,
 		); err != nil {
 			return nil, err
 		}
@@ -863,7 +873,7 @@ func (q *Queries) LockUpload(ctx context.Context, videoID uuid.UUID) error {
 }
 
 const lockVideo = `-- name: LockVideo :one
-SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos WHERE id = $1 FOR UPDATE
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage FROM videos WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockVideo(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -895,6 +905,7 @@ func (q *Queries) LockVideo(ctx context.Context, id uuid.UUID) (Video, error) {
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
@@ -950,7 +961,7 @@ func (q *Queries) NotifyPackagingProgress(ctx context.Context, payload string) e
 const queueCompletedUpload = `-- name: QueueCompletedUpload :one
 UPDATE videos SET state = CASE WHEN packaging_id IS NOT NULL AND lease_until > statement_timestamp() THEN 'packaging' ELSE 'queued' END,
     s3_upload_id = NULL, received_bytes = size_bytes, updated_at = statement_timestamp()
-WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging
+WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage
 `
 
 // A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
@@ -983,13 +994,14 @@ func (q *Queries) QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
 
 const raiseUploadOffset = `-- name: RaiseUploadOffset :one
 UPDATE videos SET received_bytes = $2, updated_at = statement_timestamp()
-WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging
+WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage
 `
 
 type RaiseUploadOffsetParams struct {
@@ -1026,6 +1038,7 @@ func (q *Queries) RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetPa
 		&i.Crop,
 		&i.CropCheckedAt,
 		&i.LivePackaging,
+		&i.Storage,
 	)
 	return i, err
 }
@@ -1112,7 +1125,7 @@ func (q *Queries) RemoveMediaCleanup(ctx context.Context, objectKey string) erro
 
 const replaceVideoPackage = `-- name: ReplaceVideoPackage :execrows
 UPDATE videos SET s3_prefix = $9, package_bytes = $2, duration_seconds = $3,
-    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = $8, updated_at = now()
+    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = $8, storage = NULL, updated_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = $10
 `
 

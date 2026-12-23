@@ -403,6 +403,15 @@ internal abstract class SharedScreenFixture {
         checks()
     }
 
+    protected fun ComposeUiTest.expect(vararg texts: String) {
+        for (text in texts) {
+            assertTrue(
+                onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+                "expected \"$text\" on screen",
+            )
+        }
+    }
+
     protected fun ComposeUiTest.captureScreenshot(name: String) {
         val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
             .encodeToData(EncodedImageFormat.PNG)
@@ -473,6 +482,56 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
     }
 
     /** What the hero's badges say to a screen reader. */
+    @Test
+    fun `the details show what a film takes and what it is made of`() {
+        runBlocking {
+            store.setMedia(MOVIE_VIDEO, video(1920, 800), stereo("eng"), stereo("deu"), stereo("fra"), surround("eng", 6, true))
+            store.setStorage(MOVIE_VIDEO, uploaded = 7_730_000_000, video = 2_790_000_000, small = 920_000_000, stereo = 460_000_000, surround = 690_000_000)
+        }
+        for ((name, width, height) in listOf(Triple("phone", 412, 1960), Triple("desktop", 1280, 1290))) {
+            render("details-movie-$name", width, height, waitFor = "Storage", content = {
+                TitleTheme(titleColorScheme(Color(0xFFB5522B))) {
+                    Surface { SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {}) }
+                }
+            }) {
+                expect(
+                    "4.5 GB",
+                    "Uploaded as 7.1 GB · 37% saved",
+                    "720p for slow connections",
+                    "Surround sound",
+                    "1920 × 800 · HEVC",
+                    "3.7 Mbit/s",
+                    "English Atmos, Deutsch +1",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `the details of a show compare its seasons, and claim no savings there are not`() {
+        runBlocking {
+            store.powerSync.execute(
+                "INSERT INTO seasons (id, title_id, number, name, overview, created_at, updated_at) " +
+                    "VALUES ('season-2', '$SHOW', 2, '{}', '{}', '$TS', '$TS')",
+            )
+            store.powerSync.execute("UPDATE episodes SET season_id = 'season-2' WHERE number > 4")
+            for (n in 1..7) {
+                store.setMedia(episodeVideo(n), video(1920, 1080), stereo("eng"))
+                store.setStorage(episodeVideo(n), uploaded = 900_000_000, video = 1_150_000_000, small = 330_000_000, stereo = 50_000_000)
+            }
+        }
+        for ((name, width, height) in listOf(Triple("phone", 412, 2080), Triple("desktop", 1280, 1660))) {
+            render("details-show-$name", width, height, waitFor = "Storage", content = {
+                TitleTheme(titleColorScheme(Color(0xFF1F7F86))) {
+                    Surface { SharedTitleScreen(SHOW, null, store, session.library, platform, {}, {}) }
+                }
+            }) {
+                // Larger than its uploads: nothing is saved, and nothing claims so.
+                expect("9.9 GB", "7 episodes · Uploaded as 5.8 GB", "Season 2", "5.7 GB", "4.2 GB")
+            }
+        }
+    }
+
     private fun ComposeUiTest.badges(): List<String> =
         onAllNodes(hasAnyAncestor(hasTestTag(MEDIA_BADGES_TAG)), useUnmergedTree = true).fetchSemanticsNodes()
             .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
@@ -574,7 +633,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
             expect("94%")
             onNodeWithText("More").performClick()
             waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
             }
             runBlocking {
                 store.powerSync.execute(
@@ -603,7 +662,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
         }) {
             onNodeWithTag(HERO_WATCH_TAG).performClick()
             waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
             }
             assertTrue(platform.played.isEmpty())
         }
@@ -702,7 +761,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
                 "Continue watching",
                 "S1 · E2",
                 "7 episodes",
-                "Important information",
+                "Details",
                 "87%",
                 "16+",
                 "2024 · 1 season",
@@ -1031,15 +1090,6 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
         }
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
     }
-
-    private fun ComposeUiTest.expect(vararg texts: String) {
-        for (text in texts) {
-            assertTrue(
-                onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
-                "expected \"$text\" on screen",
-            )
-        }
-    }
 }
 
 internal suspend fun seed(store: ProfileSyncStore) {
@@ -1108,6 +1158,18 @@ internal suspend fun seed(store: ProfileSyncStore) {
 /** Has the ready video [id] carry [video] and [audio], as the server records them. */
 internal suspend fun ProfileSyncStore.setMedia(id: String, video: String, vararg audio: String) {
     powerSync.execute("UPDATE videos SET video = '$video', audio = '[${audio.joinToString()}]' WHERE id = '$id'")
+}
+
+internal suspend fun ProfileSyncStore.setStorage(
+    id: String,
+    uploaded: Long,
+    video: Long,
+    small: Long,
+    stereo: Long,
+    surround: Long = 0,
+) {
+    val storage = """{"video":$video,"small":$small,"stereo":$stereo,"surround":$surround,"subtitles":90000}"""
+    powerSync.execute("UPDATE videos SET storage = '$storage', size_bytes = $uploaded WHERE id = '$id'")
 }
 
 internal fun video(width: Int, height: Int, hdr: String? = null) =

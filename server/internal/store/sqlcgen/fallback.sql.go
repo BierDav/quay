@@ -140,6 +140,7 @@ func (q *Queries) InsertFallback(ctx context.Context, arg InsertFallbackParams) 
 }
 
 const insertFallbackEntries = `-- name: InsertFallbackEntries :exec
+WITH recount AS (UPDATE videos SET storage = NULL WHERE id = $1::uuid)
 INSERT INTO video_fallback_entries (video_id, name, byte_offset, size_bytes)
 SELECT $1::uuid, unnest($2::text[]),
        unnest($3::bigint[]), unnest($4::bigint[])
@@ -152,6 +153,7 @@ type InsertFallbackEntriesParams struct {
 	Sizes   []int64
 }
 
+// The rendition changes what the video takes: FillVideoStorage adds it up anew.
 func (q *Queries) InsertFallbackEntries(ctx context.Context, arg InsertFallbackEntriesParams) error {
 	_, err := q.db.Exec(ctx, insertFallbackEntries,
 		arg.VideoID,

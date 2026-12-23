@@ -84,6 +84,28 @@ data class VideoInfo(
     }
 }
 
+/** How many bytes the parts of a stored video take, added up by the server once the video is archived. */
+@Serializable
+data class VideoStorage(
+    /** The full picture. */
+    val video: Long = 0,
+    /** The smaller rendition for weak connections. */
+    val small: Long = 0,
+    val stereo: Long = 0,
+    val surround: Long = 0,
+    val subtitles: Long = 0,
+) {
+    val total: Long get() = video + small + stereo + surround + subtitles
+
+    operator fun plus(other: VideoStorage) = VideoStorage(
+        video + other.video,
+        small + other.small,
+        stereo + other.stereo,
+        surround + other.surround,
+        subtitles + other.subtitles,
+    )
+}
+
 @Serializable
 data class Track(
     val language: String,

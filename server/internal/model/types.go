@@ -56,6 +56,16 @@ const (
 	HDRDolbyVision = "dolby_vision"
 )
 
+// VideoStorage is how many bytes the parts of a stored package take.
+type VideoStorage struct {
+	// Video is the full picture (with the sound, in packages that keep a single track in its files).
+	Video     int64 `json:"video" doc:"Bytes of the full picture."`
+	Small     int64 `json:"small" doc:"Bytes of the smaller rendition for weak connections."`
+	Stereo    int64 `json:"stereo" doc:"Bytes of the stereo tracks."`
+	Surround  int64 `json:"surround" doc:"Bytes of the surround tracks."`
+	Subtitles int64 `json:"subtitles" doc:"Bytes of the subtitles."`
+}
+
 // VideoCrop is the picture inside black bars burned into a source video
 // (letterbox or pillarbox), in the source's pixels. Packaging keeps only this
 // rectangle.

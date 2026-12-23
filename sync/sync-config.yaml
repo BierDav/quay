@@ -32,7 +32,7 @@ streams:
         FROM episodes
       - SELECT
           id, title_id, episode_id, state, size_bytes, duration_seconds,
-          video, audio, subtitles, created_at, updated_at
+          video, audio, subtitles, storage, created_at, updated_at
         FROM videos
         WHERE state = 'ready'
       - SELECT
