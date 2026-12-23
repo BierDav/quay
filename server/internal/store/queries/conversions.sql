@@ -28,3 +28,10 @@ WHERE video_id = sqlc.arg(video_id) AND lease_id = sqlc.arg(lease_id)::uuid;
 
 -- name: FinishConversion :execrows
 DELETE FROM video_conversions WHERE video_id = sqlc.arg(video_id) AND lease_id = sqlc.arg(lease_id)::uuid;
+
+-- name: IsVideoWatched :one
+-- Players save their position every few seconds.
+SELECT EXISTS (
+    SELECT 1 FROM progress WHERE title_id = sqlc.arg(title_id) AND episode_id IS NOT DISTINCT FROM sqlc.narg(episode_id)::uuid
+      AND updated_at > now() - interval '3 minutes'
+);
