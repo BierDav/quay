@@ -174,8 +174,8 @@ class Playback:
         self.started = True
         self.key("Enter")
         pressed = time.monotonic()
-        # Not one of the app's own short videos.
-        opened = self.wait("opened", lambda p: p.get("phase") == "Ready" and p["durationMs"] > 600_000 and size(p, self.window) == 1, 40)
+        # A resumed title is Ready but paused at zero until PlayerSession.openAt finishes its seek.
+        opened = self.wait("opened", lambda p: playing(p) and p["durationMs"] > 600_000 and size(p, self.window) == 1, 40)
         self.begin = position(opened)
         self.duration = opened["durationMs"]
         self.report["startMs"], self.report["durationMs"] = self.begin, self.duration
@@ -201,10 +201,11 @@ class Playback:
         self.key("Pause")
         self.wait("paused", paused)
         still = position(self.player())
-        same, _ = self.two("3-paused", 1)
+        same, contrast = self.two("3-paused", 1)
         moved = position(self.player()) - still
         self.check("pause: the position stands", abs(moved) < 200, f"{moved} ms")
-        self.check("pause: two pictures are the same", None if same is None else same < 0.01, "" if same is None else f"{same:.1%} differs")
+        self.check("pause: two visible pictures are the same", None if same is None else same < 0.01 and contrast > 24,
+                   "" if same is None else f"{same:.1%} differs, contrast {contrast}")
         self.shot("4-paused", width=1280)
 
         self.back_past_the_beginning()
