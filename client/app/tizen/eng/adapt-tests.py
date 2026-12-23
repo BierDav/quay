@@ -21,6 +21,9 @@ RESOURCE = '''        ZipInputStream(checkNotNull(javaClass.getResourceAsStream(
             generateSequence { zip.nextEntry }.forEach { Files.copy(zip, dir.resolve(it.name)) }
         }
 '''
+# What a test prints, as .NET catches it.
+CONSOLE = [("ByteArrayOutputStream()", "System.IO.StringWriter()"), ("System.setOut(PrintStream(log, true))", "System.Console.SetOut(log)"),
+           ("val stdout = System.out", "val stdout = System.Console.Out"), ("System.setOut(stdout)", "System.Console.SetOut(stdout)")]
 
 
 def without(text, start):
@@ -41,7 +44,9 @@ def adapt(text):
                   lambda m: f"{m[1]} = synchronized(this) {{\n" + re.sub("^        return ", "        ", m[2], flags=re.M) + "\n    }\n",
                   text, flags=re.S)
     text = text.replace("java.util.concurrent.atomic.", "java.util.concurrent.")
-    text = re.sub(r"^import java\.(?:io\.File|util\.zip\.\w+)\n", "", text, flags=re.M)
+    text = re.sub(r"^import java\.(?:io\.(?!IOException)\w+|util\.zip\.\w+)\n", "", text, flags=re.M)
+    for java, clr in CONSOLE:
+        text = text.replace(java, clr)
     # Not a list in the TV's stand-in.
     text = text.replace('\\"autoplayNext\\":false}"), requests)', '\\"autoplayNext\\":false}"), requests.toList())')
     # DotKt allows no commas in names.
@@ -52,7 +57,7 @@ def adapt(text):
     if "Dispatchers.IO" in text:
         imports += "import kotlinx.coroutines.IO\n"
     text = re.sub(r"^(package [^\n]*\n\n)", lambda m: m.group(1) + imports, text, count=1, flags=re.M)
-    left = re.search(r"@Synchronized|javaClass|java\.io\.File|ZipInputStream|@(?:Before|After)Test|@Ignore", text)
+    left = re.search(r"@Synchronized|javaClass|java\.io\.|System\.(?:out|setOut)|ZipInputStream|@(?:Before|After)Test|@Ignore", text)
     if left:
         sys.exit(f"adapt-tests.py has nothing for {left.group()}")
     return text

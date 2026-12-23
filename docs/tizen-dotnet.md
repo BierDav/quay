@@ -432,7 +432,7 @@ function references, constructor references to private nested classes, and `try 
 
 Runs of 2026-12-22 with DotKt 0.9.42-bierdav.6.
 
-**Data layer**: PowerSync's SDK against a fake sync service in C# (`clrLib/tests/FakeSync`), and core/data's own tests, 66 of them:
+**Data layer**: PowerSync's SDK against a fake sync service in C# (`clrLib/tests/FakeSync`), and core/data's own tests, 67 of them:
 
 | | .NET runtime | NativeAOT |
 |---|---|---|
