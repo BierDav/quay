@@ -1153,6 +1153,22 @@ components:
         - titleId
         - positionSeconds
       type: object
+    PutProfileSettingsInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/PutProfileSettingsInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        autoplayNext:
+          description: Whether the next episode starts by itself in a show's credits.
+          type: boolean
+      required:
+        - autoplayNext
+      type: object
     PutTitlePreferenceInputBody:
       additionalProperties: false
       properties:
@@ -1994,6 +2010,13 @@ paths:
           schema:
             description: Relative HLS package filename.
             type: string
+        - description: "For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."
+          explode: false
+          in: query
+          name: failover
+          schema:
+            description: "For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."
+            type: boolean
       responses:
         "200":
           content:
@@ -3460,6 +3483,29 @@ paths:
       security:
         - bearer: []
       summary: Return the signed-in profile
+      tags:
+        - auth
+  /v1/me/settings:
+    put:
+      operationId: putProfileSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutProfileSettingsInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearer: []
+      summary: Replace the signed-in profile's settings, which sync to all its devices
       tags:
         - auth
   /v1/me/tokens:

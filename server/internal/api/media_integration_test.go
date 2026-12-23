@@ -353,6 +353,12 @@ waitForReady:
 		}
 	}
 	base := strings.TrimSuffix(stream.Path, "master.m3u8")
+	failover := request(http.MethodGet, stream.Path+"?failover=true", "", nil, nil, http.StatusOK).Body.String()
+	if strings.Contains(master.Body.String(), "retry") || !strings.Contains(failover, "\nfallback.m3u8?retry=1\n") ||
+		!strings.Contains(failover, `URI="audio-1.m3u8?retry=1"`) {
+		t.Fatalf("unexpected master playlist for failing over:\n%s", failover)
+	}
+	request(http.MethodGet, base+"fallback.m3u8?retry=1", "", nil, nil, http.StatusOK)
 	fallback := request(http.MethodGet, base+"fallback.m3u8", "", nil, nil, http.StatusOK)
 	if !strings.Contains(fallback.Body.String(), "segment-fallback-000000.m4s") {
 		t.Fatal("fallback playlist is missing its first slice")

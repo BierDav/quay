@@ -61,9 +61,11 @@ internal class DesktopPlayerBackend(
             val bandwidth = session.directFallbackBandwidth
             session.close()
             return PlayerStream(
-                url = directUrl,
+                // With somewhere to go but the larger rendition when a request times out (StreamBandwidth.m).
+                url = if (bandwidth != null) "$directUrl?failover=true" else directUrl,
                 positionSeconds = remote.positionSeconds,
                 release = hold::release,
+                shareUrl = directUrl,
                 liveDurationSeconds = live,
                 beforeSeek = { player, target ->
                     if (bandwidth != null && MacNative.loaded) {

@@ -194,6 +194,7 @@ type Querier interface {
 	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
 	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
+	SetProfileAutoplayNext(ctx context.Context, arg SetProfileAutoplayNextParams) error
 	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
