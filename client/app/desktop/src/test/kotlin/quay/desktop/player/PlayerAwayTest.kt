@@ -39,7 +39,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** While the video plays elsewhere (picture in picture, a TV), the app has the window and the player plays on. */
 @OptIn(ExperimentalTestApi::class)
@@ -122,8 +121,6 @@ class PlayerAwayTest {
             opened += videoId
             awaitCancellation()
         }
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     private class RecordingWindow : PlayerWindow {

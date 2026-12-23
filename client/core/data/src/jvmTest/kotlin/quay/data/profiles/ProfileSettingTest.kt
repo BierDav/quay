@@ -1,23 +1,13 @@
 package quay.data.profiles
 
 import app.cash.turbine.test
-import com.powersync.DatabaseDriverFactory
-import com.powersync.connectors.PowerSyncCredentials
-import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import quay.api.QuayApiClient
-import quay.data.model.ProfileId
+import quay.data.TEST_PROFILE
 import quay.data.sync.ProfileSyncStore
-import quay.data.sync.ProfileSyncStoreOptions
-import java.nio.file.Files
+import quay.data.withStore
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
@@ -25,9 +15,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** A profile's autoplay setting: read from its synced row, changed through the server. */
-class AutoplayNextTest {
-    private val profileId = ProfileId("01950000-0000-7000-8000-000000000002")
+/** A profile's settings, autoplay and the skip tools: read from its synced row, changed through the server. */
+class ProfileSettingTest {
     private val requests = CopyOnWriteArrayList<String>()
     private val answer = AtomicReference(HttpStatusCode.NoContent)
     private var revision = 0
@@ -72,38 +61,32 @@ class AutoplayNextTest {
         assertFalse(store.autoplayNext.enabled.first())
     }
 
+    @Test
+    fun `the skip tools are off until turned on, on their own`() = withStore { store ->
+        assertFalse(store.skipTools.enabled.first(), "no profile row yet")
+        store.sync(false)
+        assertFalse(store.skipTools.enabled.first(), "a row from a server without the setting")
+        assertTrue(store.skipTools.set(true))
+        assertTrue(store.skipTools.enabled.first())
+        assertFalse(store.autoplayNext.enabled.first(), "autoplay stays as it was")
+        assertEquals(listOf("PUT /v1/me/settings {\"skipTools\":true}"), requests)
+        store.powerSync.execute("UPDATE profiles SET skip_tools = 0, updated_at = '2026-12-23 02:00:00+00'")
+        assertFalse(store.skipTools.enabled.first(), "another device turned them off again")
+    }
+
     /** Brings the profile's row as sync does, at a new revision; null is a server that has no such setting. */
     private suspend fun ProfileSyncStore.sync(autoplay: Boolean?) {
         powerSync.execute(
             "INSERT OR REPLACE INTO profiles (id, username, autoplay_next, updated_at) VALUES (?, 'ada', ?, ?)",
-            listOf(profileId.value, autoplay?.let { if (it) 1L else 0L }, "2026-12-23 01:00:0${revision++}+00"),
+            listOf(TEST_PROFILE.value, autoplay?.let { if (it) 1L else 0L }, "2026-12-23 01:00:0${revision++}+00"),
         )
     }
 
-    private fun withStore(block: suspend (ProfileSyncStore) -> Unit) = runBlocking<Unit> {
-        val dir = Files.createTempDirectory("quay-autoplay-")
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val engine = MockEngine { request ->
-            val body = (request.body as TextContent).text
-            requests += "${request.method.value} ${request.url.encodedPath} $body"
+    private fun withStore(block: suspend (ProfileSyncStore) -> Unit) = withStore(
+        server = { request ->
+            requests += "${request.method.value} ${request.url.encodedPath} ${(request.body as TextContent).text}"
             respond("", answer.get())
-        }
-        val api = QuayApiClient("https://quay.example.test", { "quay_secret" }, engine)
-        val store = ProfileSyncStore.open(
-            profileId = profileId,
-            connectionFactory = DatabaseDriverFactory(),
-            apiClient = api,
-            syncEndpointProvider = { PowerSyncCredentials(endpoint = "https://sync.example.test", token = "jwt") },
-            scope = scope,
-            options = ProfileSyncStoreOptions(dbDirectory = dir.toString()),
-        )
-        try {
-            block(store)
-        } finally {
-            store.close()
-            scope.cancel()
-            api.close()
-            dir.toFile().deleteRecursively()
-        }
-    }
+        },
+        block,
+    )
 }

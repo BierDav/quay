@@ -6,9 +6,10 @@ served from the server's own address.
 
 Quay keeps metadata (from TMDB) in PostgreSQL and one web-ready copy of each
 video (HLS, fMP4, every audio and subtitle track) in S3. Skip times for intros
-and outros come from SkipDB. Everyone signs in through OpenID Connect; there
-are no local accounts and no anonymous access. Nothing is transcoded while
-playing: a video is remuxed once, when it is uploaded.
+and outros come from SkipDB, and can be set in the player and contributed back.
+Everyone signs in through OpenID Connect; there are no local accounts and no
+anonymous access. Nothing is transcoded while playing: a video is remuxed once,
+when it is uploaded.
 
 **Status:** repository skeleton and standardized data layer in place; core
 features under active build.
@@ -55,6 +56,10 @@ device. Run these from `client/`:
 # paused, buffering, failed, controls shown and hidden, and seeking, at phone
 # (915×412) and TV (960×540) sizes, with the TV remote's D-pad and Back.
 ./gradlew :ui:player:jvmTest --tests 'quay.ui.player.PlayerOverlayTest'
+
+# The same player with a server behind it: skipping intros and credits, setting
+# skips and contributing them, and moving along the video by its thumbnails.
+./gradlew :ui:player:jvmTest --tests 'quay.ui.player.Player*Test'
 
 # The rest of the shared UI headless: screens, TV focus and D-pad, Connect.
 ./gradlew :ui:shared:jvmTest

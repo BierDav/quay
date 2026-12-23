@@ -3,56 +3,23 @@ package quay.ui.shared
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToOneOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.db.SelectShowEpisodes
 import quay.data.sync.ProfileSyncStore
-import quay.ui.i18n.quayString
-import quay.ui.resources.Res
-import quay.ui.resources.player_next_episode
-import quay.ui.resources.player_watch_credits
 import quay.ui.shared.screens.episodeCode
 import quay.ui.shared.screens.tmdbLanguageTag
 
@@ -146,23 +113,18 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
         internal set
     internal var chooseAutoplay: (Boolean) -> Unit = {}
     internal var advance: (PlaybackRequest) -> Boolean = { false }
-    private var dismissed by mutableStateOf(false)
     private var advanced by mutableStateOf(false)
     private val countdown = Animatable(0f)
 
-    private val creditsStart by derivedStateOf { NextEpisodeTiming.creditsStart(outroStartMs, durationMs()) }
-    internal val inCredits by derivedStateOf { creditsStart?.let { positionMs() >= it } == true }
+    /** Where the credits start; null while the video's length is unknown or it is too short to have any. */
+    val creditsStartMs: Long? by derivedStateOf { NextEpisodeTiming.creditsStart(outroStartMs, durationMs()) }
+    internal val inCredits by derivedStateOf { creditsStartMs?.let { positionMs() >= it } == true }
 
-    val visible: Boolean by derivedStateOf { enabled && next != null && inCredits && !dismissed && !advanced }
+    val visible: Boolean by derivedStateOf { enabled && next != null && inCredits && !advanced }
     val progress: Float get() = countdown.value
     val preload: Boolean by derivedStateOf {
-        val start = creditsStart
+        val start = creditsStartMs
         enabled && next != null && start != null && positionMs() >= start - NextEpisodeTiming.PRELOAD_LEAD_MS
-    }
-
-    /** Stays in the credits: the button goes until playback leaves them and comes back. */
-    fun dismiss() {
-        dismissed = true
     }
 
     /** Starts the next episode once its player accepts the handoff. */
@@ -174,11 +136,6 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
 
     /** Lets the next episode start by itself, or not, on all the profile's devices. */
     fun setAutoplay(enabled: Boolean) = chooseAutoplay(enabled)
-
-    /** Playback left the credits: they offer the next episode again when they come round. */
-    internal fun leftCredits() {
-        dismissed = false
-    }
 
     /**
      * Runs the countdown while it shows and [counting], from where it stood, and plays the next episode at its end;
@@ -199,12 +156,12 @@ class NextEpisodeState internal constructor(private val positionMs: () -> Long, 
 
 /**
  * Offers the episode after [request]'s once its credits begin ([NextEpisodeTiming.creditsStart], from the outro at
- * [outroStartMs]): the button shows and counts down [NextEpisodeTiming.COUNTDOWN_MS] while [counting] (playing, or at
- * the end), holding while paused, then [advance]s to it. With the profile's autoplay off ([NextEpisodeState.autoplay])
- * it shows without counting down. Leaving the credits puts the button away and resets its countdown.
- * [NextEpisodeTiming.PRELOAD_LEAD_MS] before the credits, [NextEpisodeState.preload] says to load the next episode.
- * Nothing shows while not [enabled] (e.g. while the video plays somewhere else). [advance] returns true once the
- * player accepts the handoff.
+ * [outroStartMs]): it is there to press ([NextEpisodeState.visible]) and counts down [NextEpisodeTiming.COUNTDOWN_MS]
+ * while [counting] (playing, or at the end), holding while paused, then [advance]s to it. With the profile's autoplay
+ * off ([NextEpisodeState.autoplay]) it shows without counting down. Leaving the credits puts the button away and resets
+ * its countdown. [NextEpisodeTiming.PRELOAD_LEAD_MS] before the credits, [NextEpisodeState.preload] says to load the
+ * next episode. Nothing shows while not [enabled] (e.g. while the video plays somewhere else). [advance] returns true
+ * once the player accepts the handoff.
  */
 @Composable
 fun rememberNextEpisode(
@@ -230,67 +187,6 @@ fun rememberNextEpisode(
     }
     LaunchedEffect(state, store) { store.autoplayNext.enabled.collect { state.autoplay = it } }
     LaunchedEffect(state, store, language) { state.next = resolveFollowingEpisode(store, request, language) }
-    LaunchedEffect(state) { snapshotFlow { state.inCredits }.collect { if (!it) state.leftCredits() } }
     LaunchedEffect(state, state.visible, state.autoplay, counting) { state.count(counting) }
     return state
 }
-
-/** Where [videoId]'s outro begins, in milliseconds, as synced; null without one. */
-@Composable
-fun rememberOutroStartMs(store: ProfileSyncStore, videoId: String): Long? {
-    val outro = remember(store, videoId) {
-        store.session.database.markersQueries.selectOutro(videoId)
-            .asFlow()
-            .mapToOneOrNull(IoDispatcher)
-            .map { marker -> marker?.let { (it.start_seconds * MILLIS).toLong() } }
-    }
-    return outro.collectAsState(null).value
-}
-
-private const val MILLIS = 1_000
-
-/**
- * The next episode's button and, before it, one to stay for the credits. The button fills from its start as any
- * countdown runs ([NextEpisodeState.progress]), on [container] in [fill]; its label and the other button are in [ink].
- * [glass] draws the surface behind both (a player's blur, say) under [container].
- */
-@Composable
-fun NextEpisodeButtons(
-    state: NextEpisodeState,
-    container: Color,
-    fill: Color,
-    ink: Color,
-    modifier: Modifier = Modifier,
-    playModifier: Modifier = Modifier,
-    glass: @Composable Modifier.() -> Modifier = { this },
-) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(
-            Modifier.height(NextButtonHeight).clip(CircleShape).glass().background(container)
-                .clickable(role = Role.Button, onClick = state::dismiss)
-                .padding(horizontal = 18.dp)
-                .testTag(WATCH_CREDITS_TAG),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(quayString(Res.string.player_watch_credits), color = ink, style = MaterialTheme.typography.labelLarge)
-        }
-        val label = quayString(Res.string.player_next_episode)
-        Row(
-            playModifier.height(NextButtonHeight).clip(CircleShape).glass().background(container)
-                .drawBehind { drawRect(fill, size = Size(size.width * state.progress, size.height)) }
-                .clickable(role = Role.Button, onClick = state::play)
-                .semantics { contentDescription = listOfNotNull(label, state.next?.subtitle).joinToString(", ") }
-                .padding(start = 14.dp, end = 20.dp)
-                .testTag(NEXT_EPISODE_TAG),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = ink)
-            Text(label, color = ink, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-private val NextButtonHeight = 44.dp
-const val NEXT_EPISODE_TAG = "next-episode"
-const val WATCH_CREDITS_TAG = "watch-credits"

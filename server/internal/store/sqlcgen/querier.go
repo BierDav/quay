@@ -35,6 +35,9 @@ type Querier interface {
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
+	// Puts a video whose thumbnails could not be made aside for a day, unless it
+	// was deleted meanwhile.
+	DeferThumbnails(ctx context.Context, arg DeferThumbnailsParams) error
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteExpiredPairings(ctx context.Context) error
 	DeleteFragmentUpload(ctx context.Context, videoID uuid.UUID) error
@@ -66,6 +69,10 @@ type Querier interface {
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
+	// The ready video to make thumbnails for next: one whose package is in S3
+	// before an evicted one, which has to be read from the archive, and the one
+	// played or added last first.
+	FindThumbnailJob(ctx context.Context) (FindThumbnailJobRow, error)
 	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
 	FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error)
 	FinishConversion(ctx context.Context, arg FinishConversionParams) (int64, error)
@@ -78,6 +85,8 @@ type Querier interface {
 	GetFallbackEntry(ctx context.Context, arg GetFallbackEntryParams) (GetFallbackEntryRow, error)
 	GetFallbackMaster(ctx context.Context, arg GetFallbackMasterParams) (GetFallbackMasterRow, error)
 	GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error)
+	// A marker set by hand, with what names its video at SkipDB.
+	GetManualSkip(ctx context.Context, arg GetManualSkipParams) (GetManualSkipRow, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 	// and deletes the progress in one transaction, so reading them apart could see neither.
@@ -116,7 +125,6 @@ type Querier interface {
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.
 	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
-	ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, error)
 	ListMediaCleanup(ctx context.Context) ([]MediaCleanup, error)
 	ListProfileAPITokens(ctx context.Context, profileID uuid.UUID) ([]ListProfileAPITokensRow, error)
 	// Every library title with what one profile did with it: the inputs for personalized home rows.
@@ -126,6 +134,7 @@ type Querier interface {
 	// Archived videos remain playable even after eviction from the S3 cache.
 	ListReadyEpisodesByIMDb(ctx context.Context, imdbID *string) ([]ListReadyEpisodesByIMDbRow, error)
 	ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) ([]ListReadyTitleVideosRow, error)
+	ListSkipSlots(ctx context.Context) ([]ListSkipSlotsRow, error)
 	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
 	ListStoSlugsToIdentify(ctx context.Context, accountID uuid.UUID) ([]string, error)
 	ListStoTitlesToFind(ctx context.Context, profileID uuid.UUID) ([]ListStoTitlesToFindRow, error)
@@ -165,6 +174,7 @@ type Querier interface {
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	PublishCatalogImages(ctx context.Context) error
+	PublishThumbnails(ctx context.Context, arg PublishThumbnailsParams) error
 	QueueAvatars(ctx context.Context, origin string) error
 	QueueCatalogImages(ctx context.Context) error
 	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
@@ -188,9 +198,8 @@ type Querier interface {
 	RememberCatalogImages(ctx context.Context, arg RememberCatalogImagesParams) error
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
-	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error
 	RemoveFallback(ctx context.Context, videoID uuid.UUID) error
-	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
+	RemoveMarkerBySource(ctx context.Context, arg RemoveMarkerBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	RemoveOldAvatars(ctx context.Context) error
 	RemoveUnusedImages(ctx context.Context) error
@@ -212,7 +221,7 @@ type Querier interface {
 	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
 	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
-	SetProfileAutoplayNext(ctx context.Context, arg SetProfileAutoplayNextParams) error
+	SetProfileSettings(ctx context.Context, arg SetProfileSettingsParams) error
 	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
 	// Corrects what is known of a package, unless it was replaced in the meantime.
 	SetVideoInfo(ctx context.Context, arg SetVideoInfoParams) (int64, error)
@@ -222,10 +231,9 @@ type Querier interface {
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UnpublishRemovedImages(ctx context.Context) error
 	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
-	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
-	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error
+	UpsertCommunityMarker(ctx context.Context, arg UpsertCommunityMarkerParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
-	UpsertManualIntro(ctx context.Context, arg UpsertManualIntroParams) error
+	UpsertManualMarker(ctx context.Context, arg UpsertManualMarkerParams) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)
 	UpsertProgress(ctx context.Context, arg UpsertProgressParams) (UpsertProgressRow, error)
 	UpsertProgressWithID(ctx context.Context, arg UpsertProgressWithIDParams) error

@@ -49,7 +49,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * The player's keyboard shortcuts on a [FakePlayer] while a HUD control that had focus goes away: the HUD hiding, or
@@ -253,8 +252,6 @@ class PlayerKeyboardTest {
 
     private object FakeBackend : PlayerBackend {
         override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     private object PageWindow : PlayerWindow {

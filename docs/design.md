@@ -36,9 +36,10 @@ and fall back to the other, then to the original title.
 | `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, kind of HDR), `audio` (tracks with language, group, channels, Atmos) and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
 | `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
+| `video_thumbnails` | `video_id`, `package_prefix`, `published_at`, `retry_at` | which package's thumbnails are in S3, or when to try again ([Thumbnails](#thumbnails)); not synced |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
-| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
+| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `autoplay_next`, `skip_tools`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `id`, `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
 
@@ -65,7 +66,7 @@ codegen, and testing architecture.
 | Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `POST /v1/auth/pairings/{poll,lookup,approve,deny}`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session`, `POST /v1/auth/sync-token`, `GET /.well-known/jwks.json` |
 | Profile | `GET /v1/me`, `PUT /v1/me/settings`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
 | Catalogue | `GET /v1/home` (continue watching, next up, recently added), `GET /v1/search` (TMDB), `POST /v1/titles` (add by TMDB or IMDb ID), `GET /v1/titles`, `GET`/`DELETE /v1/titles/{id}`, `GET /v1/titles/{id}/seasons/{number}` |
-| Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT /v1/videos/{id}/markers` |
+| Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT`/`DELETE /v1/videos/{id}/markers/{kind}`, `POST /v1/videos/{id}/markers/{kind}/contribution` |
 | People | `GET /v1/people/{id}` (in the library and on TMDB) |
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
 | Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
@@ -301,8 +302,29 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   (segments first, the master playlist last), marks the video `ready`,
   deletes the upload's chunks and an older video of the slot, and sets the
   skip markers ([Skip markers](#skip-markers)).
-- **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
-  pack and the row; the slot stays.
+- **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the
+  thumbnails, the archive pack and the row; the slot stays.
+
+### Thumbnails
+
+The seek bar shows small pictures of the video. The worker makes them once a
+video is ready, the most recently played or added first, so the library's
+older videos get theirs in the background.
+
+- **Pictures:** the first keyframe of segments at least 5 s apart, 320 px on
+  the longer side, from the smaller rendition where there is one. The start
+  of a segment (256 KB) holds it nearly always, so the worker reads only that,
+  from S3 or, for an evicted package, from Drive.
+- **Files:** sheets of 5 × 5 pictures (`thumbnails-000.jpg`, …) and a WebVTT
+  index, `thumbnails.vtt`, whose cues name a sheet and the part of it
+  (`thumbnails-000.jpg#xywh=320,0,320,180`), as web players know it. They
+  lie in S3 under `thumbnails/<video id>/<attempt>/`, outside the package,
+  so they stay when it is evicted.
+- **Served** as `/stream/<token>/thumbnails.vtt` beside the playlists. A
+  player that finds none (a package still being made, an older server) shows
+  the time alone; downloads and trailers have none either.
+- **Limits:** a video that fails is tried again after a day. HDR pictures are
+  not tone-mapped, so they look flat.
 
 ## Conversion to HEVC
 
@@ -519,14 +541,13 @@ community-submitted intro, recap, outro and preview times, keyed by IMDb ID
 (season and episode for shows). On 2026-12-12 it held 134,000 approved
 segments for 3,900 titles (1,900 films, 69,000 episodes), mostly popular
 English-language shows, and 60 % of them record the duration of the video
-they were timed on. Android shows **Skip intro** when playback reaches a
-matched or manually marked intro.
+they were timed on.
 
 - **Sync:** the worker queries the live SkipDB API in the background using the
   IMDb ID, episode numbers and runtime of ready videos. It caches the result
   for 30 minutes per lookup and saves matched markers in PostgreSQL.
   Playback history and user information stay in Quay.
-- **Matching:** SkipDB picks the intro and outro for the requested runtime and
+- **Matching:** SkipDB picks a segment of each kind for the requested runtime and
   adjusts them for short differences between cuts. For a result SkipDB returns
   as out of range, Quay still checks for a PAL speedup or a runtime difference
   of up to 30 seconds. A match needs a comparable source runtime and timestamps
@@ -534,19 +555,39 @@ matched or manually marked intro.
 
   The IMDb ID comes from TMDB; seasons and episodes are matched by number,
   which fits all but shows that TMDB and IMDb number differently.
-- **Corrections:** in Android playback settings, mark the intro start,
-  seek to the end and mark it there. Any signed-in user can set or remove
-  a manual intro (`PUT` or `DELETE /v1/videos/{id}/intro`). Manual
-  markers take precedence over SkipDB.
-- **In the player:** "Skip intro" or "Skip recap" while inside one; at the
-  outro of an episode, "Next episode" with a countdown; at the outro of a
-  film, it counts as watched. "Autoplay" in the player's playback settings
-  turns the countdown off, so the button only waits to be pressed. The
-  setting belongs to the profile (`profiles.autoplay_next`, on by default)
-  and syncs to all its devices.
+- **In the player:** one button at the end of the timeline's row: "Skip
+  intro", "Skip recap", "Skip credits" or "Skip preview" while inside one, and
+  "Next episode" with a countdown in an episode's credits. It belongs to the
+  HUD, but shows without it for the first 8 seconds, and while the countdown
+  runs, at exactly the spot it has in the HUD, so it never moves away from
+  the pointer that brings the HUD up. "Autoplay" in the playback settings
+  turns the countdown off. The setting belongs to the profile
+  (`profiles.autoplay_next`, on by default) and syncs to all its devices.
+- **Set by hand:** "SkipDB tools" in the playback settings
+  (`profiles.skip_tools`, off by default) puts them beside the time. "Skip
+  starts here" (`I`) marks a start and fills in the end: the video's for the
+  credits, else as far on as the same skip is long in the nearest episode.
+  Without one to go by, "Ends here" (`O`) marks it. Skipping something by
+  hand (15 s to 5 min) offers just that as a skip. With both ends known the
+  player plays the skip as it will be, from 2 s before it on past its end,
+  and again after every change, and shows pictures of what it takes out, so
+  nobody saves a skip unseen. Nothing else of the HUD shows meanwhile, and
+  the next episode waits.
+- **Precedence:** any signed-in user can set or remove a manual skip of each
+  kind (`PUT` or `DELETE /v1/videos/{id}/markers/{kind}`), for everyone on
+  the server. Manual skips take precedence over SkipDB's; once one is
+  removed, the next sync brings SkipDB's back. `/v1/videos/{id}/intro` does
+  the same for the intro alone, for apps from before the other kinds.
+- **Contributing:** `POST /v1/videos/{id}/markers/{kind}/contribution` sends a
+  manual skip to SkipDB with the title's IMDb ID, the episode's numbers and
+  the video's duration, and nothing about who watches. It needs an API key
+  of a SkipDB account (`QUAY_SKIPDB_KEY`); without one the apps leave
+  "Contribute" out (`skipContributions` in `/v1/client-config`). SkipDB takes
+  it at once or after a moderator looked at it, or says why it doesn't.
 - **Licence:** the data is ODbL 1.0; the apps' About screen credits SkipDB.
   Its "service provider reciprocity" applies to public services, which Quay
-  is not, and read-only use to show skip times is exempt anyway.
+  is not, and read-only use to show skip times is exempt anyway. What is
+  contributed becomes part of the data under the same licence.
 
 ## Cast
 
@@ -731,7 +772,7 @@ server/                 Go module, one binary `quay` (server | worker | migrate 
     media/              worker: ffprobe, packaging plan, ffmpeg, OCR, HLS output
     model/              shared domain value types (sqlc + Huma)
     s3/                 multipart uploads, internal range reads, stream proxy
-    skipdb/             live marker sync and matching
+    skipdb/             live marker sync and matching, contributions
     store/              pgx pool, sqlc queries, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
       migrations/       SQL, embedded, applied with goose under an advisory lock (linted with squawk)
       sqlcgen/          generated type-safe query code from sqlc
@@ -802,8 +843,8 @@ scale and fail over by replica count alone.
   jobs are queued.
 - **Workers** package one queued video each at a time, plus one upload
   still arriving ([Packaging while it uploads](#upload-and-packaging)), so
-  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting and the
-  SkipDB sync run only in the single `all` worker ([Archive](#archive));
+  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting, making
+  thumbnails and the SkipDB sync run only in the single `all` worker ([Archive](#archive));
   `package` workers only package and delete scheduled S3 objects (a second
   delete changes nothing).
 - **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
@@ -820,11 +861,12 @@ scale and fail over by replica count alone.
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
-| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) `package` (packages only; any number) or `convert` (only converts finished uploads to HEVC); other values stop the worker at startup |
+| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts, makes thumbnails and syncs SkipDB; one replica only), `package` (packages only; any number) or `convert` (only converts finished uploads to HEVC); other values stop the worker at startup |
 | `QUAY_VAAPI_DEVICE` | worker with the `convert` role: the graphics chip to encode on, such as `/dev/dri/renderD128`; without it, the processor encodes |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
+| `QUAY_SKIPDB_KEY` | server: API key of a SkipDB account, for contributing skips; without one they can't be ([Skip markers](#skip-markers)) |
 | `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
 | `QUAY_TRUSTED_PROXIES` | reverse proxies whose `X-Forwarded-For` names the client, as addresses or CIDRs; none by default. Behind Traefik on the host network: the node ranges, e.g. `10.240.0.0/16,10.250.0.0/16` |
 

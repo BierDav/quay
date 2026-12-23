@@ -28,7 +28,7 @@ func TestFetchLiveSegments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Intro == nil || got.Intro.Start != 237500 || got.Intro.End != 254500 || got.Outro != nil {
+		if intro := got["intro"]; intro == nil || intro.Start != 237500 || intro.End != 254500 || got["outro"] != nil {
 			t.Fatalf("unexpected segments: %+v", got)
 		}
 	}
@@ -53,7 +53,7 @@ func TestFetchDistinguishesMissingMarkersFromFailedLookup(t *testing.T) {
 			}))
 			defer server.Close()
 			got, err := fetch(t.Context(), server.Client(), server.URL, lookup{imdb: "tt0903747", duration: 3500})
-			if (err != nil) != tc.wantErr || got.Intro != nil || got.Outro != nil {
+			if (err != nil) != tc.wantErr || got["intro"] != nil || got["outro"] != nil {
 				t.Fatalf("got %+v, %v", got, err)
 			}
 		})
@@ -67,7 +67,7 @@ func TestMatchUsesReleaseDuration(t *testing.T) {
 		segment    segment
 		length     float64
 		duration   int64
-		outro      bool
+		toEnd      bool
 		start, end float64
 		ok         bool
 	}{
@@ -81,7 +81,7 @@ func TestMatchUsesReleaseDuration(t *testing.T) {
 		{"intro cannot run to end", segment{Start: 2400000, End: 2500000, Match: "exact"}, 2499000, 2499, false, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			start, end, ok := match(&tc.segment, tc.length, tc.duration, tc.outro)
+			start, end, ok := match(&tc.segment, tc.length, tc.duration, tc.toEnd)
 			if abs(start-tc.start) > 0.01 || abs(end-tc.end) > 0.01 || ok != tc.ok {
 				t.Fatalf("matched %v, %v, %v", start, end, ok)
 			}

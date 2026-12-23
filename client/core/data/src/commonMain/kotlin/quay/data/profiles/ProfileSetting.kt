@@ -16,15 +16,23 @@ import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
 import quay.api.generated.models.PutProfileSettingsInputBody
 import quay.data.db.QuayDatabase
+import quay.data.db.SelectSettings
 import quay.data.model.ProfileId
 import kotlin.time.Instant
 
 /**
- * Whether the next episode starts by itself in a show's credits, for one profile on all its devices. The server keeps
- * it ([api]; none while signed out) and sync brings it back into [database].
+ * One of a profile's settings, on or off on all its devices. The server keeps it ([api]; none while signed out) and
+ * sync brings it back into [database]: [read] takes it from the synced row, null while there is none, and [change]
+ * puts it into what the server is asked to change.
  */
-class AutoplayNext internal constructor(database: QuayDatabase, profileId: ProfileId, private val api: QuayApiClient?) {
-    private val row = database.profilesQueries.selectAutoplayNext(profileId.value)
+class ProfileSetting private constructor(
+    database: QuayDatabase,
+    profileId: ProfileId,
+    private val api: QuayApiClient?,
+    private val read: (SelectSettings?) -> Boolean,
+    private val change: (Boolean) -> PutProfileSettingsInputBody,
+) {
+    private val row = database.profilesQueries.selectSettings(profileId.value)
 
     /** What was chosen on this device, which counts while the synced row is still [at] the revision it was then. */
     private class Choice(val enabled: Boolean, val at: Instant?)
@@ -32,11 +40,11 @@ class AutoplayNext internal constructor(database: QuayDatabase, profileId: Profi
     private val chosen = MutableStateFlow<Choice?>(null)
     private val saving = Mutex()
 
-    /** The setting now: a choice made here counts at once, and on is the default. */
+    /** The setting now: a choice made here counts at once. */
     val enabled: Flow<Boolean> = row.asFlow()
         .mapToOneOrNull(Dispatchers.Default)
         .combine(chosen) { synced, choice ->
-            if (choice != null && choice.at == synced?.updated_at) choice.enabled else synced?.autoplay_next != 0L
+            if (choice != null && choice.at == synced?.updated_at) choice.enabled else read(synced)
         }
         .distinctUntilChanged()
 
@@ -50,7 +58,7 @@ class AutoplayNext internal constructor(database: QuayDatabase, profileId: Profi
             chosen.value = Choice(enabled, row.awaitAsOneOrNull()?.updated_at)
             saving.withLock {
                 try {
-                    api?.auth?.putProfileSettings(PutProfileSettingsInputBody(enabled))?.success == true
+                    api?.auth?.putProfileSettings(change(enabled))?.success == true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -58,4 +66,24 @@ class AutoplayNext internal constructor(database: QuayDatabase, profileId: Profi
                 }
             }
         }
+
+    internal companion object {
+        /** Whether the next episode starts by itself in a show's credits; it does by default. */
+        fun autoplayNext(database: QuayDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
+            database,
+            profileId,
+            api,
+            read = { it?.autoplay_next != 0L },
+            change = { PutProfileSettingsInputBody(autoplayNext = it) },
+        )
+
+        /** Whether the player shows the tools that create skips and contribute them to SkipDB; not by default. */
+        fun skipTools(database: QuayDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
+            database,
+            profileId,
+            api,
+            read = { it != null && it.skip_tools != 0L },
+            change = { PutProfileSettingsInputBody(skipTools = it) },
+        )
+    }
 }

@@ -385,6 +385,9 @@ func scheduleDelete(ctx context.Context, q *sqlcgen.Queries, video sqlcgen.Video
 	if err := scheduleSourceCleanup(ctx, q, video.ID, video.S3UploadID); err != nil {
 		return fmt.Errorf("schedule source cleanup: %w", err)
 	}
+	if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: thumbnailRoot + video.ID.String(), Prefix: true}); err != nil {
+		return fmt.Errorf("schedule thumbnail cleanup: %w", err)
+	}
 	return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: videoPrefix(video.ID), Prefix: true})
 }
 

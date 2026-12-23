@@ -29,7 +29,6 @@ import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.rememberNextEpisode
-import quay.ui.shared.rememberOutroStartMs
 
 /**
  * Full-window player for the macOS app and the browser: a [PlayerSession] on Nucleus's player, shown by the screen
@@ -70,7 +69,8 @@ fun PlayerScreen(
     }
     val hud = rememberPlayerHud(playback)
     val hostExtras = extras(playback)
-    val next = rememberPlayerNextEpisode(playback, store, request, playNext, hostExtras)
+    val skips = rememberPlayerSkips(store, request.videoId, playback)
+    val next = rememberPlayerNextEpisode(playback, store, request, skips, playNext, hostExtras)
     // Away, the session plays on with nothing of the player in the window: the app underneath has it, its back and its
     // keys, and the window its own shape again.
     if (hostExtras.away) return
@@ -82,6 +82,7 @@ fun PlayerScreen(
             close,
             modifier,
             next = next,
+            skips = skips.takeUnless { request.trailer },
             extras = hostExtras,
             insets = insets,
             processingStatus = { if (!request.trailer) PlayerProcessingStatus(request.videoId, processing) },
@@ -96,15 +97,16 @@ fun PlayerScreen(
 }
 
 /**
- * The episode after [request]'s, offered in its credits ([rememberNextEpisode]) while it plays here rather than
- * somewhere the host's [extras] took it; it starts loading ahead of them ([PlayerSession.preload]) and [playNext]
- * opens it on the player that loaded it.
+ * The episode after [request]'s, offered in its credits, where [skips] says they start ([rememberNextEpisode]), while
+ * it plays here rather than somewhere the host's [extras] took it; it starts loading ahead of them
+ * ([PlayerSession.preload]) and [playNext] opens it on the player that loaded it.
  */
 @Composable
 private fun rememberPlayerNextEpisode(
     playback: PlayerSession,
     store: ProfileSyncStore,
     request: PlaybackRequest,
+    skips: PlayerSkips,
     playNext: ((PlaybackRequest) -> Unit)?,
     extras: PlayerExtras,
 ): NextEpisodeState {
@@ -113,11 +115,12 @@ private fun rememberPlayerNextEpisode(
     val next = rememberNextEpisode(
         store = store,
         request = request,
-        outroStartMs = rememberOutroStartMs(store, request.videoId),
+        outroStartMs = skips.outroStartMs,
         positionMs = { playback.positionMs },
         durationMs = { playback.episodeDurationMs },
         counting = status.playing || status.phase == PlaybackPhase.ENDED,
-        enabled = playNext != null && here,
+        // Setting a skip at the end of an episode is no time to leave it.
+        enabled = playNext != null && here && !skips.editing,
     ) { following ->
         if (playNext == null) return@rememberNextEpisode false
         // Left from its credits, the episode counts as watched, however early they start.
