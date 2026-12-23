@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using DotKtX.Compose.Tizen.Host;
 using static Screen;
@@ -14,6 +15,8 @@ using static Screen;
 ///   ask        without a server's address: the app asks for one, and refuses one without HTTPS; Back leaves
 ///   sign-in    types the server's address and signs in two profiles with the remote, over HTTPS, and picks one on the Account page; measures memory; hides
 ///              and shows the app; loses the GL context
+///   library    afterwards: opens a profile; its library comes through the sync while Home shows; opens the film, plays it, and the server
+///              gets how far it was watched
 ///   restart    afterwards, without the server: shows the profiles, and opens one
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
@@ -27,6 +30,7 @@ internal static class Program
     private static GlContextInfo _surface;
     private static int _height;
     private static long _time = 1_000_000_000;
+    private static int _drawn;
     private static string _pictures = "", _server = "";
 
     private static int Main(string[] args)
@@ -56,6 +60,7 @@ internal static class Program
         {
             case "ask": Ask(); break;
             case "sign-in": SignIn(before); break;
+            case "library": Library(); break;
             case "restart": Restart(); break;
             case "untrusted": Untrusted(); break;
             case "website": Website(); break;
@@ -175,6 +180,49 @@ internal static class Program
         Rest();
     }
 
+    private static void Library()
+    {
+        Shows("choosing a profile");
+        Rest();
+        Press(RemoteKey.Enter);
+        Shows("signed in");
+        Rest();
+        See("library-1-before");
+        var before = _drawn;
+        Answer("library");
+        Check("Home changes when the library comes", Wait(() => _drawn > before));
+        Rest(200);
+        See("library-2-home");
+        Press(RemoteKey.Right); // "More", beside "Start watching"
+        Press(RemoteKey.Enter);
+        Rest(100);
+        See("library-3-film");
+
+        Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
+        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+        var film = Host.Playing!;
+        for (var second = 600; second < 620; second++)
+        {
+            _scene.SetPlayerState(new ScenePlayerState
+            {
+                RequestId = film.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = true, VideoWidth = 1920, VideoHeight = 1080,
+                PositionMs = second * 1000, DurationMs = 7_200_000, CommandId = Host.LastCommand,
+            });
+            Frame();
+        }
+        See("library-4-playing");
+        Press(RemoteKey.Stop);
+        Check("Stop closes the player", Wait(() => Host.Playing == null));
+        var uploads = Path.Combine(_server, "uploads.txt");
+        Check("the server gets how far it was watched", Wait(() => Regex.IsMatch(File.ReadAllText(uploads), "\"position_seconds\":\\s*6[01][0-9]")));
+        Rest(100);
+        See("library-5-stopped");
+        Press(RemoteKey.Back);
+        Rest();
+        Press(RemoteKey.Back);
+        Check("Back leaves the film, then the app", Host.Exited);
+    }
+
     private static void Restart()
     {
         Shows("choosing a profile");
@@ -222,7 +270,11 @@ internal static class Program
         _time += FrameTime;
         var drew = _scene.Render(_surface, _time);
         Host.RunWork();
-        if (drew) HeadlessGl.Finish(); // as a swap would
+        if (drew)
+        {
+            _drawn++;
+            HeadlessGl.Finish(); // as a swap would
+        }
         else Thread.Sleep(10); // for the threads that wait for the network
         return drew;
     }
@@ -342,6 +394,10 @@ internal static class Program
         public bool Exited { get; private set; }
         public string? Opened { get; private set; }
 
+        /// <summary>How the player was opened, until it is closed. The scene hears from it only what the test says.</summary>
+        public PlayerCommand? Playing { get; private set; }
+        public long LastCommand { get; private set; }
+
         /// <summary>What the app said last that it shows.</summary>
         public string? State { get; private set; }
 
@@ -357,7 +413,13 @@ internal static class Program
         public List<string> Lines() { lock (_log) return _log.ToList(); }
         public void Exit() => Exited = true;
         public void OpenBrowser(string url) => Opened = url;
-        public void Player(PlayerCommand command) { }
+        public void Player(PlayerCommand command)
+        {
+            LastCommand = command.CommandId;
+            if (command.Type == PlayerCommandType.Open) Playing = command;
+            if (command.Type == PlayerCommandType.Close) Playing = null;
+        }
+
         public void SetVideoRect(VideoRect rect) { }
         void ISceneServices.TextInput(TextInputRequest request) { lock (_work) _work.Enqueue(() => TextInput.Execute(request)); }
     }

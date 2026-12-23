@@ -1,19 +1,10 @@
 package quay.tizen
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
@@ -81,50 +72,25 @@ private fun Pages(
     val platform = remember(state.store) {
         TizenPlatformBridge(auth, state.store.profileId.value) { tizen.uriHandler.openUri(it) }
     }
-    val library = remember(platform) { ServerTitles(auth.library) { platform.title(it) } }
     val home = remember(auth) { HomeViewModel(auth.library) }
     val uiState = remember(state.store) { UiStateKeeper(uiStates, uiStateKey(state.server, state.store.profileId.value)) }
     TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState) }) {
-        Box {
-            QuayApp(
-                homeViewModel = home,
-                session = QuaySession(
-                    name = state.name,
-                    server = state.server,
-                    store = state.store,
-                    library = library,
-                    error = state.error,
-                    profiles = DeviceProfiles(profiles, actions),
-                ),
-                platform = platform,
-                applyTheme = false,
-                // The same gap above the rail's first item as below the last, as in the browser.
-                railTopPadding = 19.5.dp,
-                windowInsets = TvWindowInsets,
-                uiState = uiState,
-            )
-            NothingToPlay(library, Modifier.align(Alignment.TopEnd))
-        }
-    }
-}
-
-/**
- * Says over a title's page why there is nothing to play, as long as the TV can't load the library
- * (docs/tizen-dotnet.md#next-steps). The page's own line for that is below the screen, where the remote doesn't get.
- */
-@Composable
-private fun NothingToPlay(library: ServerTitles, modifier: Modifier = Modifier) {
-    val pages by library.pagesWithoutLibrary.collectAsStateWithLifecycle()
-    if (pages == 0) return
-    Surface(
-        modifier.windowInsetsPadding(TvWindowInsets).padding(top = 16.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Text(
-            "This version of Quay can't load your library on the TV yet, so it can't play this title.",
-            Modifier.widthIn(max = 320.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.bodyMedium,
+        QuayApp(
+            homeViewModel = home,
+            session = QuaySession(
+                name = state.name,
+                server = state.server,
+                store = state.store,
+                library = auth.library,
+                error = state.error,
+                profiles = DeviceProfiles(profiles, actions),
+            ),
+            platform = platform,
+            applyTheme = false,
+            // The same gap above the rail's first item as below the last, as in the browser.
+            railTopPadding = 19.5.dp,
+            windowInsets = TvWindowInsets,
+            uiState = uiState,
         )
     }
 }

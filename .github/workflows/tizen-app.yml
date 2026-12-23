@@ -192,10 +192,10 @@ jobs:
         with: { name: pages-linux-armel, path: client/app/tizen/pictures }
 
   test:
-    name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }})
+    name: Test (${{ matrix.rid }}${{ matrix.system && ', with Tizen''s OpenSSL, certificates and time zones' || '' }}${{ matrix.from && format(', updated from {0}', matrix.from) || '' }})
     needs: library
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +204,8 @@ jobs:
           # Tizen's .NET, and nothing else an app may want.
           - { rid: linux-armel }
           - { rid: linux-armel, system: true }
+          # The published version signs in, and this one goes on with its data.
+          - { rid: linux-armel, from: ci-clr-quay-0.2.0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -238,16 +240,21 @@ jobs:
         with: { name: data-linux-armel, path: client/app/tizen/data }
       # With this computer's time zones: from Tizen's files .NET gets Chile's day of 25 hours wrong (docs/tizen-dotnet.md).
       - name: Test the data layer, with the SQLite that the library contains
-        if: matrix.rid == 'linux-armel' && !matrix.system
+        if: matrix.rid == 'linux-armel' && !matrix.system && !matrix.from
         run: |
           chmod +x qemu-arm data/DataTestsAot
           timeout 600 ./qemu-arm -L /tmp/tizen9 data/DataTestsAot
       - name: Test
         if: ${{ !cancelled() }}
-        run: app/test/run.sh ${{ matrix.rid }} lib out-test pictures
+        run: |
+          if [ -n "${{ matrix.from }}" ]; then
+            gh release download "${{ matrix.from }}" -R BierDav/dotktx.compose.tizen -p Quay.tpk -O published.tpk
+            unzip -q published.tpk 'lib/*' -d published && export QUAY_FROM=$PWD/published/lib
+          fi
+          app/test/run.sh ${{ matrix.rid }} lib out-test pictures
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}", path: client/app/tizen/pictures }
+        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && '-update' || '' }}", path: client/app/tizen/pictures }
 
   tpk:
     name: TPK

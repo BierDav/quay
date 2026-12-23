@@ -180,10 +180,12 @@ upstream's library beside the program (`eng/PowerSyncCore.targets`). In a native
   `armv7-unknown-linux-gnueabi`; its release `ci-armel-0.5.5-1` is pinned by SHA-256 in `eng/fetch-ports.py`.
 - **Moving to another version of the SDK** means the core that this version pins: `PowerSyncCore.targets`, `fetch-ports.py` and a
   build in the fork, all three.
-- The core and the SDK are under the Apache License 2.0 (core: "Copyright 2023 Journey Mobile, Inc.").
+- The core and the SDK are under the Apache License 2.0 (core: "Copyright 2023 Journey Mobile, Inc."). The TPK has the core's licence
+  and notice in `res/powersync-license.txt`.
 
 **An older TV build's database is replaced.** Before the sync, this app kept plain tables in the same file, which PowerSync can't take
-over. Such a file is deleted and a new one made when it opens. Progress saved only there is lost; no such build could play anything.
+over. Such a file is deleted and a new one made when it opens. Progress saved only there is lost; no such build could play anything. The
+sign-in and the profiles are in other files and stay: `tizen-app.yml` signs in with the published 0.2.0 and goes on with this version.
 
 Two others were considered. PowerSync's .NET SDK uses Newtonsoft.Json and reflection throughout, and NativeAOT removes what only
 reflection reaches. A client of our own on the core would repeat what the Kotlin SDK does. HTTP-only repositories are out as well: `ui/shared`
@@ -435,7 +437,8 @@ Tests that a DotKt bug breaks carry its name and its error (`clrLib/tests/Harnes
 fail in another way, so that the name gets removed.
 
 **The TV app for the TV's processor,** in Tizen 9.0's own .NET 6.0.9 under QEMU: `app/test` signs in two profiles, opens Home and
-Account, hides and shows the app and replaces the GL context; `tests/Screens` goes through all pages, the player and the error page as a
+Account, hides and shows the app and replaces the GL context, then syncs a library over HTTPS, plays its film and uploads how far it was
+watched; `tests/Screens` goes through all pages, the player and the error page as a
 native program. Only a rough guide to a TV, which has a GPU and a slower processor:
 
 | | under QEMU (ARM) | Linux x64 |
@@ -483,7 +486,7 @@ are here:
   (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
   (`TvFocusHost.restorePage`), which remembers its button.
 - **On a title without a video, only Back and the rail can be reached.** The page's own buttons are not where Down looks first, and
-  its line "No video is available yet." is below the screen. The TV build says over the page why nothing plays. With a video,
+  its line "No video is available yet." is below the screen. With a video,
   "Watch now" gets the focus, and from there everything can be reached.
 - **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
 
