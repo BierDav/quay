@@ -415,6 +415,62 @@ func TestHTTPVerticalSliceWithDBTokenAuthAndSyncRoundTrip(t *testing.T) {
 	}
 }
 
+func TestProfileSettingsReplaceAutoplayForTheCallersProfileOnly(t *testing.T) {
+	t.Parallel()
+
+	s := storetest.OpenTestStore(t)
+	ctx := t.Context()
+	profile := func(name string) sqlcgen.Profile {
+		t.Helper()
+		p, err := s.Queries().UpsertProfile(ctx, sqlcgen.UpsertProfileParams{OidcSubject: "oidc-" + name, Username: name})
+		if err != nil {
+			t.Fatalf("UpsertProfile: %v", err)
+		}
+		return p
+	}
+	alice, bob := profile("alice"), profile("bob")
+	if !alice.AutoplayNext {
+		t.Fatal("autoplay is off for a new profile, want on")
+	}
+	//nolint:gosec // Synthetic test fixture token, not a real credential.
+	token := "quay_settings_test_token"
+	future := time.Now().UTC().Add(time.Hour)
+	if _, err := s.Queries().CreateToken(ctx, sqlcgen.CreateTokenParams{
+		ProfileID: alice.ID, Kind: model.TokenKindSession, Name: "test", Hash: auth.HashToken(token), ExpiresAt: &future,
+	}); err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	handler, _ := api.New(api.Dependencies{Store: s, Auth: auth.NewTokenAuthenticator(s), Version: "test"})
+	put := func(token, body string) int {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/v1/me/settings", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := put("unknown", `{"autoplayNext":false}`); code != http.StatusUnauthorized {
+		t.Fatalf("unknown token = %d, want 401", code)
+	}
+	if code := put(token, `{}`); code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty settings = %d, want 422", code)
+	}
+	if code := put(token, `{"autoplayNext":false}`); code != http.StatusNoContent {
+		t.Fatalf("PUT settings = %d, want 204", code)
+	}
+	// Signing in again refreshes the profile's name and photo, and leaves its settings.
+	if profile("alice").AutoplayNext {
+		t.Fatal("alice's autoplay is still on")
+	}
+	if !profile("bob").AutoplayNext || bob.ID == alice.ID {
+		t.Fatal("bob's autoplay changed with alice's")
+	}
+	if code := put(token, `{"autoplayNext":true}`); code != http.StatusNoContent || !profile("alice").AutoplayNext {
+		t.Fatalf("turning it on again = %d", code)
+	}
+}
+
 func TestProgressSlotIDMatchesGoldenVectors(t *testing.T) {
 	t.Parallel()
 
