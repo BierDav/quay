@@ -5,14 +5,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.FontLoadResult
+import androidx.compose.ui.text.platform.Typeface
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import quay.ui.shared.tv.RemoteMediaKey
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
+import quay.ui.theme.rememberGoogleSansFontFamily
 
 /*
  * TV mode for the Tizen .NET app, mirroring client/app/web/.../TvWeb.kt: the C# host (BierDav/dotktx.compose.tizen)
@@ -76,11 +82,34 @@ class QuayTizenRemote(
 }
 
 /**
+ * The names Compose looks for last when a text asks for sans-serif, serif, monospace or cursive, or for no font at all, as the
+ * player's subtitles do (GenericFontFamiliesMapping in its PlatformFont.nonAndroid.kt).
+ */
+private val LAST_CHOICES = listOf("Arial", "Times New Roman", "Consolas", "Comic Sans MS")
+
+/**
+ * Gives Quay's own font those names, for the whole window. Without it, a text that names no font ends the app on a system where
+ * Compose finds none ("Could not load font").
+ */
+@Composable
+private fun FallbackFont() {
+    val resolver = LocalFontFamilyResolver.current
+    val quays = rememberGoogleSansFontFamily()
+    remember(resolver, quays) {
+        val font = (resolver.resolve(quays, FontWeight.Normal).value as FontLoadResult).typeface
+        // Resolving a typeface is what makes its name known.
+        if (font != null) for (name in LAST_CHOICES) resolver.resolve(FontFamily(Typeface(font, name)))
+        LAST_CHOICES
+    }
+}
+
+/**
  * [content] as the TV shows it: [TvRemoteScope] for the remote (LocalTvMode, focus root, Back), drawn at the
  * 10-foot scale. Back at the app's root leaves the app, and links open in the TV's browser.
  */
 @Composable
 fun TvHost(tizen: QuayTizenRemote, content: @Composable () -> Unit) {
+    FallbackFont()
     val width = LocalWindowInfo.current.containerSize.width
     val fontScale = LocalDensity.current.fontScale
     val density = remember(width, fontScale) { Density(width.coerceAtLeast(1) / TV_WIDTH_DP, fontScale) }
