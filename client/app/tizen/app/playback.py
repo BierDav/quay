@@ -101,7 +101,7 @@ class Playback:
         self.ask("/key", body=b"", name=name)
 
     def player(self, name=None, *, allow_failed=False):
-        state = json.loads(self.ask("/state")[0])
+        self.state = state = json.loads(self.ask("/state")[0])
         if self.run not in (None, state["startedUtc"]):
             raise Stopped("the app has started anew: it ended in between (tv.py log --previous)")
         self.run = state["startedUtc"]
@@ -179,7 +179,7 @@ class Playback:
         self.shot("0-title", width=1280, video=0)
         print(self.folder / "0-title.png")
 
-    def play(self):
+    def start(self):
         self.require_idle()
         self.started = True
         self.key("Enter")
@@ -197,6 +197,9 @@ class Playback:
         self.check("the title starts", True, f"{time.monotonic() - pressed:.1f} s after OK, at {self.begin / 1000:.0f} of {self.duration / 1000:.0f} s")
 
         time.sleep(4.5)  # until the controls have gone
+
+    def play(self):
+        self.start()
         self.frames()
         self.nothing_over_it()
         self.unseen = no_pictures(self.player())

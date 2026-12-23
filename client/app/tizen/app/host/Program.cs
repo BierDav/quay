@@ -70,6 +70,7 @@ internal sealed partial class Program : NUIApplication
     partial void OnStarting();
     partial void OnProblem(string problem);
     partial void OnEnding();
+    partial void OnShown(bool shown);
     partial void Observe(IMediaBackend backend);
     partial void Observe(ref IScenePlayer player);
     partial void Observe(TextInput input);
@@ -115,6 +116,7 @@ internal sealed partial class Program : NUIApplication
     protected override void OnPause()
     {
         _scene?.AppEvent(AppEvent.Hidden);
+        OnShown(false);
         base.OnPause();
     }
 
@@ -122,6 +124,7 @@ internal sealed partial class Program : NUIApplication
     {
         base.OnResume();
         _scene?.AppEvent(AppEvent.Shown);
+        OnShown(true);
     }
 
     protected override void OnLowMemory(LowMemoryEventArgs e)

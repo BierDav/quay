@@ -36,6 +36,9 @@ internal sealed partial class Program
     private TextInput? _testInput;
     private ITextField? _testField;
     private string? _problem;
+    private readonly RemoteUse _remote = new();
+    private TestNetwork? _network;
+    private bool _shown = true;
 
     partial void OnStarting()
     {
@@ -47,9 +50,25 @@ internal sealed partial class Program
             WatchCrashes();
             _server = new TestServer(TestPortNumber, Handle);
             TestLog.Write('I', $"test port {TestPortNumber}");
+            GoThroughTestNetwork();
         }
         catch (Exception e) { TestLog.Write('E', $"no test port: {e}"); }
     }
+
+    /// <summary>Asked for with POST /network?use=1, from the start after that one on: the library reads HTTPS_PROXY when it first asks for something.</summary>
+    private void GoThroughTestNetwork()
+    {
+        if (!File.Exists(NetworkFile)) return;
+        var network = new TestNetwork();
+        // Not .NET's own way to set one: that only reaches the host's .NET, not the library's.
+        if (setenv("HTTPS_PROXY", network.Proxy, 1) != 0) throw new InvalidOperationException("setenv");
+        _network = network;
+        TestLog.Write('I', "everything goes through the test network");
+    }
+
+    private static string NetworkFile => System.IO.Path.Combine(Current.DirectoryInfo.Data, "test-network");
+
+    [DllImport("libc.so.6")] private static extern int setenv(string name, string value, int replace);
 
     /// <summary>native/crash.c. Before the library loads, whose own handler has to come first.</summary>
     private static unsafe void WatchCrashes()
@@ -133,7 +152,7 @@ internal sealed partial class Program
     [DllImport("libdl.so.2")] private static extern IntPtr dlsym(IntPtr library, string name);
     [DllImport("libc.so.6")] private static extern unsafe int sigaction(int signal, void* to, uint* old);
 
-    partial void Observe(ref IScenePlayer player) => player = _testPlayer = new TestPlayer(player);
+    partial void Observe(ref IScenePlayer player) => player = _testPlayer = new TestPlayer(player, url => _network?.Through(url) ?? url);
     partial void Observe(IMediaBackend backend) => _testPlayer?.Watch(backend);
     partial void Observe(TextInput input) => _testInput = input;
     partial void Observe(ITextField field) => _testField = field;
@@ -141,11 +160,18 @@ internal sealed partial class Program
     partial void Observe(ref IComposeSceneHost scene)
     {
         Reached("libraryLoaded");
+        Window.Default.KeyEvent += (_, e) => _remote.Came(e.Key.KeyPressedName, e.Key.State == Key.StateType.Down, Environment.TickCount64);
         scene = _testScene = new TestScene(scene, ReadPixels);
         _testScene.Reached += Reached;
     }
 
     partial void OnProblem(string problem) => _problem = problem;
+    partial void OnShown(bool shown)
+    {
+        _shown = shown;
+        TestLog.Write('I', shown ? "shown" : "hidden");
+    }
+
     partial void OnEnding() => TestLog.Write('I', "--- the app ends");
 
     /// <summary>
@@ -173,7 +199,9 @@ internal sealed partial class Program
         ("GET", "/handlers") => Answer.Text(Handlers("asked").Replace("; ", "\n")),
         ("POST", "/key") => PressKey(request),
         ("POST", "/text") => TypeText(request),
-        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100", 404),
+        ("POST", "/network") => Network(request),
+        ("POST", "/opening") => TimeOpening(request),
+        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1]", 404),
     };
 
     private string Report(bool reset)
@@ -192,6 +220,10 @@ internal sealed partial class Program
             },
             threads = status.GetValueOrDefault("Threads"), processorSeconds = Math.Round(Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds, 1),
             player = _testPlayer?.Report(),
+            films = _testPlayer?.Stalled,
+            remotePresses = _remote.Presses,
+            shown = _shown, display = Display(),
+            network = _network?.Report(),
             keyboardOpen = _testInput?.IsOpen ?? false,
             message = _problem is { } p ? TestLog.WithoutAddresses(p) : null,
             lastError = TestLog.LastError is { } e ? TestLog.WithoutAddresses(e) : null,
@@ -202,6 +234,31 @@ internal sealed partial class Program
             _testScene?.Intervals.Reset();
         }
         return state;
+    }
+
+    private static readonly PropertyInfo? DisplayState = Type.GetType("Tizen.System.Display, Tizen.System.PowerManagement")?.GetProperty("State", BindingFlags.Public | BindingFlags.Static);
+
+    private static string Display()
+    {
+        try { return DisplayState?.GetValue(null)?.ToString() ?? "unknown"; }
+        catch (Exception e) { return $"unknown: {e.GetBaseException().GetType().Name}"; }
+    }
+
+    /// <summary>The network for this app only. The TV's own stays as it is, and with it the connection to the computer.</summary>
+    private Answer Network(Request request)
+    {
+        if (request["use"] is { } use)
+        {
+            if (use == "1") File.WriteAllText(NetworkFile, "");
+            else File.Delete(NetworkFile);
+            return Answer.Text($"from the next start on: {(use == "1" ? "through the test port" : "as usual")}");
+        }
+        if (_network is not { } network) throw new CannotException("the app does not go through the test network: use=1 and start it anew");
+        var seconds = Math.Clamp(request.Int("cut", 0), 0, 600);
+        var refuse = request["refuse"] == "1";
+        TestLog.Write('I', $"the network is gone for {seconds} s, {(refuse ? "and says so" : "silently")}");
+        network.Cut(TimeSpan.FromSeconds(seconds), refuse);
+        return Answer.Text($"{seconds} s");
     }
 
     private static string PackageVersion()
@@ -270,6 +327,18 @@ internal sealed partial class Program
         });
     }
 
+    /// <summary>Opens the last film again in a player of the test's own, see Opening.cs. Quay has to have closed it: the TV may have one decoder only.</summary>
+    private Answer TimeOpening(Request request)
+    {
+        if (_testPlayer is not { Last: { } film } player) throw new CannotException("no film was open yet");
+        if (player.Report() != null) throw new CannotException("a video is open: Stop closes it");
+        int at = request.Int("at", (int)film.Position), buffer = request.Int("buffer", -1);
+        var accurate = request["inexact"] != "1";
+        TestLog.Write('I', $"opening, at {at} ms, buffer {buffer}, accurate {accurate}");
+        var own = OnUiThread(() => new Tizen.Multimedia.Player { Display = new Tizen.Multimedia.Display(Window.Default) });
+        return Answer.Json(JsonSerializer.Serialize(Opening.Time(own, film.Url, at, buffer, accurate), JsonLine));
+    }
+
     /// <summary>tests/Faults, if this TPK has it. The process may end.</summary>
     private static unsafe Answer Fault(Request request)
     {
@@ -303,8 +372,9 @@ internal sealed partial class Program
         return Answer.Text(name);
     }
 
-    private static void Feed(string name, Key.StateType state) => OnUiThread(() =>
+    private void Feed(string name, Key.StateType state) => OnUiThread(() =>
     {
+        _remote.Pressing(name, state == Key.StateType.Down, Environment.TickCount64);
         // TizenFX has it, but not in public.
         using var key = (Key)Activator.CreateInstance(typeof(Key), BindingFlags.NonPublic | BindingFlags.Instance, null,
             new object[] { name, "", 0, 0, (uint)Environment.TickCount, state }, null)!;

@@ -5,6 +5,7 @@ The TV: --tv <address:port>, or the environment variable QUAY_TV. sdb must be on
 command, on the PATH or in TIZEN_CLI, and a TPK that is signed for this TV.
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -90,6 +91,26 @@ def stop(options):
     print(sdb(options, "shell", "0", "was_kill", APP))
 
 
+def network(options):
+    show(options, "/network", body=b"", use=1 if options.how == "through" else 0)
+
+
+OPENINGS = {"as Quay does": {}, "inexact seek": {"inexact": 1}, "1 s of buffer": {"buffer": 1000}, "both": {"inexact": 1, "buffer": 1000}}
+
+
+def openings(options):
+    times = {name: [] for name in OPENINGS}
+    for number in range(options.rounds):
+        # Each time in another order: the server and the TV may keep something from one to the next.
+        names = list(OPENINGS)
+        for name in names[number % 4:] + names[:number % 4]:
+            took = json.loads(ask(options, "/opening", body=b"", at=options.at, **OPENINGS[name])[0])
+            times[name].append(took["totalMs"])
+            print(f"{name}: {took}", flush=True)
+    for name, took in times.items():
+        print(f"{name}: {sorted(took)[len(took) // 2] / 1000:.1f} s in the middle, {min(took) / 1000:.1f} to {max(took) / 1000:.1f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tv", default=os.environ.get("QUAY_TV"), help="address:port of the TV's sdb")
@@ -123,6 +144,11 @@ def main():
     log = command("log", lambda o: show(o, "/log", lines=o.lines, previous=1 if o.previous else None), "the last messages")
     log.add_argument("--lines", type=int)
     log.add_argument("--previous", action="store_true", help="of the run before, such as one that crashed")
+    way = command("network", network, "from the next start on, let the app and its films go through the test port, which can cut them off (longrun.py)")
+    way.add_argument("how", choices=["through", "usual"])
+    timed = command("openings", openings, "how long the last film takes to open where Quay did, in four ways; silent, out of sight, after Stop")
+    timed.add_argument("--rounds", type=int, default=2)
+    timed.add_argument("--at", type=int, help="milliseconds, instead of where Quay went")
     state = command("state", lambda o: show(o, "/state", reset=1 if o.reset else None), "version, times, memory, player, last error")
     state.add_argument("--reset", action="store_true", help="start counting frame times anew afterwards")
 
