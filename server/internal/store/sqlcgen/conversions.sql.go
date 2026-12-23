@@ -20,7 +20,7 @@ WITH job AS (
     LIMIT 1 FOR UPDATE OF c SKIP LOCKED
 )
 UPDATE video_conversions c
-SET attempts = c.attempts + 1, lease_id = $1::uuid, lease_until = now() + interval '3 minutes'
+SET attempts = c.attempts + 1, lease_id = $1::uuid, lease_until = now() + interval '3 minutes', reserved_bytes = 0
 FROM job WHERE c.video_id = job.video_id
 RETURNING c.video_id
 `

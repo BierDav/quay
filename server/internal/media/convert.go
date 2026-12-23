@@ -28,6 +28,8 @@ const (
 	// A video somebody keeps playing is swapped after this long all the same:
 	// the player asks for a new link and goes on.
 	watchingLimit = 4 * time.Hour
+	// An upload that stalls gives its room back a day after its last chunk.
+	roomLimit = 3 * 24 * time.Hour
 )
 
 // errNothingToConvert ends the conversion of a video that is best left as it is.
@@ -65,9 +67,7 @@ func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.
 		return false, fmt.Errorf("claim conversion: %w", err)
 	}
 	logger = logger.With("video_id", id)
-	jobCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
-	defer cancel()
-	jobCtx, stop := context.WithCancelCause(jobCtx)
+	jobCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	go keepLease(jobCtx, func(ctx context.Context) (int64, error) {
 		return s.DB.Queries().ExtendConversionLease(ctx, sqlcgen.ExtendConversionLeaseParams{
@@ -87,7 +87,8 @@ func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.
 		_, err = s.DB.Queries().FinishConversion(endCtx, sqlcgen.FinishConversionParams{VideoID: id, LeaseID: lease})
 		return true, err
 	}
-	interrupted := ctx.Err() != nil || errors.Is(err, ErrPackageChanged) || errors.Is(context.Cause(jobCtx), errLeaseLost)
+	interrupted := ctx.Err() != nil || errors.Is(err, ErrPackageChanged) || errors.Is(err, errLeaseLost) ||
+		errors.Is(context.Cause(jobCtx), errLeaseLost)
 	converted, endErr := s.endConversion(endCtx, id, lease, interrupted, err)
 	if converted {
 		logger.Info("converted a video to HEVC, but the answer to the swap was lost", "error", err)
@@ -133,22 +134,25 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 		return fmt.Errorf("create scratch directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+	// The waits below have limits of their own.
+	encodeCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
+	defer cancel()
 	source := filepath.Join(dir, "source.mkv")
-	if err = joinPackage(ctx, s.packageOpener(video), video.Audio, video.Subtitles, dir, source); err != nil {
+	if err = joinPackage(encodeCtx, s.packageOpener(video), video.Audio, video.Subtitles, dir, source); err != nil {
 		return err
 	}
-	probe, err := probeSource(ctx, sourceInput(source, true))
+	probe, err := probeSource(encodeCtx, sourceInput(source, true))
 	if err != nil {
 		return err
 	}
 	packageDir := filepath.Join(dir, "package")
 	out := sqlcgen.FinishPackagedVideoParams{ID: id}
-	plan, err := s.encodeHEVC(ctx, packageDir, source, probe, &out, logger)
+	plan, err := s.encodeHEVC(encodeCtx, packageDir, source, probe, &out, logger)
 	if err != nil {
 		return err
 	}
 	encoded := time.Now()
-	if err = s.checkConversion(ctx, packageDir, source, plan, video, &out); err != nil {
+	if err = s.checkConversion(encodeCtx, packageDir, source, plan, video, &out); err != nil {
 		return fmt.Errorf("the converted video is not like its source: %w", err)
 	}
 	_ = os.Remove(source)
@@ -157,7 +161,9 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 		return err
 	}
 	prefix := conversionPrefix(id, lease)
-	bytes, err := s.publishFiles(ctx, packageDir, prefix, nil, nil)
+	publishCtx, stopPublishing := context.WithTimeout(ctx, encodingTimeout)
+	defer stopPublishing()
+	bytes, err := s.publishFiles(publishCtx, packageDir, prefix, nil, nil)
 	if err == nil {
 		err = s.waitUntilUnwatched(ctx, video, logger)
 	}
@@ -179,7 +185,8 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 }
 
 // reserveRoom returns once S3 has room for the package in dir beside the
-// video's current one, and holds that room for the attempt with this lease.
+// video's current one, and holds that room for the attempt with this lease. It
+// waits out a database that is away: the encode took hours.
 func (s *Service) reserveRoom(ctx context.Context, video sqlcgen.Video, lease uuid.UUID, dir string, logger *slog.Logger) error {
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -200,12 +207,18 @@ func (s *Service) reserveRoom(ctx context.Context, video sqlcgen.Video, lease uu
 	if s.Limit > 0 && most > s.Limit {
 		return fmt.Errorf("%w: S3 may hold %d bytes, too few for the new version's %d", errNothingToConvert, s.Limit, bytes)
 	}
-	for waited := false; ; waited = true {
+	deadline := time.Now().Add(roomLimit)
+	for waiting := false; ; {
 		reserved, err := s.tryReserve(ctx, video.ID, lease, bytes)
-		if err != nil || reserved {
+		switch {
+		case reserved || errors.Is(err, errLeaseLost):
 			return err
-		}
-		if !waited {
+		case time.Now().After(deadline):
+			return fmt.Errorf("%w: S3 had no room for the new version's %d bytes in %s", errNothingToConvert, bytes, roomLimit)
+		case err != nil && ctx.Err() == nil:
+			logger.Warn("could not reserve room for the converted video, will retry", "error", err)
+		case !waiting:
+			waiting = true
 			logger.Info("waiting for room in S3 for the converted video", "bytes", bytes, "limit", s.Limit)
 		}
 		select {
@@ -224,14 +237,22 @@ func (s *Service) tryReserve(ctx context.Context, id, lease uuid.UUID, bytes int
 		if lockErr := q.LockMediaBudget(ctx); lockErr != nil {
 			return lockErr
 		}
+		reserve := func(bytes int64) error {
+			count, err := q.ReserveConversion(ctx, sqlcgen.ReserveConversionParams{Bytes: bytes, VideoID: id, LeaseID: lease})
+			if err == nil && count != 1 {
+				return errLeaseLost
+			}
+			return err
+		}
+		// An earlier try may have succeeded and only its answer was lost.
+		if resetErr := reserve(0); resetErr != nil {
+			return resetErr
+		}
 		used, budgetErr := q.ReservedMediaBytes(ctx)
 		if budgetErr != nil || (s.Limit > 0 && used+bytes > s.Limit) {
 			return budgetErr
 		}
-		count, reserveErr := q.ReserveConversion(ctx, sqlcgen.ReserveConversionParams{Bytes: bytes, VideoID: id, LeaseID: lease})
-		if reserveErr == nil && count != 1 {
-			reserveErr = errLeaseLost
-		}
+		reserveErr := reserve(bytes)
 		reserved = reserveErr == nil
 		return reserveErr
 	})
@@ -259,11 +280,12 @@ func (s *Service) waitUntilUnwatched(ctx context.Context, video sqlcgen.Video, l
 	deadline := time.Now().Add(watchingLimit)
 	for waited := false; ; waited = true {
 		watched, err := s.DB.Queries().IsVideoWatched(ctx, sqlcgen.IsVideoWatchedParams{TitleID: video.TitleID, EpisodeID: video.EpisodeID})
-		if err != nil {
-			return err
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("could not see whether somebody watches the video, will retry", "error", err)
+			watched = true
 		}
 		if !watched || time.Now().After(deadline) {
-			return nil
+			return ctx.Err()
 		}
 		if !waited {
 			logger.Info("waiting to swap in the converted video while somebody watches it")

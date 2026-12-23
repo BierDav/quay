@@ -338,8 +338,9 @@ libx265 on the processor.
   Jobs have leases like packaging; three failures leave the video as it is.
   The `all` worker ends an attempt whose converter died and deletes its files.
 - **Room:** S3 holds both packages until the swap. Once the new one is made, the
-  converter reserves its size within `QUAY_STORAGE_LIMIT`, waiting for uploads to
-  finish if it must. One that can never fit leaves the video as it is.
+  converter reserves its size within `QUAY_STORAGE_LIMIT`. If it must, it waits
+  up to three days until uploads finish and packages are archived; other videos
+  wait behind it. One that does not fit even then leaves the video as it is.
 - **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
   3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
   source's bitrate. HEVC is copied, so HDR10 stays as it is and Dolby Vision
@@ -390,8 +391,9 @@ playback of an evicted package ── each file is a ranged read of the pack
   the same read took 11-36 s, too slow for playback.
 - **Evict:** whenever archived packages exceed the cache limit, or packages,
   unfinished uploads and conversions the storage limit, the worker deletes the
-  archived package played longest ago from S3. Packages not archived yet are never evicted; they
-  still count against the limit for new uploads.
+  archived package played longest ago from S3, but first one that is larger
+  than the cache. Packages not archived yet are never evicted; they still count
+  against the limit for new uploads.
 - **Play:** `POST /v1/videos/{id}/playback` marks the package played. If it
   is evicted, `/stream` serves each file as a ranged read of the pack (the
   player's `Range` maps into it) and the worker restores the package to S3
