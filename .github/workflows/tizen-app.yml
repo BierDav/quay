@@ -136,7 +136,12 @@ jobs:
         with: { name: "library-${{ matrix.rid }}", path: client/app/tizen/lib }
       - uses: actions/upload-artifact@v4
         if: matrix.rid == 'linux-armel'
-        with: { name: data-linux-armel, path: client/app/tizen/data/DataTestsAot }
+        with:
+          name: data-linux-armel
+          # And the database of a released version, which its tests update.
+          path: |
+            client/app/tizen/data/DataTestsAot
+            client/app/tizen/data/*.zip
       - name: Compile the test
         if: matrix.rid == 'linux-x64'
         run: |
