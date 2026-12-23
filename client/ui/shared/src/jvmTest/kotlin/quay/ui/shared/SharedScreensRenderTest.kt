@@ -785,12 +785,37 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
             // Home stays in use under the page, and its row asks for the first titles whenever its list changes.
             for ((row, title) in listOf(0 to "Film 1990", 600 to "Film 0800", 950 to "Film 0100", 0 to "Film 1990")) {
                 onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(row)
-                waitUntil(timeoutMillis = 10_000) {
-                    onAllNodesWithText(title, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-                }
+                waitForText(title)
             }
             captureScreenshot("library-far-down")
         }
+    }
+
+    @Test
+    fun `the library page shows its titles after a jump while a sync changes another`() {
+        addFilms()
+        render("library-jump", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            val list = onAllNodes(hasScrollToIndexAction()).onFirst()
+            // The list is loaded again around the place it is just leaving, and nothing it shows there has changed.
+            for (wait in List(12) { 5L + it % 6 * 5 }) {
+                list.performScrollToIndex(0)
+                waitForText("Film 1990")
+                runBlocking {
+                    store.powerSync.execute("UPDATE titles SET backdrop = '/changed-$wait.jpg' WHERE id = 'film-0400'")
+                }
+                Thread.sleep(wait)
+                list.performScrollToIndex(600)
+                waitForText("Film 0800")
+            }
+        }
+    }
+
+    private fun ComposeUiTest.waitForText(text: String) = waitUntil(timeoutMillis = 10_000) {
+        onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
     @Test

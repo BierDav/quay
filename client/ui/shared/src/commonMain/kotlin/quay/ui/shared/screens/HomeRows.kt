@@ -39,6 +39,7 @@ import quay.data.model.TitleSummary
 import quay.ui.shared.ArtworkImage
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
+import quay.ui.shared.home.at
 import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 
@@ -373,7 +374,7 @@ internal fun LibraryShelfRow(
         ) {
             items(titles.itemCount, key = titles.itemKey { it.id.value }) { index ->
                 LibraryThumbnailCard(
-                    title = titles[index],
+                    title = titles.at(index),
                     language = language,
                     onSelect = onSelect,
                     modifier = Modifier.width(cardWidth),
