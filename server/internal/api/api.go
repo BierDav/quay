@@ -278,7 +278,13 @@ type getMeOutput struct {
 	Body ProfileDTO
 }
 
-func registerProfileRoutes(api huma.API, _ Dependencies) {
+type putProfileSettingsInput struct {
+	Body struct {
+		AutoplayNext bool `json:"autoplayNext" doc:"Whether the next episode starts by itself in a show's credits."`
+	}
+}
+
+func registerProfileRoutes(api huma.API, deps Dependencies) {
 	huma.Register(api, huma.Operation{
 		OperationID: "getMe",
 		Method:      http.MethodGet,
@@ -300,6 +306,31 @@ func registerProfileRoutes(api huma.API, _ Dependencies) {
 				AvatarBlurHash: p.AvatarBlurHash,
 			},
 		}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "putProfileSettings",
+		Method:        http.MethodPut,
+		Path:          "/v1/me/settings",
+		Summary:       "Replace the signed-in profile's settings, which sync to all its devices",
+		Tags:          []string{"auth"},
+		DefaultStatus: http.StatusNoContent,
+		Security:      bearerSecurity,
+	}, func(ctx context.Context, input *putProfileSettingsInput) (*struct{}, error) {
+		if deps.Store == nil {
+			return nil, huma.Error503ServiceUnavailable("database not configured")
+		}
+		p, ok := PrincipalFromContext(ctx)
+		if !ok {
+			return nil, huma.Error401Unauthorized("authentication required")
+		}
+		if err := deps.Store.Queries().SetProfileAutoplayNext(ctx, sqlcgen.SetProfileAutoplayNextParams{
+			ID:           p.ProfileID,
+			AutoplayNext: input.Body.AutoplayNext,
+		}); err != nil {
+			return nil, huma.Error500InternalServerError("failed to save the profile's settings", err)
+		}
+		return nil, nil
 	})
 }
 

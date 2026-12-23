@@ -151,6 +151,7 @@ public val QuayPowerSyncSchema: Schema = Schema(
         columns = listOf(
             Column.text("username"),
             Column.text("display_name"),
+            Column.integer("autoplay_next"),
             Column.text("created_at"),
             Column.text("updated_at"),
         ),

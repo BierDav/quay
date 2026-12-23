@@ -51,7 +51,7 @@ streams:
     auto_subscribe: true
     queries:
       - SELECT
-          id, username, display_name, created_at, updated_at
+          id, username, display_name, autoplay_next, created_at, updated_at
         FROM profiles
         WHERE id = auth.user_id()
       - SELECT id, path, blurhash FROM profile_image_placeholders

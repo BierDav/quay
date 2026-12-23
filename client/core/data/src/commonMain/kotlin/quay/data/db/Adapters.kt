@@ -96,6 +96,10 @@ fun createQuayDatabase(driver: SqlDriver): QuayDatabase = QuayDatabase(
         created_atAdapter = InstantAdapter,
         updated_atAdapter = InstantAdapter,
     ),
+    profilesAdapter = Profiles.Adapter(
+        created_atAdapter = InstantAdapter,
+        updated_atAdapter = InstantAdapter,
+    ),
     progressAdapter = Progress.Adapter(
         duration_updated_atAdapter = InstantAdapter,
         created_atAdapter = InstantAdapter,

@@ -398,6 +398,7 @@ fun PlayerScaffold(
                 panel = hud.panel,
                 playback = playback,
                 intro = intro,
+                next = next,
                 zoom = hud.zoom,
                 onZoom = hud::chooseZoom,
                 onDismiss = hud::closePanel,
