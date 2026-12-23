@@ -14,6 +14,7 @@ import quay.data.model.PlayableVideo
 import quay.data.model.ProfileId
 import quay.data.model.ShowEpisode
 import quay.data.model.StartedTitle
+import quay.data.model.StoredVideo
 import quay.data.model.TitleArtwork
 import quay.data.model.TitleDetail
 import quay.data.model.TitleId
@@ -92,6 +93,18 @@ interface TitleDao {
 
     @Query(PLAYABLE_VIDEOS)
     suspend fun playableVideos(titleId: TitleId): List<PlayableVideo>
+
+    /** What the title's ready videos are made of and take, a show's in the order of its episodes. */
+    @Query(
+        "SELECT s.number AS season, v.video AS picture, v.audio, v.subtitles, v.storage, " +
+            "v.size_bytes AS uploadedBytes, v.duration_seconds AS seconds " +
+            "FROM quay_videos v " +
+            "LEFT JOIN quay_episodes e ON e.id = v.episode_id " +
+            "LEFT JOIN quay_seasons s ON s.id = e.season_id " +
+            "WHERE v.title_id = :titleId AND v.state = 'ready' " +
+            "ORDER BY s.number, e.number, v.id",
+    )
+    fun storedVideos(titleId: TitleId): Flow<List<StoredVideo>>
 
     @Query(SHOW_EPISODES)
     fun watchEpisodes(titleId: TitleId): Flow<List<ShowEpisode>>

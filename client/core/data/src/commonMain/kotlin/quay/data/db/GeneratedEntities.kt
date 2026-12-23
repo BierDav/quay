@@ -15,9 +15,11 @@ import quay.data.model.MarkerSource
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
+import quay.data.model.Track
 import quay.data.model.VideoId
 import quay.data.model.VideoInfo
 import quay.data.model.VideoState
+import quay.data.model.VideoStorage
 
 /** What the app reads of the synced table `episodes`. Only [LocalTable]'s triggers write it. */
 @Entity(
@@ -238,5 +240,12 @@ public data class VideoEntity(
     @ColumnInfo(name = "episode_id")
     val episodeId: EpisodeId?,
     val state: VideoState,
+    @ColumnInfo(name = "size_bytes")
+    val sizeBytes: Long,
+    @ColumnInfo(name = "duration_seconds")
+    val durationSeconds: Double?,
     val video: VideoInfo?,
+    val audio: List<Track>,
+    val subtitles: List<Track>,
+    val storage: VideoStorage?,
 )

@@ -38,7 +38,7 @@ tables:
       - [title_id]
   videos:
     entity: VideoEntity
-    columns: [title_id, episode_id, state, video]
+    columns: [title_id, episode_id, state, size_bytes, duration_seconds, video, audio, subtitles, storage]
     indexes:
       - [title_id, state]
       - [episode_id]

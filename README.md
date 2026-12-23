@@ -100,7 +100,10 @@ This product uses the TMDB API but is not endorsed or certified by
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The apps use the
 [Google Sans](https://github.com/googlefonts/googlesans) font under the
 [SIL Open Font License 1.1](https://openfontlicense.org); Quay is not
-affiliated with Google.
+affiliated with Google. Dolby, Dolby Atmos, Dolby Audio, Dolby Vision and the
+double-D symbol are trademarks of Dolby Laboratories Licensing Corporation; the
+apps show them for videos that carry these formats, and Quay is not affiliated
+with, certified or licensed by Dolby.
 
 ## Licence
 

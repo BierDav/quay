@@ -22,7 +22,11 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
+import quay.data.download.SURROUND_BANDWIDTH
+import quay.data.download.masterAddress
+import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
+import quay.player.UnsupportedVideoException
 import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.player.FullscreenTransition
@@ -41,16 +45,52 @@ import quay.ui.shared.tv.LocalTvMode
 import quay.web.cast.WebCastTargets
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
+import kotlin.js.JsModule
 import kotlin.js.js
 import quay.api.generated.models.IntroInterval as IntroRequest
 
-/** Streams for the browser player: always the server's HLS stream, played through hls.js (MSE). */
-internal class WebPlayerBackend(private val auth: WebAuth, private val profile: String) : PlayerBackend {
+/** Whether this browser and its connection do for surround sound (`surround.mjs` in the resources). */
+@JsModule("./surround.mjs")
+private external object Surround {
+    fun sound(bandwidth: Double): String
+    fun follow()
+}
+
+/** Whether this browser has a decoder for HEVC, which on Windows and Linux takes a graphics chip that does it. */
+private fun playsHevc(): Boolean = js(
+    """(() => {
+        const type = 'video/mp4; codecs="hvc1.1.6.L120.90"';
+        const source = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
+        if (source?.isTypeSupported) return source.isTypeSupported(type);
+        return document.createElement('video').canPlayType(type) !== '';
+    })()""",
+)
+
+/** Streams for the browser player: hls.js over MSE, or the browser's own HLS player without MSE. */
+internal class WebPlayerBackend(
+    private val auth: WebAuth,
+    private val profile: String,
+    private val store: ProfileSyncStore,
+) : PlayerBackend {
+    init {
+        Surround.follow()
+    }
+
     override suspend fun open(videoId: String): PlayerStream {
+        // Without this, a browser that lacks the decoder shows a black picture or an error nobody understands.
+        val video = store.session.database.read { titles().video(VideoId(videoId)) }?.video
+        if (video?.codec == "hevc" && !playsHevc()) throw UnsupportedVideoException()
         val playback = auth.startPlayback(videoId, profile)
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
-        return PlayerStream(playback.streamUrl, playback.positionSeconds, liveDurationSeconds = live)
+        val sound = Surround.sound(SURROUND_BANDWIDTH.toDouble())
+        return PlayerStream(
+            masterAddress(playback.streamUrl, sound),
+            playback.positionSeconds,
+            // A Cast device says nothing of what it can play.
+            shareUrl = playback.streamUrl,
+            liveDurationSeconds = live,
+        )
     }
 
     override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi(profile) { client ->
@@ -113,7 +153,7 @@ internal fun NowPlaying(
     uiState: UiStateKeeper? = null,
 ) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
-    val backend = remember(auth, platform.profile) { WebPlayerBackend(auth, platform.profile) }
+    val backend = remember(auth, platform.profile, store) { WebPlayerBackend(auth, platform.profile, store) }
     val browserBack = remember(platform) { BrowserPlayerBack() }
     // Keep the history entry when a different title takes over the full-window player.
     if (request != null && !LocalTvMode.current && platform.playerDock.full) {

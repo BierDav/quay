@@ -310,6 +310,7 @@ public val QuayPowerSyncSchema: Schema = Schema(
             Column.text("video"),
             Column.text("audio"),
             Column.text("subtitles"),
+            Column.text("storage"),
             Column.text("created_at"),
             Column.text("updated_at"),
         ),

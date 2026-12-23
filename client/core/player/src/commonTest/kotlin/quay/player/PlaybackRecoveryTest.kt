@@ -176,6 +176,7 @@ class PlaybackRecoveryTest {
         assertEquals(PlaybackFailure.OFFLINE, playbackFailureOf(Exception("wrapped", UnknownHostError("quay"))))
         assertEquals(PlaybackFailure.SERVER, playbackFailureOf(Exception("Could not start playback.")))
         assertEquals(PlaybackFailure.STREAM, playbackFailureOf(IllegalStateException("decoder")))
+        assertEquals(PlaybackFailure.UNSUPPORTED, playbackFailureOf(Exception("wrapped", UnsupportedVideoException())))
     }
 
     private class UnknownHostError(message: String) : Exception(message)

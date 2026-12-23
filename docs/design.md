@@ -33,7 +33,7 @@ and fall back to the other, then to the original title.
 | `titles` | `id`, `kind` (`movie`/`show`), `tmdb_id`, `imdb_id`, `original_title`, `original_language`, `name`, `overview`, `tagline`, `genres`, `year`, `runtime_minutes`, `poster`, `backdrop`, `logo`, `status` (ended, returning), `fetched_at`, `added_at` | unique `(kind, tmdb_id)`. Only titles somebody added. |
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
-| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
+| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, kind of HDR), `audio` (tracks with language, group, channels, Atmos) and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
 | `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
@@ -207,11 +207,17 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   for an upload from before chunks), so the worker's scratch only holds the
   output.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
-  and Dolby Vision metadata kept). Anything else is encoded to H.264
+  metadata kept). FFmpeg 5.1 does not signal Dolby Vision in HLS segments, so
+  such a film plays its HDR10 or HLG base layer. Anything else is encoded to
+  H.264
   (`libx264 -crf 20`), which should be rare. Every video also gets a 720p
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
-  and some minutes of CPU per film.
+  and some minutes of CPU per film. A converter later replaces
+  both ([Conversion to HEVC](#conversion-to-hevc)). `videos.video` records the kind of HDR a
+  player gets (`hdr10`, `hlg`, `dolby_vision`), read from the finished init
+  segment. `quay fill-hdr [-dry-run]` does that for packages from before it
+  was recorded.
 - **Black bars:** Quay looks for black bars burned into the picture, such
   as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
   Before publishing, Quay samples keyframes from the opening,
@@ -260,15 +266,28 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
     when needed. The archive then copies it anew.
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
-  - `stereo`: AAC for every track (copied if it already is AAC, otherwise
-    downmixed to stereo AAC); every device plays it.
-  - `surround`: the original multichannel track. AC-3 and E-AC-3 are copied;
-    DTS, DTS-HD, TrueHD and others become E-AC-3 with the same channels,
-    since HLS players do not take them. TrueHD's Atmos does not survive
-    that; Atmos in E-AC-3 does.
+  - `stereo` (`audio-N.m3u8`): AAC for every track, copied if it already is
+    stereo AAC, otherwise downmixed; every device plays it.
+  - `surround` (`ac3-N.m3u8`, `eac3-N.m3u8`): tracks with more than two
+    channels. AC-3 and E-AC-3 are copied, up to 7.1. DTS, DTS-HD, DTS:X,
+    TrueHD and others become E-AC-3 at 640 kbit/s with up to 5.1 channels,
+    the most FFmpeg encodes, since HLS players do not take them. Atmos in
+    E-AC-3 survives as it is; Atmos in TrueHD and DTS:X objects do not.
 
-  Variants pair the video with either group, so a TV with a receiver plays
-  surround and a phone plays stereo.
+  `videos.audio` lists what is stored, with a track in both groups if it has
+  both, and says `atmos` where the packaged frames carry it (E-AC-3's joint
+  object coding). Quay writes the master playlist of a package with surround
+  sound itself: every video rendition with either group, `BANDWIDTH` measured
+  for each, `CHANNELS="6"` or `"16/JOC"` (the number of sound objects), and
+  Atmos in the init segment's `dec3` box, which FFmpeg 5.1 leaves out. A track
+  without surround sound is in both groups with its stereo playlist, so every
+  language is there whichever a player takes. Packages from before this have
+  one group without a name and stay as they are: to get their surround sound,
+  the original has to be uploaded again.
+
+  A surround track adds 200-350 MB an hour (448-768 kbit/s), beside 72 MB for
+  its stereo version. Which one plays is up to the app
+  ([Surround sound](#surround-sound)).
 - **Subtitles:** every track is kept, with language and the forced flag.
   Text subtitles (SRT, ASS, mov_text) become WebVTT (ASS loses its styling).
   Picture subtitles (PGS from Blu-rays, VobSub from DVDs) are read with
@@ -284,6 +303,36 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
   pack and the row; the slot stays.
+
+## Conversion to HEVC
+
+Packaging is made for speed: an upload plays while it arrives. A `quay worker`
+with `QUAY_WORKER_ROLE=convert` then makes finished uploads small, one at a
+time, on a graphics chip (`QUAY_VAAPI_DEVICE`, VA-API) or, without one, with
+libx265 on the processor.
+
+- **Queue:** a trigger adds a row to `video_conversions` when a video becomes
+  ready. Videos from before that migration have none and stay as they are.
+  Jobs have leases like packaging; three failures leave the video as it is.
+- **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
+  3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
+  source's bitrate. HEVC is copied, so HDR10 stays as it is and Dolby Vision
+  keeps what packaging left of it, its HDR10 or HLG base layer.
+- **Small rendition:** 720p HEVC with about 1 Mbit/s, in ten bits and HDR when
+  the source is. Players do not switch between codecs, or between HDR and SDR,
+  so it always has those of the full picture. Dolby Vision profile 5 gets none.
+- **Scaling:** the chip skips pixels when it shrinks a picture a lot, so it only
+  brings 4K down to 1080p and the processor does the rest. In a test with one
+  clip that raised the VMAF score of the 720p picture from 74 to 88.
+- **Check:** both renditions must have as many pictures as the source and decode
+  without an error, picture and sound must last as long as in the old package,
+  and no track or kind of HDR may be missing.
+  Only then does the new package replace the old one, like after `trim-bars`,
+  and not while a profile is watching the video (for at most four hours). A
+  player that still holds the old link asks for a new one and resumes. A
+  download running at that moment stops and has to be started again.
+- **Browsers** without an HEVC decoder cannot play converted videos; the web
+  app says so.
 
 ## Archive
 
@@ -379,6 +428,41 @@ S3 is never reachable from outside, so Quay serves the files itself.
    and its audio a second time for AVPlayer to fail over to, and prefers that
    rendition from a timeout with under 10 s buffered until none happened for
    20 s and 20 s are buffered (`StreamBandwidth.m`).
+
+### Surround sound
+
+`master.m3u8` lists stereo sound only, as every app before surround sound, and
+every Cast device, expects. An app that can play more asks for it:
+`?surround=true` lists both groups, `?surround=only` just the variants with
+the surround group. Players choose the picture by bandwidth but not the
+sound: AVPlayer and hls.js settle on a group when they open a stream. So the
+apps ask only where the connection carries it, from 5 Mbit/s
+(`SURROUND_BANDWIDTH`). Below that a surround track delays the start by many
+seconds (AVPlayer at 2.3 Mbit/s: 11 s instead of 3 s) or stalls a connection
+that plays the 720p rendition in stereo well. A connection nobody measured
+yet counts as fast enough.
+
+- **Android and Android TV** ask when the device decodes AC-3 or E-AC-3 or
+  passes it on over HDMI. Media3 picks the surround version of a track where
+  the output has a use for it, and stereo otherwise.
+  `SurroundPlaylistParserFactory` tells it each track's codec from the name of
+  its playlist, as HLS states codecs only for a whole variant. Once Media3
+  measures a slow connection, the video goes on in stereo; so it does at any
+  speed but the normal one, which a receiver cannot change.
+- **The Mac** always decodes it. It remembers how fast the last video
+  streamed and whether requests timed out, and opens the next one accordingly.
+  A stream that stalls for 15 s is opened again, then in stereo. AirPlay TVs
+  get the same.
+- **Browsers and Samsung TVs** ask for `only` when Media Source Extensions
+  take both codecs (Safari does; Chrome and Firefox on a computer do not),
+  and remember what hls.js measured. One that takes a single codec asks for
+  `ac3` or `eac3`, and gets surround sound if all of a film's is in it. If a
+  browser fails on it all the same, it gets stereo until the page is loaded
+  again. A browser without Media Source Extensions, such as Safari on an
+  iPhone before iOS 17.1, gets stereo: nothing measures its connection.
+- **Downloads** keep both versions on a device that plays surround sound.
+
+The audio menu lists a language once: the version is not a choice.
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
@@ -593,8 +677,8 @@ and macOS.
   baked into the image). It signs in through the same OIDC flow with the
   server root as its return address, keeps its PowerSync database in the
   browser (PowerSync's SQLite web worker, OPFS or IndexedDB) and plays videos
-  in an HTML `<video>` over the canvas (native HLS in Safari, hls.js
-  elsewhere). It streams only: no downloads, no hero previews.
+  in an HTML `<video>` over the canvas (hls.js wherever the browser has Media
+  Source Extensions, native HLS elsewhere). It streams only: no downloads, no hero previews.
 - **Downloads** (Android first): Media3's DownloadManager fetches the
   original rendition with every audio and subtitle track into app-private
   storage. A data source puts a fresh stream token into each request, so a
@@ -737,7 +821,8 @@ scale and fail over by replica count alone.
 | `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
-| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) or `package` (packages only; any number); other values stop the worker at startup |
+| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) `package` (packages only; any number) or `convert` (only converts finished uploads to HEVC); other values stop the worker at startup |
+| `QUAY_VAAPI_DEVICE` | worker with the `convert` role: the graphics chip to encode on, such as `/dev/dri/renderD128`; without it, the processor encodes |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
