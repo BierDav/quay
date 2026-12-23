@@ -176,6 +176,8 @@ core/api
 
 PowerSync keeps every synced row as JSON in `ps_data__<table>` and offers it through a view with the table's plain name. Room reads real tables, `quay_<table>`, in the same file. Triggers on `ps_data__<table>` copy each change over within the transaction that makes it, whoever makes it: a sync, a local write, a rejected upload or a sign-out.
 
+A trigger costs several times what writing the row itself does, which adds up in a first sync. So while a sync fills an empty table, the triggers copy nothing; a trigger on `ps_sync_state`, the last thing PowerSync writes when it applies a sync, then copies the whole table at once, in the same transaction.
+
 Nothing lives only in Room's tables. That is what makes them safe to throw away:
 
 - **Update from a version without Room, or to new Room tables:** Room creates its tables, and `follow` fills them from the rows already on the device, without the network. The triggers are created in the transaction that fills a table, so a table with its triggers in place is complete, and an app killed halfway starts over from the same place. The queued writes (`ps_crud`), the queue's ID and the synced rows are never moved.
