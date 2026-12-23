@@ -1,8 +1,8 @@
 # Quay for Samsung TVs
 
 A TPK for Tizen 9.0 TVs. It is **an early version**: it signs in, syncs each profile's library and watch progress, and has Quay's pages
-and its player. It has not run on a TV, only in Tizen 9.0's own .NET under QEMU, the player only with a fake one in place of the TV's, and
-the sync only with a fake service.
+and its player. On a TV it has run up to the page with the sign-in code. Everything after that has only run in Tizen 9.0's own .NET
+under QEMU, the player with a fake one in place of the TV's, and the sync with a fake service.
 
 | Folder | |
 |---|---|
@@ -53,6 +53,14 @@ export QUAY_TV=<address:port of the TV's sdb>
 ./tv.py start && ./tv.py shot screen.png && ./tv.py state
 ./tv.py key Down Enter && ./tv.py text "some words"
 ./tv.py log --previous --lines 20000 > log.txt && ./crash.py log.txt <folder with libtvscene.so.dbg>
+```
+
+`playback.py` shows that a video really plays, pauses, seeks and docks, in about a minute and a half, and stops where the title was
+before. Playing saves the position, so take the title that is first under "Continue watching".
+
+```
+./playback.py result --open Down,Enter                        # from Home; look at result/0-title.png
+./playback.py result --title "Its name"
 ```
 
 `shot` is what the app draws. The video is on a plane of its own below, and the TV's keyboard in another app's window: the answer says
