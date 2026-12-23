@@ -23,9 +23,15 @@ enum class PlaybackFailure(val message: String) {
     /** The server no longer accepts the stream's link; the next try asks for a new one. */
     EXPIRED("The stream's link expired"),
 
+    /** The device has no decoder for the video. Trying again does not help, but does no harm either. */
+    UNSUPPORTED("This browser can't play HEVC video"),
+
     /** Anything else: the stream or the player stopped. */
     STREAM("Playback stopped"),
 }
+
+/** The video is in a format this device has no decoder for. */
+class UnsupportedVideoException : Exception("No decoder for the video.")
 
 /**
  * Which [PlaybackFailure] [error] is, from its HTTP status where it carries one and the kind of exception otherwise. A
@@ -34,6 +40,7 @@ enum class PlaybackFailure(val message: String) {
 fun playbackFailureOf(error: Throwable): PlaybackFailure {
     var cause: Throwable? = error
     while (cause != null) {
+        if (cause is UnsupportedVideoException) return PlaybackFailure.UNSUPPORTED
         httpStatusOf(cause)?.let { return playbackFailureOfStatus(it) }
         val name = cause::class.simpleName.orEmpty()
         val message = cause.message.orEmpty()
