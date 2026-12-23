@@ -187,6 +187,13 @@ jobs:
           python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 # the app brings its own
           chmod +x qemu-arm && mkdir pictures
           timeout 3000 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
+      - name: Test the fonts again with Tizen's own
+        # Until here there is no font but Quay's.
+        if: always()
+        run: |
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 default-fonts-sdk default-fonts-fc-sdk
+          mkdir -p pictures/tizen-fonts
+          timeout 600 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/tizen-fonts 540 fonts
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pages-linux-armel, path: client/app/tizen/pictures }

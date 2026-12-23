@@ -21,7 +21,7 @@ private const val OK = 5
 private const val RIGHT = 4
 private const val SECOND = 60
 
-private object NoGl : SceneGl {
+internal object NoGl : SceneGl {
     override fun bindFramebuffer(framebuffer: Int) = Unit
     override fun viewport(x: Int, y: Int, width: Int, height: Int) = Unit
     override fun scissor(x: Int, y: Int, width: Int, height: Int) = Unit
@@ -31,7 +31,7 @@ private object NoGl : SceneGl {
     override fun clear(red: Float, green: Float, blue: Float, alpha: Float) = Unit
 }
 
-private object NoResources : SceneResources {
+internal object NoResources : SceneResources {
     override fun read(name: String): ByteArray = ByteArray(0)
 }
 
