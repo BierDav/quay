@@ -460,7 +460,7 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
             store.setMedia(episodeVideo(2), video(1920, 800, "hdr10"), stereo("eng"))
             store.setMedia(episodeVideo(3), video(1920, 1080), stereo("eng"), surround("eng", 6))
             store.setMedia(episodeVideo(4), video(3840, 2160, "dolby_vision"), surround("eng", 6, atmos = true))
-            store.powerSync.execute("UPDATE videos SET state = 'processing' WHERE id = '${episodeVideo(4)}'")
+            store.powerSync.execute("UPDATE videos SET state = 'packaging' WHERE id = '${episodeVideo(4)}'")
         }
         render("badges-show", 412, 915, waitFor = "87%", content = {
             SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
