@@ -156,6 +156,23 @@ internal object Hls {
     }
 }
 
+/**
+ * Minimum measured bandwidth for surround sound, in bits per second. Surround adds up to 0.6 Mbit/s.
+ * Some players keep the same audio even when they switch to the smaller picture on a slow connection.
+ */
+const val SURROUND_BANDWIDTH = 5_000_000L
+
+/** The master playlist at [url], optionally with both stereo and surround tracks and a retry variant. */
+fun masterAddress(url: String, surround: Boolean, failover: Boolean = false): String =
+    masterAddress(url, if (surround) "true" else "", failover)
+
+/** [sound] can also request one group of codecs that the browser supports (see surround.mjs). */
+fun masterAddress(url: String, sound: String, failover: Boolean = false): String {
+    val query = listOfNotNull("surround=$sound".takeIf { sound.isNotEmpty() }, "failover=true".takeIf { failover })
+    val clean = url.substringBefore('#')
+    return if (query.isEmpty()) url else clean + (if ('?' in clean) '&' else '?') + query.joinToString("&")
+}
+
 /** [ref] resolved against [base] the way a player resolves a playlist's URIs. */
 internal fun resolveUrl(base: String, ref: String): String {
     if (Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(ref)) return ref
