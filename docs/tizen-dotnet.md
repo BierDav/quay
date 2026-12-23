@@ -324,8 +324,9 @@ they decode HEVC up to level 5.1 or 5.2, AC-3 and E-AC-3 5.1, but no DTS, which 
 apps, and lists Main 10 for some TVs only. Only H.264 with stereo AAC has played on a TV with this app so far.
 
 - **Surround sound has to be asked for** (`TizenPlayer.kt`): with `?surround=only` the server lists each language once, in surround
-  sound where the film has it. The player can't be asked whether it plays that. A stream that fails with it, or stands still for 15
-  seconds, opens again in stereo, and so does every later one until the app starts anew. A lost connection doesn't count.
+  sound where the film has it. The player can't be asked whether it plays that. A stream that fails with it opens again in
+  stereo, and so does every later one until the app starts anew. One that only stands still for 15 seconds is more often a slow
+  network, so just that video goes on in stereo. A lost connection doesn't count.
 - **Two kinds of picture in one stream:** a film uploaded in HEVC has an H.264 version for slow connections, unless the server's
   converter made that HEVC too. Samsung promises switching without a gap for size and bitrate only. Not tried on a TV.
 - **A picture the TV can't decode** says "Playback stopped" and is tried again without end: `PlayerSession.kind()` (ui/player) turns

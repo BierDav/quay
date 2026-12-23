@@ -13,7 +13,9 @@ import dev.nucleusframework.mediaplayer.VideoPlayerError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import quay.api.generated.models.PlaybackOutputBody
+import quay.data.download.masterAddress
 import quay.data.sync.ProfileSyncStore
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
@@ -30,26 +32,36 @@ import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
- * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So a stream that fails with it is opened again in stereo, as is
- * every one after it until the app starts anew.
+ * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So after a stream with it failed, everything plays in stereo until
+ * the app starts anew, as in the browser (surround.mjs).
  */
 private class SurroundSound {
     private var failed = false
-    private var playing = false
+
+    /** The video that stood still with it. That is more often the network than the sound, so only this one goes on in stereo. */
+    private var stalled: String? = null
+
+    /** The video that plays with it. */
+    private var playing: String? = null
 
     fun opening() {
-        playing = false
+        playing = null
     }
 
-    /** "only": the player would take a second version of each language for a language of its own, or switch to it by bandwidth. */
-    fun address(stream: String): String {
-        playing = !failed
-        return if (playing) "$stream?surround=only" else stream
+    fun address(videoId: String, stream: String): String {
+        if (failed || videoId == stalled) return stream
+        playing = videoId
+        // With both versions of a language, the player would list it twice, or choose between them by bandwidth.
+        return masterAddress(stream, "only")
     }
 
-    /** The stream stopped: for [error], or because it stood still for too long. A lost connection says nothing about the sound. */
-    fun stopped(error: VideoPlayerError?) {
-        if (playing && error !is VideoPlayerError.NetworkError) failed = true
+    fun failed(error: VideoPlayerError) {
+        // A lost connection says nothing about the sound.
+        if (playing != null && error !is VideoPlayerError.NetworkError) failed = true
+    }
+
+    fun stoodStill() {
+        stalled = playing ?: stalled
     }
 }
 
@@ -67,7 +79,7 @@ private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : Pl
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
         return PlayerStream(
-            surround.address(playback.streamUrl),
+            surround.address(videoId, playback.streamUrl),
             playback.positionSeconds,
             shareUrl = playback.streamUrl,
             liveDurationSeconds = live,
@@ -122,8 +134,11 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
                 LaunchedEffect(session) {
-                    // The session tries again a second later at the earliest.
-                    snapshotFlow { session.error != null }.collect { if (it) backend.surround.stopped(session.player.error) }
+                    launch { snapshotFlow { session.player.error }.collect { if (it != null) backend.surround.failed(it) } }
+                    // Stopped without an error of the player's. The session tries again a second later at the earliest.
+                    snapshotFlow { session.error != null }.collect { stopped ->
+                        if (stopped && session.player.error == null) backend.surround.stoodStill()
+                    }
                 }
                 // Behind another app or the TV's menu nobody watches, and the other app may need the TV's player.
                 LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.pause() }
