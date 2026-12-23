@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -157,6 +158,7 @@ import quay.ui.shared.tv.LocalTvRemote
 import quay.ui.shared.tv.RemoteMediaKey
 import quay.ui.shared.tv.TvVerticalKeys
 import quay.ui.shared.tv.tvShowsOwnFocus
+import quay.ui.shared.tv.tvSnapScroll
 import kotlin.time.Clock
 
 private const val SEEK_STEP_MS = 10_000L
@@ -1247,9 +1249,10 @@ private fun Timeline(
             SkipFilm(draft.startMs, draft.endMs, thumbnails, height, Modifier.padding(bottom = PreviewGap))
         }
         // On narrow screens and at large font sizes, scroll to the focused tool instead of moving the row up.
+        val scroll = rememberScrollState()
         Row(
             Modifier.keepsRemoteInRow(offersMore = reserved > 0.dp).fillMaxWidth().padding(end = reserved)
-                .horizontalScroll(rememberScrollState()),
+                .tvSnapScroll(scroll, Orientation.Horizontal).horizontalScroll(scroll),
             horizontalArrangement = Arrangement.spacedBy(if (draft != null) 4.dp else ChipGap),
         ) {
             TimePill(position, duration, showRemaining, toggleTime)
@@ -1320,7 +1323,8 @@ private fun TimePill(
         Text(
             text = shown + " / " + timestamp(duration),
             color = ink,
-            style = MaterialTheme.typography.labelLarge,
+            // Ticking from 01:01 to 01:02 must not move the tools beside the time.
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
         )
     }
 }

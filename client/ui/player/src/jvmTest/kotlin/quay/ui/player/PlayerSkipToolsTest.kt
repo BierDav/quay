@@ -2,6 +2,7 @@ package quay.ui.player
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isToggleable
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -306,6 +308,38 @@ class PlayerSkipToolsTest {
             assertTrue(shows("Remove skip") && shows("Save") && shows("Save and contribute to SkipDB"))
             assertEquals(first.top, last.top)
             assertEquals(40f, last.width)
+        }
+
+    @Test
+    fun `on a narrow TV the row follows focus through the editor and back`() =
+        runDesktopComposeUiTest(680, 384, testTimeout = 6.minutes) {
+            bed.settings(skipTools = true)
+            bed.skip("intro", START_MS - 5_000, START_MS + 60_000, source = "manual")
+            val fake = bed.show(this, atMs = START_MS, tv = true)
+            press(Key.DirectionUp)
+            bed.play(this, fake, 300)
+            tap("Edit intro")
+            bed.play(this, fake, 300)
+            fun assertVisible(label: String) {
+                bed.play(this, fake, 200)
+                assertEquals(label, focusedLabel())
+                val bounds = onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+                assertTrue(bounds.width >= 40f, "$label is clipped to $bounds")
+            }
+            onNodeWithContentDescription("End later").performSemanticsAction(SemanticsActions.RequestFocus)
+            assertVisible("End later")
+            press(Key.Enter)
+            assertVisible("End later")
+            assertTrue(shows("Save"))
+            press(Key.DirectionRight)
+            assertVisible("Remove skip")
+            press(Key.DirectionRight)
+            assertVisible("Cancel")
+            repeat(11) {
+                press(Key.DirectionLeft)
+                bed.play(this, fake, 100)
+            }
+            assertVisible("Try it")
         }
 
     @Test
