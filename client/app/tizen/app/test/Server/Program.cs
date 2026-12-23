@@ -12,8 +12,9 @@ using Quay.FakeSync;
 //   polls.txt          how often an app has asked whether its code was approved
 //   pairing.txt        what the app sent when it last asked for a code
 //   uploads.txt        what the app's sync uploaded
+//   streams.txt        how many sync streams are open
 // and it takes from answers.txt, line by line as they come, what the next such question gets (FakeQuay.AnswerNextPoll), or
-// "library": from then on the sync service has a film and a series.
+// "library": from then on the sync service has a film and a series; "overview": the film has another text.
 var folder = Path.GetFullPath(args[0]);
 Directory.CreateDirectory(Path.Combine(folder, "certificates"));
 using var quay = new FakeQuay(Path.Combine(AppContext.BaseDirectory, "responses"), Path.Combine(folder, "requests.jsonl")) { OtherPolls = "pending" };
@@ -37,7 +38,7 @@ File.WriteAllText(Path.Combine(folder, "certificates", "authority.pem"), authori
 quay.SyncAddress = WithTls(sync.Url);
 File.WriteAllText(Path.Combine(folder, "address.txt"), WithTls(quay.Url));
 
-int answered = 0, polls = -1, uploads = -1;
+int answered = 0, polls = -1, uploads = -1, streams = -1;
 var answers = Path.Combine(folder, "answers.txt");
 while (!File.Exists(Path.Combine(folder, "stop")))
 {
@@ -46,6 +47,7 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     foreach (var answer in lines.Skip(answered))
     {
         if (answer == "library") TestLibrary.Fill(sync, artwork: false);
+        else if (answer == "overview") TestLibrary.ChangeOverview(sync);
         else quay.AnswerNextPoll(answer);
     }
     answered = lines.Length;
@@ -60,6 +62,7 @@ while (!File.Exists(Path.Combine(folder, "stop")))
         uploads = quay.RequestCount("uploadSyncTransaction");
         Write("uploads.txt", quay.Bodies("uploadSyncTransaction"));
     }
+    if (streams != sync.OpenStreams) Write("streams.txt", $"{streams = sync.OpenStreams}");
     await Task.Delay(50);
 }
 

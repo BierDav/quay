@@ -17,11 +17,13 @@ private const val LOGGED_CALLS = 12
  *
  * @param pages gets the function to call with an error that no call of the host sees, from any thread
  * @param sorry gets the error, and the function that shows [pages] again
+ * @param heard gets every event of the app, whatever shows
  */
 class GuardedContent(
     private val host: SceneHost,
     private val pages: (failed: (Throwable) -> Unit) -> SkiaContent,
     private val sorry: (error: Throwable, again: () -> Unit) -> SkiaContent,
+    private val heard: (event: Int) -> Unit = {},
 ) : SkiaContent {
     private var width = 0
     private var height = 0
@@ -112,7 +114,10 @@ class GuardedContent(
 
     override fun textInput(state: SceneTextInputState) = guard(Unit) { shown?.textInput(state) ?: Unit }
 
-    override fun appEvent(event: Int) = guard(Unit) { shown?.appEvent(event) ?: Unit }
+    override fun appEvent(event: Int) {
+        heard(event)
+        guard(Unit) { shown?.appEvent(event) ?: Unit }
+    }
 
     override fun dispose() = shown?.dispose() ?: Unit
 }

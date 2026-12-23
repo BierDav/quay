@@ -15,8 +15,9 @@ using static Screen;
 ///   ask        without a server's address: the app asks for one, and refuses one without HTTPS; Back leaves
 ///   sign-in    types the server's address and signs in two profiles with the remote, over HTTPS, and picks one on the Account page; measures memory; hides
 ///              and shows the app; loses the GL context
-///   library    afterwards: opens a profile; its library comes through the sync while Home shows; opens the film, plays it, and the server
-///              gets how far it was watched
+///   library    afterwards: opens a profile; its library comes through the sync while Home shows; opens the film and plays it. Another app
+///              comes in front: the server still gets how far it was watched, a minute later the sync pauses, and once Quay shows again
+///              it catches up
 ///   restart    afterwards, without the server: shows the profiles, and opens one
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
@@ -200,27 +201,72 @@ internal static class Program
 
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
         Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
-        var film = Host.Playing!;
-        for (var second = 600; second < 620; second++)
-        {
-            _scene.SetPlayerState(new ScenePlayerState
-            {
-                RequestId = film.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = true, VideoWidth = 1920, VideoHeight = 1080,
-                PositionMs = second * 1000, DurationMs = 7_200_000, CommandId = Host.LastCommand,
-            });
-            Frame();
-        }
+        for (var second = 600; second < 620; second++) Plays(second);
+        Heard();
         See("library-4-playing");
+        Behind();
+        Press(RemoteKey.Play);
+        Plays(800);
+        Heard();
         Press(RemoteKey.Stop);
         Check("Stop closes the player", Wait(() => Host.Playing == null));
-        var uploads = Path.Combine(_server, "uploads.txt");
-        Check("the server gets how far it was watched", Wait(() => Regex.IsMatch(File.ReadAllText(uploads), "\"position_seconds\":\\s*6[01][0-9]")));
+        Check("the server gets how far it was watched", Wait(() => Uploaded(800)));
+        Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Rest(100);
         See("library-5-stopped");
+        Check("the film's page has the text that came meanwhile", Ink(500, 440, 200, 25) > 1);
         Press(RemoteKey.Back);
         Rest();
         Press(RemoteKey.Back);
         Check("Back leaves the film, then the app", Host.Exited);
+    }
+
+    /// <summary>
+    /// Another app comes in front while the film plays, and nothing is drawn, as on the TV. The film has only just got to where it
+    /// stands, so that the app's regular saves, every ten seconds, hardly have it.
+    /// </summary>
+    private static void Behind()
+    {
+        Check("the sync is on", Streams() == 1);
+        Plays(700);
+        Heard();
+        FromElsewhere(AppEvent.Hidden);
+        var clock = Stopwatch.StartNew();
+        Check("behind another app the film pauses", Host.LastType == PlayerCommandType.Pause);
+        Check("... and the server gets where it stood", Sleep(30, () => Uploaded(700)));
+        Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
+        Check("the sync is still on then", Streams() == 1);
+        var paused = Sleep(120, () => Streams() == 0);
+        Check($"the sync pauses after {clock.Elapsed.TotalSeconds:F0} s", paused && clock.Elapsed.TotalSeconds >= 59);
+        Answer("overview");
+        Thread.Sleep(1000);
+        Check("it stays off", Streams() == 0);
+        FromElsewhere(AppEvent.Shown);
+        Check("in front again, the sync is on", Wait(() => Streams() == 1));
+    }
+
+    private static void Plays(int second)
+    {
+        _scene.SetPlayerState(new ScenePlayerState
+        {
+            RequestId = Host.Playing!.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = true, VideoWidth = 1920, VideoHeight = 1080,
+            PositionMs = second * 1000, DurationMs = 7_200_000, CommandId = Host.LastCommand,
+        });
+        Frame();
+    }
+
+    /// <summary>The app looks a few times a second where the player stands.</summary>
+    private static void Heard()
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 1;) Frame();
+    }
+
+    /// <summary>Waits without a frame.</summary>
+    private static bool Sleep(int seconds, Func<bool> until)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds; Thread.Sleep(50))
+            if (until()) return true;
+        return false;
     }
 
     private static void Restart()
@@ -361,6 +407,14 @@ internal static class Program
 
     // ---- the server ----
 
+    private static int Streams() => int.Parse(File.ReadAllText(Path.Combine(_server, "streams.txt")));
+
+    /// <summary>Every position that the server got.</summary>
+    private static string Uploads() => string.Join(" ", Regex.Matches(File.ReadAllText(Path.Combine(_server, "uploads.txt")),
+        "\"position_seconds\":\\s*([0-9]+)").Select(m => m.Groups[1].Value));
+
+    private static bool Uploaded(int second) => Uploads().Split(' ').Contains($"{second}");
+
     private static int Polls() => int.Parse(File.ReadAllText(Path.Combine(_server, "polls.txt")));
 
     private static void Answer(string answer) => File.AppendAllText(Path.Combine(_server, "answers.txt"), answer + "\n");
@@ -397,6 +451,7 @@ internal static class Program
         /// <summary>How the player was opened, until it is closed. The scene hears from it only what the test says.</summary>
         public PlayerCommand? Playing { get; private set; }
         public long LastCommand { get; private set; }
+        public PlayerCommandType LastType { get; private set; }
 
         /// <summary>What the app said last that it shows.</summary>
         public string? State { get; private set; }
@@ -415,7 +470,7 @@ internal static class Program
         public void OpenBrowser(string url) => Opened = url;
         public void Player(PlayerCommand command)
         {
-            LastCommand = command.CommandId;
+            (LastCommand, LastType) = (command.CommandId, command.Type);
             if (command.Type == PlayerCommandType.Open) Playing = command;
             if (command.Type == PlayerCommandType.Close) Playing = null;
         }

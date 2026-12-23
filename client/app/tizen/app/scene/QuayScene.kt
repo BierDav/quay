@@ -7,11 +7,13 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import org.jetbrains.skia.Canvas
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
+import quay.data.sync.syncWhileInUse
 import quay.tizen.FailurePage
 import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
@@ -34,8 +36,13 @@ import tvscene.skia.SkiaContent
 import tvscene.skia.SkiaTvScene
 
 private const val LOG_INFO = 1
+private const val LOG_WARN = 2
 private const val LOG_ERROR = 3
 private const val MAX_PLACE = 160
+
+// tvs_app_event_type
+private const val APP_HIDDEN = 1
+private const val APP_SHOWN = 2
 
 /** Quay in the TV host's window. Called again when the TV took the GL context away: the app itself goes on. */
 fun createQuayScene(env: SceneEnvironment): TvScene {
@@ -53,6 +60,7 @@ fun createQuayScene(env: SceneEnvironment): TvScene {
                 app.uiStates.forget()
                 QuayContent(scene) { remote -> FailurePage(remote, describe(error), again) }
             },
+            heard = { app.appEvent(it) },
         )
     }
 }
@@ -77,13 +85,24 @@ private class QuayApplication(env: SceneEnvironment) {
     val auth: TizenAuth
     val uiStates: FileUiStateStorage
 
+    /** Whether the app is in sight. A video that plays keeps it there; behind another app or the TV's menu the player pauses. */
+    private val shown = MutableStateFlow(true)
+
     init {
         val data = checkNotNull(env.dataDir) { "The host gave no data folder" }
         TimeZone.useAsDefault(env.timeZone, env.utcOffsetMinutes)
-        auth = TizenAuth(ActiveProfileHost(), QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
+        val profiles = ActiveProfileHost()
+        auth = TizenAuth(profiles, QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
         uiStates = FileUiStateStorage(data)
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
+        scope.launch { profiles.syncWhileInUse(shown) { host.log(LOG_WARN, "quay: could not pause or resume the sync: ${describe(it)}") } }
         scope.launch { auth.state.collect { host.log(LOG_INFO, "quay: ${describe(it)}") } }
+    }
+
+    /** From any thread. */
+    fun appEvent(event: Int) {
+        if (event == APP_HIDDEN) shown.value = false
+        if (event == APP_SHOWN) shown.value = true
     }
 
     /** Without names, addresses and codes: anyone who may read the TV's log can read it. */
@@ -101,6 +120,8 @@ private class QuayApplication(env: SceneEnvironment) {
         fun of(env: SceneEnvironment): QuayApplication {
             val app = running ?: QuayApplication(env).also { running = it }
             app.host = env.host
+            // Between two scenes nobody hears that the app is shown again. If it isn't, the host says so next.
+            app.shown.value = true
             return app
         }
     }
