@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenEnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenPlugin
 import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
@@ -33,5 +34,9 @@ plugins.withType<WasmYarnPlugin> {
 allprojects {
     plugins.withType<BinaryenPlugin> {
         the<BinaryenEnvSpec>().downloadBaseUrl.set(null as String?)
+    }
+    // CI keeps only the log, so a failed test has to say there what went wrong and where.
+    tasks.withType<AbstractTestTask>().configureEach {
+        testLogging.exceptionFormat = TestExceptionFormat.FULL
     }
 }
