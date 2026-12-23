@@ -58,20 +58,21 @@ interface TitleDao {
     )
     fun watchlist(profileId: ProfileId): PagingSource<Int, TitleSummary>
 
-    /** How many titles come before [titleId] in [library]. */
+    /** How many titles come before [titleId] in [library], if it is there. */
     @Query(
-        "SELECT count(*) FROM quay_titles t JOIN quay_titles this ON this.id = :titleId " +
-            "WHERE (t.added_at, t.id) > (this.added_at, this.id)",
+        "SELECT (SELECT count(*) FROM quay_titles t WHERE (t.added_at, t.id) > (this.added_at, this.id)) " +
+            "FROM quay_titles this WHERE this.id = :titleId",
     )
-    suspend fun placeInLibrary(titleId: TitleId): Int
+    suspend fun placeInLibrary(titleId: TitleId): Int?
 
-    /** How many titles come before [titleId] in [watchlist]. */
+    /** How many titles come before [titleId] in [watchlist], if it is there. */
     @Query(
-        "SELECT count(*) FROM quay_title_preferences p JOIN quay_titles t ON t.id = p.title_id " +
-            "JOIN quay_titles this ON this.id = :titleId " +
-            "WHERE p.profile_id = :profileId AND p.watchlisted AND (t.added_at, t.id) > (this.added_at, this.id)",
+        "SELECT (SELECT count(*) FROM quay_title_preferences p JOIN quay_titles t ON t.id = p.title_id " +
+            "WHERE p.profile_id = :profileId AND p.watchlisted AND (t.added_at, t.id) > (this.added_at, this.id)) " +
+            "FROM quay_titles this WHERE this.id = :titleId AND EXISTS (SELECT 1 FROM quay_title_preferences p " +
+            "WHERE p.profile_id = :profileId AND p.watchlisted AND p.title_id = this.id)",
     )
-    suspend fun placeInWatchlist(profileId: ProfileId, titleId: TitleId): Int
+    suspend fun placeInWatchlist(profileId: ProfileId, titleId: TitleId): Int?
 
     @Query(
         "SELECT s.*, t.tmdb_id AS tmdbId, t.imdb_id AS imdbId, t.overview, t.tagline, t.genres, " +

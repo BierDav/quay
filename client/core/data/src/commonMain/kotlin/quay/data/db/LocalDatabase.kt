@@ -15,6 +15,7 @@ import quay.data.model.EpisodeId
 import quay.data.model.FoundTitle
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
+import quay.data.model.TitleSummary
 import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 
@@ -76,12 +77,24 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
     fun <T> watch(query: QuayDatabase.() -> Flow<T>): Flow<T> =
         flow { emitAll(room.query()) }.catch { throw cancellationIfClosed(it) }
 
-    /** What [query] finds, loaded as it is scrolled, and again after every change to a table it reads. */
-    fun <T : Any> pages(query: QuayDatabase.() -> PagingSource<Int, T>): Flow<PagingData<T>> =
-        Pager(PAGES) { room.query() }.flow.onEach {
-            // A Pager can emit a new generation without reading a single row from the closed database.
-            if (closed) throw CancellationException("The profile's database is closed")
-        }
+    /**
+     * The library, the latest added first, loaded as it is scrolled and again after every change. For one list alone:
+     * what is loaded lies around the place a list shows, so of two lists each would throw away what the other shows.
+     */
+    fun library(): Flow<PagingData<TitleSummary>> = pages({ titles().library() }) { titles().placeInLibrary(it.id) }
+
+    /** The titles on [profileId]'s watchlist, as in [library]. */
+    fun watchlist(profileId: ProfileId): Flow<PagingData<TitleSummary>> =
+        pages({ titles().watchlist(profileId) }) { titles().placeInWatchlist(profileId, it.id) }
+
+    /** What [query] finds, in pages; [placeOf] says how many rows come before one of them now. */
+    private fun <T : Any> pages(
+        query: QuayDatabase.() -> PagingSource<Int, T>,
+        placeOf: suspend QuayDatabase.(T) -> Int?,
+    ): Flow<PagingData<T>> = Pager(PAGES) { FollowingPagingSource(room.query()) { room.placeOf(it) } }.flow.onEach {
+        // A Pager can emit a new generation without reading a single row from the closed database.
+        if (closed) throw CancellationException("The profile's database is closed")
+    }
 
     /**
      * The titles that have a word for each of [text]'s that begins like it, in their name in any language or their

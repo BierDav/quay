@@ -589,7 +589,6 @@ private fun QuayNavHost(
                     SharedCategoryScreen(
                         title = route.title,
                         source = route.source,
-                        library = library.titles,
                         store = session.store,
                         platform = platform,
                         onOpenTitle = openTitle,

@@ -228,7 +228,7 @@ private fun LazyListScope.librarySection(
     language: String,
     focus: TvFocusMemory,
     callbacks: HomeCallbacks,
-    placeOf: suspend (TitleId) -> Int,
+    placeOf: suspend (TitleId) -> Int?,
 ) {
     if (titles.itemCount == 0) return
     item(key = key) {

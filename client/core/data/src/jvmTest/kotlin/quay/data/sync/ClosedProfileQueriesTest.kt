@@ -49,13 +49,13 @@ class ClosedProfileQueriesTest {
     @Test
     fun `a query on a closed profile is cancelled, a write still fails`() = withNewStore { store ->
         val database = store.session.database
-        val library = database.pages { titles().library() }
+        val library = database.library()
         store.close()
 
         assertFailsWith<CancellationException> { database.read { titles().episodes(title) } }
         assertFailsWith<CancellationException> { database.watch { titles().watchEpisodes(title) }.first() }
         assertFailsWith<CancellationException> { library.first() }
-        assertFailsWith<CancellationException> { database.pages { titles().watchlist(TEST_PROFILE) }.first() }
+        assertFailsWith<CancellationException> { database.watchlist(TEST_PROFILE).first() }
         assertFailsWith<PowerSyncException> { database.save() }
     }
 
@@ -73,7 +73,7 @@ class ClosedProfileQueriesTest {
             override suspend fun presentPagingDataEvent(event: PagingDataEvent<TitleSummary>) = Unit
         }
         val showing = screen.launch {
-            store.session.database.pages { titles().library() }.collectLatest { list.collectFrom(it) }
+            store.session.database.library().collectLatest { list.collectFrom(it) }
         }
         withTimeout(10.seconds) { list.loadStateFlow.first { it?.append is LoadState.NotLoading && list.size == 500 } }
         val shown = list.snapshot().items
