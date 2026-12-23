@@ -21,7 +21,10 @@ import quay.data.db.QuayPowerSyncSchema
 import quay.data.db.follow
 import quay.data.di.ProfileSession
 import quay.data.model.ProfileId
-import quay.data.profiles.AutoplayNext
+import quay.data.profiles.ProfileSetting
+import quay.data.video.VideoSkips
+import quay.data.video.VideoThumbnails
+import quay.data.video.videoThumbnails
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -79,9 +82,20 @@ class ProfileSyncStore private constructor(
     val powerSync: PowerSyncDatabase,
     val session: ProfileSession,
     val connector: QuayUploadConnector?,
-    /** Whether the next episode starts by itself, for this profile. */
-    val autoplayNext: AutoplayNext,
+    private val apiClient: QuayApiClient?,
 ) {
+    /** Whether the next episode starts by itself, for this profile. */
+    val autoplayNext: ProfileSetting = ProfileSetting.autoplayNext(session.database, profileId, apiClient)
+
+    /** Whether the player shows this profile the tools that create skips and contribute them to SkipDB. */
+    val skipTools: ProfileSetting = ProfileSetting.skipTools(session.database, profileId, apiClient)
+
+    /** The parts of videos to skip, and setting them by hand. */
+    val skips: VideoSkips = VideoSkips(session.database, apiClient)
+
+    /** The thumbnails of the video streaming from the server's [streamUrl]; null without any. */
+    suspend fun thumbnails(streamUrl: String): VideoThumbnails? = apiClient?.httpClient?.videoThumbnails(streamUrl)
+
     private val syncMutex = Mutex()
 
     /** What [connect] last asked for; null before it, or since [disconnect]. */
@@ -226,7 +240,7 @@ class ProfileSyncStore private constructor(
                 powerSync = powerSync,
                 session = session,
                 connector = connector,
-                autoplayNext = AutoplayNext(database, profileId, apiClient),
+                apiClient = apiClient,
             )
         }
 

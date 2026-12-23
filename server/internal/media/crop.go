@@ -9,6 +9,7 @@ import (
 	"math"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -329,12 +330,15 @@ func readBars(ctx context.Context, input []string, stream io.Reader, width, heig
 type videoPlaylistSection struct {
 	init     string
 	segments []string
+	// starts says where each of the segments begins, in seconds.
+	starts []float64
 }
 
 // parseVideoPlaylistSections associates each media segment with its active initialization map.
 func parseVideoPlaylistSections(source io.Reader) ([]videoPlaylistSection, error) {
 	var sections []videoPlaylistSection
 	var current videoPlaylistSection
+	var at, length float64
 	flush := func() {
 		if len(current.segments) != 0 {
 			sections = append(sections, current)
@@ -354,12 +358,17 @@ func parseVideoPlaylistSections(source io.Reader) ([]videoPlaylistSection, error
 				flush()
 				current = videoPlaylistSection{init: name}
 			}
+		case strings.HasPrefix(line, "#EXTINF:"):
+			value, _, _ := strings.Cut(strings.TrimPrefix(line, "#EXTINF:"), ",")
+			length, _ = strconv.ParseFloat(value, 64)
 		case line == "" || strings.HasPrefix(line, "#"):
 		default:
 			if current.init == "" || strings.ContainsAny(line, "/\\?#") || packageContentType(line) != "video/iso.segment" {
 				return nil, fmt.Errorf("unexpected package file %q in the video playlist", line)
 			}
 			current.segments = append(current.segments, line)
+			current.starts = append(current.starts, at)
+			at += length
 		}
 	}
 	if err := scanner.Err(); err != nil {

@@ -61,6 +61,7 @@ class CarryOverTest {
             assertEquals(8, database.watch { titles().newest(100) }.first().size)
             assertEquals(6, database.read { titles().episodes(TitleId("show-0")) }.count { it.videoId != null })
             assertFalse(store.autoplayNext.enabled.first())
+            assertFalse(store.skipTools.enabled.first(), "a profile synced before the server had the setting")
             val progress = database.watch { progress().ofProfile(TEST_PROFILE) }.first()
             assertEquals(
                 listOf("show-0-s1e2" to 90.0, "show-0-s1e1" to 2500.0, null to 1830.5),
@@ -72,16 +73,19 @@ class CarryOverTest {
 
     @Test
     fun `an update reads what the released version synced without knowing it`() = withReleasedDatabase { dir ->
-        // PowerSync keeps a row as the server sent it, here with the sizes that v0.1.337 has no column for.
+        // PowerSync keeps a row as the server sent it, here with what v0.1.337 has no column for or doesn't read.
         withoutRoom(dir) { released ->
             released.execute(
                 "UPDATE ps_data__videos SET data = json_set(data, '$.storage', ?) WHERE id = 'film-1-video'",
                 listOf("""{"video":4000,"stereo":20}"""),
             )
+            released.execute("UPDATE ps_data__profiles SET data = json_set(data, '$.skip_tools', 1)")
         }
 
         withStore(dir) { store ->
             store.assertInStep()
+            assertTrue(store.skipTools.enabled.first())
+            assertFalse(store.autoplayNext.enabled.first(), "as before")
             suspend fun sizes(title: String) =
                 store.session.database.watch { titles().storedVideos(TitleId(title)) }.first().map { it.storage }
             assertEquals(listOf(VideoStorage(video = 4000, stereo = 20)), sizes("film-1"))

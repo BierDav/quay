@@ -63,11 +63,11 @@ import quay.ui.player.PointerActivity
 import quay.ui.player.VideoZoom
 import quay.ui.player.playerInsets
 import quay.ui.player.rememberPlayerHud
+import quay.ui.player.rememberPlayerSkips
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.rememberNextEpisode
-import quay.ui.shared.rememberOutroStartMs
 import quay.ui.shared.tv.LocalTvRemote
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
@@ -96,7 +96,10 @@ internal fun PhonePlayerScreen(
 ) {
     val remote = remember { TvRemote() }
     // A docked TV player cannot offer the credits controls. Advancing there would reopen it full screen.
-    val next = rememberPhoneNextEpisode(playback, enabled = playNext != null && !(tv && pip)) { following ->
+    val skips = rememberPlayerSkips(playback.store, playback.slot.videoId, playback)
+    // Setting a skip at the end of an episode is no time to leave it.
+    val offersNext = playNext != null && !(tv && pip) && !skips.editing
+    val next = rememberPhoneNextEpisode(playback, skips.outroStartMs, enabled = offersNext) { following ->
         playNext?.invoke(following) == true
     }
     val activity = LocalActivity.current as Activity
@@ -132,6 +135,7 @@ internal fun PhonePlayerScreen(
                     },
                 ),
                 next = next,
+                skips = skips.takeUnless { playback.trailer },
                 extras = extras,
                 processingStatus = {
                     val app = activity.application as QuayApplication
@@ -256,13 +260,14 @@ private object PhonePlayerWindow : PlayerWindow {
 }
 
 /**
- * The next episode in [playback]'s credits ([rememberNextEpisode]), counting down while it plays (in picture in
- * picture too); its player starts loading ahead of the credits ([PhonePlayback.preload]). None while it casts: the
- * Cast device has the remote's controls, and the next episode is started from them.
+ * The next episode in [playback]'s credits, which start at [outroStartMs] ([rememberNextEpisode]), counting down while
+ * it plays (in picture in picture too); its player starts loading ahead of the credits ([PhonePlayback.preload]). None
+ * while it casts: the Cast device has the remote's controls, and the next episode is started from them.
  */
 @Composable
 private fun rememberPhoneNextEpisode(
     playback: PhonePlayback,
+    outroStartMs: Long?,
     enabled: Boolean,
     advance: (PlaybackRequest) -> Boolean,
 ): NextEpisodeState {
@@ -275,7 +280,7 @@ private fun rememberPhoneNextEpisode(
     val next = rememberNextEpisode(
         store = store,
         request = request,
-        outroStartMs = rememberOutroStartMs(store, slot.videoId),
+        outroStartMs = outroStartMs,
         positionMs = { playback.positionMs },
         durationMs = { playback.durationMs },
         counting = status.playing || status.phase == PlaybackPhase.ENDED,

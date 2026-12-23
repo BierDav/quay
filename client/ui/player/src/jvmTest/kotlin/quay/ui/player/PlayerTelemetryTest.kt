@@ -29,7 +29,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** What the player reports of its waits, on a [FakePlayer]. */
 @OptIn(ExperimentalTestApi::class)
@@ -138,8 +137,6 @@ class PlayerTelemetryTest {
 
     private object FakeBackend : PlayerBackend {
         override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     private object PageWindow : PlayerWindow {
