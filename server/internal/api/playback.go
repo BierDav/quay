@@ -35,7 +35,7 @@ type streamInput struct {
 	Token string `path:"token" doc:"Playback token from the authenticated playback operation."`
 	File  string `path:"file" doc:"Relative HLS package filename."`
 	// serveStreamFile reads these, as it answers before Huma parses the input.
-	Surround string `query:"surround" enum:"true,only" doc:"For the master playlist: true also lists the surround sound of the package, for players that can decode it or pass it on, over a connection that carries it. With only, no audio track that has surround sound is listed in stereo too, for players that would pick that. Without it, only stereo."`
+	Surround string `query:"surround" enum:"true,only,ac3,eac3" doc:"For the master playlist: true also lists the surround sound of the package, for players that can decode it or pass it on, over a connection that carries it. With only, no audio track that has surround sound is listed in stereo too, for players that would pick that. With ac3 or eac3, that goes for packages whose surround sound is all in this codec, and others are listed in stereo. Without it, only stereo."`
 	Failover bool   `query:"failover" doc:"For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."`
 }
 
