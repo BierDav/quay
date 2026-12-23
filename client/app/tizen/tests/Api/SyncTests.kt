@@ -1,4 +1,11 @@
 import Quay.FakeSync.FakeSync
+import app.cash.sqldelight.async.coroutines.awaitAsList
+import com.powersync.PowerSyncException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import quay.data.di.ActiveProfileHost
@@ -6,7 +13,11 @@ import quay.data.model.ProfileId
 import quay.data.model.TitleId
 import quay.data.model.WatchProgress
 import quay.data.model.progressSlotId
+import quay.data.sync.ProfileSyncStore
+import quay.data.sync.ProfileSyncStoreOptions
+import quay.data.sync.QuayConnectionFactory
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 /** Quay's server with the sync service that belongs to it. */
 private suspend fun withSyncedQuay(body: suspend (Quay, FakeSync) -> Unit) = withQuay { quay ->
@@ -128,6 +139,33 @@ internal fun syncTests() {
                 host.setSyncPaused(false)
                 until("catching up") { host.names() == "one,two" && !host.waiting() }
             }
+        }
+    }
+
+    // As core/data's ClosedProfileQueriesTest: signing out closes the database while its pages are still on screen.
+    test("a query on a closed profile is cancelled, a write still fails", DotKtBugs.X64_TYPESPEC) { dir ->
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = ProfileSyncStore.openLocal(ProfileId("p"), QuayConnectionFactory(dir), scope, ProfileSyncStoreOptions(dbDirectory = dir))
+            val database = store.session.database
+            store.close()
+            val query = assertFails { database.titlesQueries.selectShowEpisodes("t").awaitAsList() }
+            assertEquals(true, query is CancellationException, "the query is cancelled: $query")
+            val write = assertFails {
+                database.progressQueries.saveSlot(
+                    id = "s",
+                    profileId = "p",
+                    titleId = "t",
+                    episodeId = null,
+                    positionSeconds = 1.0,
+                    durationSeconds = null,
+                    now = Instant.parse("2026-12-17T08:00:00Z"),
+                    watched = false,
+                )
+            }
+            assertEquals(true, write is PowerSyncException, "the write fails: $write")
+        } finally {
+            scope.cancel()
         }
     }
 
