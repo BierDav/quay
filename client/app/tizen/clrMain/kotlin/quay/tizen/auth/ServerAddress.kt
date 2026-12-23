@@ -10,12 +10,12 @@ import System.UriPartial
  * TV, or last signed in to), else [builtIn], else empty. Each profile's session keeps its own server, so changing the
  * address never sends one to another server.
  */
-class ServerAddress(dataDirectory: String, private val builtIn: String = BUILT_IN_SERVER) {
+open class ServerAddress(dataDirectory: String, private val builtIn: String = BUILT_IN_SERVER) {
     private val file = Path.Combine(dataDirectory, "server.txt")
 
     fun load(): String = (if (File.Exists(file)) File.ReadAllText(file).trim() else "").ifEmpty { builtIn }
 
-    fun save(server: String) = replacePrivately(file, server)
+    open fun save(server: String) = replacePrivately(file, server)
 }
 
 /**

@@ -45,7 +45,8 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, uiStates: UiStateStora
     val authState by auth.state.collectAsStateWithLifecycle()
     LocalizedQuayTheme(languageSettings) {
         TvHost(tizen) {
-            FocusEachScreen(authState::class)
+            // Signing in has two pages, and the one with the address disables all it has while it saves: that loses the focus.
+            FocusEachScreen(authState as? TizenAuthState.SignedOut ?: authState::class)
             when (val state = authState) {
                 TizenAuthState.Starting -> SharedLoadingScreen()
                 is TizenAuthState.ChoosingProfile -> ProfileGate(DeviceProfiles(state.profiles, profileActions), state.error)

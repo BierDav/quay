@@ -101,8 +101,22 @@ private class Platform : PlatformContext.Empty() {
         }
 }
 
-/** One run of the app on a TV whose data folder is [dir], built with the address [builtIn]. */
-private class Tv(builtIn: String, dir: String, private val pictures: String) {
+/** Takes as long as a TV's storage can to keep the address, and fails the first time. */
+private class SlowAddress(dir: String) : ServerAddress(dir, "") {
+    private var failed = false
+
+    override fun save(server: String) {
+        Thread.Sleep(500)
+        if (!failed) {
+            failed = true
+            throw IllegalStateException("The storage is full")
+        }
+        super.save(server)
+    }
+}
+
+/** One run of the app on a TV whose data folder is [dir], with the server's [address]. */
+private class Tv(address: ServerAddress, dir: String, private val pictures: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val profiles = ActiveProfileHost()
     private val work = Work()
@@ -121,7 +135,7 @@ private class Tv(builtIn: String, dir: String, private val pictures: String) {
     val player = FakePlayer()
 
     val opened = ArrayList<String>()
-    val auth = TizenAuth(profiles, QuayConnectionFactory(dir), ProfileStore(dir), ServerAddress(dir, builtIn), "Wohnzimmer")
+    val auth = TizenAuth(profiles, QuayConnectionFactory(dir), ProfileStore(dir), address, "Wohnzimmer")
     private val tizen = QuayTizenRemote({ left = true }, { opened.add(it) })
     private val host = ClrComposeHost({ work.post(it) }, width, height, 1f, platform) { changed = true }
 
@@ -292,8 +306,11 @@ internal fun screen(name: String, body: () -> Unit) {
     }
 }
 
-private fun withTv(builtIn: String, dir: String, pictures: String, body: (Tv) -> Unit) {
-    val tv = Tv(builtIn, dir, pictures)
+private fun withTv(builtIn: String, dir: String, pictures: String, body: (Tv) -> Unit) =
+    withTv(ServerAddress(dir, builtIn), dir, pictures, body)
+
+private fun withTv(address: ServerAddress, dir: String, pictures: String, body: (Tv) -> Unit) {
+    val tv = Tv(address, dir, pictures)
     try {
         body(tv)
     } finally {
@@ -608,6 +625,22 @@ fun main(args: Array<String>) {
             tv.waitForText("Can’t reach Quay")
             tv.picture("3-unreachable")
             expect("https://127.0.0.1:1", ServerAddress(typing).load(), "kept")
+        }
+    }
+    screen("the remote still works after the address took long to save") {
+        val slow = Directory.CreateTempSubdirectory("quay-slow").FullName
+        withTv(SlowAddress(slow), slow, pictures) { tv ->
+            tv.waitForText("Server address")
+            tv.goTo("[]", listOf(Key.DirectionUp))
+            tv.type("https://127.0.0.1:1")
+            tv.press(Key.Enter)
+            tv.waitForText("Could not save the server address.")
+            tv.goTo("[https://127.0.0.1:1]", listOf(Key.DirectionUp))
+            tv.press(Key.Enter)
+            tv.waitForText("Can’t reach Quay")
+            tv.goTo("Server address", listOf(Key.DirectionDown))
+            tv.press(Key.Enter)
+            tv.waitForText("[https://127.0.0.1:1]")
         }
     }
     screen("the code shows, the address can be changed, and Back returns to the code") {
