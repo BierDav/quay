@@ -87,11 +87,11 @@ internal fun GlassChip(
 
 private const val PROGRESS_ALPHA = 0.32f
 
-/** A [GlassChip] that says what it does, after [icon]; [compact], it is the icon alone. */
+/** A [GlassChip] with a label and optional [icon]. In [compact] mode it shows just the icon. */
 @Composable
 internal fun LabelChip(
     label: String,
-    icon: ImageVector,
+    icon: ImageVector?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
@@ -101,11 +101,19 @@ internal fun LabelChip(
     GlassChip(
         onClick,
         modifier.semantics { contentDescription = description },
-        padding = if (compact) PaddingValues(8.dp) else PaddingValues(start = 12.dp, end = 16.dp),
+        padding = when {
+            icon == null -> PaddingValues(horizontal = 10.dp)
+            compact -> PaddingValues(8.dp)
+            else -> PaddingValues(start = 12.dp, end = 16.dp)
+        },
         progress = progress,
     ) { ink ->
-        Icon(icon, contentDescription = null, Modifier.size(if (compact) 24.dp else 20.dp), tint = ink)
-        if (!compact) Text(label, color = ink, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, Modifier.size(if (compact) 24.dp else 20.dp), tint = ink)
+        }
+        if (!compact || icon == null) {
+            Text(label, color = ink, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 

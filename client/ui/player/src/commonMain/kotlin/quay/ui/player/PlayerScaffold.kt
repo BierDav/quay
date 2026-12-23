@@ -1241,7 +1241,6 @@ private fun Timeline(
     val thumbnails = playback.thumbnails
     val draft = skips?.draft
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.toSize().toDpSize() }
-    val compact = window.width < CompactWidth
     Column(modifier.chromeHover(hud)) {
         skips?.note?.let { SkipNotePill(it, Modifier.padding(bottom = PreviewGap)) }
         if (draft?.endMs != null && thumbnails != null) {
@@ -1254,7 +1253,7 @@ private fun Timeline(
             verticalArrangement = Arrangement.spacedBy(ChipGap),
         ) {
             TimePill(position, duration, showRemaining, toggleTime)
-            if (skips?.tools == true && duration > 0) SkipTools(skips, compact)
+            if (skips?.tools == true && duration > 0) SkipTools(skips, window.width)
         }
         // The same gap however wide the HUD's margins grow.
         Spacer(Modifier.height(HudMarginWindowed))
@@ -1303,8 +1302,7 @@ private fun previewHeight(height: Dp, scrubbing: Boolean): Dp {
     return room.coerceIn(56.dp, 135.dp)
 }
 
-/** Below this width the skip tools leave out their words, and below this height the film is smaller. */
-private val CompactWidth = 600.dp
+/** Below this height the film is smaller. */
 private val CompactHeight = 480.dp
 private val FilmHeight = 72.dp
 private val FilmHeightCompact = 52.dp

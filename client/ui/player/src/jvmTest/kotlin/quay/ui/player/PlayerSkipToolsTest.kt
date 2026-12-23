@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -40,6 +41,9 @@ class PlayerSkipToolsTest {
         bed.play(this, fake, 500)
         for (label in listOf("Autoplay", "SkipDB tools")) onAllNodesWithText(label).fetchSemanticsNodes().single()
         assertTrue(onAllNodesWithText("Next episode").fetchSemanticsNodes().isEmpty())
+        fun top(label: String) = onNodeWithText(label).fetchSemanticsNode().boundsInRoot.top
+        assertEquals(top("Fit"), top("Fill screen"), "video sizes fit on one line")
+        assertEquals(top("0.75×"), top("2.0×"), "speeds fit on one line")
         bed.capture(this, "desktop-settings")
         onAllNodes(isToggleable())[1].performClick()
         bed.await(this, "the server has it") { bed.requests.isNotEmpty() }
@@ -273,6 +277,8 @@ class PlayerSkipToolsTest {
             press(Key.Enter)
             bed.play(this, fake, 6_000)
             assertEquals("Try it", focusedLabel(), "and stays there")
+            fun top(label: String) = onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot.top
+            assertEquals(top("Try it"), top("Cancel"), "the editor fits on one line")
             bed.capture(this, "tv-skip-draft")
             press(Key.DirectionRight)
             assertEquals("Save", focusedLabel())

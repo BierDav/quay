@@ -202,7 +202,8 @@ private fun PlayerPanelSurface(
             .fillMaxHeight()
             .windowInsetsPadding(insets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
             .padding(12.dp)
-            .widthIn(max = 380.dp)
+            // Leave room for each group of size and speed choices on a single line.
+            .widthIn(max = if (panel == PlayerPanel.SETTINGS) 480.dp else 380.dp)
             .fillMaxWidth(CARD_MAX_SHARE)
             .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
             .graphicsLayer { translationX = direction * resisted(drag, resistance) }
