@@ -13,7 +13,7 @@ namespace Quay.Host;
 internal sealed class Program : NUIApplication
 {
     private ComposeHost? _host;
-    private PlayerBridge? _player;
+    private IScenePlayer? _player;
     private NativeScene? _scene;
     private TextLabel? _message;
 
@@ -24,7 +24,7 @@ internal sealed class Program : NUIApplication
         try
         {
             NativeLibraries.Install();
-            _player = new PlayerBridge(() => TizenMediaBackend.ForWindow(window), Log.Warn);
+            _player = new AwakePlayer(new PlayerBridge(() => TizenMediaBackend.ForWindow(window), Log.Warn), new ScreenSaver().HoldOff);
             var textInput = new TextInput(() => new TizenTextField(window));
             var services = new SceneServices(_player, Exit, textInput);
             var directories = Current.DirectoryInfo;
