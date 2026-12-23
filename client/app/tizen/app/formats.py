@@ -17,8 +17,8 @@ import tv
 from playback import playing, position
 
 CLIPS = {  # seconds, what the person should notice
-    "eac3": (28, "Du hörst nacheinander „Vorne links“, „Mitte“, „Vorne rechts“, „Hinten rechts“, „Hinten links“ und einen tiefen Ton, jedes Mal leuchtet das passende Feld gelb."),
-    "ac3": (28, "Dasselbe noch einmal: Du hörst wieder alle Namen und den tiefen Ton, passend zum gelben Feld."),
+    "eac3": (28, "Du hörst nacheinander „Vorne links“, „Mitte“, „Vorne rechts“, „Hinten rechts“, „Hinten links“, jedes Mal leuchtet das passende Feld gelb; der tiefe Ton am Schluss darf über die Lautsprecher des Fernsehers fehlen."),
+    "ac3": (28, "Dasselbe noch einmal: Du hörst wieder alle fünf Namen, passend zum gelben Feld."),
     "hdr10-1080": (26, "Du siehst bunte Felder, und jedes hat die Farbe, die darin steht: „ROT“ ist kräftig rot und nicht braun, und die weißen Felder werden nach rechts immer heller."),
     "hdr10-2160": (26, "Dasselbe Bild in 4K: wieder kräftige, richtige Farben, und der weiße Balken unten wandert, ohne zu ruckeln."),
     "mixed": (60, "Eine Zahl zählt jede Sekunde weiter und es piept dazu; die Farbe wechselt ein paarmal zwischen Orange (H.264) und Blau (HEVC), ohne schwarzes Bild und ohne Pause."),

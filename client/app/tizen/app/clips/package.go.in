@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,10 @@ func TestPackageClips(t *testing.T) {
 		master, err := MasterFor(bytes.NewReader(whole), SurroundOnly, false)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !strings.HasPrefix(name, "mixed") {
+			// One thing at a time: only "mixed" has the picture in H.264 too.
+			master = regexp.MustCompile(`#EXT-X-STREAM-INF:[^\n]*\nfallback\.m3u8\n`).ReplaceAll(master, nil)
 		}
 		if err := os.WriteFile(file, master, 0o600); err != nil {
 			t.Fatal(err)

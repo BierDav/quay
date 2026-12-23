@@ -2,6 +2,7 @@
 """Makes short films with invented pictures and sound, to see on a TV which formats it plays. Needs numpy, pillow and ffmpeg.
 
   make.py <new folder>        sources: *.mp4, which package.go.in then puts into the form that Quay's server makes. make.sh does both.
+                              A clip that is there already stays.
 
 surround   HEVC 8 bit with E-AC-3 5.1 or AC-3 5.1: one speaker after the other says its name
 hdr10      HEVC Main 10 with HDR10's metadata, 1080p and 4K: fields that say their colour, brighter and brighter white, a ramp of grey
@@ -191,8 +192,11 @@ def hevc(extra="", *, crf=20, form="yuv420p"):
 
 
 def make(folder):
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    want = lambda name: not (folder / f"{name}.mp4").exists()
     for name, codec in (("eac3", "E-AC-3"), ("ac3", "AC-3")):
+        if not want(name):
+            continue
         title = {"eac3": "Dolby Digital Plus 5.1", "ac3": "Dolby Digital 5.1"}[name]
         sound = surround_sound(title.replace("5.1", "fünf punkt eins"), folder)
         pictures = [p for p in surround_pictures(f"{title} · {codec}")]
@@ -201,6 +205,8 @@ def make(folder):
         ffmpeg(*raw((1920, 1080), "rgb24"), *pcm(sound, folder / "sound.raw"), "-map", "0:v", "-map", "1:a", "-vf", "scale=out_color_matrix=bt709:out_range=tv",
                *hevc(), *SDR, "-c:a", name, "-b:a", "640k", folder / f"{name}.mp4", feed=feed)
     for name, size in (("hdr10-1080", (1920, 1080)), ("hdr10-2160", (3840, 2160))):
+        if not want(name):
+            continue
         seconds = 26
         # The mastering screen: P3, 1000 nits at the most.
         light = ":hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:max-cll=1000,120" \
@@ -210,11 +216,13 @@ def make(folder):
                "-c:a", "aac", "-b:a", "160k", folder / f"{name}.mp4", feed=hdr_frames(*size, seconds))
     # The second is only there for its small rendition, which package.go.in puts beside the first one's large one.
     for name, text, colour in (("mixed", "HEVC 1080p", (20, 60, 150)), ("mixed-small", "H.264 720p", (170, 80, 10))):
+        if not want(name):
+            continue
         seconds = 60
         ffmpeg(*raw((1920, 1080), "rgb24"), *pcm(beeps(seconds), folder / "sound.raw"), "-map", "0:v", "-map", "1:a", "-vf", "scale=out_color_matrix=bt709:out_range=tv",
                *hevc(":vbv-maxrate=5500:vbv-bufsize=5500", crf=18), *SDR, "-c:a", "aac", "-b:a", "160k", folder / f"{name}.mp4",
                feed=(p.tobytes() for p in mixed_pictures(text, colour, (1920, 1080), seconds)))
-    (folder / "sound.raw").unlink()
+    (folder / "sound.raw").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
