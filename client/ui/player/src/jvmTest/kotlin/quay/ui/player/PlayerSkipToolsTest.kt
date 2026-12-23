@@ -289,6 +289,26 @@ class PlayerSkipToolsTest {
         }
 
     @Test
+    fun `a TV shows both timestamps and every action when editing long credits`() =
+        runDesktopComposeUiTest(960, 540, testTimeout = 6.minutes) {
+            bed.durationMs = 2 * 60 * 60_000L
+            bed.settings(autoplay = false, skipTools = true)
+            bed.skip("outro", bed.durationMs - 90_000, bed.durationMs, source = "manual")
+            val fake = bed.show(this, atMs = bed.durationMs - 60_000, tv = true)
+            press(Key.DirectionUp)
+            bed.play(this, fake, 300)
+            tap("Edit credits")
+            tap("Start earlier")
+            bed.play(this, fake, 300)
+            bed.capture(this, "tv-skip-credits-edit")
+            val first = onNodeWithContentDescription("Try it").fetchSemanticsNode().boundsInRoot
+            val last = onNodeWithContentDescription("Cancel").fetchSemanticsNode().boundsInRoot
+            assertTrue(shows("Remove skip") && shows("Save") && shows("Save and contribute to SkipDB"))
+            assertEquals(first.top, last.top)
+            assertEquals(40f, last.width)
+        }
+
+    @Test
     fun `a mouse over the seeker sees where it would land`() = player {
         val fake = bed.show(this, atMs = START_MS)
         tapVideo()

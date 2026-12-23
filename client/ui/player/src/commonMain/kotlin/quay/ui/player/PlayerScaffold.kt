@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,8 +32,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +49,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1223,7 +1223,6 @@ private fun RowScope.PlayerTopBarButtons(
  * The time with the skip tools after it ([skips], if the profile turned them on), leaving [reserved] at the row's end
  * for what there is to skip, and the seeker below. While a skip is set, the film above them shows what it takes out.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Timeline(
     playback: PlayerPlayback,
@@ -1247,10 +1246,11 @@ private fun Timeline(
             val height = if (window.height < CompactHeight) FilmHeightCompact else FilmHeight
             SkipFilm(draft.startMs, draft.endMs, thumbnails, height, Modifier.padding(bottom = PreviewGap))
         }
-        FlowRow(
-            Modifier.keepsRemoteInRow(offersMore = reserved > 0.dp).fillMaxWidth().padding(end = reserved),
-            horizontalArrangement = Arrangement.spacedBy(ChipGap),
-            verticalArrangement = Arrangement.spacedBy(ChipGap),
+        // On narrow screens and at large font sizes, scroll to the focused tool instead of moving the row up.
+        Row(
+            Modifier.keepsRemoteInRow(offersMore = reserved > 0.dp).fillMaxWidth().padding(end = reserved)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(if (draft != null) 4.dp else ChipGap),
         ) {
             TimePill(position, duration, showRemaining, toggleTime)
             if (skips?.tools == true && duration > 0) SkipTools(skips, window.width)

@@ -3,11 +3,7 @@ package quay.ui.player
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -60,9 +56,8 @@ private class SkipToolAction(val label: String, val icon: ImageVector, val onCli
  * is set, that same chip goes on to mark its end and then to play it as it would be skipped, so one key on a remote
  * does it all. At a TV's [width] the editor keeps the action labels and drops their icons to fit in one row.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FlowRowScope.SkipTools(skips: PlayerSkips, width: Dp) {
+internal fun SkipTools(skips: PlayerSkips, width: Dp) {
     val draft = skips.draft
     val suggestion = skips.suggestion
     val here = skips.here
@@ -89,9 +84,8 @@ internal fun FlowRowScope.SkipTools(skips: PlayerSkips, width: Dp) {
 }
 
 /** What there is to do with a skip that is being set, after trying it out. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FlowRowScope.SkipDraftTools(skips: PlayerSkips, draft: SkipDraft, labelsOnly: Boolean) {
+private fun SkipDraftTools(skips: PlayerSkips, draft: SkipDraft, labelsOnly: Boolean) {
     val end = draft.endMs
     if (end != null) {
         if (draft.changed) {
@@ -108,15 +102,10 @@ private fun FlowRowScope.SkipDraftTools(skips: PlayerSkips, draft: SkipDraft, la
         }
     }
     val kind = draft.kind.label
-    LabelChip(kind, Icons.Rounded.SwapHoriz, skips::nextKind, description = "$kind, change what is skipped")
-    // On one line together, where the row wraps.
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(ChipGap),
-        verticalArrangement = Arrangement.spacedBy(ChipGap),
-    ) {
-        TimeStepper("Start", draft.startMs, move = skips::nudgeStart, setHere = skips::markStart)
-        if (end != null) TimeStepper("End", end, move = skips::nudgeEnd, setHere = skips::markEnd)
-    }
+    val swap = Icons.Rounded.SwapHoriz.takeUnless { labelsOnly }
+    LabelChip(kind, swap, skips::nextKind, description = "$kind, change what is skipped")
+    TimeStepper("Start", draft.startMs, move = skips::nudgeStart, setHere = skips::markStart)
+    if (end != null) TimeStepper("End", end, move = skips::nudgeEnd, setHere = skips::markEnd)
     if (draft.original?.manual == true) {
         LabelChip("Remove skip", Icons.Rounded.DeleteOutline, skips::remove, compact = true)
     }
@@ -143,7 +132,7 @@ private fun TimeStepper(
         StepperPart("$label $time, set it to where the video is", setHere) { ink ->
             Text(
                 "$label $time",
-                Modifier.padding(horizontal = 6.dp),
+                Modifier.padding(horizontal = 4.dp),
                 color = ink,
                 maxLines = 1,
                 style = MaterialTheme.typography.labelLarge,
