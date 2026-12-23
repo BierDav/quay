@@ -99,6 +99,8 @@ type Querier interface {
 	InsertFallbackEntries(ctx context.Context, arg InsertFallbackEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	InsertVideoArchive(ctx context.Context, arg InsertVideoArchiveParams) (int64, error)
+	// Players save their position every few seconds.
+	IsVideoWatched(ctx context.Context, arg IsVideoWatchedParams) (bool, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
 	ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, error)
 	ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error)
@@ -186,7 +188,7 @@ type Querier interface {
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	RemoveOldAvatars(ctx context.Context) error
 	RemoveUnusedImages(ctx context.Context) error
-	// Swaps in a package made again from the current one (with its bars cut out).
+	// Swaps in a package made again from the current one: with its bars cut out, or as HEVC.
 	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	// Archived packages do not count: the worker evicts them from S3 for room.

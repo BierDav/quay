@@ -176,6 +176,19 @@ func (s *Service) renewLease(
 	ctx context.Context, id, attempt uuid.UUID, every, lease time.Duration, claimed time.Time,
 	lost context.CancelCauseFunc, logger *slog.Logger,
 ) {
+	keepLease(ctx, func(ctx context.Context) (int64, error) {
+		return s.DB.Queries().ExtendPackagingLease(ctx, sqlcgen.ExtendPackagingLeaseParams{
+			LeaseSeconds: lease.Seconds(), ID: id, PackagingID: attempt,
+		})
+	}, every, lease, claimed, lost, logger.With("video_id", id))
+}
+
+// keepLease is renewLease for any claim: extend renews it and returns 0 once
+// another worker holds it.
+func keepLease(
+	ctx context.Context, extend func(context.Context) (int64, error), every, lease time.Duration, claimed time.Time,
+	lost context.CancelCauseFunc, logger *slog.Logger,
+) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	confirmed := claimed.Add(lease - every)
@@ -186,7 +199,7 @@ func (s *Service) renewLease(
 		case <-ctx.Done():
 			return
 		case <-expiry.C:
-			logger.Warn("packaging lease ran out before it could be renewed", "video_id", id)
+			logger.Warn("packaging lease ran out before it could be renewed")
 			lost(errLeaseLost)
 			return
 		case <-ticker.C:
@@ -199,23 +212,21 @@ func (s *Service) renewLease(
 			deadline = confirmed
 		}
 		callCtx, cancel := context.WithDeadline(ctx, deadline)
-		count, err := s.DB.Queries().ExtendPackagingLease(callCtx, sqlcgen.ExtendPackagingLeaseParams{
-			LeaseSeconds: lease.Seconds(), ID: id, PackagingID: attempt,
-		})
+		count, err := extend(callCtx)
 		cancel()
 		switch {
 		case err != nil:
 			if ctx.Err() == nil {
-				logger.Warn("could not extend packaging lease", "video_id", id, "error", err)
+				logger.Warn("could not extend packaging lease", "error", err)
 			}
 		case count == 0:
-			logger.Warn("packaging lease was lost", "video_id", id)
+			logger.Warn("packaging lease was lost")
 			lost(errLeaseLost)
 			return
 		case time.Now().After(confirmed):
 			// The renewal went through, but this job may have run past the
 			// lease it knew of meanwhile; another worker may hold the claim.
-			logger.Warn("packaging lease was renewed too late", "video_id", id)
+			logger.Warn("packaging lease was renewed too late")
 			lost(errLeaseLost)
 			return
 		default:
@@ -367,6 +378,7 @@ type probeStream struct {
 	Width         int
 	Height        int
 	PixFmt        string "json:\"pix_fmt\""
+	FrameRate     string `json:"avg_frame_rate"`
 	ColorTransfer string `json:"color_transfer"`
 	SideData      []struct {
 		Type string "json:\"side_data_type\""

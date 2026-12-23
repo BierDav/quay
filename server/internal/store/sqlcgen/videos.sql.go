@@ -1111,9 +1111,9 @@ func (q *Queries) RemoveMediaCleanup(ctx context.Context, objectKey string) erro
 }
 
 const replaceVideoPackage = `-- name: ReplaceVideoPackage :execrows
-UPDATE videos SET s3_prefix = $8, package_bytes = $2, duration_seconds = $3,
-    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
-WHERE id = $1 AND state = 'ready' AND s3_prefix = $9
+UPDATE videos SET s3_prefix = $9, package_bytes = $2, duration_seconds = $3,
+    video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = $8, updated_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $10
 `
 
 type ReplaceVideoPackageParams struct {
@@ -1124,11 +1124,12 @@ type ReplaceVideoPackageParams struct {
 	Audio           model.TrackList
 	Subtitles       model.TrackList
 	Crop            *model.VideoCrop
+	CropCheckedAt   *time.Time
 	NewPrefix       *string
 	OldPrefix       *string
 }
 
-// Swaps in a package made again from the current one (with its bars cut out).
+// Swaps in a package made again from the current one: with its bars cut out, or as HEVC.
 func (q *Queries) ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, replaceVideoPackage,
 		arg.ID,
@@ -1138,6 +1139,7 @@ func (q *Queries) ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPacka
 		arg.Audio,
 		arg.Subtitles,
 		arg.Crop,
+		arg.CropCheckedAt,
 		arg.NewPrefix,
 		arg.OldPrefix,
 	)

@@ -65,6 +65,9 @@ type Service struct {
 	// would upload a pack twice, restore a package twice, evict one the other
 	// is restoring, or delete files a restore just wrote back.
 	PackageOnly bool
+	// VAAPIDevice is the graphics chip RunConverter encodes on, such as
+	// /dev/dri/renderD128; empty encodes on the processor.
+	VAAPIDevice string
 	// FragmentScratch holds the staged opening and the current HLS output.
 	FragmentScratch string
 

@@ -93,6 +93,26 @@ func (q *Queries) FinishConversion(ctx context.Context, arg FinishConversionPara
 	return result.RowsAffected(), nil
 }
 
+const isVideoWatched = `-- name: IsVideoWatched :one
+SELECT EXISTS (
+    SELECT 1 FROM progress WHERE title_id = $1 AND episode_id IS NOT DISTINCT FROM $2::uuid
+      AND updated_at > now() - interval '3 minutes'
+)
+`
+
+type IsVideoWatchedParams struct {
+	TitleID   uuid.UUID
+	EpisodeID *uuid.UUID
+}
+
+// Players save their position every few seconds.
+func (q *Queries) IsVideoWatched(ctx context.Context, arg IsVideoWatchedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isVideoWatched, arg.TitleID, arg.EpisodeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const releaseConversion = `-- name: ReleaseConversion :exec
 UPDATE video_conversions SET attempts = attempts - 1, lease_id = NULL, lease_until = NULL
 WHERE video_id = $1 AND lease_id = $2::uuid

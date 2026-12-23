@@ -293,6 +293,11 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
 	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
+	if cfg.Role == config.WorkerRoleConvert {
+		videos.VAAPIDevice = cfg.VAAPIDevice
+		videos.RunConverter(ctx, cfg.ScratchDir, logger)
+		return nil
+	}
 	var background sync.WaitGroup
 	if !packageOnly {
 		background.Go(telemetry.Guarded(func() { skipdb.Run(ctx, s, logger) }))

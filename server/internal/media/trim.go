@@ -167,7 +167,8 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 	prefix := videoPrefix(video.ID) + "/" + uuid.NewString()
 	bytes, err := s.publishFiles(ctx, packageDir, prefix, nil, nil)
 	if err == nil {
-		err = s.swapPackage(ctx, video, prefix, bytes, out, &stored)
+		checked := time.Now()
+		err = s.swapPackage(ctx, video, prefix, bytes, out, &stored, &checked, nil)
 	}
 	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -181,21 +182,29 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 
 // swapPackage replaces a video's package with one made again from it, and
 // schedules the old package and its archived pack for deletion. The archive
-// worker then archives the new package.
-func (s *Service) swapPackage(ctx context.Context, video sqlcgen.Video, prefix string, bytes int64, out sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop) error {
+// worker then archives the new package. also, when set, runs in the same transaction.
+func (s *Service) swapPackage(
+	ctx context.Context, video sqlcgen.Video, prefix string, bytes int64, out sqlcgen.FinishPackagedVideoParams,
+	crop *model.VideoCrop, cropChecked *time.Time, also func(context.Context, *sqlcgen.Queries) error,
+) error {
 	return s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		if _, err := q.LockVideo(ctx, video.ID); err != nil {
 			return err
 		}
 		count, err := q.ReplaceVideoPackage(ctx, sqlcgen.ReplaceVideoPackageParams{
 			ID: video.ID, NewPrefix: &prefix, OldPrefix: video.S3Prefix, PackageBytes: bytes,
-			DurationSeconds: out.DurationSeconds, Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles, Crop: crop,
+			DurationSeconds: out.DurationSeconds, Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles, Crop: crop, CropCheckedAt: cropChecked,
 		})
 		if err != nil {
 			return err
 		}
 		if count != 1 {
 			return ErrPackageChanged
+		}
+		if also != nil {
+			if err := also(ctx, q); err != nil {
+				return err
+			}
 		}
 		if err := q.RemoveFallback(ctx, video.ID); err != nil {
 			return err
