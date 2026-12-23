@@ -62,6 +62,26 @@ class PlaybackTest(unittest.TestCase):
         self.test.play = missing_frames
         self.assertFalse(self.test.go())
 
+    def test_without_raw_video_the_pictures_are_unknown_and_the_rest_counts(self):
+        full, small = film(), dict(film(), rect="Rect 1216,656 640x360")
+        full["tv"], small["tv"] = ({"visible": True, "rawVideo": False} for _ in range(2))
+        picture = dict(window="1920x1080", clearInRect=1, keyboardOnTop=False, messageOnTop=None, video="missing: not supported")
+        self.assertIsNone(playback.no_pictures(film()))
+        for name, clear, visible, docked in (("good", 1, True, True), ("covered", 0.5, True, False), ("hidden", 1, False, False)):
+            with self.subTest(name):
+                self.test.report["checks"] = []
+                self.test.unseen = playback.no_pictures(full)
+                small["tv"]["visible"] = visible
+                self.test.shot.side_effect = [picture, dict(picture, clearInRect=clear), picture]
+                self.test.player = Mock(return_value=full)
+                self.test.wait = Mock(side_effect=[small, full])
+                self.test.dock()
+                self.assertEqual([c["ok"] for c in self.test.report["checks"]], [docked, None, True])
+                self.assertEqual(self.test.report["checks"][1]["detail"], "the TV does not support raw video")
+
+    def test_missing_frames_fail_where_the_tv_supports_them(self):
+        self.assertFalse(self.test.in_picture({"video": "missing: timed out"})[0])
+
     def test_missing_player_during_cleanup(self):
         self.test.player = Mock(side_effect=[{}, {}])
         self.test.wait = Mock(side_effect=[film(), playback.Stopped("playback stopped")])

@@ -68,6 +68,11 @@ def paused(player):
     return player.get("phase") == "Ready" and not player["playWhenReady"] and not player["buffering"]
 
 
+def no_pictures(player):
+    """Why this TV can give no picture of any video, or None. Such a TV can still play it."""
+    return "the TV does not support raw video" if (player.get("tv") or {}).get("rawVideo") is False else None
+
+
 def size(player, window):
     """The share of the window that the video has."""
     rect = player.get("rect", "")
@@ -84,6 +89,7 @@ class Playback:
         self.options, self.folder = options, options.folder.resolve()
         self.report = {"title": options.title, "checks": [], "keys": [], "samples": [], "pictures": {}, "states": {}}
         self.run, self.window, self.clock = None, "1920x1080", time.monotonic()
+        self.unseen = None
 
     # A key is never sent twice: when only its answer got lost, a second one would do something else.
     def ask(self, path, **query):
@@ -155,6 +161,10 @@ class Playback:
         second = self.video(f"{name}-2")
         return (difference(first, second), min(spread(first), spread(second))) if first and second else (None, None)
 
+    def in_picture(self, info):
+        """Whether the video is in this picture of the app: result and detail of a check."""
+        return (None, self.unseen) if self.unseen else (info["video"].startswith("put into"), info["video"])
+
     def require_idle(self):
         # Tizen has no automatic previews. Even a paused or short video belongs to the viewer.
         if self.player("before"):
@@ -189,14 +199,15 @@ class Playback:
         time.sleep(4.5)  # until the controls have gone
         self.frames()
         self.nothing_over_it()
+        self.unseen = no_pictures(self.player())
         difference_playing, contrast = self.two("1-video", 3)
         if difference_playing is None:
-            self.check("a. the TV's player gives pictures of the video", None, str(self.report["pictures"]["1-video-1"]))
+            self.check("a. the TV's player gives pictures of the video", None, self.unseen or str(self.report["pictures"]["1-video-1"]))
         else:
             self.check("a. the TV's player gives pictures of the video", contrast > 24, f"{self.report['pictures']['1-video-1']}")
             self.check("a. two pictures, seconds apart, differ", difference_playing > 0.02, f"{difference_playing:.1%} of the picture")
         info = self.shot("2-playing", width=1280)
-        self.check("a. put together with the app's own picture", info["video"].startswith("put into"), info["video"])
+        self.check("a. put together with the app's own picture", *self.in_picture(info))
 
         self.key("Pause")
         self.wait("paused", paused)
@@ -205,7 +216,7 @@ class Playback:
         moved = position(self.player()) - still
         self.check("pause: the position stands", abs(moved) < 200, f"{moved} ms")
         self.check("pause: two visible pictures are the same", None if same is None else same < 0.01 and contrast > 24,
-                   "" if same is None else f"{same:.1%} differs, contrast {contrast}")
+                   (self.unseen or "") if same is None else f"{same:.1%} differs, contrast {contrast}")
         self.shot("4-paused", width=1280)
 
         self.back_past_the_beginning()
@@ -281,9 +292,10 @@ class Playback:
         time.sleep(1)
         info = self.shot("6-docked", width=1280)
         self.check("docked, it plays on in its place",
-                   info["video"].startswith("put into") and info["clearInRect"] > 0.98
-                   and (at.get("tv") or {}).get("visible") is True and not info["keyboardOnTop"] and not info["messageOnTop"],
-                   f"{at['rect']}, {info['clearInRect']:.1%} see-through, {info['video']}")
+                   info["clearInRect"] > 0.98 and (at.get("tv") or {}).get("visible") is True
+                   and not info["keyboardOnTop"] and not info["messageOnTop"],
+                   f"{at['rect']}, {info['clearInRect']:.1%} see-through, the player's display is visible: {(at.get('tv') or {}).get('visible')}")
+        self.check("docked, the video is in the picture", *self.in_picture(info))
         # From the title's page to Home, and there back to the player. While one is docked, Back never leaves the app.
         for _ in range(4):
             if size(self.player(), self.window) == 1:
@@ -354,6 +366,8 @@ class Playback:
                 (self.folder / "log.txt").write_bytes(self.ask("/log", lines=400)[0])
             except OSError as e:
                 print(f"no log: {e}")
+        if self.unseen:
+            print(f"No picture proves that the video shows: {self.unseen}. Look at the panel.")
         return "endMs" in self.report and all(c["ok"] is True for c in self.report["checks"])
 
 
