@@ -206,7 +206,8 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   `ffprobe` and `ffmpeg` read the upload with range requests from S3 (the
   chunks served on the loopback interface, or a short-lived internal S3 URL
   for an upload from before chunks), so the worker's scratch only holds the
-  output.
+  output. A segment's space there is given back as soon as it is stored, so a
+  film may be larger than the scratch volume.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
   metadata kept). FFmpeg 5.1 does not signal Dolby Vision in HLS segments, so
   such a film plays its HDR10 or HLG base layer. Anything else is encoded to
