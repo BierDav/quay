@@ -200,7 +200,7 @@ internal static class Program
         See("library-3-film");
 
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
-        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8?surround=only" }));
         for (var second = 600; second < 620; second++) Plays(second);
         Heard();
         See("library-4-playing");

@@ -465,7 +465,17 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     }
 }
 
+private const val FILM = "https://stream.example.test/film.m3u8"
 private val full get() = "0 0 $width $height"
+
+/** The film's page from Home, after the player closed. */
+private fun openFilmAgain(tv: Tv) {
+    tv.open("Home")
+    tv.goTo("More", listOf(Key.DirectionRight))
+    tv.press(Key.Enter)
+    tv.waitForText("A hacker learns the truth.")
+    tv.waitFor("focus on Continue watching") { "Continue watching" in tv.focused() }
+}
 
 /** The player, from the film's page on, which is open. */
 @Suppress("LongMethod") // One thing after the other.
@@ -474,7 +484,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open https://stream.example.test/film.m3u8") { "asked: ${player.asked}" }
+        check(player.asked.first() == "open $FILM?surround=only") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -541,15 +551,27 @@ private fun playing(tv: Tv) {
         val stopped = player.positionMs
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen && player.place == "" }
-        tv.open("Home")
-        tv.goTo("More", listOf(Key.DirectionRight))
-        tv.press(Key.Enter)
-        tv.waitForText("A hacker learns the truth.")
-        tv.waitFor("focus on Continue watching") { "Continue watching" in tv.focused() }
+        openFilmAgain(tv)
         tv.press(Key.Enter)
         tv.waitFor("film where it was") { player.playing && player.positionMs > stopped - 10_000 }
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
+    }
+    page(tv, "a TV that fails on surround sound gets stereo, from then on at once", null) {
+        val opened = { player.asked.filter { it.startsWith("open ") } }
+        player.stereoOnly = true
+        val before = opened().size
+        for (streams in listOf(listOf("open $FILM?surround=only", "open $FILM"), listOf("open $FILM"))) {
+            val already = opened().size
+            openFilmAgain(tv)
+            tv.press(Key.Enter)
+            tv.waitFor("film in stereo") { player.playing && player.positionMs > 0 }
+            expect(streams, opened().drop(already), "streams")
+            tv.media("XF86AudioStop")
+            tv.waitFor("closed player") { !player.isOpen }
+        }
+        expect(before + 3, opened().size, "streams in all")
+        player.stereoOnly = false
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }
