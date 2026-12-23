@@ -110,4 +110,32 @@ func TestRestoreSparesRecentlyPlayedPackages(t *testing.T) {
 	if !isEvicted(next) || isEvicted(old) {
 		t.Fatalf("over the limit: evicted next %v, old %v; want next (played first)", isEvicted(next), isEvicted(old))
 	}
+
+	// The cache limit counts packages alone, not the room an upload needs.
+	service.Limit, service.CacheLimit = 10_000, 1500
+	title, err := q.UpsertTitle(ctx, sqlcgen.UpsertTitleParams{
+		Kind: model.TitleKindMovie, TmdbID: 9010, OriginalTitle: "Film", OriginalLanguage: "en", Genres: model.LocalizedTextList{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, `INSERT INTO videos (title_id, state, size_bytes, file_name)
+		VALUES ($1, 'uploading', 3000, 'large.mkv')`, title.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.evictFor(ctx, 0, uuid.Nil, time.Time{}, logger); err != nil || isEvicted(old) {
+		t.Fatalf("an upload within the storage limit emptied the cache: %v", err)
+	}
+	if fits, err = service.evictFor(ctx, 1000, next, spare, logger); err != nil || fits {
+		t.Fatalf("restore past the cache limit: fits %v, error %v; want no room", fits, err)
+	}
+	if _, err = db.Pool().Exec(ctx, `UPDATE video_archives SET evicted_at = NULL WHERE video_id = $1`, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.evictFor(ctx, 0, uuid.Nil, time.Time{}, logger); err != nil {
+		t.Fatal(err)
+	}
+	if !isEvicted(next) || isEvicted(old) {
+		t.Fatalf("over the cache limit: evicted next %v, old %v; want next (played first)", isEvicted(next), isEvicted(old))
+	}
 }

@@ -291,8 +291,8 @@ func assertBackfilledPackageRestores(t *testing.T, f *liveFixture, id uuid.UUID,
 	if restored, err := f.service.restoreNext(f.ctx, f.logger); err != nil || !restored {
 		t.Fatalf("restore backfilled package: %t, %v", restored, err)
 	}
-	if hot, err := q.HotMediaBytes(f.ctx); err != nil || hot != total {
-		t.Fatalf("hot media bytes: %d, want %d: %v", hot, total, err)
+	if hot, err := q.HotMediaBytes(f.ctx); err != nil || hot.Total != total || hot.Packages != total {
+		t.Fatalf("hot media bytes: %+v, want %d: %v", hot, total, err)
 	}
 	before = archive.reads.Load()
 	assertFallbackRange(t, f, playback, token)

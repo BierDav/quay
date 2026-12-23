@@ -289,7 +289,7 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	packageOnly := cfg.Role == config.WorkerRolePackage
-	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit, PackageOnly: packageOnly}
+	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit, CacheLimit: cfg.CacheLimit, PackageOnly: packageOnly}
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
