@@ -416,6 +416,22 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     val player = tv.player
     // The credits are the last 20 seconds: nobody marked them.
     val beforeCredits = DURATION_MS - 21_000
+    page(tv, "a TV that fails on surround sound gets stereo, from then on at once", "Home") {
+        tv.goTo("Harbour", listOf(Key.DirectionDown))
+        tv.press(Key.Enter)
+        tv.waitForText("Low tide")
+        tv.goTo("High tide", listOf(Key.DirectionDown))
+        val before = player.opened
+        player.stereoOnly = true
+        tv.press(Key.Enter)
+        tv.waitFor("episode in stereo") { player.opened == before + 2 && player.playing && player.positionMs > 0 }
+        val streams = player.asked.filter { it.startsWith("open ") }.drop(before)
+        expect(listOf("open $FILM?surround=only", "open $FILM"), streams, "streams")
+        tv.media("XF86AudioStop")
+        tv.waitFor("closed player") { !player.isOpen }
+        tv.back()
+        // The next page counts the streams: one for each episode, in stereo.
+    }
     page(tv, "in the credits, the next episode starts by itself", "Home") {
         tv.goTo("Harbour", listOf(Key.DirectionDown))
         tv.press(Key.Enter)
@@ -557,21 +573,29 @@ private fun playing(tv: Tv) {
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
     }
-    page(tv, "a TV that fails on surround sound gets stereo, from then on at once", null) {
-        val opened = { player.asked.filter { it.startsWith("open ") } }
-        player.stereoOnly = true
+    val opened = { player.asked.filter { it.startsWith("open ") } }
+
+    /** Plays the film again, with [trouble] once it is open, until it went on in stereo. [streams] is what the player gets. */
+    fun again(vararg streams: String, trouble: () -> Unit = {}) {
         val before = opened().size
-        for (streams in listOf(listOf("open $FILM?surround=only", "open $FILM"), listOf("open $FILM"))) {
-            val already = opened().size
-            openFilmAgain(tv)
-            tv.press(Key.Enter)
-            tv.waitFor("film in stereo") { player.playing && player.positionMs > 0 }
-            expect(streams, opened().drop(already), "streams")
-            tv.media("XF86AudioStop")
-            tv.waitFor("closed player") { !player.isOpen }
+        openFilmAgain(tv)
+        tv.press(Key.Enter)
+        tv.waitFor("film") { opened().size > before }
+        trouble()
+        tv.waitFor("film that plays from the last stream") { opened().size == before + streams.size && player.playing }
+        expect(streams.map { "open $it" }, opened().drop(before), "streams")
+        tv.media("XF86AudioStop")
+        tv.waitFor("closed player") { !player.isOpen }
+    }
+    page(tv, "a film that stands still with surround sound goes on in stereo", null) {
+        again("$FILM?surround=only", FILM) {
+            tv.waitFor("playing film") { player.playing }
+            player.starves = true
+            tv.frames(15_000 / FRAME_MS) // as long as the session waits; more under QEMU
+            tv.waitFor("second stream") { opened().last() == "open $FILM" }
+            player.starves = false
         }
-        expect(before + 3, opened().size, "streams in all")
-        player.stereoOnly = false
+        again(FILM)
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }
