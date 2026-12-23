@@ -73,7 +73,7 @@ import quay.ui.shared.ForwardHistory
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuayRail
 import quay.ui.shared.QuaySession
-import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.restore.uiStateKey
@@ -218,7 +218,7 @@ fun main(args: Array<String>) {
                                 DesktopSignIn(auth, desktopAuth, scope)
 
                             is DesktopAuthState.SignedIn -> {
-                                val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
+                                val viewModel = homeViewModel(profileHost.libraryRepository)
                                 val profiles by desktopAuth.profiles.collectAsStateWithLifecycle()
                                 val profileActions = remember(scope) { desktopAuth.actions(scope) }
                                 val session = QuaySession(
