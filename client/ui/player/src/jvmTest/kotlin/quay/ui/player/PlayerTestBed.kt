@@ -91,6 +91,9 @@ internal class PlayerTestBed : AutoCloseable {
     /** Whether the server has thumbnails of the video. */
     var hasThumbnails = true
 
+    /** Duration reported when the player opens the first episode. */
+    var durationMs = DURATION_MS
+
     /** The episode the player went on to. */
     var advanced: PlaybackRequest? = null
         private set
@@ -208,7 +211,7 @@ internal class PlayerTestBed : AutoCloseable {
         waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.engine.sessions.isNotEmpty() }
         waitForIdle()
         mainClock.autoAdvance = false
-        fake.shown.ready(DURATION_MS)
+        fake.shown.ready(durationMs)
         // The setting, the skips and the thumbnails come from the database and the server, off the test's clock.
         repeat(SETTLE_ROUNDS) {
             Thread.sleep(SETTLE_MS)
