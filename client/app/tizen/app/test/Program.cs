@@ -249,11 +249,11 @@ internal static class Program
         Check("in front again, the sync is on", Wait(() => Streams() == 1));
     }
 
-    private static void Plays(int second)
+    private static void Plays(int second, bool playing = true)
     {
         _scene.SetPlayerState(new ScenePlayerState
         {
-            RequestId = Host.Playing!.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = true, VideoWidth = 1920, VideoHeight = 1080,
+            RequestId = Host.Playing!.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = playing, VideoWidth = 1920, VideoHeight = 1080,
             PositionMs = second * 1000, DurationMs = 7_200_000, CommandId = Host.LastCommand,
         });
         Frame();
@@ -314,7 +314,10 @@ internal static class Program
         Check("the server gets what the older version left", Wait(() => Uploaded(750)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Play();
-        Check($"... which goes on from second {Host.Playing!.PositionMs / 1000}", Host.Playing.PositionMs == 750_000);
+        // A film that goes on somewhere opens paused, and moves there once it is open.
+        Plays(0, playing: false);
+        Wait(() => Host.Sought != null);
+        Check($"... which goes on from second {Host.Sought / 1000}", Host.Sought == 750_000);
         Plays(800);
         Heard();
         Stop();
@@ -528,6 +531,8 @@ internal static class Program
 
         /// <summary>How the player was opened, until it is closed. The scene hears from it only what the test says.</summary>
         public PlayerCommand? Playing { get; private set; }
+        /// <summary>Where the app last moved it to.</summary>
+        public long? Sought { get; private set; }
         public long LastCommand { get; private set; }
         public PlayerCommandType LastType { get; private set; }
 
@@ -549,7 +554,8 @@ internal static class Program
         public void Player(PlayerCommand command)
         {
             (LastCommand, LastType) = (command.CommandId, command.Type);
-            if (command.Type == PlayerCommandType.Open) Playing = command;
+            if (command.Type == PlayerCommandType.Open) (Playing, Sought) = (command, null);
+            if (command.Type == PlayerCommandType.Seek) Sought = command.PositionMs;
             if (command.Type == PlayerCommandType.Close) Playing = null;
         }
 
