@@ -400,9 +400,9 @@ places in a copy that only it compiles (`WORKAROUNDS` in `eng/adapt-sources.py`)
 
 | Pattern | Places | What happens |
 |---|---|---|
-| function reference passed as a `fun interface`: `flow.collect(keeper::setStack)` | core/player `PlaybackTelemetry.kt:47`, ui/shared `restore/UiStateKeeper.kt:307`, ui/player `ConnectPlayerReceiver.kt:116`, `PlayerRestore.kt:27` | does not compile |
+| function reference passed as a `fun interface`: `flow.collect(keeper::setStack)` | core/player `PlaybackTelemetry.kt:47`, ui/shared `restore/UiStateKeeper.kt:308`, ui/player `ConnectPlayerReceiver.kt:116`, `PlayerRestore.kt:27` | does not compile |
 | suspend lambda in the arguments of `this(…)` | ui/shared `connect/ConnectServer.kt:43` | does not compile |
-| function reference passed as a suspend function: `flow.onEach(writer::reconcile)` | ui/shared `screens/TitleActions.kt:127` | silent: `NotImplementedError` when it runs, on every page |
+| function reference passed as a suspend function: `flow.onEach(writer::reconcile)` | ui/shared `screens/TitleActions.kt:120` | silent: `NotImplementedError` when it runs, on every page |
 | suspend override with a type parameter of its own that drops a generic result: `override suspend fun <R> withAllConnections(action: suspend (…) -> R) { write { action(it, …) } }` ([tmyt/dotkt#2678](https://github.com/tmyt/dotkt/issues/2678)) | core/data `sync/QuayConnectionFactory.nonWeb.kt` (`ClosingRoomPool`), and PowerSync's `RoomConnectionPool` | does not compile |
 | suspend lambda (`withContext`, `async`, `mapLatest`, …) that ends in a call or property declared `T?`, when the function around it returns another type | none at the moment; it was in ui/shared `connect/ConnectControls.kt` | silent: the result is cast to the return type of the function around it, `InvalidCastException` |
 
