@@ -49,7 +49,12 @@ that way, as an armel library inside Tizen 9's .NET 6.0.9, **under qemu only**. 
 - **The TV is most likely armel:** 32-bit ARM with the soft-float calling convention (`ld-linux.so.3`). SkiaSharp's
   library for Tizen is built that way. Hard-float libraries (`linux-arm`, armhf) cannot be loaded there. Every native
   library must be soft-float and need glibc 2.30 or older.
-- **Still open: garbage collection with both runtimes in one process on armel.** Stress tests have not settled it.
+- **Garbage collection with both runtimes in one process on armel: settled on a TV.** 0.3.0 died at random there, such as on the page with
+  the sign-in code after 4 s to 3 minutes: both runtimes stop their threads with the same signal, and the TV's CoreCLR crashes when it gets
+  it on a thread of the library's. QEMU has another build of CoreCLR and never showed it. The library now uses a signal of its own; the
+  reasons are in dotktx.compose.tizen, docs/clr-notes.md, "Two .NET runtimes in one process".
+- **Still open: a null dereference in the library ends the app on a TV** instead of becoming an exception, because the TV's kernel lets
+  nobody but CoreCLR handle it.
 - **Publish with .NET 11 and its compiler (ilc) 11.0.1 or newer.** ilc 10.0.x crashes on `DotKtX.Coroutines`. A program built with
   ilc 11.0.0 ends with SIGTRAP when it compares two maps (dotnet/runtime#136073, a .NET bug), which every
   `MutableStateFlow` with a map does at each update; Quay has 12 of those. `eng/NativeAot.targets` asks for 11.0.1 and fails the
