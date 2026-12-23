@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading.Tasks;
 using DotKtX.Compose.Tizen.Host;
@@ -17,6 +19,11 @@ internal sealed class TestPlayer : IScenePlayer
     private readonly Stalls _stalls = new();
     private readonly Func<string, string> _way;
     private int _buffering = -1, _streamChanges;
+    private volatile IReadOnlyList<string>? _variants;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+
+    /// <summary>The request of a video that the test opens, not the scene.</summary>
+    public const int Ours = int.MaxValue;
 
     /// <param name="way">the address that a film opens from instead of its own</param>
     public TestPlayer(IScenePlayer player, Func<string, string> way)
@@ -45,8 +52,14 @@ internal sealed class TestPlayer : IScenePlayer
         _stalls.Sent(command, Environment.TickCount64);
         if (command is { Type: PlayerCommandType.Open, Url: { } url })
         {
-            command = command with { Url = _way(url) };
-            Last = (command.Url, 0);
+            var ours = command.RequestId == Ours;
+            if (!ours)
+            {
+                command = command with { Url = _way(url) };
+                Last = (command.Url, 0);
+            }
+            _variants = null;
+            if (command.Url!.StartsWith("http", StringComparison.Ordinal)) _ = ReadVariants(command.Url);
         }
         // Where Quay goes first in it: to the saved position.
         if (command.Type == PlayerCommandType.Seek && Last is { Position: 0 } last) Last = (last.Url, command.PositionMs);
@@ -98,6 +111,7 @@ internal sealed class TestPlayer : IScenePlayer
         {
             phase = s.Phase.ToString(), s.PlayWhenReady, s.Buffering, s.PositionMs, s.DurationMs, s.VideoWidth, s.VideoHeight,
             error = s.Error is { } e ? TestLog.WithoutAddresses(e) : null, errorKind = s.ErrorKind.ToString(),
+            variants = _variants,
             rect = $"{Rect.Mode} {Rect.X},{Rect.Y} {Rect.Width}x{Rect.Height}",
             tv = native == null ? null : new
             {
@@ -112,6 +126,18 @@ internal sealed class TestPlayer : IScenePlayer
                 bufferingPercent = _buffering, streamChanges = _streamChanges,
             },
         };
+    }
+
+    /// <summary>For log and report: which formats the film has. The player itself tells of the one it plays.</summary>
+    private async Task ReadVariants(string film)
+    {
+        try
+        {
+            var variants = Variants.Of(await Http.GetStringAsync(film).ConfigureAwait(false));
+            _variants = variants;
+            foreach (var variant in variants) TestLog.Write('I', $"the film has {variant}");
+        }
+        catch (Exception e) { TestLog.Write('W', $"no playlist: {TestLog.WithoutAddresses(e.Message)}"); }
     }
 
     private static object Try(Func<object> read)

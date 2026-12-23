@@ -24,6 +24,7 @@
   <!-- TestPortDir: libtestport.so (TestPort/native/build.sh), and libfaults.so (tests/Faults) if there is one. -->
   <ItemGroup Condition="'$(QuayTestPort)' == 'true' and '$(TestPortDir)' != ''">
     <TizenTpkUserIncludeFiles Include="$(TestPortDir)/*.so" TizenTpkSubDir="lib" />
+    <TizenTpkUserIncludeFiles Include="$(TestPortDir)/clips/**" TizenTpkSubDir="res/clips/%(RecursiveDir)" />
     <TizenTpkUserIncludeFiles Include="$(TestPortDir)/test-video.mp4" TizenTpkSubDir="res" Condition="Exists('$(TestPortDir)/test-video.mp4')" />
   </ItemGroup>
   <ItemGroup Condition="'$(QuayTestPort)' != 'true'">

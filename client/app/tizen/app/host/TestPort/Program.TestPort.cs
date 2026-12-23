@@ -39,6 +39,8 @@ internal sealed partial class Program
     private readonly RemoteUse _remote = new();
     private TestNetwork? _network;
     private bool _shown = true;
+    private Clips? _clips;
+    private VideoRect? _rectBefore;
 
     partial void OnStarting()
     {
@@ -195,13 +197,14 @@ internal sealed partial class Program
         ("GET", "/shot") => Shot(request),
         ("GET", "/video") => new Answer(200, "image/png", Picture.Png((_testPlayer ?? throw new CannotException("no player")).Capture(TimeSpan.FromSeconds(10)))),
         ("POST", "/play") => Play(),
+        ("POST", "/clip") => Clip(request),
         ("POST", "/faults") => Fault(request),
         ("GET", "/handlers") => Answer.Text(Handlers("asked").Replace("; ", "\n")),
         ("POST", "/key") => PressKey(request),
         ("POST", "/text") => TypeText(request),
         ("POST", "/network") => Network(request),
         ("POST", "/opening") => TimeOpening(request),
-        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1]", 404),
+        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1], /clip?name=eac3[&slow=1] or ?stop=1", 404),
     };
 
     private string Report(bool reset)
@@ -221,6 +224,7 @@ internal sealed partial class Program
             threads = status.GetValueOrDefault("Threads"), processorSeconds = Math.Round(Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds, 1),
             player = _testPlayer?.Report(),
             films = _testPlayer?.Stalled,
+            clipAsked = _clips?.Asked,
             remotePresses = _remote.Presses,
             shown = _shown, display = Display(),
             network = _network?.Report(),
@@ -322,7 +326,37 @@ internal sealed partial class Program
         if (_testPlayer is not { } player || !File.Exists(file)) throw new CannotException("no player, or no res/test-video.mp4 in this TPK");
         return OnUiThread(() =>
         {
-            player.Execute(new PlayerCommand(PlayerCommandType.Open, file, 0, int.MaxValue, 0, 0, true));
+            player.Execute(new PlayerCommand(PlayerCommandType.Open, file, 0, TestPlayer.Ours, 0, 0, true));
+            return Answer.Text("opening");
+        });
+    }
+
+    /// <summary>
+    /// One of the clips in the TPK (app/clips), on the whole screen. The scene is out of sight meanwhile and knows nothing of it. With slow=1
+    /// the line to it is slow from the 15th to the 35th second, too slow for the larger picture of the clip "mixed".
+    /// </summary>
+    private Answer Clip(Request request)
+    {
+        if (_testPlayer is not { } player) throw new CannotException("no player");
+        var layer = Window.Default.GetDefaultLayer();
+        if (request["stop"] == "1")
+            return OnUiThread(() =>
+            {
+                player.Execute(new PlayerCommand(PlayerCommandType.Close, null, 0, TestPlayer.Ours, 0, 0, false));
+                if (_rectBefore is { } rect) player.SetVideoRect(rect);
+                _rectBefore = null;
+                layer.Visibility = true;
+                return Answer.Text("closed");
+            });
+        if (_rectBefore == null && player.Report() != null) throw new CannotException("a video is open: Stop closes it");
+        _clips ??= new Clips(System.IO.Path.Combine(Current.DirectoryInfo.Resource, "clips"));
+        var url = request["slow"] == "1" ? _clips.Open(request["name"] ?? "", (15_000, 12_000), (35_000, 3_000), (long.MaxValue, 12_000)) : _clips.Open(request["name"] ?? "");
+        return OnUiThread(() =>
+        {
+            _rectBefore ??= player.Rect;
+            layer.Visibility = false;
+            player.Execute(new PlayerCommand(PlayerCommandType.Open, url, 0, TestPlayer.Ours, 0, 0, true));
+            player.SetVideoRect(new VideoRect(VideoMode.Fill, 0, 0, 0, 0));
             return Answer.Text("opening");
         });
     }
