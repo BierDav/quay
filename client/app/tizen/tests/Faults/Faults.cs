@@ -17,7 +17,9 @@ internal static class Faults
     [MethodImpl(MethodImplOptions.NoInlining)] private static IThing? NoThing(int i) => i < -1 ? new Other() : None(i);
 
     /// <param name="part">1 to 4: a null field, call through an interface, store of a reference, on the calling thread. 11 to 13: on a
-    /// worker of the thread pool. 20: garbage collections, which interrupt threads with a signal, while workers fault and run.</param>
+    /// worker of the thread pool. 20: garbage collections, which interrupt threads with a signal, while workers
+    /// run and one of them faults; 21: none faults. 30: only the work,
+    /// on the calling thread; 31: only garbage collections, on the calling thread.</param>
     [UnmanagedCallersOnly(EntryPoint = "faults_run", CallConvs = [typeof(CallConvCdecl)])]
     public static int Run(int part, int times)
     {
@@ -25,16 +27,22 @@ internal static class Faults
         {
             if (part < 10) return Many(part, times);
             if (part < 20) return Task.Run(() => Many(part - 10, times)).Result;
+            if (part == 30) return Work(times) == 0 ? -1 : times;
+            if (part == 31)
+            {
+                for (var i = 0; i < times; i++) GC.Collect();
+                return times;
+            }
             var stop = false;
             var collector = Task.Factory.StartNew(() =>
             {
                 while (!Volatile.Read(ref stop)) { GC.Collect(); Thread.Sleep(1); }
             }, TaskCreationOptions.LongRunning);
-            var workers = Enumerable.Range(0, 4).Select(w => Task.Run(() => w == 0 ? Many(1, times) : Work(times))).ToArray();
+            var workers = Enumerable.Range(0, 4).Select(w => Task.Run(() => w == 0 && part == 20 ? Many(1, times) : Work(times))).ToArray();
             Task.WaitAll(workers);
             Volatile.Write(ref stop, true);
             collector.Wait();
-            return workers[0].Result;
+            return part == 20 ? workers[0].Result : times;
         }
         catch (Exception e)
         {

@@ -11,7 +11,7 @@ static inline int call(int number, int a, int b, int c, int d) {
     __asm__ volatile("svc 0" : "+r"(r0) : "r"(r7), "r"(r1), "r"(r2), "r"(r3) : "memory");
     return r0;
 }
-enum { READ = 3, WRITE = 4, OPEN = 5, CLOSE = 6, PIPE = 42, SIGNAL_ACTION = 174, GETTID = 224 };
+enum { READ = 3, WRITE = 4, OPEN = 5, CLOSE = 6, PIPE = 42, SLEEP = 162, SIGNAL_ACTION = 174, GETTID = 224 };
 
 // ucontext_t of 32-bit ARM: flags, link, stack (3), then sigcontext: trap, error, old mask, r0-r10, fp, ip, sp, lr, pc.
 enum { FIRST_REGISTER = 8, SP = 13, LR = 14, PC = 15 };
@@ -20,7 +20,7 @@ struct action { union { handler full; void (*simple)(int); word number; } to; wo
 extern int sigaction(int signal, const struct action *new, struct action *old);
 
 static struct action before[32];
-static int crashes;
+static int crashes, written;
 
 static void print(const char *text) {
     int length = 0;
@@ -69,7 +69,14 @@ static void report(int signal, const word *info, const word *context) {
 
 static void crashed(int signal, void *info, void *context) {
     // .NET itself makes exceptions out of some, so there may be a few harmless ones.
-    if (__atomic_add_fetch(&crashes, 1, __ATOMIC_SEQ_CST) <= 4) report(signal, info, context);
+    int mine = __atomic_add_fetch(&crashes, 1, __ATOMIC_SEQ_CST);
+    if (mine <= 4) {
+        // Several threads can crash at once: one after the other, but none waits for ever.
+        const word time[2] = {0, 10000000};
+        for (int i = 0; __atomic_load_n(&written, __ATOMIC_SEQ_CST) < mine - 1 && i < 200; i++) call(SLEEP, (int)time, 0, 0, 0);
+        report(signal, info, context);
+        __atomic_add_fetch(&written, 1, __ATOMIC_SEQ_CST);
+    }
     struct action *old = &before[signal];
     if (old->to.number > 1 && (old->flags & 4 /* SA_SIGINFO */)) old->to.full(signal, info, context);
     else if (old->to.number > 1) old->to.simple(signal);
