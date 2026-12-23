@@ -7,8 +7,10 @@ import quay.data.model.LocalizedText
 import quay.data.model.MarkerKind
 import quay.data.model.MarkerSource
 import quay.data.model.TitleKind
+import quay.data.model.Track
 import quay.data.model.VideoInfo
 import quay.data.model.VideoState
+import quay.data.model.VideoStorage
 import kotlin.time.Instant
 
 private val dbJson = Json {
@@ -17,6 +19,7 @@ private val dbJson = Json {
 }
 
 private val localizedTexts = ListSerializer(LocalizedText.serializer())
+private val tracks = ListSerializer(Track.serializer())
 
 /** How the Room tables' columns read as the app's types. An enum value this app version doesn't know is `UNKNOWN`. */
 internal object Converters {
@@ -45,6 +48,20 @@ internal object Converters {
 
     @ColumnTypeConverter
     fun json(info: VideoInfo): String = dbJson.encodeToString(VideoInfo.serializer(), info)
+
+    @ColumnTypeConverter
+    fun tracks(json: String): List<Track> = dbJson.decodeFromString(tracks, json)
+
+    @ColumnTypeConverter
+    fun tracksJson(list: List<Track>): String = dbJson.encodeToString(tracks, list)
+
+    /** Sizes are a nicety as well: a row they can't be read from counts as not added up yet. */
+    @ColumnTypeConverter
+    fun videoStorage(json: String): VideoStorage =
+        runCatching { dbJson.decodeFromString(VideoStorage.serializer(), json) }.getOrDefault(VideoStorage())
+
+    @ColumnTypeConverter
+    fun json(storage: VideoStorage): String = dbJson.encodeToString(VideoStorage.serializer(), storage)
 
     @ColumnTypeConverter
     fun titleKind(wire: String): TitleKind = TitleKind.entries.firstOrNull { it.wireValue == wire } ?: TitleKind.UNKNOWN

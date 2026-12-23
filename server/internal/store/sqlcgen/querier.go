@@ -15,6 +15,8 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
+	// Oldest upload first. Three failed attempts leave the video as it was packaged.
+	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (uuid.UUID, error)
 	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
 	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
@@ -32,6 +34,9 @@ type Querier interface {
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
+	// Puts a video whose thumbnails could not be made aside for a day, unless it
+	// was deleted meanwhile.
+	DeferThumbnails(ctx context.Context, arg DeferThumbnailsParams) error
 	DeleteExpiredOIDCStates(ctx context.Context) error
 	DeleteExpiredPairings(ctx context.Context) error
 	DeleteFragmentUpload(ctx context.Context, videoID uuid.UUID) error
@@ -42,13 +47,23 @@ type Querier interface {
 	// Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
 	DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) error
 	DenyPairing(ctx context.Context, userCode string) (int64, error)
+	// Ends an attempt that crashed: its converter gives up before the lease ends.
+	EndExpiredConversion(ctx context.Context) (EndExpiredConversionRow, error)
 	// What FindEvictionCandidate could free with the same arguments.
 	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
 	ExpireCatalogImages(ctx context.Context) error
+	ExtendConversionLease(ctx context.Context, arg ExtendConversionLeaseParams) (int64, error)
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
+	// The lease that stays keeps the next attempt away for a while.
+	FailConversion(ctx context.Context, arg FailConversionParams) error
+	// Adds up the parts of a few archived packages that were not yet. The names
+	// are those packaging gives its files; fragmented uploads put a prefix before.
+	// A package swapped in meanwhile has another prefix.
+	FillVideoStorage(ctx context.Context) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored
-	// and those played (or archived) since played_before.
+	// and those played (or archived) since played_before. One larger than the
+	// cache goes first: it would not fit even after all others had gone.
 	FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error)
 	// The original must already be archived. Otherwise its archive worker could
 	// include the separately archived rendition in the original pack as well.
@@ -56,8 +71,13 @@ type Querier interface {
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
+	// The ready video to make thumbnails for next: one whose package is in S3
+	// before an evicted one, which has to be read from the archive, and the one
+	// played or added last first.
+	FindThumbnailJob(ctx context.Context) (FindThumbnailJobRow, error)
 	FindUnarchivedVideo(ctx context.Context, skip []uuid.UUID) (Video, error)
 	FindUploadChunk(ctx context.Context, arg FindUploadChunkParams) (FindUploadChunkRow, error)
+	FinishConversion(ctx context.Context, arg FinishConversionParams) (int64, error)
 	FinishFragmentUpload(ctx context.Context, arg FinishFragmentUploadParams) (int64, error)
 	FinishPackagedVideo(ctx context.Context, arg FinishPackagedVideoParams) (int64, error)
 	FinishStoAccount(ctx context.Context, arg FinishStoAccountParams) error
@@ -67,6 +87,8 @@ type Querier interface {
 	GetFallbackEntry(ctx context.Context, arg GetFallbackEntryParams) (GetFallbackEntryRow, error)
 	GetFallbackMaster(ctx context.Context, arg GetFallbackMasterParams) (GetFallbackMasterRow, error)
 	GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error)
+	// A marker set by hand, with what names its video at SkipDB.
+	GetManualSkip(ctx context.Context, arg GetManualSkipParams) (GetManualSkipRow, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 	// and deletes the progress in one transaction, so reading them apart could see neither.
@@ -85,14 +107,18 @@ type Querier interface {
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
-	// Count cached and restoring packages, plus package room for unfinished
-	// uploads. Fragmented uploads stage at most 128 MiB of the source.
-	HotMediaBytes(ctx context.Context) (int64, error)
+	// packages counts cached and restoring packages, which are archived. total
+	// adds those not archived yet and room for the packages of unfinished uploads
+	// and conversions. Fragmented uploads stage at most 128 MiB of the source.
+	HotMediaBytes(ctx context.Context) (HotMediaBytesRow, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
+	// The rendition changes what the video takes: FillVideoStorage adds it up anew.
 	InsertFallbackEntries(ctx context.Context, arg InsertFallbackEntriesParams) error
 	InsertUpload(ctx context.Context, arg InsertUploadParams) (Video, error)
 	InsertVideoArchive(ctx context.Context, arg InsertVideoArchiveParams) (int64, error)
+	// Players save their position every few seconds.
+	IsVideoWatched(ctx context.Context, arg IsVideoWatchedParams) (bool, error)
 	LinkStoAccount(ctx context.Context, arg LinkStoAccountParams) error
 	ListArchiveCleanup(ctx context.Context) ([]ArchiveCleanup, error)
 	ListArchiveEntries(ctx context.Context, arg ListArchiveEntriesParams) ([]ListArchiveEntriesRow, error)
@@ -102,7 +128,6 @@ type Querier interface {
 	// Library titles that can play right now, each with the video a home preview should show: the film itself, or
 	// the first available episode of a show.
 	ListHeroCandidates(ctx context.Context) ([]ListHeroCandidatesRow, error)
-	ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, error)
 	ListMediaCleanup(ctx context.Context) ([]MediaCleanup, error)
 	ListProfileAPITokens(ctx context.Context, profileID uuid.UUID) ([]ListProfileAPITokensRow, error)
 	// Every library title with what one profile did with it: the inputs for personalized home rows.
@@ -112,6 +137,7 @@ type Querier interface {
 	// Archived videos remain playable even after eviction from the S3 cache.
 	ListReadyEpisodesByIMDb(ctx context.Context, imdbID *string) ([]ListReadyEpisodesByIMDbRow, error)
 	ListReadyTitleVideos(ctx context.Context, titleID uuid.UUID) ([]ListReadyTitleVideosRow, error)
+	ListSkipSlots(ctx context.Context) ([]ListSkipSlotsRow, error)
 	ListStoAccountsDue(ctx context.Context) ([]uuid.UUID, error)
 	ListStoSlugsToIdentify(ctx context.Context, accountID uuid.UUID) ([]string, error)
 	ListStoTitlesToFind(ctx context.Context, profileID uuid.UUID) ([]ListStoTitlesToFindRow, error)
@@ -121,6 +147,8 @@ type Querier interface {
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error)
 	ListVideoProcessing(ctx context.Context) ([]ListVideoProcessingRow, error)
+	// Ready HEVC videos not known to be HDR, which includes those packaged before that was recorded.
+	ListVideosWithUnknownRange(ctx context.Context) ([]Video, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
@@ -149,6 +177,7 @@ type Querier interface {
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	PublishCatalogImages(ctx context.Context) error
+	PublishThumbnails(ctx context.Context, arg PublishThumbnailsParams) error
 	QueueAvatars(ctx context.Context, origin string) error
 	QueueCatalogImages(ctx context.Context) error
 	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
@@ -164,22 +193,25 @@ type Querier interface {
 	RecordStoTitleLookup(ctx context.Context, titleID uuid.UUID) error
 	RecordStoWatched(ctx context.Context, arg RecordStoWatchedParams) error
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
+	// Gives an interrupted conversion back without counting the attempt.
+	ReleaseConversion(ctx context.Context, arg ReleaseConversionParams) error
 	// Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
 	// the upload is complete (requeued at once when it already is), NULL lets another worker try again.
 	ReleaseLivePackaging(ctx context.Context, arg ReleaseLivePackagingParams) (int64, error)
 	RememberCatalogImages(ctx context.Context, arg RememberCatalogImagesParams) error
 	RememberStoSeries(ctx context.Context, arg RememberStoSeriesParams) error
 	RemoveArchiveCleanup(ctx context.Context, archiveFileID string) error
-	RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error
 	RemoveFallback(ctx context.Context, videoID uuid.UUID) error
-	RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error
+	RemoveMarkerBySource(ctx context.Context, arg RemoveMarkerBySourceParams) error
 	RemoveMediaCleanup(ctx context.Context, objectKey string) error
 	RemoveOldAvatars(ctx context.Context) error
 	RemoveUnusedImages(ctx context.Context) error
-	// Swaps in a package made again from the current one (with its bars cut out).
+	// Swaps in a package made again from the current one: with its bars cut out, or as HEVC.
 	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
+	ReserveConversion(ctx context.Context, arg ReserveConversionParams) (int64, error)
 	// Archived packages do not count: the worker evicts them from S3 for room.
+	// A conversion needs room for a second package until it replaces the first.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
 	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)
@@ -194,18 +226,19 @@ type Querier interface {
 	ScheduleArchiveCleanup(ctx context.Context, videoID uuid.UUID) error
 	ScheduleArchiveFileCleanup(ctx context.Context, archiveFileID string) error
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
-	SetProfileAutoplayNext(ctx context.Context, arg SetProfileAutoplayNextParams) error
+	SetProfileSettings(ctx context.Context, arg SetProfileSettingsParams) error
 	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
+	// Corrects what is known of a package, unless it was replaced in the meantime.
+	SetVideoInfo(ctx context.Context, arg SetVideoInfoParams) (int64, error)
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UnpublishRemovedImages(ctx context.Context) error
 	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
-	UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error
-	UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error
+	UpsertCommunityMarker(ctx context.Context, arg UpsertCommunityMarkerParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
-	UpsertManualIntro(ctx context.Context, arg UpsertManualIntroParams) error
+	UpsertManualMarker(ctx context.Context, arg UpsertManualMarkerParams) error
 	UpsertProfile(ctx context.Context, arg UpsertProfileParams) (Profile, error)
 	UpsertProgress(ctx context.Context, arg UpsertProgressParams) (UpsertProgressRow, error)
 	UpsertProgressWithID(ctx context.Context, arg UpsertProgressWithIDParams) error

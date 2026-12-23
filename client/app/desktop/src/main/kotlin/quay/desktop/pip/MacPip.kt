@@ -30,6 +30,12 @@ internal object MacPip {
     external fun prepareSeek(sessionId: Long, bandwidth: Double, positionMs: Long)
 
     /**
+     * The bandwidth the last video that streamed from the network reached, in bits a second: next to nothing once
+     * requests timed out, 0 while none was measured since the app started.
+     */
+    external fun streamBandwidth(): Double
+
+    /**
      * Flies session [sessionId]'s video out of [window] (an `NSWindow*`) into the picture in picture panel.
      * [x], [y], [width], [height] are where Compose draws the video, in points from the content view's top
      * left; a zero [width] means the whole content view. The video is letterboxed into that area.

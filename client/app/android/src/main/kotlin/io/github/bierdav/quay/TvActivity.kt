@@ -25,7 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.aspect
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.playbackSlot
 import io.github.bierdav.quay.PhonePlaybackActivity.Companion.startPositionSeconds
@@ -34,7 +33,7 @@ import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.ui.shared.PlaybackRequest
-import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.DeviceProfiles
@@ -82,7 +81,7 @@ class TvActivity : ComponentActivity() {
                     }
                 }
             }
-            val homeViewModel: HomeViewModel = viewModel { HomeViewModel(library) }
+            val homeViewModel = homeViewModel(library)
             val auth = when (val current = state) {
                 PhoneAuthState.Starting -> TvAuthState.Loading
 

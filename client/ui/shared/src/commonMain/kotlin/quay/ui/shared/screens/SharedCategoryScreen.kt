@@ -56,6 +56,7 @@ import quay.ui.resources.category_library_empty
 import quay.ui.resources.category_retry
 import quay.ui.resources.category_watchlist_empty
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.restore.rememberPageListState
@@ -69,12 +70,12 @@ import quay.ui.shared.tv.tvSnapScroll
 fun SharedCategoryScreen(
     title: String,
     source: String,
-    library: LazyPagingItems<TitleSummary>,
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSummary: (TitleSummary) -> Unit = { onOpenTitle(it.id.value) },
 ) {
     val isLocal = source == LOCAL_LIBRARY_SOURCE || source == LOCAL_WATCHLIST_SOURCE
     ProvideTitleActions(store, platform, onOpenTitle) {
@@ -87,8 +88,8 @@ fun SharedCategoryScreen(
             if (isLocal) {
                 LocalCategoryGrid(
                     source = source,
-                    titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else library,
-                    onOpenTitle = onOpenTitle,
+                    titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else rememberLibrary(store),
+                    onOpen = onOpenSummary,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -134,7 +135,7 @@ internal fun PageTopBar(title: String, onBack: () -> Unit, modifier: Modifier = 
 private fun LocalCategoryGrid(
     source: String,
     titles: LazyPagingItems<TitleSummary>,
-    onOpenTitle: (String) -> Unit,
+    onOpen: (TitleSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
@@ -174,9 +175,9 @@ private fun LocalCategoryGrid(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (place in row(index)) {
                             LibraryThumbnailCard(
-                                title = titles[place],
+                                title = titles.at(place),
                                 language = language,
-                                onSelect = onOpenTitle,
+                                onSelect = onOpen,
                                 modifier = Modifier.weight(1f),
                             )
                         }

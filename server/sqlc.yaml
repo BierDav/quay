@@ -85,6 +85,12 @@ sql:
             go_type:
               import: "github.com/BierDav/quay/server/internal/model"
               type: "VideoState"
+          - column: "videos.storage"
+            nullable: true
+            go_type:
+              import: "github.com/BierDav/quay/server/internal/model"
+              type: "VideoStorage"
+              pointer: true
           - column: "videos.video"
             nullable: true
             go_type:

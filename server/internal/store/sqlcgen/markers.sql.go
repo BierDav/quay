@@ -12,13 +12,53 @@ import (
 	"github.com/google/uuid"
 )
 
-const listIntroSlots = `-- name: ListIntroSlots :many
+const getManualSkip = `-- name: GetManualSkip :one
+SELECT t.imdb_id, coalesce(s.number, 0)::integer AS season, coalesce(e.number, 0)::integer AS episode,
+       v.duration_seconds, (v.episode_id IS NOT NULL)::boolean AS is_episode, m.start_seconds, m.end_seconds
+FROM markers m
+JOIN videos v ON v.id = m.video_id
+JOIN titles t ON t.id = v.title_id
+LEFT JOIN episodes e ON e.id = v.episode_id
+LEFT JOIN seasons s ON s.id = e.season_id
+WHERE m.video_id = $1 AND m.kind = $2 AND m.source = 'manual' AND v.state = 'ready'
+`
+
+type GetManualSkipParams struct {
+	VideoID uuid.UUID
+	Kind    model.MarkerKind
+}
+
+type GetManualSkipRow struct {
+	ImdbID          *string
+	Season          int32
+	Episode         int32
+	DurationSeconds *float64
+	IsEpisode       bool
+	StartSeconds    float64
+	EndSeconds      float64
+}
+
+// A marker set by hand, with what names its video at SkipDB.
+func (q *Queries) GetManualSkip(ctx context.Context, arg GetManualSkipParams) (GetManualSkipRow, error) {
+	row := q.db.QueryRow(ctx, getManualSkip, arg.VideoID, arg.Kind)
+	var i GetManualSkipRow
+	err := row.Scan(
+		&i.ImdbID,
+		&i.Season,
+		&i.Episode,
+		&i.DurationSeconds,
+		&i.IsEpisode,
+		&i.StartSeconds,
+		&i.EndSeconds,
+	)
+	return i, err
+}
+
+const listSkipSlots = `-- name: ListSkipSlots :many
 SELECT v.id, t.imdb_id, coalesce(s.number, 0)::integer AS season, coalesce(e.number, 0)::integer AS episode,
-       v.duration_seconds, (v.episode_id IS NOT NULL)::boolean AS is_episode, EXISTS (
-           SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'intro' AND m.source = 'skipdb'
-       ) AS has_community_intro, EXISTS (
-           SELECT 1 FROM markers m WHERE m.video_id = v.id AND m.kind = 'outro' AND m.source = 'skipdb'
-       ) AS has_community_outro
+       v.duration_seconds, (v.episode_id IS NOT NULL)::boolean AS is_episode, ARRAY(
+           SELECT m.kind FROM markers m WHERE m.video_id = v.id AND m.source = 'skipdb'
+       )::text[] AS community_kinds
 FROM videos v
 JOIN titles t ON t.id = v.title_id
 LEFT JOIN episodes e ON e.id = v.episode_id
@@ -27,26 +67,25 @@ WHERE v.state = 'ready' AND v.duration_seconds > 0 AND t.imdb_id IS NOT NULL
 ORDER BY v.id
 `
 
-type ListIntroSlotsRow struct {
-	ID                uuid.UUID
-	ImdbID            *string
-	Season            int32
-	Episode           int32
-	DurationSeconds   *float64
-	IsEpisode         bool
-	HasCommunityIntro bool
-	HasCommunityOutro bool
+type ListSkipSlotsRow struct {
+	ID              uuid.UUID
+	ImdbID          *string
+	Season          int32
+	Episode         int32
+	DurationSeconds *float64
+	IsEpisode       bool
+	CommunityKinds  []string
 }
 
-func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, error) {
-	rows, err := q.db.Query(ctx, listIntroSlots)
+func (q *Queries) ListSkipSlots(ctx context.Context) ([]ListSkipSlotsRow, error) {
+	rows, err := q.db.Query(ctx, listSkipSlots)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListIntroSlotsRow{}
+	items := []ListSkipSlotsRow{}
 	for rows.Next() {
-		var i ListIntroSlotsRow
+		var i ListSkipSlotsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ImdbID,
@@ -54,8 +93,7 @@ func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, erro
 			&i.Episode,
 			&i.DurationSeconds,
 			&i.IsEpisode,
-			&i.HasCommunityIntro,
-			&i.HasCommunityOutro,
+			&i.CommunityKinds,
 		); err != nil {
 			return nil, err
 		}
@@ -67,83 +105,67 @@ func (q *Queries) ListIntroSlots(ctx context.Context) ([]ListIntroSlotsRow, erro
 	return items, nil
 }
 
-const removeCommunityOutro = `-- name: RemoveCommunityOutro :exec
-DELETE FROM markers WHERE video_id = $1 AND kind = 'outro' AND source = 'skipdb'
+const removeMarkerBySource = `-- name: RemoveMarkerBySource :exec
+DELETE FROM markers WHERE video_id = $1 AND kind = $2 AND source = $3
 `
 
-func (q *Queries) RemoveCommunityOutro(ctx context.Context, videoID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, removeCommunityOutro, videoID)
-	return err
-}
-
-const removeIntroBySource = `-- name: RemoveIntroBySource :exec
-DELETE FROM markers WHERE video_id = $1 AND kind = 'intro' AND source = $2
-`
-
-type RemoveIntroBySourceParams struct {
+type RemoveMarkerBySourceParams struct {
 	VideoID uuid.UUID
+	Kind    model.MarkerKind
 	Source  model.MarkerSource
 }
 
-func (q *Queries) RemoveIntroBySource(ctx context.Context, arg RemoveIntroBySourceParams) error {
-	_, err := q.db.Exec(ctx, removeIntroBySource, arg.VideoID, arg.Source)
+func (q *Queries) RemoveMarkerBySource(ctx context.Context, arg RemoveMarkerBySourceParams) error {
+	_, err := q.db.Exec(ctx, removeMarkerBySource, arg.VideoID, arg.Kind, arg.Source)
 	return err
 }
 
-const upsertCommunityIntro = `-- name: UpsertCommunityIntro :exec
+const upsertCommunityMarker = `-- name: UpsertCommunityMarker :exec
 INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
-VALUES ($1, 'intro', $2, $3, 'skipdb')
+VALUES ($1, $2, $3, $4, 'skipdb')
 ON CONFLICT (video_id, kind) DO UPDATE
 SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, updated_at = now()
 WHERE markers.source = 'skipdb'
   AND (markers.start_seconds, markers.end_seconds) IS DISTINCT FROM (EXCLUDED.start_seconds, EXCLUDED.end_seconds)
 `
 
-type UpsertCommunityIntroParams struct {
+type UpsertCommunityMarkerParams struct {
 	VideoID      uuid.UUID
+	Kind         model.MarkerKind
 	StartSeconds float64
 	EndSeconds   float64
 }
 
-func (q *Queries) UpsertCommunityIntro(ctx context.Context, arg UpsertCommunityIntroParams) error {
-	_, err := q.db.Exec(ctx, upsertCommunityIntro, arg.VideoID, arg.StartSeconds, arg.EndSeconds)
+func (q *Queries) UpsertCommunityMarker(ctx context.Context, arg UpsertCommunityMarkerParams) error {
+	_, err := q.db.Exec(ctx, upsertCommunityMarker,
+		arg.VideoID,
+		arg.Kind,
+		arg.StartSeconds,
+		arg.EndSeconds,
+	)
 	return err
 }
 
-const upsertCommunityOutro = `-- name: UpsertCommunityOutro :exec
+const upsertManualMarker = `-- name: UpsertManualMarker :exec
 INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
-VALUES ($1, 'outro', $2, $3, 'skipdb')
-ON CONFLICT (video_id, kind) DO UPDATE
-SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, updated_at = now()
-WHERE markers.source = 'skipdb'
-  AND (markers.start_seconds, markers.end_seconds) IS DISTINCT FROM (EXCLUDED.start_seconds, EXCLUDED.end_seconds)
-`
-
-type UpsertCommunityOutroParams struct {
-	VideoID      uuid.UUID
-	StartSeconds float64
-	EndSeconds   float64
-}
-
-func (q *Queries) UpsertCommunityOutro(ctx context.Context, arg UpsertCommunityOutroParams) error {
-	_, err := q.db.Exec(ctx, upsertCommunityOutro, arg.VideoID, arg.StartSeconds, arg.EndSeconds)
-	return err
-}
-
-const upsertManualIntro = `-- name: UpsertManualIntro :exec
-INSERT INTO markers (video_id, kind, start_seconds, end_seconds, source)
-VALUES ($1, 'intro', $2, $3, 'manual')
+VALUES ($1, $2, $3, $4, 'manual')
 ON CONFLICT (video_id, kind) DO UPDATE
 SET start_seconds = EXCLUDED.start_seconds, end_seconds = EXCLUDED.end_seconds, source = 'manual', updated_at = now()
 `
 
-type UpsertManualIntroParams struct {
+type UpsertManualMarkerParams struct {
 	VideoID      uuid.UUID
+	Kind         model.MarkerKind
 	StartSeconds float64
 	EndSeconds   float64
 }
 
-func (q *Queries) UpsertManualIntro(ctx context.Context, arg UpsertManualIntroParams) error {
-	_, err := q.db.Exec(ctx, upsertManualIntro, arg.VideoID, arg.StartSeconds, arg.EndSeconds)
+func (q *Queries) UpsertManualMarker(ctx context.Context, arg UpsertManualMarkerParams) error {
+	_, err := q.db.Exec(ctx, upsertManualMarker,
+		arg.VideoID,
+		arg.Kind,
+		arg.StartSeconds,
+		arg.EndSeconds,
+	)
 	return err
 }

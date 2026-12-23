@@ -116,6 +116,7 @@ var knownQuayTypes = map[string]string{
 	"LocalizedText":     "quay.data.model.LocalizedText",
 	"LocalizedTextList": "kotlin.collections.List<quay.data.model.LocalizedText>",
 	"VideoInfo":         "quay.data.model.VideoInfo",
+	"VideoStorage":      "quay.data.model.VideoStorage",
 	"TrackList":         "kotlin.collections.List<quay.data.model.Track>",
 }
 

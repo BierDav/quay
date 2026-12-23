@@ -130,6 +130,7 @@ type Profile struct {
 	UpdatedAt    time.Time
 	AvatarUrl    *string
 	AutoplayNext bool
+	SkipTools    bool
 }
 
 type ProfileImagePlaceholder struct {
@@ -306,6 +307,8 @@ type Video struct {
 	Crop          *model.VideoCrop
 	CropCheckedAt *time.Time
 	LivePackaging *bool
+	// quay:type=VideoStorage
+	Storage *model.VideoStorage
 }
 
 type VideoArchive struct {
@@ -324,6 +327,16 @@ type VideoArchiveEntry struct {
 	Name       string
 	ByteOffset int64
 	SizeBytes  int64
+}
+
+type VideoConversion struct {
+	VideoID       uuid.UUID
+	Attempts      int32
+	LeaseID       *uuid.UUID
+	LeaseUntil    *time.Time
+	Error         *string
+	CreatedAt     time.Time
+	ReservedBytes int64
 }
 
 type VideoFallback struct {
@@ -362,6 +375,13 @@ type VideoProcessing struct {
 	UpdatedAt       time.Time
 	DurationSeconds *float64
 	PlayableSeconds *float64
+}
+
+type VideoThumbnail struct {
+	VideoID       uuid.UUID
+	PackagePrefix string
+	PublishedAt   *time.Time
+	RetryAt       *time.Time
 }
 
 type VideoUploadChunk struct {

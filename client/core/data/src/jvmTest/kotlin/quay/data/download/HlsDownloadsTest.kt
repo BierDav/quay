@@ -25,13 +25,18 @@ class HlsDownloadsTest {
     private val root = FakeHlsServer.tempDir()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private fun cache(scope: CoroutineScope = this.scope, maxBytes: Long = DEFAULT_STREAM_CACHE_BYTES) = StreamCache(
+    private fun cache(
+        scope: CoroutineScope = this.scope,
+        maxBytes: Long = DEFAULT_STREAM_CACHE_BYTES,
+        surround: Boolean = false,
+    ) = StreamCache(
         root,
         scope,
         Dispatchers.IO,
         MutableStateFlow(maxBytes),
         HlsHttp(server.client),
         retryDelaysMs = emptyList(),
+        surround = { surround },
     )
 
     private fun downloads(
@@ -563,6 +568,29 @@ class HlsDownloadsTest {
         engine.awaitStatus("v1", DownloadStatus.DONE)
         assertFalse(Path(root, "v1", "other.m3u8").exists())
         assertTrue(Path(root, "v1", server.segmentName("main", 0)).exists())
+    }
+
+    @Test
+    fun keepsSurroundSoundBesideStereoWhereTheDevicePlaysIt() = runBlocking<Unit> {
+        server.addSurround()
+        val engine = downloads(cache = cache(surround = true))
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        val entry = assertNotNull(engine.localPlaylist("v1")).readTextOrNull()
+        assertEquals(FakeHlsServer.SURROUND_MASTER, entry)
+        for (rendition in FakeHlsServer.RENDITIONS + "eac3-0") {
+            assertTrue(Path(root, "v1", server.segmentName(rendition, 3)).exists(), rendition)
+        }
+    }
+
+    @Test
+    fun leavesSurroundSoundOutWhereTheDeviceCannotPlayIt() = runBlocking<Unit> {
+        server.addSurround()
+        val engine = downloads()
+        engine.enqueue("v1")
+        engine.awaitStatus("v1", DownloadStatus.DONE)
+        assertEquals(FakeHlsServer.MASTER, assertNotNull(engine.localPlaylist("v1")).readTextOrNull())
+        assertEquals(0, server.requestsOf("eac3-0.m3u8"))
     }
 
     @Test

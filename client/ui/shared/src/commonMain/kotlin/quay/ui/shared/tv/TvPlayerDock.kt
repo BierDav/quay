@@ -199,6 +199,7 @@ private val DockShape = RoundedCornerShape(12.dp)
 private fun ReturnFocusToPages(dock: TvPlayerDock, pages: FocusRequester) {
     var wasFull by remember { mutableStateOf(false) }
     val full = dock.full
+    val host = LocalTvFocusHost.current
     LaunchedEffect(full) {
         if (full) {
             wasFull = true
@@ -206,7 +207,10 @@ private fun ReturnFocusToPages(dock: TvPlayerDock, pages: FocusRequester) {
             wasFull = false
             // A frame on, once the player has let focus go.
             withFrameNanos {}
-            runCatching { pages.requestFocus() }
+            // The page on top knows its own item. The group of all pages only knows that a page had focus, not which
+            // item in it, and would start at the first one, on the rail. If the rail itself had focus, that group's
+            // restorer sends the page's request there.
+            if (host?.restorePage?.invoke() != true) runCatching { pages.requestFocus() }
         }
     }
 }

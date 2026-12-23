@@ -27,6 +27,7 @@ import (
 	"github.com/BierDav/quay/server/internal/home"
 	"github.com/BierDav/quay/server/internal/media"
 	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/skipdb"
 	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 	"github.com/BierDav/quay/server/internal/watchsync"
@@ -96,6 +97,8 @@ type Dependencies struct {
 	Web http.Handler
 	// ClientTelemetry is where the apps report bugs, metrics and replays; nil has them report nowhere.
 	ClientTelemetry *ClientTelemetry
+	// SkipDB sends skips set by hand to SkipDB; nil without a key for it.
+	SkipDB *skipdb.Contributor
 }
 
 // New constructs the stdlib HTTP handler and the backing Huma API instance.
@@ -124,7 +127,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	api.UseMiddleware(bearerAuthMiddleware(api, deps.Auth))
 
 	registerSystemRoutes(api, deps)
-	registerClientConfigRoutes(api, version, deps.ClientTelemetry)
+	registerClientConfigRoutes(api, version, deps.ClientTelemetry, deps.SkipDB != nil)
 	registerSignInRoutes(api, deps.SignIn)
 	registerPairingRoutes(api, deps.Pairing)
 	registerProfileRoutes(api, deps)
@@ -136,6 +139,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerHomeRoutes(api, deps)
 	registerEpisodeRoutes(api, deps)
 	registerMediaRoutes(api, deps.Media)
+	registerMarkerRoutes(api, deps.Media, deps.SkipDB)
 	registerPlaybackRoutes(api, deps.Media)
 	registerProgressRoutes(api, deps)
 	registerSyncRoutes(api, deps)
@@ -280,7 +284,8 @@ type getMeOutput struct {
 
 type putProfileSettingsInput struct {
 	Body struct {
-		AutoplayNext bool `json:"autoplayNext" doc:"Whether the next episode starts by itself in a show's credits."`
+		AutoplayNext *bool `json:"autoplayNext,omitempty" doc:"Whether the next episode starts by itself in a show's credits."`
+		SkipTools    *bool `json:"skipTools,omitempty" doc:"Whether the player shows the tools that create skips and contribute them to SkipDB."`
 	}
 }
 
@@ -312,7 +317,8 @@ func registerProfileRoutes(api huma.API, deps Dependencies) {
 		OperationID:   "putProfileSettings",
 		Method:        http.MethodPut,
 		Path:          "/v1/me/settings",
-		Summary:       "Replace the signed-in profile's settings, which sync to all its devices",
+		Summary:       "Change the signed-in profile's settings, which sync to all its devices",
+		Description:   "A setting left out stays as it is.",
 		Tags:          []string{"auth"},
 		DefaultStatus: http.StatusNoContent,
 		Security:      bearerSecurity,
@@ -324,9 +330,10 @@ func registerProfileRoutes(api huma.API, deps Dependencies) {
 		if !ok {
 			return nil, huma.Error401Unauthorized("authentication required")
 		}
-		if err := deps.Store.Queries().SetProfileAutoplayNext(ctx, sqlcgen.SetProfileAutoplayNextParams{
+		if err := deps.Store.Queries().SetProfileSettings(ctx, sqlcgen.SetProfileSettingsParams{
 			ID:           p.ProfileID,
 			AutoplayNext: input.Body.AutoplayNext,
+			SkipTools:    input.Body.SkipTools,
 		}); err != nil {
 			return nil, huma.Error500InternalServerError("failed to save the profile's settings", err)
 		}

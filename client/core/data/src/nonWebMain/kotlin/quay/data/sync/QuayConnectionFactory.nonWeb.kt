@@ -68,8 +68,16 @@ private class PowerSyncExtensionDriver(
 ) : SQLiteDriver {
     private val opened = MutableStateFlow(emptyList<ClosableConnection>())
 
+    /**
+     * Set once the database closes. A connection only takes up one of Room's places for a reader then, so an empty
+     * database in memory does: SQLite may refuse another one to the file, and that must not look like a free place.
+     */
+    @Volatile var closing = false
+
     override fun open(fileName: String): SQLiteConnection {
-        val connection = ClosableConnection(factory.openConnection(dbFilename, dbDirectory))
+        val connection = ClosableConnection(
+            if (closing) factory.openInMemoryConnection() else factory.openConnection(dbFilename, dbDirectory),
+        )
         opened.update { it + connection }
         return connection.apply {
             execSQL("PRAGMA busy_timeout = 30000")
@@ -103,6 +111,14 @@ private class ClosableConnection(private val connection: SQLiteConnection) : SQL
 }
 
 /**
+ * Takes the write lock where PowerSync begins a transaction, and so waits for another process on the same database.
+ * PowerSync reads first and locks with its first write, which SQLite refuses at once if the other one wrote in between.
+ */
+private class WriteLease(private val lease: SQLiteConnectionLease) : SQLiteConnectionLease by lease {
+    override suspend fun execSQL(sql: String) = lease.execSQL(if (sql == "BEGIN") "BEGIN IMMEDIATE" else sql)
+}
+
+/**
  * PowerSync's way to Room's connections. Closing it ends every write for good and closes Room once no query runs:
  * Room alone would close a connection in the middle of a query, which crashes inside SQLite.
  */
@@ -116,7 +132,7 @@ private class ClosingRoomPool(
 
     override suspend fun <T> write(callback: suspend (SQLiteConnectionLease) -> T): T = writing.withLock {
         if (closed) throw PowerSyncException("The database is closed", cause = null)
-        pool.write(callback)
+        pool.write { callback(WriteLease(it)) }
     }
 
     override suspend fun <R> withAllConnections(
@@ -128,8 +144,10 @@ private class ClosingRoomPool(
     override suspend fun close() {
         writing.withLock { closed = true }
         pool.close()
+        driver.closing = true
         coroutineScope {
             val roomClosed = CompletableDeferred<Unit>()
+            // Room lends out this many readers at most. With all of them held here, no query has one.
             val idleReaders = List(READERS) { CompletableDeferred<Unit>() }
             idleReaders.forEach { idle ->
                 launch {
@@ -139,7 +157,7 @@ private class ClosingRoomPool(
                             roomClosed.await()
                         }
                     }
-                    // A reader that can't even be opened has no query to wait for.
+                    // Fails only if Room is closed already.
                     idle.complete(Unit)
                 }
             }

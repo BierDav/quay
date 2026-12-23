@@ -453,9 +453,6 @@ func TestProfileSettingsReplaceAutoplayForTheCallersProfileOnly(t *testing.T) {
 	if code := put("unknown", `{"autoplayNext":false}`); code != http.StatusUnauthorized {
 		t.Fatalf("unknown token = %d, want 401", code)
 	}
-	if code := put(token, `{}`); code != http.StatusUnprocessableEntity {
-		t.Fatalf("empty settings = %d, want 422", code)
-	}
 	if code := put(token, `{"autoplayNext":false}`); code != http.StatusNoContent {
 		t.Fatalf("PUT settings = %d, want 204", code)
 	}
@@ -468,6 +465,15 @@ func TestProfileSettingsReplaceAutoplayForTheCallersProfileOnly(t *testing.T) {
 	}
 	if code := put(token, `{"autoplayNext":true}`); code != http.StatusNoContent || !profile("alice").AutoplayNext {
 		t.Fatalf("turning it on again = %d", code)
+	}
+	if alice.SkipTools {
+		t.Fatal("the skip tools are on for a new profile, want off")
+	}
+	if code := put(token, `{"skipTools":true}`); code != http.StatusNoContent || !profile("alice").SkipTools {
+		t.Fatalf("turning the skip tools on = %d", code)
+	}
+	if code := put(token, `{"autoplayNext":false}`); code != http.StatusNoContent || !profile("alice").SkipTools {
+		t.Fatalf("a setting left out changed: %d", code)
 	}
 }
 
