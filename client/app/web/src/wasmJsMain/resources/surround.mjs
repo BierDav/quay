@@ -29,23 +29,18 @@ function store(bandwidth) {
 }
 
 /**
- * What to request in the master URL. Native HLS can choose between both groups.
- * hls.js needs a single group, with every codec in it supported by MSE.
+ * What to ask for in the master playlist's address: hls.js needs a single audio group with only codecs it can play, over
+ * a connection that reaches `bandwidth` or was never measured. A browser without Media Source Extensions plays HLS
+ * itself, which nothing measures, so it gets stereo.
  */
 export function sound(bandwidth) {
     const measured = stored();
-    if (failed || (measured > 0 && measured < bandwidth)) return '';
     const source = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
-    if (source?.isTypeSupported) {
-        const [eac3, ac3] = TYPES.map((type) => source.isTypeSupported(type));
-        if (eac3 && ac3) return 'only';
-        if (eac3) return 'eac3';
-        if (ac3) return 'ac3';
-        return '';
-    }
-    const video = globalThis.document?.createElement('video');
-    if (!video?.canPlayType('application/vnd.apple.mpegurl')) return '';
-    return TYPES.some((type) => video.canPlayType(type)) ? 'true' : '';
+    if (failed || !source || (measured > 0 && measured < bandwidth)) return '';
+    const [eac3, ac3] = TYPES.map((type) => source.isTypeSupported(type));
+    if (eac3 && ac3) return 'only';
+    if (eac3) return 'eac3';
+    return ac3 ? 'ac3' : '';
 }
 
 /** Notes what every hls.js player in the page measures from now on, and whether surround sound fails in it. */

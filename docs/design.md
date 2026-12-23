@@ -452,9 +452,12 @@ yet counts as fast enough.
   A stream that stalls for 15 s is opened again, then in stereo. AirPlay TVs
   get the same.
 - **Browsers and Samsung TVs** ask for `only` when Media Source Extensions
-  take both codecs (Safari, Samsung TVs, not Chrome or Firefox on a
-  computer), and remember what hls.js measured. If a browser fails on it all
-  the same, it gets stereo until the page is loaded again.
+  take both codecs (Safari does; Chrome and Firefox on a computer do not),
+  and remember what hls.js measured. One that takes a single codec asks for
+  `ac3` or `eac3`, and gets surround sound if all of a film's is in it. If a
+  browser fails on it all the same, it gets stereo until the page is loaded
+  again. A browser without Media Source Extensions, such as Safari on an
+  iPhone before iOS 17.1, gets stereo: nothing measures its connection.
 - **Downloads** keep both versions on a device that plays surround sound.
 
 The audio menu lists a language once: the version is not a choice.
