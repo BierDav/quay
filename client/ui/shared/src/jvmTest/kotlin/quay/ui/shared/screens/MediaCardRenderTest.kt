@@ -62,6 +62,7 @@ import quay.data.model.LocalizedText
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
+import quay.data.model.VideoId
 import quay.ui.shared.ArtworkPreviews
 import quay.ui.shared.LocalArtwork
 import quay.ui.shared.titleArtworkUrl
