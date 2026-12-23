@@ -174,6 +174,17 @@ UPDATE videos SET s3_prefix = sqlc.arg(new_prefix), package_bytes = $2, duration
     video = $4, audio = $5, subtitles = $6, crop = $7, crop_checked_at = now(), updated_at = now()
 WHERE id = $1 AND state = 'ready' AND s3_prefix = sqlc.arg(old_prefix);
 
+-- name: ListVideosWithUnknownRange :many
+-- Ready HEVC videos not known to be HDR, which includes those packaged before that was recorded.
+SELECT * FROM videos
+WHERE state = 'ready' AND s3_prefix IS NOT NULL AND video->>'codec' = 'hevc' AND NOT COALESCE((video->>'hdr')::boolean, false)
+ORDER BY created_at, id;
+
+-- name: SetVideoInfo :execrows
+-- Corrects what is known of a package, unless it was replaced in the meantime.
+UPDATE videos SET video = $2, updated_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $3;
+
 -- name: NotifyPackagingProgress :exec
 SELECT pg_notify('quay_packaging_progress', sqlc.arg(payload)::text);
 

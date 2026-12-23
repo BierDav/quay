@@ -782,6 +782,59 @@ func (q *Queries) ListVideoProcessing(ctx context.Context) ([]ListVideoProcessin
 	return items, nil
 }
 
+const listVideosWithUnknownRange = `-- name: ListVideosWithUnknownRange :many
+SELECT id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging FROM videos
+WHERE state = 'ready' AND s3_prefix IS NOT NULL AND video->>'codec' = 'hevc' AND NOT COALESCE((video->>'hdr')::boolean, false)
+ORDER BY created_at, id
+`
+
+// Ready HEVC videos not known to be HDR, which includes those packaged before that was recorded.
+func (q *Queries) ListVideosWithUnknownRange(ctx context.Context) ([]Video, error) {
+	rows, err := q.db.Query(ctx, listVideosWithUnknownRange)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Video{}
+	for rows.Next() {
+		var i Video
+		if err := rows.Scan(
+			&i.ID,
+			&i.TitleID,
+			&i.EpisodeID,
+			&i.State,
+			&i.Attempts,
+			&i.LeaseUntil,
+			&i.S3UploadID,
+			&i.FileName,
+			&i.SizeBytes,
+			&i.ReceivedBytes,
+			&i.DurationSeconds,
+			&i.Video,
+			&i.Audio,
+			&i.Subtitles,
+			&i.Error,
+			&i.UploadedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ClientKey,
+			&i.PackagingID,
+			&i.S3Prefix,
+			&i.PackageBytes,
+			&i.Crop,
+			&i.CropCheckedAt,
+			&i.LivePackaging,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockMediaBudget = `-- name: LockMediaBudget :exec
 SELECT pg_advisory_xact_lock(66602)
 `
@@ -1199,6 +1252,26 @@ type ScheduleMediaCleanupParams struct {
 func (q *Queries) ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error {
 	_, err := q.db.Exec(ctx, scheduleMediaCleanup, arg.ObjectKey, arg.UploadID, arg.Prefix)
 	return err
+}
+
+const setVideoInfo = `-- name: SetVideoInfo :execrows
+UPDATE videos SET video = $2, updated_at = now()
+WHERE id = $1 AND state = 'ready' AND s3_prefix = $3
+`
+
+type SetVideoInfoParams struct {
+	ID       uuid.UUID
+	Video    *model.VideoInfo
+	S3Prefix *string
+}
+
+// Corrects what is known of a package, unless it was replaced in the meantime.
+func (q *Queries) SetVideoInfo(ctx context.Context, arg SetVideoInfoParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setVideoInfo, arg.ID, arg.Video, arg.S3Prefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const tryLockUpload = `-- name: TryLockUpload :one

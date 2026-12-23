@@ -40,8 +40,8 @@ class StreamCacheTest {
     }
 
     /** Opens [videoId] the way a player does: the master playlist, then the video and default audio playlists. */
-    private suspend fun play(cache: StreamCache, videoId: String): StreamSession {
-        val session = cache.open(videoId, server.masterUrl()) { StreamUrl(server.masterUrl()) }
+    private suspend fun play(cache: StreamCache, videoId: String, packageId: String? = null): StreamSession {
+        val session = cache.open(videoId, server.masterUrl(), packageId) { StreamUrl(server.masterUrl(), packageId) }
         assertTrue(session.awaitReady())
         session.file(session.entryName)
         session.file("main.m3u8")
@@ -443,10 +443,44 @@ class StreamCacheTest {
             StreamUrl(fresh, "package")
         }
         assertEquals(fresh, adaptive.directUrl())
-        assertEquals(600_000L, adaptive.directFallbackBandwidth)
+        assertEquals(600_000L, adaptive.directFallbackBandwidth(surround = false))
+        assertFalse(adaptive.directSurround)
         assertEquals(previousPlaylistReads, server.requestsOf("main.m3u8"))
         assertEquals(0, server.requestsOf("fallback.m3u8"))
         adaptive.close()
+    }
+
+    @Test
+    fun surroundSoundIsListedToThePlayerAndOnlyWhatItPlaysIsFetchedAhead() = runBlocking<Unit> {
+        server.addSurround()
+        play(cache(), "v1", "package").let { stereo ->
+            stereo.position(0.0)
+            eventually("the video is cached") { cached("v1", "main").size == 40 }
+            assertEquals(FakeHlsServer.MASTER, stereo.file(stereo.entryName).readTextOrNull())
+            stereo.close()
+        }
+        val before = server.requestsOf(server.segmentName("main", 5))
+        val cache = StreamCache(
+            root,
+            scope,
+            Dispatchers.IO,
+            maxBytes,
+            HlsHttp(server.client),
+            retryDelaysMs = emptyList(),
+            surround = { true },
+        )
+        // One rendition of the picture, so the cache serves it even to a player that picks between them itself.
+        val session = cache.open("v1", server.masterUrl(), "package", cacheAdaptiveStreams = false) {
+            StreamUrl(server.masterUrl(), "package")
+        }
+        assertTrue(session.awaitReady())
+        assertEquals(FakeHlsServer.SURROUND_MASTER, session.file(session.entryName).readTextOrNull())
+        session.file("main.m3u8")
+        session.file("eac3-0.m3u8")
+        session.position(0.0)
+        eventually("the surround track is cached") { cached("v1", "eac3-0").size == 40 }
+        assertEquals(emptyList(), cached("v1", "audio-1"), "a track the player did not pick was fetched")
+        assertEquals(before, server.requestsOf(server.segmentName("main", 5)), "what was cached was fetched again")
     }
 
     @Test

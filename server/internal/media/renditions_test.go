@@ -36,7 +36,7 @@ main.m3u8
 		"sound in the video": {"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2\nfallback.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=9\nmain.m3u8\n", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2\nfallback.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nfallback.m3u8?retry=1\n#EXT-X-STREAM-INF:BANDWIDTH=9\nmain.m3u8\n"},
 		"one rendition":      {"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9\nmain.m3u8\n", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9\nmain.m3u8\n"},
 	} {
-		got, err := FailoverMaster(strings.NewReader(c.master))
+		got, err := MasterFor(strings.NewReader(c.master), false, true)
 		if err != nil || string(got) != c.want {
 			t.Errorf("%s: %v\n%s", name, err, got)
 		}

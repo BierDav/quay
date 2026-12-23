@@ -51,6 +51,12 @@ LEFT JOIN seasons s ON s.id = e.season_id
 WHERE v.title_id = :titleId AND v.state = 'ready'
 ORDER BY season_number, episode_number, id;
 
+-- What the videos that can play are made of, for the title's quality badges.
+selectReadyMedia:
+SELECT video, audio
+FROM videos
+WHERE title_id = :titleId AND state = 'ready';
+
 selectShowEpisodes:
 SELECT e.id, s.number AS season_number, e.number AS episode_number, e.name,
     e.still, e.air_date, e.runtime_minutes, v.id AS video_id, (v.id IS NULL AND v.id IS NOT NULL) AS live

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +34,14 @@ type fragmentCheckpoint struct {
 	Crop          *model.VideoCrop
 	CropConfident bool
 	DolbyVision   bool
-	Master        string
-	Media         map[string]fragmentPlaylist
-	Bytes         int64
+	// Audio is missing while nothing is published, and in checkpoints of
+	// packages begun before surround sound was kept.
+	Audio audioPlan
+	// AudioStarts is when each source track begins, for alignAudio.
+	AudioStarts map[int]float64
+	Master      string
+	Media       map[string]fragmentPlaylist
+	Bytes       int64
 }
 
 // An existing playlist fixes the dimensions, including checkpoints from
@@ -168,7 +174,15 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	// duration of the entire upload. The final package uses its playlist.
 	probe.Format.Duration = ""
 	checkpoint.decideCrop(ctx, probe, source)
-	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
+	// Every batch makes the renditions the published master playlist lists.
+	audio := slices.Clone(checkpoint.Audio)
+	if audio == nil {
+		audio = planAudio(probe, checkpoint.Media == nil)
+	}
+	if alignErr := checkpoint.alignAudio(ctx, audio, source); alignErr != nil {
+		return out, alignErr
+	}
+	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, audio, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
 		return out, remuxErr
 	}
 	root, err := os.OpenRoot(dir)
@@ -181,7 +195,7 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 		return out, err
 	}
 	if checkpoint.Media == nil {
-		checkpoint.Master = string(master)
+		checkpoint.Master, checkpoint.Audio = string(master), audio
 		checkpoint.Media = make(map[string]fragmentPlaylist)
 	}
 	prefix := fragmentPrefix(id)

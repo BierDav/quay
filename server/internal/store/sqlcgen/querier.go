@@ -121,6 +121,8 @@ type Querier interface {
 	ListTitles(ctx context.Context, arg ListTitlesParams) ([]ListTitlesRow, error)
 	ListTitlesMissingLogo(ctx context.Context) ([]ListTitlesMissingLogoRow, error)
 	ListVideoProcessing(ctx context.Context) ([]ListVideoProcessingRow, error)
+	// Ready HEVC videos not known to be HDR, which includes those packaged before that was recorded.
+	ListVideosWithUnknownRange(ctx context.Context) ([]Video, error)
 	LockActiveStoAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockMediaBudget(ctx context.Context) error
 	LockMediaSlot(ctx context.Context, slotID uuid.UUID) error
@@ -196,6 +198,8 @@ type Querier interface {
 	ScheduleMediaCleanup(ctx context.Context, arg ScheduleMediaCleanupParams) error
 	SetProfileAutoplayNext(ctx context.Context, arg SetProfileAutoplayNextParams) error
 	SetTitleLogo(ctx context.Context, arg SetTitleLogoParams) error
+	// Corrects what is known of a package, unless it was replaced in the meantime.
+	SetVideoInfo(ctx context.Context, arg SetVideoInfoParams) (int64, error)
 	TokenStillValid(ctx context.Context, arg TokenStillValidParams) (bool, error)
 	TouchTokenLastUsed(ctx context.Context, id uuid.UUID) error
 	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
