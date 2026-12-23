@@ -326,6 +326,15 @@ type VideoArchiveEntry struct {
 	SizeBytes  int64
 }
 
+type VideoConversion struct {
+	VideoID    uuid.UUID
+	Attempts   int32
+	LeaseID    *uuid.UUID
+	LeaseUntil *time.Time
+	Error      *string
+	CreatedAt  time.Time
+}
+
 type VideoFallback struct {
 	VideoID        uuid.UUID
 	PackagePrefix  string
