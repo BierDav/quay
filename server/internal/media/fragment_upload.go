@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +34,14 @@ type fragmentCheckpoint struct {
 	Crop          *model.VideoCrop
 	CropConfident bool
 	DolbyVision   bool
-	Master        string
-	Media         map[string]fragmentPlaylist
-	Bytes         int64
+	// Audio is missing while nothing is published, and in checkpoints of
+	// packages begun before surround sound was kept.
+	Audio audioPlan
+	// AudioStarts is when each source track begins, for alignAudio.
+	AudioStarts map[int]float64
+	Master      string
+	Media       map[string]fragmentPlaylist
+	Bytes       int64
 }
 
 // An existing playlist fixes the dimensions, including checkpoints from
@@ -168,7 +174,15 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 	// duration of the entire upload. The final package uses its playlist.
 	probe.Format.Duration = ""
 	checkpoint.decideCrop(ctx, probe, source)
-	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
+	// Every batch makes the renditions the published master playlist lists.
+	audio := slices.Clone(checkpoint.Audio)
+	if audio == nil {
+		audio = planAudio(probe, checkpoint.Media == nil)
+	}
+	if alignErr := checkpoint.alignAudio(ctx, audio, source); alignErr != nil {
+		return out, alignErr
+	}
+	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, audio, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
 		return out, remuxErr
 	}
 	root, err := os.OpenRoot(dir)
@@ -181,11 +195,12 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 		return out, err
 	}
 	if checkpoint.Media == nil {
-		checkpoint.Master = string(master)
+		checkpoint.Master, checkpoint.Audio = string(master), audio
 		checkpoint.Media = make(map[string]fragmentPlaylist)
 	}
 	prefix := fragmentPrefix(id)
 	names := make(map[string]string)
+	sizes := make(map[string]int64)
 	playlists := masterPlaylists(checkpoint.Master)
 	// All renditions must agree on discontinuity boundaries. An older checkpoint
 	// has no init identity, so it starts a new sequence once on upgrade.
@@ -262,6 +277,7 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 				return out, putErr
 			}
 			names[name] = stored
+			sizes[stored] = size
 			checkpoint.Bytes += size
 		}
 		// Measured in the batch's own timeline, like tracks: the files as FFmpeg wrote them.
@@ -283,11 +299,32 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 		if err != nil {
 			return out, err
 		}
+		// The first batch alone can underestimate the rest of the film. Use
+		// the durations as published, including any corrected last segment.
+		if checkpoint.Audio.hasSurround() {
+			batch := strings.NewReader(next.Entries[len(previous.Entries):])
+			peak, peakErr := measureSegmentBitrate(batch, playlist, func(name string) (int64, error) {
+				return sizes[name], nil
+			})
+			if peakErr != nil {
+				return out, peakErr
+			}
+			next.Peak = max(previous.Peak, peak)
+		}
 		next.Sequence = sequence
 		next.DecodeEnds = ends
 		next.InitID = current.identity
 		next.InitName = names[files[0]]
 		checkpoint.Media[playlist] = next
+	}
+	if checkpoint.Audio.hasSurround() {
+		peaks := make(map[string]int64, len(checkpoint.Media))
+		for name, media := range checkpoint.Media {
+			peaks[name] = media.Peak
+		}
+		for _, name := range []string{"main.m3u8", "fallback.m3u8"} {
+			checkpoint.Master = string(withBandwidth([]byte(checkpoint.Master), name, peaks[name], peaks))
+		}
 	}
 	if checkpoint.Media["main.m3u8"].Seconds <= 0 {
 		return out, errors.New("fragment batch produced no playable video")

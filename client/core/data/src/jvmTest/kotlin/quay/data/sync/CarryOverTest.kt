@@ -20,6 +20,7 @@ import quay.data.db.assertInStep
 import quay.data.db.rows
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
+import quay.data.model.VideoStorage
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.withStore
 import quay.data.withTempDir
@@ -66,6 +67,25 @@ class CarryOverTest {
                 progress.map { it.episodeId?.value to it.positionSeconds },
             )
             assertEquals(listOf(2520.0, 2520.0, 6000.0), progress.map { it.durationSeconds })
+        }
+    }
+
+    @Test
+    fun `an update reads what the released version synced without knowing it`() = withReleasedDatabase { dir ->
+        // PowerSync keeps a row as the server sent it, here with the sizes that v0.1.337 has no column for.
+        withoutRoom(dir) { released ->
+            released.execute(
+                "UPDATE ps_data__videos SET data = json_set(data, '$.storage', ?) WHERE id = 'film-1-video'",
+                listOf("""{"video":4000,"stereo":20}"""),
+            )
+        }
+
+        withStore(dir) { store ->
+            store.assertInStep()
+            suspend fun sizes(title: String) =
+                store.session.database.watch { titles().storedVideos(TitleId(title)) }.first().map { it.storage }
+            assertEquals(listOf(VideoStorage(video = 4000, stereo = 20)), sizes("film-1"))
+            assertEquals(listOf(null), sizes("film-0"), "a video synced before the server had sizes")
         }
     }
 

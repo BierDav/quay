@@ -44,7 +44,26 @@ type VideoInfo struct {
 	Codec  string `json:"codec" doc:"Video codec identifier (e.g. h264, hevc)."`
 	Width  int    `json:"width" doc:"Video width in pixels."`
 	Height int    `json:"height" doc:"Video height in pixels."`
-	HDR    bool   `json:"hdr,omitempty" doc:"True when HDR10 or Dolby Vision metadata is present."`
+	HDR    bool   `json:"hdr,omitempty" doc:"True when the packaged picture is HDR."`
+	// HDRFormat is what players of the package get, not what its source had.
+	HDRFormat *string `json:"hdrFormat,omitempty" enum:"hdr10,hlg,dolby_vision" doc:"Kind of HDR; set along with hdr."`
+}
+
+// The kinds of HDR a package can have.
+const (
+	HDR10          = "hdr10"
+	HDRHLG         = "hlg"
+	HDRDolbyVision = "dolby_vision"
+)
+
+// VideoStorage is how many bytes the parts of a stored package take.
+type VideoStorage struct {
+	// Video is the full picture (with the sound, in packages that keep a single track in its files).
+	Video     int64 `json:"video" doc:"Bytes of the full picture."`
+	Small     int64 `json:"small" doc:"Bytes of the smaller rendition for weak connections."`
+	Stereo    int64 `json:"stereo" doc:"Bytes of the stereo tracks."`
+	Surround  int64 `json:"surround" doc:"Bytes of the surround tracks."`
+	Subtitles int64 `json:"subtitles" doc:"Bytes of the subtitles."`
 }
 
 // VideoCrop is the picture inside black bars burned into a source video
@@ -62,8 +81,9 @@ type Track struct {
 	Language string  `json:"language" doc:"ISO 639-2 language code, or 'und' if unknown."`
 	Name     *string `json:"name,omitempty" doc:"Human-readable track label."`
 	Codec    string  `json:"codec,omitempty" doc:"Codec name (e.g. aac, ac3, eac3, webvtt)."`
-	Group    *string `json:"group,omitempty" enum:"stereo,surround" doc:"Audio rendition group."`
+	Group    *string `json:"group,omitempty" enum:"stereo,surround" doc:"Audio rendition group. A track with more than two channels has an entry in each. Missing for packages from before surround sound was kept, which only have stereo."`
 	Channels *int    `json:"channels,omitempty" doc:"Audio channel count."`
+	Atmos    bool    `json:"atmos,omitempty" doc:"True when the track carries Dolby Atmos."`
 	Default  bool    `json:"default,omitempty" doc:"True if selected by default."`
 	Forced   bool    `json:"forced,omitempty" doc:"True for forced subtitle tracks."`
 	OCR      bool    `json:"ocr,omitempty" doc:"True when subtitles were converted via OCR."`

@@ -123,7 +123,17 @@ internal class FakeSyncServer {
 internal fun FakeSyncServer.putLibrary(films: Int, shows: Int) {
     repeat(films) { n ->
         putTitle("film-$n", "movie", n, "Film Number $n")
-        put("videos", "film-$n-video", "title_id" to "film-$n", "state" to "ready", "video" to VIDEO)
+        put(
+            "videos",
+            "film-$n-video",
+            "title_id" to "film-$n",
+            "state" to "ready",
+            "size_bytes" to 5_000_000_000,
+            "duration_seconds" to 6000.5,
+            "video" to VIDEO,
+            "audio" to """[{"language":"de","group":"surround","channels":6,"atmos":true}]""",
+            "storage" to """{"video":4000000000,"small":300000000,"surround":50000000}""",
+        )
     }
     repeat(shows) { n ->
         val show = "show-$n"

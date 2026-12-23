@@ -29,6 +29,39 @@ class HlsTest {
     }
 
     @Test
+    fun keepsCachedMediaWhenSurroundSoundComesAndGoes() {
+        assertTrue(Hls.continues(FakeHlsServer.MASTER, FakeHlsServer.SURROUND_MASTER))
+        assertTrue(Hls.continues(FakeHlsServer.SURROUND_MASTER, FakeHlsServer.MASTER))
+        assertFalse(
+            Hls.continues(FakeHlsServer.SURROUND_MASTER, FakeHlsServer.MASTER.replace("audio-1.m3u8", "b.m3u8")),
+        )
+    }
+
+    @Test
+    fun countsRenditionsOfThePictureNotOfTheSound() {
+        val variants = { stereo: Long, surround: Long, name: String ->
+            "#EXT-X-STREAM-INF:BANDWIDTH=$stereo,AUDIO=\"group_audio\"\n$name.m3u8\n" +
+                "#EXT-X-STREAM-INF:BANDWIDTH=$surround,AUDIO=\"group_surround\"\n$name.m3u8\n"
+        }
+        val one = Hls.parseMaster("#EXTM3U\n" + variants(7_000, 7_600, "main"))
+        assertEquals(1, one.videoRenditions)
+        assertEquals(null, one.fallbackBandwidth)
+        val two = Hls.parseMaster("#EXTM3U\n" + variants(2_000, 2_600, "fallback") + variants(7_000, 7_600, "main"))
+        assertEquals(2, two.videoRenditions)
+        assertEquals(2_600L, two.fallbackBandwidth)
+    }
+
+    @Test
+    fun asksTheServerForWhatTheDeviceCanPlay() {
+        val url = "https://quay.test/stream/token/master.m3u8"
+        assertEquals(url, masterAddress(url, surround = false))
+        assertEquals("$url?surround=true", masterAddress(url, surround = true))
+        assertEquals("$url?surround=only", masterAddress(url, sound = "only"))
+        assertEquals("$url?surround=true&failover=true", masterAddress(url, surround = true, failover = true))
+        assertEquals("$url?t=1&failover=true", masterAddress("$url?t=1", surround = false, failover = true))
+    }
+
+    @Test
     fun parsesTheMasterPlaylistsRenditions() {
         val master = Hls.parseMaster(FakeHlsServer.MASTER)
         assertEquals(listOf(HlsVariant("main.m3u8", 2_000_000, "audio", "subtitles")), master.variants)

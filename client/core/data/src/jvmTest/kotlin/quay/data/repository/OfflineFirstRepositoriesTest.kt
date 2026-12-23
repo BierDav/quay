@@ -4,9 +4,14 @@ import androidx.paging.testing.asSnapshot
 import app.cash.turbine.test
 import kotlinx.coroutines.flow.first
 import quay.data.TEST_PROFILE
+import quay.data.model.DynamicRange
 import quay.data.model.EpisodeId
+import quay.data.model.MediaQuality
 import quay.data.model.ProfileId
+import quay.data.model.Resolution
+import quay.data.model.SurroundSound
 import quay.data.model.TitleId
+import quay.data.model.VideoStorage
 import quay.data.withNewStore
 import quay.data.withStore
 import quay.data.withTempDir
@@ -85,6 +90,48 @@ class OfflineFirstRepositoriesTest {
             assertEquals(t2, second.updatedAt)
         }
     }
+
+    @Test
+    fun `a title's stored videos come in the order of its episodes, with what they are made of`() =
+        withNewStore { store ->
+            val db = store.powerSync
+            db.execute("INSERT INTO seasons (id, title_id, number) VALUES ('s2', 'show', 2), ('s1', 'show', 1)")
+            db.execute(
+                "INSERT INTO episodes (id, title_id, season_id, number) " +
+                    "VALUES ('e3', 'show', 's2', 1), ('e2', 'show', 's1', 2), ('e1', 'show', 's1', 1)",
+            )
+            suspend fun video(id: String, episode: String, state: String, vararg media: String?) = db.execute(
+                "INSERT INTO videos (id, title_id, episode_id, state, size_bytes, duration_seconds, video, audio, " +
+                    "storage) VALUES (?, 'show', ?, ?, 5000000000, 2700.5, ?, ?, ?)",
+                listOf(id, episode, state, *media),
+            )
+            video(
+                "v3",
+                "e3",
+                "ready",
+                """{"codec":"hevc","width":3840,"height":1600,"hdr":true,"hdrFormat":"dolby_vision"}""",
+                """[{"language":"de","group":"surround","channels":6,"atmos":true,"kept":"unknown"}]""",
+                """{"video":4000,"small":300,"surround":20}""",
+            )
+            // Synced before the server added sizes up, and one from a later server that this app can't read.
+            video("v1", "e1", "ready", null, null, null)
+            video("v2", "e2", "ready", null, "[]", """{"video":"much"}""")
+            video("v4", "e1", "queued", null, "[]", null)
+
+            val stored = store.session.database.watch { titles().storedVideos(TitleId("show")) }.first()
+            assertEquals(listOf(1, 1, 2), stored.map { it.season })
+            assertEquals(
+                listOf(null, VideoStorage(), VideoStorage(video = 4000, small = 300, surround = 20)),
+                stored.map { it.storage },
+            )
+            assertEquals(5_000_000_000, stored.last().uploadedBytes)
+            assertEquals(2700.5, stored.last().seconds)
+            assertEquals(emptyList(), stored.first().audio)
+            assertEquals(
+                MediaQuality(Resolution.FOUR_K, DynamicRange.DOLBY_VISION, SurroundSound(channels = 6, atmos = true)),
+                MediaQuality.of(stored.mapNotNull { it.picture }, stored.flatMap { it.audio }),
+            )
+        }
 
     @Test
     fun `a search finds titles by the start of any of their words, in any language`() = withNewStore { store ->

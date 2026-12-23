@@ -219,7 +219,12 @@ internal val QuayLocalTables: List<LocalTable> = listOf(
             "title_id",
             "episode_id",
             "state",
+            "size_bytes",
+            "duration_seconds",
             "video",
+            "audio",
+            "subtitles",
+            "storage",
         ),
         values = { row ->
             listOf(
@@ -227,7 +232,12 @@ internal val QuayLocalTables: List<LocalTable> = listOf(
                 "coalesce(CAST(${row}data ->> 'title_id' AS TEXT), '')",
                 "CAST(${row}data ->> 'episode_id' AS TEXT)",
                 "coalesce(CAST(${row}data ->> 'state' AS TEXT), '')",
+                "coalesce(CAST(${row}data ->> 'size_bytes' AS INTEGER), 0)",
+                "CAST(${row}data ->> 'duration_seconds' AS REAL)",
                 "CAST(${row}data ->> 'video' AS TEXT)",
+                "coalesce(CAST(${row}data ->> 'audio' AS TEXT), '[]')",
+                "coalesce(CAST(${row}data ->> 'subtitles' AS TEXT), '[]')",
+                "CAST(${row}data ->> 'storage' AS TEXT)",
             )
         },
     ),
