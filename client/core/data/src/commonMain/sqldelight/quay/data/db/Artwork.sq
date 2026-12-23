@@ -1,5 +1,0 @@
-selectPlaceholder:
-SELECT path, blurhash FROM image_placeholders WHERE path = :path
-UNION ALL
-SELECT path, blurhash FROM profile_image_placeholders WHERE path = :path
-LIMIT 1;

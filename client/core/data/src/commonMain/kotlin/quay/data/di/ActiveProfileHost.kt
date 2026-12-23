@@ -1,5 +1,6 @@
 package quay.data.di
 
+import androidx.paging.PagingData
 import com.powersync.connectors.PowerSyncCredentials
 import com.powersync.sync.SyncOptions
 import io.ktor.client.engine.HttpClientEngine
@@ -23,12 +24,12 @@ import org.koin.core.scope.Scope
 import org.koin.dsl.koinApplication
 import quay.api.QuayApiClient
 import quay.api.TokenProvider
+import quay.data.db.WatchProgress
 import quay.data.model.EpisodeId
 import quay.data.model.ProfileId
 import quay.data.model.TitleDetail
 import quay.data.model.TitleId
 import quay.data.model.TitleSummary
-import quay.data.model.WatchProgress
 import quay.data.repository.LibraryRepository
 import quay.data.repository.ProgressRepository
 import quay.data.sync.ProfileSyncStore
@@ -159,8 +160,12 @@ class ActiveProfileHost(
         get() = active.value?.store
 
     val libraryRepository: LibraryRepository = object : LibraryRepository {
-        override fun watchLibrary(): Flow<List<TitleSummary>> = active.flatMapLatest { handle ->
-            handle?.libraryRepository?.watchLibrary() ?: flowOf(emptyList())
+        override fun watchLibrary(): Flow<PagingData<TitleSummary>> = active.flatMapLatest { handle ->
+            handle?.libraryRepository?.watchLibrary() ?: flowOf(PagingData.empty())
+        }
+
+        override fun watchNewest(limit: Int): Flow<List<TitleSummary>> = active.flatMapLatest { handle ->
+            handle?.libraryRepository?.watchNewest(limit) ?: flowOf(emptyList())
         }
 
         override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = active.flatMapLatest { handle ->

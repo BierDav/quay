@@ -1,0 +1,77 @@
+# The synced tables and columns the apps read, which Room keeps as real tables next to PowerSync's rows.
+# cmd/schemagen writes the Room entities from this file, and the triggers that copy every change over.
+# See docs/data-layer.md, section 5.
+#
+# A synced table must be under `tables` or `unread`. To read one more synced column, add it here, run `make generate`
+# and raise QUAY_DATABASE_VERSION: rows synced long ago get their value on the next start, without the network.
+
+tables:
+  titles:
+    entity: TitleEntity
+    columns:
+      - kind
+      - tmdb_id
+      - imdb_id
+      - original_title
+      - name
+      - overview
+      - tagline
+      - genres
+      - year
+      - runtime_minutes
+      - poster
+      - backdrop
+      - logo
+      - status
+      - added_at
+    # Every language's name and the original title in one text, for the full-text search.
+    search_text: [name, original_title]
+    indexes:
+      - [added_at desc, id desc]
+  seasons:
+    entity: SeasonEntity
+    columns: [title_id, number]
+  episodes:
+    entity: EpisodeEntity
+    columns: [season_id, title_id, number, name, still, air_date, runtime_minutes]
+    indexes:
+      - [title_id]
+  videos:
+    entity: VideoEntity
+    columns: [title_id, episode_id, state, video]
+    indexes:
+      - [title_id, state]
+      - [episode_id]
+  markers:
+    entity: MarkerEntity
+    columns: [video_id, kind, start_seconds, end_seconds, source]
+    indexes:
+      - [video_id, kind]
+  image_placeholders:
+    entity: ImagePlaceholderEntity
+    columns: [path, blurhash]
+    indexes:
+      - [path]
+  profile_image_placeholders:
+    entity: ProfileImagePlaceholderEntity
+    columns: [path, blurhash]
+    indexes:
+      - [path]
+  profiles:
+    entity: ProfileEntity
+    columns: [autoplay_next, updated_at]
+  progress:
+    entity: WatchProgress
+    columns: [profile_id, title_id, episode_id, position_seconds, duration_seconds, watched, updated_at]
+    indexes:
+      - [profile_id, title_id, episode_id]
+      - [profile_id, updated_at desc, id desc]
+  title_preferences:
+    entity: TitlePreferenceEntity
+    columns: [profile_id, title_id, watchlisted, watched, rating, updated_at]
+    indexes:
+      - [profile_id, title_id]
+      - [profile_id, watchlisted, updated_at desc]
+
+# Synced for later features; no screen reads them, so PowerSync alone keeps their rows.
+unread: [credits, people, tokens]

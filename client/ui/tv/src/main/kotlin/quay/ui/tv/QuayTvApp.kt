@@ -19,8 +19,9 @@ import quay.data.repository.LibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.ProvideArtwork
 import quay.ui.shared.QuayPlatformBridge
-import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.ProfileActions
@@ -133,14 +134,14 @@ fun QuayTvApp(
     /** The player docked in a corner while the pages are browsed, which the sidebar's "Now playing" brings back. */
     dock: TvPlayerDock? = null,
 ) {
-    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val library = rememberHomeLibrary(homeViewModel)
     MaterialTheme(
         colorScheme = QuayTvDarkColorScheme,
         typography = rememberQuayTvTypography(),
     ) {
         Surface(modifier = modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides TvFocusScroll) {
-                QuayTvContent(auth, homeState, signIn, profiles, dock)
+                QuayTvContent(auth, library, signIn, profiles, dock)
             }
         }
     }
@@ -155,7 +156,7 @@ private object TvFocusScroll : BringIntoViewSpec
 @Composable
 private fun QuayTvContent(
     auth: TvAuthState,
-    homeState: HomeUiState,
+    library: HomeLibrary,
     signIn: TvSignIn,
     profiles: TvProfiles?,
     dock: TvPlayerDock?,
@@ -179,7 +180,7 @@ private fun QuayTvContent(
         // the activity starts clean instead of taking over the one before.
         is TvAuthState.SignedIn -> key(auth.session.server, auth.session.store.profileId.value) {
             ProvideArtwork(auth.session.store) {
-                TvSignedInApp(auth.session, homeState, dock = dock)
+                TvSignedInApp(auth.session, library, dock = dock)
             }
         }
     }

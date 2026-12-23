@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HomeRowDTO
 import quay.data.model.TitleSummary
@@ -353,7 +356,7 @@ private fun SpotlightCaption(item: CatalogItemDTO, motion: CardMotion) {
 @Composable
 internal fun LibraryShelfRow(
     title: String,
-    titles: List<TitleSummary>,
+    titles: LazyPagingItems<TitleSummary>,
     cardWidth: Dp,
     horizontalPadding: Dp,
     language: String,
@@ -361,18 +364,18 @@ internal fun LibraryShelfRow(
     onSeeAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (titles.isEmpty()) return
+    if (titles.itemCount == 0) return
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryRowHeader(title = title, horizontalPadding = horizontalPadding, onSeeAll = onSeeAll)
         ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(titles, key = { it.id.value }) { entry ->
+            items(titles.itemCount, key = titles.itemKey { it.id.value }) { index ->
                 LibraryThumbnailCard(
-                    title = entry,
+                    title = titles[index],
                     language = language,
-                    onClick = { onSelect(entry.id.value) },
+                    onSelect = onSelect,
                     modifier = Modifier.width(cardWidth),
                 )
             }
@@ -380,15 +383,20 @@ internal fun LibraryShelfRow(
     }
 }
 
+/** A library title, or, while [title] loads, its empty place. */
 @Composable
 internal fun LibraryThumbnailCard(
-    title: TitleSummary,
+    title: TitleSummary?,
     language: String,
-    onClick: () -> Unit,
+    onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (title == null) {
+        LibraryThumbnailPlace(modifier)
+        return
+    }
     val motion = rememberCardMotion()
-    MediaCard(motion, onClick, libraryCardMenu(title, language), modifier) {
+    MediaCard(motion, { onSelect(title.id.value) }, libraryCardMenu(title, language), modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArtwork(motion, cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
                 TitleArtwork(title = title, modifier = Modifier.fillMaxSize().cardArtworkZoom(motion))
@@ -412,6 +420,21 @@ internal fun LibraryThumbnailCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/** As tall as a [LibraryThumbnailCard] whose name takes one line, so the list hardly moves as titles come in. */
+@Composable
+private fun LibraryThumbnailPlace(modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 10f)
+                .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(20.dp)),
+        )
+        Column {
+            Text("", style = MaterialTheme.typography.titleSmall)
+            Text("", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

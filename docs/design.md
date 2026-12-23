@@ -634,11 +634,12 @@ and macOS.
 
 ```
 api/                    openapi.yaml: generated HTTP contract (Go Huma -> Kotlin SDK, downloader)
-sync/                   PowerSync edition 3 sync streams (sync-config.yaml)
+sync/                   PowerSync edition 3 sync streams (sync-config.yaml), what the apps read of them
+                        (local-tables.yaml)
 docs/                   design.md, data-layer.md, metadata.md
 server/                 Go module, one binary `quay` (server | worker | migrate | openapi)
   cmd/quay/
-  cmd/schemagen/        introspects migrated Postgres 18 + sync-config.yaml -> PowerSync & SQLDelight schemas
+  cmd/schemagen/        introspects migrated Postgres 18 + sync/*.yaml -> PowerSync schema & Room tables
   internal/
     api/                Huma v2 router, bearer auth, RFC 9457 Problem Details, OpenAPI export & /docs
     auth/               OIDC client, PKCE and TV pairing, sessions and API tokens, stream HMACs, PowerSync JWTs
@@ -658,7 +659,7 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   build-logic/          included build: convention plugins quay.kmp.library, quay.cmp.library,
                         quay.android.library, quay.android.application, quay.lint
   core/api/             KMP: Ktor client generated from api/openapi.yaml (OpenAPI Generator), chunked uploader
-  core/data/            KMP: generated PowerSync + SQLDelight schemas, per-profile database, upload connector,
+  core/data/            KMP: generated PowerSync schema + Room tables, per-profile database, upload connector,
                         offline-first repositories, profiles and token storage
   core/player/          KMP + CMP: player controller and surface (Media3, downloads, Cast, PiP on Android;
                         AVPlayer on macOS)
@@ -683,10 +684,10 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   `org.jetbrains.compose.material3.adaptive`); the plain AndroidX artifacts
   have only JVM stubs and would break the Mac app. Versions live only in the
   version catalog.
-- **Single-source schemas:** PostgreSQL migrations and `sync/sync-config.yaml`
+- **Single-source schemas:** PostgreSQL migrations and the two files in `sync/`
   are the sole hand-written schema sources; `cmd/schemagen` introspects a live
-  migrated Postgres 18 catalog and generates both `GeneratedPowerSyncSchema.kt`
-  and `00_GeneratedSchema.sq` (SQLDelight). CI fails on any drift. See
+  migrated Postgres 18 catalog and generates `GeneratedPowerSyncSchema.kt` as
+  well as Room's entities and the SQL that fills them. CI fails on any drift. See
   [data-layer.md](data-layer.md).
 - **Images** are built by GitHub Actions and pushed to
   `ghcr.io/bierdav/quay` as public packages. They contain no configuration:

@@ -41,20 +41,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
-import quay.data.db.SelectByProfile
-import quay.data.db.SelectShowEpisodes
+import quay.data.db.WatchProgress
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
+import quay.data.model.ProfileId
+import quay.data.model.ShowEpisode
+import quay.data.model.StartedTitle
+import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
@@ -70,7 +73,8 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
-import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.home.HomeLibrary
+import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.restore.PageItemKeys
@@ -106,13 +110,13 @@ class HomePages : ViewModel() {
 }
 
 /**
- * Loads the Home hero and feed rows. The next page loads once the list item keyed [feedPageKey] for it is visible
- * in [listState].
+ * Loads the Home hero and feed rows. Without a hero from the server, some of [newest] are featured.
+ * The next page loads once the list item keyed [feedPageKey] for it is visible in [listState].
  */
 @Composable
 fun rememberHomeFeedState(
     listState: LazyListState,
-    titles: List<TitleSummary>,
+    newest: List<TitleSummary>,
     platform: QuayPlatformBridge,
     language: String,
     langTag: String,
@@ -168,8 +172,8 @@ fun rememberHomeFeedState(
         loadNextPage()
     }
 
-    val effectiveHeroes = remember(heroes, titles, language, disliked) {
-        visibleHomeHeroes(heroes, titles, language, disliked)
+    val effectiveHeroes = remember(heroes, newest, language, disliked) {
+        visibleHomeHeroes(heroes, newest, language, disliked)
     }
     val effectiveRows = remember(rows, disliked) { filterHomeRows(rows, disliked.catalogIds) }
 
@@ -239,50 +243,44 @@ private fun fallbackLibraryHeroes(titles: List<TitleSummary>, language: String):
         }
 
 /**
- * Orders titles by their most recent progress. Shows resume at the next-episode pivot (and drop out once the
+ * What to go on with, the title watched last first. Shows resume at the next-episode pivot (and drop out once the
  * finale is watched); movies drop out once watched.
  */
-private suspend fun resolveContinueWatching(
-    store: ProfileSyncStore,
-    titles: List<TitleSummary>,
-    progressRows: List<SelectByProfile>,
-    language: String,
-): List<ContinueWatchingItem> = withContext(IoDispatcher) {
-    val db = store.session.database
-    val byId = titles.associateBy { it.id.value }
-    progressRows.groupBy { it.title_id }.mapNotNull { (titleId, rows) ->
-        val summary = byId[titleId] ?: return@mapNotNull null
-        if (summary.kind == TitleKind.SHOW) {
-            val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
-                .getOrDefault(emptyList())
-            val refs = episodes.map {
-                EpisodeRef(it.id, it.season_number.toInt(), it.episode_number.toInt(), it.video_id)
-            }
-            val progress = rows.mapNotNull { row ->
-                row.episode_id?.let {
-                    EpisodeProgressRef(it, row.watched, row.position_seconds, row.updated_at.toString())
-                }
-            }.associateBy { it.episodeId }
-            val pivot = resolvePlayablePivot(refs, progress) ?: return@mapNotNull null
-            val pivotProgress = rows.firstOrNull { it.episode_id == pivot.episodeId }
-            if (pivotProgress?.watched == true) return@mapNotNull null
-            val episodeName = episodes.firstOrNull { it.id == pivot.episodeId }?.name?.resolve(language).orEmpty()
-            val code = "S${pivot.seasonNumber} E${pivot.episodeNumber}"
-            ContinueWatchingItem(
-                title = summary,
-                progressFraction = pivotProgress?.fraction(),
-                nextEpisodeHint = if (episodeName.isNotBlank()) "$code · $episodeName" else code,
-            )
+internal fun List<StartedTitle>.continueWatching(profileId: ProfileId, language: String): List<ContinueWatchingItem> =
+    map { started ->
+        val rows = started.progress.filter { it.profileId == profileId }.sortedByDescending { it.updatedAt }
+        started to rows
+    }.sortedByDescending { (_, rows) -> rows.first().updatedAt }.mapNotNull { (started, rows) ->
+        if (started.title.kind == TitleKind.SHOW) {
+            started.nextEpisode(rows, language)
         } else {
             val latest = rows.first()
-            if (latest.watched || latest.position_seconds <= 0.0) return@mapNotNull null
-            ContinueWatchingItem(summary, latest.fraction(), null)
+            if (latest.watched || latest.positionSeconds <= 0.0) return@mapNotNull null
+            ContinueWatchingItem(started.title, latest.fraction(), null)
         }
     }
+
+private fun StartedTitle.nextEpisode(rows: List<WatchProgress>, language: String): ContinueWatchingItem? {
+    val refs = episodes.map { EpisodeRef(it.id.value, it.seasonNumber, it.episodeNumber, it.videoId?.value) }
+    val progress = rows.mapNotNull { row ->
+        row.episodeId?.let {
+            EpisodeProgressRef(it.value, row.watched, row.positionSeconds, row.updatedAt.toString())
+        }
+    }.associateBy { it.episodeId }
+    val pivot = resolvePlayablePivot(refs, progress) ?: return null
+    val pivotProgress = rows.firstOrNull { it.episodeId?.value == pivot.episodeId }
+    if (pivotProgress?.watched == true) return null
+    val episodeName = episodes.firstOrNull { it.id.value == pivot.episodeId }?.name?.resolve(language).orEmpty()
+    val code = "S${pivot.seasonNumber} E${pivot.episodeNumber}"
+    return ContinueWatchingItem(
+        title = title,
+        progressFraction = pivotProgress?.fraction(),
+        nextEpisodeHint = if (episodeName.isNotBlank()) "$code · $episodeName" else code,
+    )
 }
 
-private fun SelectByProfile.fraction(): Float? = duration_seconds?.takeIf { it > 0.0 }
-    ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
+private fun WatchProgress.fraction(): Float? = durationSeconds?.takeIf { it > 0.0 }
+    ?.let { (positionSeconds / it).toFloat().coerceIn(0f, 1f) }
     ?.takeIf { it > 0f }
 
 /** The episode or movie that Play on a hero item starts, or null when it has nothing playable. */
@@ -292,11 +290,9 @@ suspend fun resolveHeroPlayback(store: ProfileSyncStore, hero: HeroItemDTO): Pla
     if (hero.kind != HeroItemDTO.Kind.SHOW) {
         return PlaybackRequest(titleId, null, fallbackVideoId, hero.name, null)
     }
-    return withContext(IoDispatcher) {
-        val episodes = runCatching { store.session.database.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
-            .getOrDefault(emptyList())
-        resolveShowPlayback(store, titleId, hero.name, episodes)
-    }
+    val episodes = runCatching { store.session.database.read { titles().episodes(TitleId(titleId)) } }
+        .getOrDefault(emptyList())
+    return resolveShowPlayback(store, titleId, hero.name, episodes)
 }
 
 /**
@@ -307,50 +303,34 @@ internal suspend fun resolveShowPlayback(
     store: ProfileSyncStore,
     titleId: String,
     name: String,
-    episodes: List<SelectShowEpisodes>,
+    episodes: List<ShowEpisode>,
 ): PlaybackRequest? {
     val progressRows = runCatching {
-        store.session.database.progressQueries.selectForTitle(store.profileId.value, titleId).awaitAsList()
+        store.session.database.read { progress().ofTitle(store.profileId, TitleId(titleId)) }
     }.getOrDefault(emptyList())
-    val progress = progressRows.mapNotNull { row -> row.episode_id?.let { it to row } }.toMap()
+    val progress = progressRows.mapNotNull { row -> row.episodeId?.let { it to row } }.toMap()
     val next = resolveNextEpisode(episodes, progress) ?: return null
-    val videoId = next.video_id ?: return null
-    val subtitle = episodeCode(next.season_number, next.episode_number)
-    return PlaybackRequest(titleId, next.id, videoId, name, subtitle)
+    val videoId = next.videoId?.value ?: return null
+    val subtitle = episodeCode(next.seasonNumber, next.episodeNumber)
+    return PlaybackRequest(titleId, next.id.value, videoId, name, subtitle)
 }
 
-/** Observes the profile's progress and resolves the Continue watching row from it. */
+/** Observes what the profile can go on watching. */
 @Composable
-fun rememberContinueWatching(
-    store: ProfileSyncStore,
-    titles: List<TitleSummary>,
-    language: String,
-): List<ContinueWatchingItem> {
-    val progressRows by remember(store) {
-        store.session.database.progressQueries.selectByProfile(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
+fun rememberContinueWatching(store: ProfileSyncStore, language: String): List<ContinueWatchingItem> {
+    val items by remember(store, language) {
+        store.session.database.watch { titles().started(store.profileId) }
+            .map { it.continueWatching(store.profileId, language) }
+            .flowOn(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    var continueWatching by remember(store) { mutableStateOf<List<ContinueWatchingItem>>(emptyList()) }
-    LaunchedEffect(titles, progressRows, language) {
-        continueWatching = resolveContinueWatching(store, titles, progressRows, language)
-    }
-    return continueWatching
+    return items
 }
 
-/** Observes the library titles on the profile's watchlist. */
+/** Observes the library titles on the profile's watchlist, loaded as they are scrolled. */
 @Composable
-fun rememberWatchlisted(store: ProfileSyncStore, titles: List<TitleSummary>): List<TitleSummary> {
-    val watchlistedIds by remember(store) {
-        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    return remember(titles, watchlistedIds) {
-        val ids = watchlistedIds.toSet()
-        titles.filter { it.id.value in ids }
-    }
-}
+fun rememberWatchlist(store: ProfileSyncStore): LazyPagingItems<TitleSummary> =
+    remember(store) { store.session.database.pages { titles().watchlist(store.profileId) } }
+        .collectAsLazyPagingItems()
 
 private data class HomeScreenCallbacks(
     val onSelectTitle: (String) -> Unit,
@@ -362,7 +342,7 @@ private data class HomeScreenCallbacks(
 
 @Composable
 fun SharedHomeScreen(
-    homeState: HomeUiState,
+    library: HomeLibrary,
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onSelectTitle: (String) -> Unit,
@@ -376,9 +356,9 @@ fun SharedHomeScreen(
     val itemKeys = remember { PageItemKeys() }
     val listState = rememberPageListState(itemKeys)
 
-    val continueWatching = rememberContinueWatching(store, homeState.titles, language)
-    val watchlisted = rememberWatchlisted(store, homeState.titles)
-    val feed = rememberHomeFeedState(listState, homeState.titles, platform, language, langTag, dislikedTitles(store))
+    val continueWatching = rememberContinueWatching(store, language)
+    val watchlisted = rememberWatchlist(store)
+    val feed = rememberHomeFeedState(listState, library.newest, platform, language, langTag, dislikedTitles(store))
     val heroVisible by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex == 0 }
     }
@@ -406,7 +386,7 @@ fun SharedHomeScreen(
 
     ProvideTitleActions(store, platform, onSelectTitle) {
         HomeScreenBody(
-            homeState = homeState,
+            library = library,
             continueWatching = continueWatching,
             watchlisted = watchlisted,
             feed = feed,
@@ -424,9 +404,9 @@ fun SharedHomeScreen(
 
 @Composable
 private fun HomeScreenBody(
-    homeState: HomeUiState,
+    library: HomeLibrary,
     continueWatching: List<ContinueWatchingItem>,
-    watchlisted: List<TitleSummary>,
+    watchlisted: LazyPagingItems<TitleSummary>,
     feed: HomeFeedState,
     heroVisible: Boolean,
     listState: LazyListState,
@@ -493,7 +473,7 @@ private fun HomeScreenBody(
                     }
                 }
 
-                if (watchlisted.isNotEmpty()) {
+                if (watchlisted.itemCount > 0) {
                     item(key = "watchlist") {
                         LibraryShelfRow(
                             title = watchlistTitle,
@@ -508,14 +488,14 @@ private fun HomeScreenBody(
                 }
 
                 when {
-                    homeState.isLoading -> item(key = "library-loading") {
+                    library.titles.loadingFirstPage -> item(key = "library-loading") {
                         SkeletonShelf(cardWidth = libraryCardWidth, aspectRatio = 16f / 10f, horizontalPadding = pad)
                     }
 
-                    homeState.titles.isNotEmpty() -> item(key = "library") {
+                    library.titles.itemCount > 0 -> item(key = "library") {
                         LibraryShelfRow(
                             title = libraryTitle,
-                            titles = homeState.titles,
+                            titles = library.titles,
                             cardWidth = libraryCardWidth,
                             horizontalPadding = pad,
                             language = language,

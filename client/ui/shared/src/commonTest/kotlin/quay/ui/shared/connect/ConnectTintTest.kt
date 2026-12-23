@@ -64,8 +64,10 @@ class ConnectTintTest {
                 assertTrue(contrastOf(QuayPalette.OnSurfaceVariant, fill) >= TEXT, "subtitle on $fill from $seed")
                 assertTrue(contrastOf(tint.accent, fill) >= TEXT, "device line on $fill from $seed")
                 assertTrue(contrastOf(QuayPalette.Primary, fill) >= ICON, "play/pause on $fill from $seed")
+                assertTrue(contrastOf(tint.tile, fill) >= TILE, "a missing cover's tile on $fill from $seed")
             }
             assertTrue(contrastOf(QuayPalette.OnSurfaceVariant, tint.sheet) >= TEXT, "sheet from $seed")
+            assertTrue(contrastOf(tint.accent, tint.tile) >= ICON, "a missing cover's icon from $seed")
             assertTrue(
                 tint.progress.relativeLuminance() > tint.container.relativeLuminance() * 1.8,
                 "progress must stand out from the bar for $seed",
@@ -76,5 +78,8 @@ class ConnectTintTest {
     private companion object {
         const val TEXT = 4.5
         const val ICON = 3.0
+
+        /** What a missing cover's tile needs to stand out from the bar's fills. */
+        const val TILE = 1.35
     }
 }

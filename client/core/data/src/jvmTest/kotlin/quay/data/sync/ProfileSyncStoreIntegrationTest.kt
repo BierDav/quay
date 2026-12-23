@@ -88,7 +88,7 @@ class ProfileSyncStoreIntegrationTest {
                 val sync = newCheckpointSyncClient(profileId, titleId.value, AtomicReference(row), table)
                 val store = openTestStore(dir, api, scope)
                 try {
-                    val artwork = ArtworkRepository(store.session.database, Dispatchers.IO)
+                    val artwork = ArtworkRepository(store.session.database)
                     assertNull(artwork.watchPlaceholder("/poster.jpg").first())
                     store.connect(
                         SyncOptions(
