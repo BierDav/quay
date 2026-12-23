@@ -272,6 +272,8 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q && sudo apt-get install -yq qemu-user libarchive-tools >/dev/null
           eng/fetch-ports.py --app
+      - name: Test when the screen stays on
+        run: dotnet build tests/Host -v q -o host-tests && dotnet host-tests/HostTests.dll
       - name: Install the Tizen workload
         working-directory: client/app/tizen/app/host
         run: |

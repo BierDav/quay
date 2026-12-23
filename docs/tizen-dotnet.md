@@ -166,8 +166,7 @@ The TV app uses the same two libraries as the other apps, **SQLDelight and Power
 - **`Sqlite`**: androidx.sqlite's interfaces, which PowerSync's SDK opens databases through, over SQLitePCLRaw (`NativeSqlite.kt`).
 - **`PowerSync`**: the SDK's `common` and its SQLDelight driver, 1.16.3, and the logger Kermit. `clrMain/` has the platform's part,
   such as `DatabaseDriverFactory`. `POWERSYNC_DEBUG=true` in the environment makes it log what it syncs.
-  - `powersync.patch` changes four files for one DotKt bug ([below](#dotkt-bugs-that-quays-code-runs-into)), and two so that a query
-    on a closed database is cancelled. Upstream throws, and a page that still asks while its profile closes would end the whole UI.
+  - `powersync.patch` changes four files for one DotKt bug ([below](#dotkt-bugs-that-quays-code-runs-into)), and nothing else.
   - Not compiled: attachments, and RSocket, which is for HTTP clients that can't hold back a stream. ktor's CLR engine can: while the
     database couldn't store anything, less than half of 40 MB left the service.
 
@@ -306,8 +305,10 @@ list. The Tizen APIs behind it compile, and the host's logic is tested without t
 - **A key that is missing at one start may be back at the next,** so data that can't be decrypted must not be deleted.
 - **After "hidden" the system may end the app** without another call. What must be saved starts before the call returns.
 
-**The host can do these without a new field:** keep the screen on while a video plays, from the player state it has itself, if the
-TV's player doesn't do so. Android's app asks for it.
+**The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
+player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
+ends; `tests/Host` checks that. `ScreenSaver.cs` then calls `screensaver_reset_timeout` of the TV's `libcapi-screensaver.so` every 30
+seconds, as Samsung's own Flutter plugins do. That library is on no computer, so whether a TV obeys is open; the log says if it refuses.
 
 **Not needed:** the network's state (only downloads ask whether it is metered, and the TV has none), the app's version (no screen
 shows it), a safe area (`TvWindowInsets` is fixed), links into the app, and a second player for the muted previews on Home (their
@@ -400,7 +401,7 @@ function references, constructor references to private nested classes, and `try 
 
 Runs of 2026-12-22 with DotKt 0.9.42-bierdav.6.
 
-**Data layer** (34 tests with Quay's own `QuayDatabase`, 10 of them against a fake sync service in C#, `clrLib/tests/FakeSync`):
+**Data layer** (33 tests with Quay's own `QuayDatabase`, 10 of them against a fake sync service in C#, `clrLib/tests/FakeSync`):
 
 | | .NET runtime | NativeAOT |
 |---|---|---|
@@ -504,6 +505,7 @@ client/app/tizen/
   tests/Api/               core/api, core/data and signing in against a fake server (Aot/ compiles them ahead of time)
   app/                     the TV app: library, C# host, TPK, and its tests (app/README.md)
   tests/Screens/           draws and operates signing in and all pages (Aot/ compiles them ahead of time)
+  tests/Host/              when the TV app keeps the screen on, against the host's own player bridge
   tests/Ui/                builds every Material icon, and checks the image loader's setup
   eng/generate-sources.sh  the Gradle tasks that generate sources, then adapt-sources.py
   eng/adapt-sources.py     the TV build's copies: the API client, and shared files with a workaround for a DotKt bug

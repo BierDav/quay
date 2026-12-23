@@ -14,7 +14,8 @@ Besides that:
   place: what a coroutine reports later has lost it.
 - **An exception in a page's effect ends the whole UI.** Afterwards the last picture stays and no key does anything, which looks like
   lost focus. kotlinx.coroutines only prints it. The composition's job tells the app about it (`ReportFailure` in `TizenFailure.kt`), and
-  `GuardedContent.kt` in `app/scene` then shows a page to open Quay again or leave. A database that is closed while a page still asks it now cancels the page's work instead (`clrLib/PowerSync/powersync.patch`).
+  `GuardedContent.kt` in `app/scene` then shows a page to open Quay again or leave.
+  A page that still asks its profile's closed database does not get that far: core/data's `ClosableSqlDriver` cancels the query.
 - **`ImageLoader.newBuilder().components { … }` replaces the components,** as in Coil itself. To add one: `components(loader.components.newBuilder()…)`.
 - **A second `NuGet.config` in a subfolder hides the feeds of the first** if it starts with `<clear />`.
 

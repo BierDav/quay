@@ -7,7 +7,6 @@ import com.powersync.db.schema.Column
 import com.powersync.db.schema.Schema
 import com.powersync.db.schema.Table
 import com.powersync.integrations.sqldelight.PowerSyncDriver
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -236,15 +235,6 @@ internal fun powerSyncTests() {
             withQuay(db) { database -> saveAlongsideQueries(database) }
             assertEquals(160L, db.count("ps_crud"))
         }
-    }
-
-    // Any other exception in a page's effect ends the app's whole UI.
-    test("asking a closed database is cancelled, as a page may do while its profile closes") { dir ->
-        var left: PowerSyncDatabase? = null
-        withPowerSync(dir) { left = it }
-        val closed = checkNotNull(left)
-        assertEquals(true, assertFails { closed.count("people") } is CancellationException)
-        assertEquals(true, assertFails { closed.execute("DELETE FROM people") } is CancellationException)
     }
 
     test("adds the columns of a newer schema to an existing database") { dir ->
