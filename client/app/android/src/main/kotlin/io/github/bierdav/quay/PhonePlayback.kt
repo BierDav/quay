@@ -26,7 +26,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,12 +37,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import quay.data.db.Progress
+import quay.data.db.WatchProgress
 import quay.data.download.StreamHold
 import quay.data.download.StreamSession
 import quay.data.download.StreamUrl
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
+import quay.data.model.VideoDetail
+import quay.data.model.VideoId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.video.VideoThumbnails
@@ -414,19 +415,18 @@ internal class PhonePlayback(
     }
 
     /** What this profile last saved for [slot]; none for a trailer. */
-    private suspend fun savedProgress(slot: PlaybackSlot): Progress? = if (slot.trailer) {
+    private suspend fun savedProgress(slot: PlaybackSlot): WatchProgress? = if (slot.trailer) {
         null
     } else {
-        withContext(Dispatchers.IO) {
-            store.session.database.progressQueries.selectSlot(profile.value, slot.titleId, slot.episodeId)
-                .awaitAsOneOrNull()
+        store.session.database.read {
+            progress().slot(profile, TitleId(slot.titleId), slot.episodeId?.let(::EpisodeId))
         }
     }
 
     /** Where a video starts afresh: where it was [saved], else where the [server] saw it, else at the start. */
-    private fun freshStart(saved: Progress?, server: Double?): Long {
-        val position = saved?.position_seconds?.millis() ?: server?.millis() ?: 0L
-        val duration = saved?.duration_seconds?.millis()
+    private fun freshStart(saved: WatchProgress?, server: Double?): Long {
+        val position = saved?.positionSeconds?.millis() ?: server?.millis() ?: 0L
+        val duration = saved?.durationSeconds?.millis()
         // Watched to the very end, it starts over.
         return if (duration != null && position >= duration - 1_000) 0L else position
     }
@@ -579,12 +579,8 @@ internal class PhonePlayback(
         val artwork = if (slot.trailer) {
             null
         } else {
-            withContext(Dispatchers.IO) {
-                val row = runCatching {
-                    store.session.database.titlesQueries.selectVideoById(slot.videoId).awaitAsOneOrNull()
-                }.getOrNull()
-                tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
-            }
+            val row = video(slot)
+            tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
         }
         return MediaMetadata.Builder()
             .setTitle(episode ?: title)
@@ -736,15 +732,16 @@ internal class PhonePlayback(
     }
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
-    override suspend fun preview(): PlayerPreview = withContext(Dispatchers.IO) {
-        val row = runCatching {
-            store.session.database.titlesQueries.selectVideoById(slot.videoId).awaitAsOneOrNull()
-        }.getOrNull() ?: return@withContext PlayerPreview()
-        PlayerPreview(
+    override suspend fun preview(): PlayerPreview {
+        val row = video(slot) ?: return PlayerPreview()
+        return PlayerPreview(
             aspect = row.video?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height },
             coverUrl = tmdbArtworkUrl(row.backdrop, "w1280") ?: tmdbArtworkUrl(row.still, "original"),
         )
     }
+
+    private suspend fun video(slot: PlaybackSlot): VideoDetail? =
+        runCatching { store.session.database.read { titles().video(VideoId(slot.videoId)) } }.getOrNull()
 
     fun savePosition(finished: Boolean = false) {
         if (trailer) return

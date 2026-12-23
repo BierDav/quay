@@ -255,7 +255,7 @@ class ConnectCoverTest {
     @Test
     fun `a library that can't answer costs the cover, not the app`() {
         synced(backdrop = "/backdrop.jpg")
-        sql("DROP VIEW titles")
+        sql("DROP TABLE quay_titles")
         bar {
             awaitIcon()
             assertPlace(icon = true)

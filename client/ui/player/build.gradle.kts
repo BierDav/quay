@@ -22,7 +22,6 @@ kotlin {
             implementation(libs.haze.blur)
             implementation(libs.navigationevent.compose)
             implementation(libs.lifecycle.runtime.compose)
-            implementation(libs.sqldelight.coroutines)
             implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {

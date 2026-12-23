@@ -54,7 +54,7 @@ internal val LocalArtwork = staticCompositionLocalOf<ArtworkPreviews?> { null }
 
 @Composable
 internal fun rememberArtwork(store: ProfileSyncStore): ArtworkPreviews = remember(store) {
-    val repository = ArtworkRepository(store.session.database, IoDispatcher)
+    val repository = ArtworkRepository(store.session.database)
     ArtworkPreviews { path -> repository.watchPlaceholder(path).first { it != null } }
 }
 

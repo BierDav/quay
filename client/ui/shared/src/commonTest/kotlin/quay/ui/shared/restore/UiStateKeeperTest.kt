@@ -182,7 +182,7 @@ class UiStateKeeperTest {
             scrollOffset = 40
         }
         before.page(QuayRoute.Search).query = "dune"
-        before.page(show).season = 2L
+        before.page(show).season = 2
         before.updatePlayer(episode)
         clock.advance(20_000L)
         before.saveAndFreeze()
@@ -192,7 +192,7 @@ class UiStateKeeperTest {
         assertEquals(listOf(QuayRoute.Home, QuayRoute.Search, show), after.initialStack)
         assertEquals(ScrollPosition(12, 40), after.page(QuayRoute.Home).pendingScroll)
         assertEquals("dune", after.page(QuayRoute.Search).query)
-        assertEquals(2L, after.page(show).season)
+        assertEquals(2, after.page(show).season)
 
         val restored = assertNotNull(after.takeRestoredPlayback())
         assertTrue(restored.autoplay, "quit while playing 30 s ago")

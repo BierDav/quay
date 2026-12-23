@@ -40,10 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
+import androidx.paging.compose.LazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -57,8 +55,9 @@ import quay.ui.resources.category_empty
 import quay.ui.resources.category_library_empty
 import quay.ui.resources.category_retry
 import quay.ui.resources.category_watchlist_empty
-import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.home.at
+import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.tv.tvSnapScroll
@@ -71,12 +70,12 @@ import quay.ui.shared.tv.tvSnapScroll
 fun SharedCategoryScreen(
     title: String,
     source: String,
-    libraryTitles: List<TitleSummary>,
     store: ProfileSyncStore,
     platform: QuayPlatformBridge,
     onOpenTitle: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSummary: (TitleSummary) -> Unit = { onOpenTitle(it.id.value) },
 ) {
     val isLocal = source == LOCAL_LIBRARY_SOURCE || source == LOCAL_WATCHLIST_SOURCE
     ProvideTitleActions(store, platform, onOpenTitle) {
@@ -89,9 +88,8 @@ fun SharedCategoryScreen(
             if (isLocal) {
                 LocalCategoryGrid(
                     source = source,
-                    libraryTitles = libraryTitles,
-                    store = store,
-                    onOpenTitle = onOpenTitle,
+                    titles = if (source == LOCAL_WATCHLIST_SOURCE) rememberWatchlist(store) else rememberLibrary(store),
+                    onOpen = onOpenSummary,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -136,30 +134,17 @@ internal fun PageTopBar(title: String, onBack: () -> Unit, modifier: Modifier = 
 @Composable
 private fun LocalCategoryGrid(
     source: String,
-    libraryTitles: List<TitleSummary>,
-    store: ProfileSyncStore,
-    onOpenTitle: (String) -> Unit,
+    titles: LazyPagingItems<TitleSummary>,
+    onOpen: (TitleSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val language = contentLanguage()
-    val watchlistedIds by remember(store) {
-        store.session.database.preferencesQueries.selectWatchlisted(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val visible = remember(source, libraryTitles, watchlistedIds) {
-        if (source == LOCAL_WATCHLIST_SOURCE) {
-            val ids = watchlistedIds.toSet()
-            libraryTitles.filter { it.id.value in ids }
-        } else {
-            libraryTitles
-        }
-    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val pad = adaptiveHorizontalPadding(maxWidth)
         val columns = adaptiveColumns(maxWidth, compact = 2)
-        if (visible.isEmpty()) {
+        if (titles.itemCount == 0) {
+            if (titles.loadingFirstPage) return@BoxWithConstraints
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
                     text = quayString(
@@ -181,17 +166,22 @@ private fun LocalCategoryGrid(
                 contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(visible.chunked(columns), key = { row -> row.joinToString("-") { it.id.value } }) { row ->
+                val row = { index: Int -> index * columns until minOf((index + 1) * columns, titles.itemCount) }
+                items(
+                    count = (titles.itemCount + columns - 1) / columns,
+                    // By its titles, so the page finds the row again; by place while they load.
+                    key = { index -> row(index).joinToString("-") { titles.peek(it)?.id?.value ?: "#$it" } },
+                ) { index ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        for (entry in row) {
+                        for (place in row(index)) {
                             LibraryThumbnailCard(
-                                title = entry,
+                                title = titles.at(place),
                                 language = language,
-                                onClick = { onOpenTitle(entry.id.value) },
+                                onSelect = onOpen,
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(columns - row(index).count()) { Spacer(Modifier.weight(1f)) }
                     }
                 }
                 item { Spacer(Modifier.height(16.dp)) }

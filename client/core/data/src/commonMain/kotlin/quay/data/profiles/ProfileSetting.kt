@@ -1,10 +1,6 @@
 package quay.data.profiles
 
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToOneOrNull
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,8 +11,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
 import quay.api.generated.models.PutProfileSettingsInputBody
-import quay.data.db.QuayDatabase
-import quay.data.db.SelectSettings
+import quay.data.db.LocalDatabase
+import quay.data.db.ProfileEntity
 import quay.data.model.ProfileId
 import kotlin.time.Instant
 
@@ -26,14 +22,12 @@ import kotlin.time.Instant
  * puts it into what the server is asked to change.
  */
 class ProfileSetting private constructor(
-    database: QuayDatabase,
-    profileId: ProfileId,
+    private val database: LocalDatabase,
+    private val profileId: ProfileId,
     private val api: QuayApiClient?,
-    private val read: (SelectSettings?) -> Boolean,
+    private val read: (ProfileEntity?) -> Boolean,
     private val change: (Boolean) -> PutProfileSettingsInputBody,
 ) {
-    private val row = database.profilesQueries.selectSettings(profileId.value)
-
     /** What was chosen on this device, which counts while the synced row is still [at] the revision it was then. */
     private class Choice(val enabled: Boolean, val at: Instant?)
 
@@ -41,10 +35,9 @@ class ProfileSetting private constructor(
     private val saving = Mutex()
 
     /** The setting now: a choice made here counts at once. */
-    val enabled: Flow<Boolean> = row.asFlow()
-        .mapToOneOrNull(Dispatchers.Default)
+    val enabled: Flow<Boolean> = database.watch { profiles().watch(profileId) }
         .combine(chosen) { synced, choice ->
-            if (choice != null && choice.at == synced?.updated_at) choice.enabled else read(synced)
+            if (choice != null && choice.at == synced?.updatedAt) choice.enabled else read(synced)
         }
         .distinctUntilChanged()
 
@@ -55,7 +48,7 @@ class ProfileSetting private constructor(
     suspend fun set(enabled: Boolean): Boolean =
         // The player may close right after the choice, which must still be saved; two quick ones are saved in order.
         withContext(NonCancellable) {
-            chosen.value = Choice(enabled, row.awaitAsOneOrNull()?.updated_at)
+            chosen.value = Choice(enabled, database.read { profiles().get(profileId) }?.updatedAt)
             saving.withLock {
                 try {
                     api?.auth?.putProfileSettings(change(enabled))?.success == true
@@ -69,20 +62,20 @@ class ProfileSetting private constructor(
 
     internal companion object {
         /** Whether the next episode starts by itself in a show's credits; it does by default. */
-        fun autoplayNext(database: QuayDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
+        fun autoplayNext(database: LocalDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
             database,
             profileId,
             api,
-            read = { it?.autoplay_next != 0L },
+            read = { it?.autoplayNext != false },
             change = { PutProfileSettingsInputBody(autoplayNext = it) },
         )
 
         /** Whether the player shows the tools that create skips and contribute them to SkipDB; not by default. */
-        fun skipTools(database: QuayDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
+        fun skipTools(database: LocalDatabase, profileId: ProfileId, api: QuayApiClient?) = ProfileSetting(
             database,
             profileId,
             api,
-            read = { it != null && it.skip_tools != 0L },
+            read = { it?.skipTools == true },
             change = { PutProfileSettingsInputBody(skipTools = it) },
         )
     }

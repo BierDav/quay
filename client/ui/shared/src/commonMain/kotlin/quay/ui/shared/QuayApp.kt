@@ -73,6 +73,7 @@ import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
 import org.jetbrains.compose.resources.StringResource
 import quay.data.model.ProfileId
+import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -86,8 +87,9 @@ import quay.ui.shared.connect.ConnectOverlay
 import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.connect.connectBarClearance
 import quay.ui.shared.connect.connectTouchpad
-import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.navigation.TopLevelDestination
 import quay.ui.shared.restore.KeepUiState
@@ -148,7 +150,7 @@ fun QuayApp(
     cast: ConnectCastTargets? = null,
     uiState: UiStateKeeper? = null,
 ) {
-    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val library = rememberHomeLibrary(homeViewModel)
     // With Connect, starting a title plays it on the device the Connect bar shows, while it shows one.
     val routed = remember(platform, connect) { connect?.let { ConnectRoutedBridge(platform, it.connect) } ?: platform }
     val content: @Composable () -> Unit = {
@@ -156,7 +158,7 @@ fun QuayApp(
         // recreated the activity starts clean instead of taking over the one before.
         key(session.server, session.store.profileId.value) {
             QuayAppContent(
-                homeState = homeState,
+                library = library,
                 session = session,
                 platform = routed,
                 chrome = ShellChrome(
@@ -214,7 +216,7 @@ internal class NavItem(
 
 @Composable
 private fun QuayAppContent(
-    homeState: HomeUiState,
+    library: HomeLibrary,
     session: QuaySession,
     platform: QuayPlatformBridge,
     chrome: ShellChrome,
@@ -267,7 +269,7 @@ private fun QuayAppContent(
             backStack = backStack,
             forwardHistory = forwardHistory,
             onSwipe = onSwipe,
-            homeState = homeState,
+            library = library,
             session = session,
             platform = platform,
             searchFocusRequest = searchFocusRequest,
@@ -543,12 +545,24 @@ internal fun AccountNavigationIcon(avatarUrl: String?) {
     }
 }
 
+/** What cards knew of the titles opened from them, so a title's page has its name and artwork from the first frame. */
+private class OpenedTitles {
+    private val summaries = mutableMapOf<String, TitleSummary>()
+
+    /** Keeps [title] for its page, and returns its ID. */
+    fun keep(title: TitleSummary): String = title.id.value.also { summaries[it] = title }
+
+    /** What is known of the title with this [id]: from its card, or because Home's [library] has it loaded. */
+    fun summary(id: String, library: HomeLibrary): TitleSummary? =
+        summaries[id] ?: library.titles.itemSnapshotList.items.firstOrNull { it.id.value == id }
+}
+
 @Composable
 private fun QuayNavHost(
     backStack: androidx.navigation3.runtime.NavBackStack<NavKey>,
     forwardHistory: ForwardHistory?,
     onSwipe: (PageSwipe?) -> Unit,
-    homeState: HomeUiState,
+    library: HomeLibrary,
     session: QuaySession,
     platform: QuayPlatformBridge,
     searchFocusRequest: Int = 0,
@@ -558,6 +572,7 @@ private fun QuayNavHost(
     val goBack: () -> Unit = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
     val goHome: () -> Unit = { switchTab(backStack, QuayRoute.Home) }
     val backFrom: (QuayRoute) -> Unit = { route -> if (backStack.lastOrNull() == route) goBack() }
+    val opened = remember { OpenedTitles() }
     PageStack(
         backStack = backStack,
         onBack = goBack,
@@ -569,17 +584,19 @@ private fun QuayNavHost(
         ),
         entryProvider = entryProvider {
             val openTitle: (String) -> Unit = { id -> openPage(backStack, QuayRoute.TitleDetail(id)) }
+            val openSummary: (TitleSummary) -> Unit = { openTitle(opened.keep(it)) }
             val openCategory: (String, String) -> Unit = { title, source ->
                 openPage(backStack, QuayRoute.CategoryList(title, source))
             }
             entry<QuayRoute.Home> { route ->
                 PageMemoryOf(uiState, route) {
                     SharedHomeScreen(
-                        homeState = homeState,
+                        library = library,
                         store = session.store,
                         platform = platform,
                         onSelectTitle = openTitle,
                         onOpenCategory = openCategory,
+                        onOpenSummary = openSummary,
                     )
                 }
             }
@@ -588,11 +605,11 @@ private fun QuayNavHost(
                     SharedCategoryScreen(
                         title = route.title,
                         source = route.source,
-                        libraryTitles = homeState.titles,
                         store = session.store,
                         platform = platform,
                         onOpenTitle = openTitle,
                         onBack = { backFrom(route) },
+                        onOpenSummary = openSummary,
                     )
                 }
             }
@@ -640,7 +657,7 @@ private fun QuayNavHost(
                     TitleTheme(LocalTitleThemes.current?.scheme(route.titleId)) {
                         SharedTitleScreen(
                             titleId = route.titleId,
-                            summary = homeState.titles.firstOrNull { it.id.value == route.titleId },
+                            summary = opened.summary(route.titleId, library),
                             store = session.store,
                             library = session.library,
                             platform = platform,

@@ -73,6 +73,7 @@ internal fun TvSearchScreen(
             onOpenTitle = onOpenTitle,
             focusRequest = focusRequest,
             resultModifier = { key -> Modifier.restorableFocus(focus, "result-$key") },
+            library = session.store,
         )
     }
 }

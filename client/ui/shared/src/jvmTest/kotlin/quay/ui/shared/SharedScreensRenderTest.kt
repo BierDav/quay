@@ -12,8 +12,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeTracingApi
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -48,6 +46,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -56,6 +55,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -117,6 +117,7 @@ import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
@@ -128,6 +129,7 @@ import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.screens.TITLE_HERO_TAG
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.tmdbLanguageTag
@@ -135,6 +137,7 @@ import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.QuayTheme
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -348,13 +351,21 @@ private fun homeFeedReplies(feed: String, retry: Boolean): (String?) -> Pair<Str
     }
 }
 
+private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.captureScreenshot(name: String) {
+    val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+        .encodeToData(EncodedImageFormat.PNG)
+    File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
+}
+
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 internal abstract class SharedScreenFixture {
     private lateinit var dbDir: File
     private lateinit var scope: CoroutineScope
     protected lateinit var store: ProfileSyncStore
     protected lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -420,12 +431,6 @@ internal abstract class SharedScreenFixture {
                 "expected \"$text\" on screen",
             )
         }
-    }
-
-    protected fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 }
 
@@ -767,6 +772,83 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
             expect("Top 10 series today")
             assertEquals(1, feedLoads)
         }
+    }
+
+    @Test
+    fun `the library page shows its titles wherever it is scrolled, with Home under it`() {
+        addFilms()
+        render("library-far-down", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            // Home stays in use under the page, and its row asks for the first titles whenever its list changes.
+            for ((row, title) in listOf(0 to "Film 1990", 600 to "Film 0800", 950 to "Film 0100", 0 to "Film 1990")) {
+                onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(row)
+                waitForText(title)
+            }
+            captureScreenshot("library-far-down")
+        }
+    }
+
+    @Test
+    fun `the library page shows its titles after a jump while a sync changes another`() {
+        addFilms()
+        render("library-jump", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            val list = onAllNodes(hasScrollToIndexAction()).onFirst()
+            // The list is loaded again around the place it is just leaving, and nothing it shows there has changed.
+            for (wait in List(12) { 5L + it % 6 * 5 }) {
+                list.performScrollToIndex(0)
+                waitForText("Film 1990")
+                runBlocking {
+                    store.powerSync.execute("UPDATE titles SET backdrop = '/changed-$wait.jpg' WHERE id = 'film-0400'")
+                }
+                Thread.sleep(wait)
+                list.performScrollToIndex(600)
+                waitForText("Film 0800")
+            }
+        }
+    }
+
+    private fun ComposeUiTest.waitForText(text: String) = waitUntil(timeoutMillis = 10_000) {
+        onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test
+    fun `a title opened far down the library page has its name in its page's first frame`() {
+        useFakeArtwork()
+        addFilms()
+        render("title-from-far-down", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(600)
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Film 0800", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            mainClock.autoAdvance = false
+            onNodeWithText("Film 0800", useUnmergedTree = true).performClick()
+            val page = hasTestTag(TITLE_HERO_TAG)
+            var frames = 0
+            while (onAllNodes(page).fetchSemanticsNodes().isEmpty() && frames++ < 60) mainClock.advanceTimeByFrame()
+            captureScreenshot("title-from-far-down")
+            onNode(hasText("Film 0800") and hasAnyAncestor(page), useUnmergedTree = true).assertExists()
+            mainClock.autoAdvance = true
+        }
+    }
+
+    private fun addFilms() = runBlocking {
+        store.powerSync.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " +
+                "INSERT INTO titles (id, kind, original_title, added_at, backdrop) " +
+                "SELECT printf('film-%04d', i), 'movie', printf('Film %04d', i), '$TS', '/backdrop.jpg' FROM n",
+        )
     }
 
     @Test
@@ -1132,6 +1214,29 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
     }
 
     @Test
+    fun `while the server can't be reached the search finds titles of the library and opens them`() {
+        val offline = MockEngine.create {
+            dispatcher = Dispatchers.Unconfined
+            addHandler { throw IOException("offline") }
+        }
+        platform = FakePlatform(QuayApiClient("https://quay.test", { "secret" }, offline))
+        val opened = mutableListOf<String>()
+        // The TV passes only the library: its cards have no menu.
+        for (cardMenus in listOf(store, null)) {
+            render("search-offline", 412, 915, waitFor = "Search movies and shows", content = {
+                SharedSearchScreen(platform, onOpenTitle = opened::add, store = cardMenus, library = store)
+            }) {
+                onNodeWithText("Search movies and shows").performTextInput("mov tes")
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(0, onAllNodesWithText("Test Show").fetchSemanticsNodes().size)
+                onNodeWithText("Test Movie").performClick()
+                waitForIdle()
+            }
+        }
+        assertEquals(listOf(MOVIE, MOVIE), opened)
+    }
+
+    @Test
     fun `desktop search shortcut opens search focused and keeps the query on repeat`() {
         val searchRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         render("search-desktop", 1280, 820, waitFor = "More", content = {
@@ -1379,7 +1484,6 @@ class TitleThemeRenderTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -1565,12 +1669,6 @@ class TitleThemeRenderTest {
             }.build(),
         )
     }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
-    }
 }
 
 /** Artwork in one [color]: darker towards the bottom, a lighter glow at the top, as a real backdrop might be. */
@@ -1685,8 +1783,8 @@ class HeroScrimRenderTest {
                 "More",
                 @Composable {
                     val viewModel = remember { HomeViewModel(session.library) }
-                    val state by viewModel.uiState.collectAsState()
-                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
+                    SharedHomeScreen(rememberHomeLibrary(viewModel), store, platform, onSelectTitle = {
+                    }, onOpenCategory = { _, _ -> })
                 },
             ),
         )
@@ -1780,7 +1878,6 @@ class TvRemoteRenderTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -1938,11 +2035,5 @@ class TvRemoteRenderTest {
             captureScreenshot(name)
         }
         checks()
-    }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 }

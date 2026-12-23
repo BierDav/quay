@@ -48,8 +48,9 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
-import quay.data.db.SelectShowEpisodes
+import quay.data.model.EpisodeId
 import quay.data.model.LocalizedText
+import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
@@ -193,15 +194,16 @@ class CardMenuTest {
                         Surface(Modifier.fillMaxSize()) {
                             EpisodeCard(
                                 titleId = "title-0",
-                                episode = SelectShowEpisodes(
-                                    id = "episode-1",
-                                    season_number = 1,
-                                    episode_number = 1,
+                                episode = ShowEpisode(
+                                    id = EpisodeId("episode-1"),
+                                    titleId = TitleId("title-0"),
+                                    seasonNumber = 1,
+                                    episodeNumber = 1,
                                     name = LocalizedText(en = "Pilot"),
                                     still = "/still-0.jpg",
-                                    air_date = null,
-                                    runtime_minutes = 58,
-                                    video_id = null,
+                                    airDate = null,
+                                    runtimeMinutes = 58,
+                                    videoId = null,
                                     live = false,
                                 ),
                                 epProgress = null,
