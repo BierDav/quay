@@ -15,9 +15,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -27,16 +27,18 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +72,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -116,6 +119,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -135,7 +139,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.unit.toSize
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -147,7 +151,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import quay.ui.shared.ArtworkImage
-import quay.ui.shared.NextEpisodeButtons
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.LocalTvRemote
@@ -179,7 +182,7 @@ private val TopBarHeight = TopRowCenter - TopRowHeight / 2 + TopRowHeight + TopB
  * The back button is a pill as tall as an icon button's 40 dp circle, the arrow as far inside it as in
  * that circle, and the title after the arrow by the same gap the arrow keeps from the traffic lights.
  */
-private val BackButtonHeight = 40.dp
+private val BackButtonHeight = ChipHeight
 private val IconButtonTarget = 48.dp
 private val BackIconInset = 8.dp
 private val BackTitleGap = 16.dp
@@ -233,7 +236,8 @@ class PlayerVideoFrame(val zoom: VideoZoom, val subtitleBottom: Dp)
  * controls. As playback starts only the title shows, over a shade in its corner, until someone reaches for the player.
  *
  * [hud] is the HUD's state ([rememberPlayerHud]), [extras] what the platform adds (picture in picture, AirPlay and
- * Cast, where the video plays while it isn't here), and [next] the next episode, offered in a show's credits.
+ * Cast, where the video plays while it isn't here), [next] the next episode, offered in a show's credits, and [skips]
+ * the parts of the video to skip, with the tools to set them.
  * [gestureModifier] adds the host's touch gestures to the video's own (Android's brightness and volume swipes), with
  * [videoActions] as their accessibility actions beside the seeks, [overlay] draws over the HUD what those show, and the
  * HUD keeps clear of [insets] (a phone's cutouts and rounded corners).
@@ -250,6 +254,7 @@ fun PlayerScaffold(
     gestureModifier: Modifier = Modifier,
     videoActions: List<CustomAccessibilityAction> = emptyList(),
     next: NextEpisodeState? = null,
+    skips: PlayerSkips? = null,
     extras: PlayerExtras = PlayerExtras.None,
     insets: WindowInsets = WindowInsets(0),
     processingStatus: @Composable () -> Unit = {},
@@ -266,11 +271,14 @@ fun PlayerScaffold(
     )
     val safe = symmetricInsets(insets)
     val preview by produceState(PlayerPreview(), playback) { value = playback.preview() }
-    val intro = playback.shownIntro(playback.intro.collectAsStateWithLifecycle(null).value)
+    val offering = rememberOffering(playback, next, skips)
+    SideEffect {
+        hud.editing = skips?.editing == true
+        hud.onSought = { from, to -> skips?.sought(from, to) }
+    }
     var showRemaining by remember { mutableStateOf(false) }
     val haze = rememberHazeState()
     val focus = remember { FocusRequester() }
-    val nextEpisodeFocus = remember { FocusRequester() }
     val tv = LocalTvMode.current
     val videoOnly = extras.videoOnly
     // On a TV, whether the remote has moved focus from the video onto one of the HUD's controls.
@@ -278,14 +286,16 @@ fun PlayerScaffold(
     TvPanelFocus(hud)
     val enterControls = rememberEnterControls(hud)
     TvRemoteMediaKeys(hud, enterControls, close)
-    // Down from the video goes straight to Next episode during the credits. Up still opens the playback controls.
+    // Down from the video goes straight to what there is to skip, or to the next episode in the credits. Up still opens
+    // the playback controls. From the timeline alone, as left and right bring it up, both bring up the rest.
     TvVerticalKeys { event ->
-        if (onControls || videoOnly) {
-            // Between the controls the D-pad takes these keys before the player sees them; they keep the HUD up too.
-            if (!videoOnly) hud.reveal()
+        val onHud = onControls && (!hud.timelineOnly || hud.editing || hud.panel != null)
+        if (onHud || videoOnly) {
+            // Vertical keys handled by the D-pad also restart the HUD timer.
+            if (!videoOnly) hud.keepUp()
             false
-        } else if (event.key == Key.DirectionDown && next?.visible == true) {
-            enterControls(nextEpisodeFocus)
+        } else if (event.key == Key.DirectionDown && offering.offer != null) {
+            enterControls(hud.offerFocus)
             true
         } else {
             handleTvKey(event.key, hud, onControls = false, enterControls)
@@ -315,11 +325,14 @@ fun PlayerScaffold(
     // The HUD holds still through a fullscreen transition and catches up once it's over.
     val hudVisible = !videoOnly && (hudPinned || heldWhile(fullscreen.settling, hud.controls && hud.panel == null))
     val titleOnly = hud.titleOnly && !hostPins
+    // Setting a skip needs the timeline and a clear view of the video, and nothing else.
+    val timelineOnly = (hud.timelineOnly || hud.editing) && !hostPins
     val loading = rememberSteadyLoading(playback.loading)
     val back = playerBackHandler(
         hud,
         enabled = !videoOnly,
         onControls = { onControls },
+        skips = skips,
         hudUp = { tv && !hostPins && hud.controls && !hud.titleOnly },
         toVideo = { runCatching { focus.requestFocus() } },
         close = onBack,
@@ -351,7 +364,7 @@ fun PlayerScaffold(
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { event ->
-                !videoOnly && handlePlayerKey(event, tv, hud, onControls, enterControls, fullscreen, onBack)
+                !videoOnly && handlePlayerKey(event, tv, hud, skips, onControls, enterControls, fullscreen, onBack)
             }
             .pointerHoverIcon(PointerIcon.Default),
     ) {
@@ -374,34 +387,26 @@ fun PlayerScaffold(
                 close = onBack,
                 showRemaining = showRemaining,
                 toggleTime = { showRemaining = !showRemaining },
-                intro = intro,
+                offering = offering,
+                skips = skips,
                 margin = hudMargin,
                 safe = safe,
                 wideMargin = wideMargin,
                 visible = hudVisible,
                 titleOnly = titleOnly,
+                timelineOnly = timelineOnly,
                 loading = loading,
                 processingStatus = processingStatus,
                 extras = extras,
                 modifier = Modifier.matchParentSize(),
             )
-            if (next != null) {
-                PlayerNextEpisode(
-                    next,
-                    hudVisible && !titleOnly,
-                    hudMargin,
-                    safe,
-                    Modifier.align(Alignment.BottomEnd),
-                    playModifier = if (tv) Modifier.focusRequester(nextEpisodeFocus) else Modifier,
-                )
-            }
             PlayerFeedback(hud.cue, Modifier.padding(safe.padding))
             overlay()
             PlayerOptionsDrawer(
                 panel = hud.panel,
                 playback = playback,
-                intro = intro,
                 next = next,
+                skips = skips,
                 zoom = hud.zoom,
                 onZoom = hud::chooseZoom,
                 onDismiss = hud::closePanel,
@@ -461,49 +466,6 @@ private fun PlayerCover(coverUrl: String?, elsewhere: Boolean, showsVideo: Boole
 }
 
 private const val ELSEWHERE_COVER_ALPHA = 0.35f
-
-/**
- * The next episode's buttons at the bottom end, whether the HUD shows or not: above the timeline while it does, in
- * the HUD's margin while it doesn't.
- */
-@Composable
-private fun PlayerNextEpisode(
-    next: NextEpisodeState,
-    hudVisible: Boolean,
-    margin: Dp,
-    safe: PlayerInsets,
-    modifier: Modifier = Modifier,
-    playModifier: Modifier = Modifier,
-) {
-    val motion = MaterialTheme.motionScheme
-    val bottom by animateDpAsState(
-        if (hudVisible) SubtitleLift + margin else margin,
-        motion.fastSpatialSpec(),
-        label = "next-episode-lift",
-    )
-    AnimatedVisibility(
-        visible = next.visible,
-        modifier = modifier.padding(end = margin + safe.side, bottom = bottom + safe.bottom),
-        enter = fadeIn(motion.fastEffectsSpec()) + slideInVertically(motion.fastSpatialSpec()) { it / 2 },
-        exit = fadeOut(motion.fastEffectsSpec()),
-    ) {
-        NextEpisodeButtons(
-            next,
-            container = Color.Transparent,
-            fill = playerInk.copy(alpha = NEXT_FILL_ALPHA),
-            ink = playerInk,
-            playModifier = playModifier,
-            // The play button's glass, as the timeline's chips wear it.
-            glass = { playerBackdrop(CircleShape) },
-        )
-    }
-}
-
-private const val NEXT_FILL_ALPHA = 0.32f
-
-/** The intro to skip: one set here, else the synced one, unless that is a manual one this session ignores. */
-private fun PlayerPlayback.shownIntro(synced: IntroInterval?): IntroInterval? =
-    introOverride ?: synced?.takeUnless { it.manual && ignoreSyncedManualIntro }
 
 /** Whether the pointer is over the window; the HUD shows while it moves and hides once it leaves. */
 @Composable
@@ -609,16 +571,17 @@ private fun PlayerTapLayer(
 
 /**
  * Back (the swipe, the mouse's back button, the browser's Esc, a TV remote's Back) closes a side card, following the
- * swipe as it goes, then on a TV takes focus from the HUD's controls back to the video ([toVideo]) and hides the HUD
- * while it is up over the video ([hudUp], as OK on the video brings it up to pause), and otherwise closes the player;
- * never the screens underneath. [onControls] says whether a HUD control has a TV remote's focus. While only the title
- * shows, as playback starts, Back closes at once.
+ * swipe as it goes, or gives up a skip being set ([skips]), then on a TV takes focus from the HUD's controls back to
+ * the video ([toVideo]) and hides the HUD while it is up over the video ([hudUp], as OK on the video brings it up to
+ * pause), and otherwise closes the player; never the screens underneath. [onControls] says whether a HUD control has a
+ * TV remote's focus. While only the title shows, as playback starts, Back closes at once.
  */
 @Composable
 private fun playerBackHandler(
     hud: PlayerHud,
     enabled: Boolean,
     onControls: () -> Boolean,
+    skips: PlayerSkips?,
     hudUp: () -> Boolean,
     toVideo: () -> Unit,
     close: () -> Unit,
@@ -629,6 +592,11 @@ private fun playerBackHandler(
         onBackCompleted = {
             when {
                 hud.panel != null -> hud.closePanel()
+
+                skips?.editing == true -> {
+                    skips.discard()
+                    hud.keepUp()
+                }
 
                 onControls() -> {
                     toVideo()
@@ -653,6 +621,7 @@ private fun handlePlayerKey(
     event: KeyEvent,
     tv: Boolean,
     hud: PlayerHud,
+    skips: PlayerSkips?,
     onControls: Boolean,
     enterControls: (FocusRequester) -> Unit,
     fullscreen: FullscreenState,
@@ -660,14 +629,14 @@ private fun handlePlayerKey(
 ): Boolean = event.type == KeyEventType.KeyDown && if (tv) {
     handleTvKey(event.key, hud, onControls, enterControls)
 } else {
-    handleKey(event.key, event.isMetaPressed, hud, fullscreen, close)
+    handleKey(event.key, event.isMetaPressed, hud, skips, fullscreen, close)
 }
 
 /**
  * The remote on a TV, while the video has focus: OK plays and pauses, up or down bring the HUD up with focus on its
- * play button, from where the D-pad reaches every control, and left or right with focus on the seeker, which they
- * then move along the video. While a control has focus the keys are the control's and the D-pad's; Back returns to
- * the video.
+ * play button, from where the D-pad reaches every control. Left and right move along the video at once, bringing up
+ * only the timeline with its pictures, and focus with it, so they keep moving. While a control has focus the keys are
+ * the control's and the D-pad's; Back returns to the video.
  */
 private fun handleTvKey(
     key: Key,
@@ -676,7 +645,7 @@ private fun handleTvKey(
     enterControls: (FocusRequester) -> Unit,
 ): Boolean {
     if (onControls) {
-        hud.reveal()
+        hud.keepUp()
         return false
     }
     when (key) {
@@ -685,7 +654,10 @@ private fun handleTvKey(
             hud.reveal()
         }
 
-        Key.DirectionLeft, Key.DirectionRight -> enterControls(hud.seeker.focus)
+        Key.DirectionLeft, Key.DirectionRight -> {
+            hud.stepSeeker(forward = key == Key.DirectionRight)
+            enterControls(hud.seeker.focus)
+        }
 
         Key.DirectionUp, Key.DirectionDown -> enterControls(hud.controlsFocus)
 
@@ -695,8 +667,9 @@ private fun handleTvKey(
 }
 
 /**
- * Shows the HUD and, once it is laid out, moves focus onto one of its controls: the play button or the seeker (or its
- * first control without them, while the video loads).
+ * Shows the HUD, only the timeline of it for the seeker, and, once it is laid out, moves focus onto one of its
+ * controls: the play button, the seeker or what the timeline offers (or its first control without them, while the video
+ * loads).
  */
 @Composable
 private fun rememberEnterControls(hud: PlayerHud): (FocusRequester) -> Unit {
@@ -704,7 +677,7 @@ private fun rememberEnterControls(hud: PlayerHud): (FocusRequester) -> Unit {
     val focusManager = LocalFocusManager.current
     return remember(hud, scope, focusManager) {
         { target ->
-            hud.reveal()
+            if (target === hud.seeker.focus) hud.revealTimeline() else hud.reveal()
             scope.launch {
                 // The HUD may be hidden and not composed yet: give it a frame to appear.
                 withFrameNanos {}
@@ -772,6 +745,7 @@ private fun handleKey(
     key: Key,
     meta: Boolean,
     hud: PlayerHud,
+    skips: PlayerSkips?,
     fullscreen: FullscreenState,
     close: () -> Unit,
 ): Boolean {
@@ -784,32 +758,27 @@ private fun handleKey(
         Key.DirectionDown -> hud.changeVolume(-.1f)
         Key.M -> hud.toggleMute()
         Key.F -> if (fullscreen.canToggle) fullscreen.toggle() else return false
-        Key.Escape -> if (hud.panel != null) hud.closePanel() else close()
+        Key.Escape -> closeTopmost(hud, skips, close)
+        else -> return skips != null && handleSkipKey(key, skips)
+    }
+    return true
+}
+
+/** I and O mark where a skip starts and ends, as in every video editor. */
+private fun handleSkipKey(key: Key, skips: PlayerSkips): Boolean {
+    when {
+        key == Key.I && skips.tools == true -> skips.markStart()
+        key == Key.O && skips.editing -> skips.markEnd()
         else -> return false
     }
     return true
 }
 
-/** Skips past the intro while the playhead is in it; a chip like the time, at the timeline row's end. */
-@Composable
-private fun SkipIntro(
-    interval: IntroInterval?,
-    playback: PlayerPlayback,
-    skip: (Long) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val motion = MaterialTheme.motionScheme
-    val position = playback.positionMs
-    AnimatedVisibility(
-        visible = interval?.contains(position) == true && interval.endMs < playback.durationMs,
-        modifier = modifier,
-        enter = fadeIn(motion.fastEffectsSpec()),
-        exit = fadeOut(motion.fastEffectsSpec()),
-    ) {
-        GlassChip(onClick = { interval?.let { skip(it.endMs) } }) { ink ->
-            Text("Skip intro", color = ink, style = MaterialTheme.typography.labelLarge)
-        }
-    }
+/** Closes what is on top: a side card, else a skip being set, else the player. */
+private fun closeTopmost(hud: PlayerHud, skips: PlayerSkips?, close: () -> Unit) = when {
+    hud.panel != null -> hud.closePanel()
+    skips?.editing == true -> skips.discard()
+    else -> close()
 }
 
 @Suppress("LongParameterList", "LongMethod") // The HUD's parts, each animated in and out on its own.
@@ -823,12 +792,14 @@ private fun PlayerChrome(
     close: () -> Unit,
     showRemaining: Boolean,
     toggleTime: () -> Unit,
-    intro: IntroInterval?,
+    offering: PlayerOffering,
+    skips: PlayerSkips?,
     margin: Dp,
     safe: PlayerInsets,
     wideMargin: Boolean,
     visible: Boolean,
     titleOnly: Boolean,
+    timelineOnly: Boolean,
     loading: Boolean,
     processingStatus: @Composable () -> Unit,
     extras: PlayerExtras,
@@ -837,14 +808,13 @@ private fun PlayerChrome(
     val motion = MaterialTheme.motionScheme
     val effects = motion.fastEffectsSpec<Float>()
     val slide = motion.fastSpatialSpec<IntOffset>()
-    val scale = motion.fastSpatialSpec<Float>()
-    val full = visible && !titleOnly
-    val error = playback.error
+    val timeline = visible && !titleOnly
+    val full = timeline && !timelineOnly
     val title = remember { TitleBlock() }
     Box(modifier) {
-        Scrims(visible, titleOnly, title)
+        Scrims(visible, titleOnly, timelineOnly, title)
         AnimatedVisibility(
-            visible,
+            if (titleOnly) visible else full,
             modifier = Modifier.align(Alignment.TopCenter),
             enter = fadeIn(effects) + slideInVertically(slide) { -it / 6 },
             exit = fadeOut(effects) + slideOutVertically(slide) { -it / 6 },
@@ -870,43 +840,16 @@ private fun PlayerChrome(
                 }
             }
         }
-        // While playback fails it neither loads nor plays: the play button stays, over the error card.
         if (!loading) {
-            AnimatedVisibility(
-                full || error != null,
-                modifier = Modifier.align(Alignment.Center),
-                enter = fadeIn(effects) + scaleIn(scale, initialScale = .87f),
-                exit = fadeOut(effects) + scaleOut(scale, targetScale = .94f),
-            ) {
-                val elsewhere = extras.elsewhere
-                PlayPauseButton(
-                    elsewhere?.playing ?: playback.status.showsPause,
-                    onToggle = {
-                        (elsewhere?.togglePlay ?: playback::togglePlay)()
-                        hud.reveal()
-                    },
-                    modifier = Modifier.chromeHover(hud).pointerHoverIcon(PointerIcon.Hand)
-                        .focusRequester(hud.controlsFocus),
-                )
-            }
-            if (playback.error == null) {
-                extras.elsewhere?.let { elsewhere ->
-                    ElsewhereBadge(elsewhere, Modifier.align(Alignment.Center).belowPlayButton())
-                }
-            }
+            val shows = timeline && playButtonShows(playback, hud, skips, timelineOnly)
+            ChromePlayButton(playback, hud, shows, extras.elsewhere)
         }
-        // Kept through the card's exit, when the error is already gone.
-        val shownError = heldWhile(error == null, error)
+        ChromeError(playback)
+        val rowBottom = margin + safe.bottom + TimeRowLift
+        var offerWidth by remember { mutableIntStateOf(0) }
+        val showsOffer = offering.offer != null && (timeline || (offering.fresh && hud.panel == null))
         AnimatedVisibility(
-            error != null,
-            modifier = Modifier.align(Alignment.Center).belowPlayButton(),
-            enter = fadeIn(effects) + scaleIn(scale, initialScale = .94f),
-            exit = fadeOut(effects),
-        ) {
-            PlayerErrorCard(shownError.orEmpty(), playback.retryAtMs, retryNow = playback::load)
-        }
-        AnimatedVisibility(
-            full,
+            timeline,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(effects) + slideInVertically(slide) { it / 6 },
             exit = fadeOut(effects) + slideOutVertically(slide) { it / 6 },
@@ -917,13 +860,10 @@ private fun PlayerChrome(
                 showRemaining = showRemaining,
                 toggleTime = {
                     toggleTime()
-                    hud.reveal()
+                    hud.keepUp()
                 },
-                intro = intro,
-                skipIntro = {
-                    playback.seekTo(it)
-                    hud.reveal()
-                },
+                skips = skips,
+                reserved = if (showsOffer) with(LocalDensity.current) { offerWidth.toDp() } + ChipGap else 0.dp,
                 modifier = Modifier.fillMaxWidth()
                     .dragsWindow(window, enabled = window.movable && !fullscreen.active)
                     .padding(
@@ -934,8 +874,137 @@ private fun PlayerChrome(
                     ),
             )
         }
+        ChromeSeekStrip(playback, hud, visible = timeline, bottom = rowBottom + ChipHeight + PreviewGap)
+        ChromeOffer(
+            offering.offer.takeIf { showsOffer },
+            hud,
+            onSkip = { skips?.skip() },
+            onWidth = { offerWidth = it },
+            Modifier.padding(end = margin + safe.side, bottom = rowBottom),
+        )
     }
 }
+
+/**
+ * Whether the play button is to show with the timeline: not with it alone ([timelineOnly]) unless a skip is being set,
+ * and out of the way while that is tried out, or while a finger moves along the video's pictures.
+ */
+private fun playButtonShows(
+    playback: PlayerPlayback,
+    hud: PlayerHud,
+    skips: PlayerSkips?,
+    timelineOnly: Boolean,
+): Boolean {
+    val busy = skips?.tryingOut == true || (hud.scrubbing && playback.thumbnails != null)
+    return !busy && (!timelineOnly || hud.editing)
+}
+
+/**
+ * The play button, or the pause it morphs into, in the middle of the video, with where the video plays while that is
+ * [elsewhere] below it. While playback fails it neither loads nor plays: the button stays, over the error card.
+ */
+@Composable
+private fun BoxScope.ChromePlayButton(
+    playback: PlayerPlayback,
+    hud: PlayerHud,
+    visible: Boolean,
+    elsewhere: PlayerElsewhere?,
+) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible || playback.error != null,
+        modifier = Modifier.align(Alignment.Center),
+        enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = .87f),
+        exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = .94f),
+    ) {
+        PlayPauseButton(
+            elsewhere?.playing ?: playback.status.showsPause,
+            onToggle = {
+                (elsewhere?.togglePlay ?: playback::togglePlay)()
+                hud.reveal()
+            },
+            modifier = Modifier.chromeHover(hud).pointerHoverIcon(PointerIcon.Hand).focusRequester(hud.controlsFocus),
+        )
+    }
+    if (playback.error == null && elsewhere != null) {
+        ElsewhereBadge(elsewhere, Modifier.align(Alignment.Center).belowPlayButton())
+    }
+}
+
+/** Why playback failed, while it does. */
+@Composable
+private fun BoxScope.ChromeError(playback: PlayerPlayback) {
+    val motion = MaterialTheme.motionScheme
+    val error = playback.error
+    // Kept through the card's exit, when the error is already gone.
+    val shownError = heldWhile(error == null, error)
+    AnimatedVisibility(
+        error != null,
+        modifier = Modifier.align(Alignment.Center).belowPlayButton(),
+        enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = .94f),
+        exit = fadeOut(motion.fastEffectsSpec()),
+    ) {
+        PlayerErrorCard(shownError.orEmpty(), playback.retryAtMs, retryNow = playback::load)
+    }
+}
+
+/** The film a TV remote moves along, [bottom] above the edge, while the [visible] timeline's thumb is ahead. */
+@Composable
+private fun BoxScope.ChromeSeekStrip(playback: PlayerPlayback, hud: PlayerHud, visible: Boolean, bottom: Dp) {
+    val thumbnails = playback.thumbnails
+    if (!LocalTvMode.current || thumbnails == null) return
+    TvSeekStrip(
+        visible = visible && hud.seeker.pendingMs != null,
+        centerMs = hud.seeker.pendingMs ?: playback.positionMs,
+        stepMs = hud.seeker.stepMs,
+        durationMs = playback.durationMs,
+        thumbnails = thumbnails,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
+    )
+}
+
+/**
+ * The button for [offer], if there is one, in a layer of its own but exactly where it stands in the timeline's row:
+ * it is there before the HUD when something to skip starts, and must not move away from the pointer that brings the
+ * HUD up on its way to it. [onWidth] learns how much of the row it takes.
+ */
+@Composable
+private fun BoxScope.ChromeOffer(
+    offer: PlayerOffer?,
+    hud: PlayerHud,
+    onSkip: () -> Unit,
+    onWidth: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    // Kept while it fades out.
+    val last = heldWhile(offer == null, offer)
+    AnimatedVisibility(
+        offer != null,
+        modifier = Modifier.align(Alignment.BottomEnd).then(modifier),
+        enter = fadeIn(effects),
+        exit = fadeOut(effects),
+    ) {
+        if (last != null) {
+            OfferButton(
+                last,
+                onSkip = {
+                    onSkip()
+                    hud.keepUp()
+                },
+                Modifier.onSizeChanged { onWidth(it.width) }.chromeHover(hud)
+                    .focusProperties { right = FocusRequester.Cancel }
+                    .focusRequester(hud.offerFocus),
+            )
+        }
+    }
+}
+
+/** How far above the HUD's bottom margin the timeline's row of chips stands: over the seeker, by the fixed gap. */
+private val TimeRowLift = SeekerInset + SeekLineHeight + HudMarginWindowed
+
+/** Between the timeline's row and the pictures above it. */
+private val PreviewGap = 12.dp
 
 /** Windowed, a press here that no control inside claims moves the window right away. */
 private fun Modifier.dragsWindow(window: PlayerWindow, enabled: Boolean): Modifier = if (!enabled) {
@@ -969,11 +1038,12 @@ private class TitleBlock {
 }
 
 /**
- * The shades that keep the HUD readable on any video: along the top and the bottom while the whole HUD shows, and
- * while only the title does, in its corner, reaching past the title however long it is and however big the screen.
+ * The shades that keep the HUD readable on any video: along the top and the bottom while the whole HUD shows, along the
+ * bottom alone under the timeline, and while only the title does, in its corner, reaching past the title however long
+ * it is and however big the screen.
  */
 @Composable
-private fun BoxScope.Scrims(visible: Boolean, titleOnly: Boolean, title: TitleBlock) {
+private fun BoxScope.Scrims(visible: Boolean, titleOnly: Boolean, timelineOnly: Boolean, title: TitleBlock) {
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val edge = Color.Black.copy(alpha = .74f)
     val middle = Color.Black.copy(alpha = .28f)
@@ -986,21 +1056,20 @@ private fun BoxScope.Scrims(visible: Boolean, titleOnly: Boolean, title: TitleBl
         Box(Modifier.fillMaxSize().drawBehind { drawTitleShade(title) })
     }
     AnimatedVisibility(
-        visible && !titleOnly,
-        Modifier.matchParentSize(),
+        visible && !titleOnly && !timelineOnly,
+        Modifier.align(Alignment.TopStart).fillMaxWidth().fillMaxHeight(.32f),
         enter = fadeIn(effects),
         exit = fadeOut(effects),
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.align(Alignment.TopStart).fillMaxWidth().fillMaxHeight(.32f)
-                    .background(Brush.verticalGradient(0f to edge, .49f to middle, 1f to Color.Transparent)),
-            )
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.38f)
-                    .background(Brush.verticalGradient(0f to Color.Transparent, .51f to middle, 1f to edge)),
-            )
-        }
+        Box(Modifier.background(Brush.verticalGradient(0f to edge, .49f to middle, 1f to Color.Transparent)))
+    }
+    AnimatedVisibility(
+        visible && !titleOnly,
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.38f),
+        enter = fadeIn(effects),
+        exit = fadeOut(effects),
+    ) {
+        Box(Modifier.background(Brush.verticalGradient(0f to Color.Transparent, .51f to middle, 1f to edge)))
     }
 }
 
@@ -1148,38 +1217,59 @@ private fun RowScope.PlayerTopBarButtons(
     }
 }
 
+/**
+ * The time with the skip tools after it ([skips], if the profile turned them on), leaving [reserved] at the row's end
+ * for what there is to skip, and the seeker below. While a skip is set, the film above them shows what it takes out.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Timeline(
     playback: PlayerPlayback,
     hud: PlayerHud,
     showRemaining: Boolean,
     toggleTime: () -> Unit,
-    intro: IntroInterval?,
-    skipIntro: (Long) -> Unit,
+    skips: PlayerSkips?,
+    reserved: Dp,
     modifier: Modifier = Modifier,
 ) {
     // On a TV the time is where the remote has moved the seeker to, until the video gets there.
     val position = hud.seeker.pendingMs ?: playback.positionMs
     val duration = playback.durationMs
     val tv = LocalTvMode.current
+    val thumbnails = playback.thumbnails
+    val draft = skips?.draft
+    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.toSize().toDpSize() }
+    val compact = window.width < CompactWidth
     Column(modifier.chromeHover(hud)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        skips?.note?.let { SkipNotePill(it, Modifier.padding(bottom = PreviewGap)) }
+        if (draft?.endMs != null && thumbnails != null) {
+            val height = if (window.height < CompactHeight) FilmHeightCompact else FilmHeight
+            SkipFilm(draft.startMs, draft.endMs, thumbnails, height, Modifier.padding(bottom = PreviewGap))
+        }
+        FlowRow(
+            Modifier.keepsRemoteInRow(offersMore = reserved > 0.dp).fillMaxWidth().padding(end = reserved),
+            horizontalArrangement = Arrangement.spacedBy(ChipGap),
+            verticalArrangement = Arrangement.spacedBy(ChipGap),
+        ) {
             TimePill(position, duration, showRemaining, toggleTime)
-            Spacer(Modifier.weight(1f))
-            SkipIntro(intro, playback, skipIntro)
+            if (skips?.tools == true && duration > 0) SkipTools(skips, compact)
         }
         // The same gap however wide the HUD's margins grow.
         Spacer(Modifier.height(HudMarginWindowed))
         PlayerSeeker(
             positionMs = playback.positionMs,
             durationMs = duration,
-            onSeek = { playback.seekTo(it) },
+            onSeek = hud::seekTo,
             onScrub = { active ->
                 hud.scrubbing = active
-                if (!active) hud.reveal()
+                if (!active) hud.keepUp()
             },
             modifier = Modifier.padding(start = SeekerInset, end = SeekerInset, bottom = SeekerInset),
             loadedMs = playback.loadedMs,
+            thumbnails = thumbnails,
+            previewLift = HudMarginWindowed + ChipHeight + PreviewGap,
+            previewHeight = previewHeight(window.height, hud.scrubbing),
+            skipMs = draft?.run { startMs..(endMs ?: position).coerceAtLeast(startMs) },
             tv = hud.seeker.takeIf { tv },
             onPress = {
                 playback.togglePlay()
@@ -1188,6 +1278,34 @@ private fun Timeline(
         )
     }
 }
+
+/**
+ * Left and right on a remote stay in the timeline's row, rather than jump from its ends to the buttons at the top;
+ * right goes on to what is offered at its end, if anything is ([offersMore]).
+ */
+private fun Modifier.keepsRemoteInRow(offersMore: Boolean): Modifier = focusProperties {
+    onExit = {
+        val leaves = requestedFocusDirection == FocusDirection.Left ||
+            (requestedFocusDirection == FocusDirection.Right && !offersMore)
+        if (leaves) cancelFocusChange()
+    }
+}.focusGroup()
+
+/**
+ * How tall the seeker's preview is in a window [height] tall: what fits below the play button, which steps aside while
+ * the user is [scrubbing].
+ */
+private fun previewHeight(height: Dp, scrubbing: Boolean): Dp {
+    val below = HudMarginWindowed + TimeRowLift + ChipHeight + PreviewGap
+    val room = if (scrubbing) height * .36f else height / 2 - PlayPauseSize / 2 - below - PreviewGap
+    return room.coerceIn(56.dp, 135.dp)
+}
+
+/** Below this width the skip tools leave out their words, and below this height the film is smaller. */
+private val CompactWidth = 600.dp
+private val CompactHeight = 480.dp
+private val FilmHeight = 72.dp
+private val FilmHeightCompact = 52.dp
 
 @Composable
 private fun TimePill(
@@ -1205,27 +1323,6 @@ private fun TimePill(
             style = MaterialTheme.typography.labelLarge,
         )
     }
-}
-
-/**
- * A pill of the play button's glass, as tall as an icon button's circle, for the timeline's row; focused, it fills
- * ([focusFill]) and [content] draws in the ink it passes.
- */
-@Composable
-private fun GlassChip(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable (Color) -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val fill = focusFill(source)
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = BackButtonHeight)
-            .playerBackdrop(CircleShape)
-            .drawBehind { drawRect(playerInk.copy(alpha = fill)) }
-            .pointerHoverIcon(PointerIcon.Hand)
-            .tvShowsOwnFocus()
-            .clickable(source, LocalIndication.current, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) { content(inkOver(fill)) }
 }
 
 /**
@@ -1498,7 +1595,7 @@ private const val LEAVE_GRACE_MS = 60L
 
 /** [value], except that it keeps what it was while [hold] is set. */
 @Composable
-private fun <T> heldWhile(hold: Boolean, value: T): T {
+internal fun <T> heldWhile(hold: Boolean, value: T): T {
     val held = remember { arrayOf<Any?>(value) }
     if (!hold) held[0] = value
     @Suppress("UNCHECKED_CAST")

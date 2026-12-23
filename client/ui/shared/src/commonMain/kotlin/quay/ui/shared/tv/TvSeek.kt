@@ -38,6 +38,9 @@ class TvSeek(
     var presses by mutableIntStateOf(0)
         private set
 
+    /** How far a single press moves the thumb. */
+    val stepMs: Long get() = tvSeekStep(durationMs(), run = 0)
+
     private var lastStepAt = Long.MIN_VALUE
     private var run = 0
 

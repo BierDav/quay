@@ -47,7 +47,6 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.JsModule
 import kotlin.js.js
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** Whether this browser and its connection do for surround sound (`surround.mjs` in the resources). */
 @JsModule("./surround.mjs")
@@ -91,15 +90,6 @@ internal class WebPlayerBackend(
             shareUrl = playback.streamUrl,
             liveDurationSeconds = live,
         )
-    }
-
-    override suspend fun setIntro(videoId: String, interval: IntroRequest?) = auth.withSignedInApi(profile) { client ->
-        val response = if (interval == null) {
-            client.videos.deleteVideoIntro(videoId)
-        } else {
-            client.videos.putVideoIntro(videoId, interval)
-        }
-        if (!response.success) throw WebApiException("Could not save the intro marker.")
     }
 }
 

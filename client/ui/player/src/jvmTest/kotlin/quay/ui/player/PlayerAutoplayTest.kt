@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -39,7 +40,6 @@ import org.jetbrains.skia.Image
 import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
-import quay.ui.shared.NEXT_EPISODE_TAG
 import quay.ui.shared.NextEpisodeTiming
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.tv.TvRemote
@@ -52,7 +52,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Whether the next episode starts by itself in the credits, as the profile's autoplay setting says, and the toggle for
@@ -65,6 +64,7 @@ class PlayerAutoplayTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private var advanced: PlaybackRequest? = null
+    private val autoplayToggle = isToggleable() and hasText("Autoplay")
     private val screenshots =
         File(System.getProperty("quay.screenshotDir") ?: "build/screenshots", "player").apply { mkdirs() }
 
@@ -139,7 +139,7 @@ class PlayerAutoplayTest {
         openSettings()
         onNodeWithText("Speed").performTouchInput { swipe(center, center - Offset(0f, 250f)) }
         idle(TICK_MS)
-        onNode(isToggleable()).assertIsOn().performClick()
+        onNode(autoplayToggle).assertIsOn().performClick()
         assertAutoplayStopped("phone-autoplay-off")
     }
 
@@ -151,20 +151,24 @@ class PlayerAutoplayTest {
         openSettings()
         // Past the rows of video sizes and speeds.
         var presses = 0
-        while (onAllNodes(isToggleable() and isFocused()).fetchSemanticsNodes().isEmpty() && presses++ < MAX_PRESSES) {
+        while (onAllNodes(autoplayToggle and isFocused()).fetchSemanticsNodes().isEmpty() && presses++ < MAX_PRESSES) {
             press(Key.DirectionDown)
         }
-        onNode(isToggleable()).assertIsOn().assertIsFocused()
+        onNode(autoplayToggle).assertIsOn().assertIsFocused()
         press(Key.Enter)
         assertAutoplayStopped("tv-autoplay-off")
     }
 
     private fun DesktopComposeUiTest.assertAutoplayStopped(screenshot: String) {
         idle(TICK_MS)
-        onNode(isToggleable()).assertIsOff()
+        onNode(autoplayToggle).assertIsOff()
         capture(screenshot)
         idle(COUNTDOWN_MS * 2)
         assertEquals(null, advanced)
+        onNodeWithTag(NEXT_EPISODE_TAG).assertDoesNotExist()
+        // A tap beside the card closes it.
+        onRoot().performTouchInput { click(centerLeft + Offset(40f, 0f)) }
+        idle(1_000)
         onNodeWithTag(NEXT_EPISODE_TAG).assertExists("the next episode is still offered")
     }
 
@@ -228,8 +232,6 @@ class PlayerAutoplayTest {
 
     private object FakeBackend : PlayerBackend {
         override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     private object PageWindow : PlayerWindow {
