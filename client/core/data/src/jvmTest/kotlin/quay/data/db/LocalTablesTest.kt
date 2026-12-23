@@ -24,6 +24,7 @@ import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.data.withTempDir
+import java.io.File
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,6 +116,14 @@ class LocalTablesTest {
         server.close()
     }
 
+    @Test
+    fun `no query writes to them, which would reach neither PowerSync's rows nor the server`() {
+        val daos = File("src/commonMain/kotlin/quay/data/db").listFiles { file -> file.name.endsWith("Dao.kt") }!!
+        assertEquals(6, daos.size)
+        val writes = Regex("@(Insert|Update|Delete|Upsert|RawQuery)|\\b(INSERT|UPDATE|DELETE|REPLACE)\\b")
+        for (dao in daos) assertNull(writes.find(dao.readText())?.value, dao.name)
+    }
+
     private fun withSyncedStore(
         uploads: HttpStatusCode = HttpStatusCode.NoContent,
         block: suspend (FakeSyncServer, ProfileSyncStore) -> Unit,
@@ -166,5 +175,5 @@ internal suspend fun ProfileSyncStore.assertInStep() = QuayLocalTables.forEach {
     assertEquals(powerSync.rows("${table.rows} ORDER BY id"), powerSync.rows("SELECT * FROM ${table.name} ORDER BY id"))
 }
 
-private suspend fun PowerSyncDatabase.rows(sql: String): List<List<String?>> =
+internal suspend fun PowerSyncDatabase.rows(sql: String): List<List<String?>> =
     getAll(sql) { row: SqlCursor -> List(row.columnCount) { row.getString(it) } }

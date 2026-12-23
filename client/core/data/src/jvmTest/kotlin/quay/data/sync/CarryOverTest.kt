@@ -6,7 +6,6 @@ import androidx.sqlite.SQLiteStatement
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PersistentConnectionFactory
 import com.powersync.PowerSyncDatabase
-import com.powersync.db.SqlCursor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,7 +14,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import quay.data.TEST_PROFILE
+import quay.data.db.QuayLocalTables
 import quay.data.db.assertInStep
+import quay.data.db.rows
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
@@ -30,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlin.time.measureTime
 
 /**
  * Databases of v0.1.337, the last version before Room, go on working after the update, and in that version again after
@@ -190,6 +192,48 @@ class CarryOverTest {
         assertEquals(released, room)
     }
 
+    /**
+     * Tries the update on a database of one's own, best with the app closed:
+     *
+     * `QUAY_DATABASE=<file> ./gradlew :core:data:jvmTest --tests '*CarryOverTest*' --rerun; cat core/data/build/carry-over.txt`
+     *
+     * It works on a copy, which it deletes, and reports counts only, never what is in the rows.
+     */
+    @Test
+    fun `a database of one's own is carried over`() = withTempDir { dir ->
+        val original = Path.of(System.getenv("QUAY_DATABASE") ?: return@withTempDir)
+        val name = profileDatabaseFilename(TEST_PROFILE)
+        for (suffix in listOf("", "-wal")) {
+            val file = original.resolveSibling(original.fileName.toString() + suffix)
+            if (Files.exists(file)) Files.copy(file, dir.resolve(name + suffix))
+        }
+        val (before, queueId) = withoutRoom(dir) { it.contents() to it.queueId() }
+        val report = StringBuilder()
+        var same = true
+        val took = measureTime {
+            withStore(dir) { store ->
+                val after = store.powerSync.contents()
+                for (table in before.keys + after.keys) {
+                    val kept = before[table].orEmpty() == after[table].orEmpty()
+                    same = same && kept
+                    report.appendLine("$table: ${before[table]?.size} rows before, ${after[table]?.size} after, same: $kept")
+                }
+                for (table in QuayLocalTables) {
+                    val wanted = store.powerSync.rows("${table.rows} ORDER BY id")
+                    val held = store.powerSync.rows("SELECT * FROM ${table.name} ORDER BY id")
+                    same = same && wanted == held
+                    report.appendLine("${table.name}: ${held.size} rows, in step: ${wanted == held}")
+                }
+                same = same && queueId == store.queueId
+                report.appendLine("queued writes: ${after["ps_crud"]?.size}, queue id kept: ${queueId == store.queueId}")
+            }
+        }
+        report.appendLine("everything kept: $same, checked in ${took.inWholeMilliseconds} ms")
+        println(report)
+        Files.writeString(Path.of("build/carry-over.txt"), report)
+        assertTrue(same, "see build/carry-over.txt")
+    }
+
     /** A slot with a known duration, and one saved for the first time. */
     private val slots = listOf(
         Triple(progressId("film-0", null), "film-0", null),
@@ -254,17 +298,16 @@ class CarryOverTest {
     private suspend fun PowerSyncDatabase.position(): Double =
         get("SELECT position_seconds FROM progress WHERE title_id = 'film-0'") { it.getDouble(0)!! }
 
+    private suspend fun PowerSyncDatabase.queueId(): String =
+        get("SELECT value FROM quay_local_meta") { it.getString(0)!! }
+
     /** Every row of PowerSync's tables: what is synced, what is queued and what only this device knows. */
     private suspend fun PowerSyncDatabase.contents(): Map<String, List<List<String?>>> {
         val tables = getAll(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'ps_data%' OR name IN " +
                 "('ps_crud', 'ps_oplog', 'ps_buckets', 'ps_updated_rows', 'ps_untyped')) ORDER BY name",
         ) { it.getString(0)!! }
-        return tables.associateWith { table ->
-            getAll("SELECT * FROM $table ORDER BY 1, 2") { row: SqlCursor ->
-                List(row.columnCount) { row.getString(it) }
-            }
-        }
+        return tables.associateWith { rows("SELECT * FROM $it ORDER BY 1, 2") }
     }
 
     private companion object {

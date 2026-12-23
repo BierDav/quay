@@ -17,6 +17,7 @@ import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.withNewStore
 import quay.data.withStore
 import quay.data.withTempDir
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -93,6 +94,13 @@ class ClosedProfileQueriesTest {
             }
             assertEquals(0, connections.open.get(), "of ${connections.opened.get()} connections")
         }
+    }
+
+    @Test
+    fun `a signed-out profile leaves no file behind`() = withTempDir { dir ->
+        withStore(dir) { it.session.database.save() }
+        profileDatabaseFiles(TEST_PROFILE).forEach { Files.deleteIfExists(dir.resolve(it)) }
+        assertEquals(emptyList(), Files.list(dir).use { files -> files.map { it.fileName.toString() }.toList() })
     }
 
     private suspend fun LocalDatabase.save() = saveProgress(
