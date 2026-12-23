@@ -432,8 +432,7 @@ class StreamCache(
     internal suspend fun fetchText(url: String) = http.text(url)
 
     /** The master playlist at [url], with the surround sound this device can play if it is [wanted]. */
-    internal suspend fun fetchMaster(url: String, wanted: Boolean) =
-        http.text(masterAddress(url, wanted && surround()))
+    internal suspend fun fetchMaster(url: String, wanted: Boolean) = http.text(masterAddress(url, wanted && surround()))
 
     /** What to download for [url], a video's master playlist. */
     internal suspend fun fetchPackage(http: HlsHttp, url: String) = HlsPackage.fetch(http, url, surround())

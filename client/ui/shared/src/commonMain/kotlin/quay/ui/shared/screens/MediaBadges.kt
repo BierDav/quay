@@ -76,8 +76,10 @@ fun MediaBadges(
             val layout = sound.layout
             when {
                 sound.atmos -> badge("Dolby Atmos", quayString(Res.string.title_quality_dolby_atmos), true)
+
                 layout != null ->
                     badge("Dolby Audio $layout", quayString(Res.string.title_quality_surround, layout), true)
+
                 else -> badge("Dolby Audio", quayString(Res.string.title_quality_surround_plain), true)
             }
         }

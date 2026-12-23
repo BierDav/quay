@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.CoroutineScope
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
+import quay.data.download.masterAddress
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
 import quay.data.repository.OfflineFirstProgressRepository
@@ -16,6 +17,7 @@ import quay.desktop.cast.MacAirPlayConnector
 import quay.desktop.cast.MacCastTargets
 import quay.desktop.cast.RelayStream
 import quay.desktop.pip.MacAirPlayTargets
+import quay.desktop.player.StreamBandwidth
 import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.connect.ApiConnectServer

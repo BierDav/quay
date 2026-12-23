@@ -38,9 +38,7 @@ internal class LivePackageMediaSourceFactory(dataSourceFactory: DataSource.Facto
         val file = mediaItem.localConfiguration
         val factory = when {
             mediaItem.liveConfiguration == LivePackagePlayer.LIVE_CONFIGURATION -> growing
-
             file != null && Util.inferContentTypeForUriAndMimeType(file.uri, file.mimeType) == C.CONTENT_TYPE_HLS -> hls
-
             else -> default
         }
         return factory.createMediaSource(mediaItem)

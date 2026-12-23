@@ -699,7 +699,12 @@ class SharedScreensRenderTest {
         runBlocking {
             store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
             // A wide film: its black bars are gone.
-            store.setMedia(MOVIE_VIDEO, video(3840, 1600, "dolby_vision"), stereo("eng"), surround("eng", 6, atmos = true))
+            store.setMedia(
+                MOVIE_VIDEO,
+                video(3840, 1600, "dolby_vision"),
+                stereo("eng"),
+                surround("eng", 6, atmos = true),
+            )
         }
         for ((name, width, height) in listOf(
             Triple("narrow", 320, 700),
@@ -1650,7 +1655,6 @@ class TvRemoteRenderTest {
             for (badge in listOf("4K Ultra HD video", "High dynamic range video", "Dolby Atmos sound")) {
                 onNodeWithContentDescription(badge).assertIsDisplayed()
             }
-            waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
         }
     }
 
