@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -128,6 +129,48 @@ func preferFallbackVariant(master []byte) []byte {
 	lines[main], lines[fallback] = lines[fallback], lines[main]
 	return []byte(strings.Join(lines, "\n"))
 }
+
+// FailoverMaster reads a master playlist and lists its smaller rendition a
+// second time, as a redundant stream with an audio group of its own.
+//
+// AVPlayer gives up on a segment after about its duration. With one variant of
+// each size it then moves to the larger one, whatever bandwidth it was told to
+// prefer, and once the audio both share timed out a few times it has none left
+// and stops. The copies need URLs of their own, as AVPlayer merges equal ones.
+func FailoverMaster(object io.ReadSeeker) ([]byte, error) {
+	if _, err := object.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	master, err := io.ReadAll(object)
+	if err != nil {
+		return nil, err
+	}
+	if !hasBothVideoPlaylists(master) {
+		return master, nil // nothing larger to keep it from
+	}
+	const retry = "?retry=1"
+	lines := strings.Split(string(master), "\n")
+	fallback := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "fallback.m3u8" })
+	variant, group := lines[fallback-1], ""
+	if match := audioGroup.FindStringSubmatch(variant); match != nil {
+		group = `GROUP-ID="` + match[1] + `"`
+		variant = strings.Replace(variant, match[0], `,AUDIO="`+match[1]+`_retry"`, 1)
+	}
+	var out []string
+	for i, line := range lines {
+		out = append(out, line)
+		if i == fallback {
+			out = append(out, variant, "fallback.m3u8"+retry)
+		}
+		if group != "" && strings.HasPrefix(line, "#EXT-X-MEDIA:TYPE=AUDIO,") && strings.Contains(line, group) {
+			line = strings.Replace(line, group, strings.TrimSuffix(group, `"`)+`_retry"`, 1)
+			out = append(out, strings.Replace(line, `.m3u8"`, `.m3u8`+retry+`"`, 1))
+		}
+	}
+	return []byte(strings.Join(out, "\n")), nil
+}
+
+var audioGroup = regexp.MustCompile(`,AUDIO="([^"]+)"`)
 
 var streamBandwidth = regexp.MustCompile("(^#EXT-X-STREAM-INF:|,)BANDWIDTH=[0-9]+")
 
