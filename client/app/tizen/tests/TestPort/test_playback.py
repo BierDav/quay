@@ -47,6 +47,14 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.test.key.call_args_list], ["Enter", "Stop"])
         self.assertEqual(self.test.report["endMs"], 65_000)
 
+    def test_resume_waits_for_the_seek_before_recording_the_position(self):
+        opened = film(0, playing=False)
+        seeking = dict(film(1_800_000, playing=True), buffering=True, tv={"positionMs": 0})
+        self.test.player = Mock(side_effect=[{}, opened, seeking, film(1_800_000), KeyboardInterrupt(), {}])
+        self.assertFalse(self.test.go())
+        self.assertEqual(self.test.report["startMs"], 1_800_000)
+        self.assertIn("1800000 ms", (self.test.folder / "began-at.txt").read_text())
+
     def test_cannot_pass_without_pictures(self):
         def missing_frames():
             self.test.report["endMs"] = 65_000
