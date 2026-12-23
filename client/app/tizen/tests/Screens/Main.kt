@@ -527,6 +527,16 @@ private fun playing(tv: Tv) {
         tv.waitFor("full screen") { player.place == full }
         expect(false, tv.left, "left the app")
     }
+    page(tv, "Play and Play/Pause bring the docked player back, and it plays on", null) {
+        for (key in listOf("XF86PlayBack", "XF86AudioPlay")) {
+            tv.waitFor("hidden controls") { "Video" in tv.focused() && "Pause" !in tv.focused() && tv.isHole(50, 50) }
+            tv.back()
+            tv.waitFor("docked player") { player.place != full && player.place != "" }
+            tv.media(key)
+            tv.waitFor("full screen after $key") { player.place == full }
+            expect(true, player.playing, "plays on after $key")
+        }
+    }
     page(tv, "Stop closes the player, and the film goes on from there", null) {
         val stopped = player.positionMs
         tv.media("XF86AudioStop")
