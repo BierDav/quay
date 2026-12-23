@@ -1,15 +1,5 @@
 package quay.ui.shared.screens
 
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
-import quay.data.model.TitleId
-import quay.data.model.ProfileId
-import quay.data.model.StartedTitle
-import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.LazyPagingItems
-import quay.ui.shared.home.loadingFirstPage
-import quay.data.model.ShowEpisode
-import quay.data.db.WatchProgress
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,14 +41,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
+import quay.data.db.WatchProgress
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
+import quay.data.model.ProfileId
+import quay.data.model.ShowEpisode
+import quay.data.model.StartedTitle
+import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.model.resolvePlayablePivot
@@ -75,6 +74,7 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.TitleArtwork
 import quay.ui.shared.gutters
 import quay.ui.shared.home.HomeLibrary
+import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.pageSides
 import quay.ui.shared.restore.PageItemKeys

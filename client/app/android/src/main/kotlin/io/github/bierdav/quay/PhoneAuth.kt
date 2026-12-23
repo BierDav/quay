@@ -337,7 +337,9 @@ internal class PhoneAuth(
                 }
                 // Named after the profile alone: the same one, signed in at another address, uses it too.
                 if (left.profiles.none { it.profileId == session.profileId }) {
-                    profileDatabaseFiles(ProfileId(session.profileId)).forEach { File(app.noBackupFilesDir, it).delete() }
+                    profileDatabaseFiles(ProfileId(session.profileId)).forEach {
+                        File(app.noBackupFilesDir, it).delete()
+                    }
                 }
                 when {
                     !open && before is PhoneAuthState.SignedIn -> before.copy(error = null)

@@ -1,6 +1,5 @@
 package quay.ui.shared.screens
 
-import quay.data.model.VideoId
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,6 +58,7 @@ import kotlinx.coroutines.withContext
 import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.data.download.DownloadStatus
+import quay.data.model.VideoId
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString

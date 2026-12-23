@@ -1409,7 +1409,8 @@ class HeroScrimRenderTest {
                 "More",
                 @Composable {
                     val viewModel = remember { HomeViewModel(session.library) }
-                    SharedHomeScreen(rememberHomeLibrary(viewModel), store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
+                    SharedHomeScreen(rememberHomeLibrary(viewModel), store, platform, onSelectTitle = {
+                    }, onOpenCategory = { _, _ -> })
                 },
             ),
         )

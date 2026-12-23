@@ -1,9 +1,5 @@
 package io.github.bierdav.quay
 
-import quay.data.db.WatchProgress
-import quay.data.model.MarkerKind
-import quay.data.model.VideoDetail
-import quay.data.model.VideoId
 import android.media.AudioManager
 import android.net.Uri
 import android.util.Log
@@ -41,12 +37,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import quay.data.db.WatchProgress
 import quay.data.download.StreamHold
 import quay.data.download.StreamSession
 import quay.data.download.StreamUrl
 import quay.data.model.EpisodeId
+import quay.data.model.MarkerKind
 import quay.data.model.MarkerSource
 import quay.data.model.TitleId
+import quay.data.model.VideoDetail
+import quay.data.model.VideoId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.player.PlayAction

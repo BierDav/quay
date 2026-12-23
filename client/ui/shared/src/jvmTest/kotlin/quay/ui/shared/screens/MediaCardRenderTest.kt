@@ -57,8 +57,8 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
 import quay.data.model.EpisodeId
-import quay.data.model.ShowEpisode
 import quay.data.model.LocalizedText
+import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary

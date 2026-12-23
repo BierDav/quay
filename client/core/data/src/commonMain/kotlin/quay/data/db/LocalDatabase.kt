@@ -84,7 +84,13 @@ class LocalDatabase internal constructor(private val room: QuayDatabase, private
      */
     suspend fun searchTitles(text: String, limit: Int): List<FoundTitle> {
         val words = text.map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter { it != "" }
-        return if (words.isEmpty()) emptyList() else read { titles().search(words.joinToString(" ") { "\"$it\"*" }, limit) }
+        return if (words.isEmpty()) {
+            emptyList()
+        } else {
+            read {
+                titles().search(words.joinToString(" ") { "\"$it\"*" }, limit)
+            }
+        }
     }
 
     /** Saves how far a film or episode was watched as the row [id], and queues that row for upload. */

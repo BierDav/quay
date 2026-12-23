@@ -1,8 +1,5 @@
 package quay.ui.shared.screens
 
-import quay.data.model.TitleId
-import quay.data.model.ShowEpisode
-import quay.data.db.WatchProgress
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -11,6 +8,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import quay.api.generated.models.HeroItemDTO
+import quay.data.db.WatchProgress
+import quay.data.model.ShowEpisode
+import quay.data.model.TitleId
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res

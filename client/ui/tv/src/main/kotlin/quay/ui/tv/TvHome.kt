@@ -1,11 +1,5 @@
 package quay.ui.tv
 
-import quay.data.model.TitleId
-import quay.data.sync.ProfileSyncStore
-import androidx.paging.compose.itemKey
-import androidx.compose.foundation.lazy.rememberLazyListState
-import quay.ui.shared.home.loadingFirstPage
-import androidx.paging.compose.LazyPagingItems
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -29,14 +24,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.HomeRowDTO
+import quay.data.model.TitleId
 import quay.data.model.TitleSummary
+import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.home.HomeLibrary
+import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.pageItems
 import quay.ui.shared.restore.rememberPageListState
