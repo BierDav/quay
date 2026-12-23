@@ -144,6 +144,9 @@ internal class TvFocusHost {
      */
     var onOwnFocusChanged: (() -> Unit)? = null
     var restorePage: (() -> Boolean)? = null
+
+    /** Whether focus was last in a page rather than on the rail beside it, so it goes back where it was. */
+    var lastInPage = true
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
 

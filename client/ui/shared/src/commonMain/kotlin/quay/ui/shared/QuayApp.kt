@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -102,6 +103,7 @@ import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedTitleScreen
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvRailFocus
 import quay.ui.theme.QuayTheme
 
 private val QuayRouteSavedStateConfig = SavedStateConfiguration {
@@ -367,7 +369,7 @@ internal fun RailShell(
             QuayNavigationRail(
                 insets = insets,
                 // Taps between the items stop at the rail rather than reaching a card that scrolled under it.
-                modifier = chrome.railModifier.blockPointerInput(),
+                modifier = chrome.railModifier.blockPointerInput().tvRailFocus(),
                 topPadding = chrome.railTopPadding,
                 mainItems = { items.filter { it.destination != TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
                 account = { items.filter { it.destination == TopLevelDestination.ACCOUNT }.forEach { Item(it) } },
@@ -523,8 +525,9 @@ fun rememberAccountAvatar(profileId: ProfileId, platform: QuayPlatformBridge): S
     return avatarUrl
 }
 
+/** Account's icon in the rail and the bottom bar: the profile's photo, or a plain icon without one that loads. */
 @Composable
-private fun AccountNavigationIcon(avatarUrl: String?) {
+internal fun AccountNavigationIcon(avatarUrl: String?) {
     if (avatarUrl == null) {
         Icon(Icons.Rounded.AccountCircle, contentDescription = null)
     } else {
@@ -534,6 +537,8 @@ private fun AccountNavigationIcon(avatarUrl: String?) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(24.dp).clip(CircleShape),
             fallback = rememberVectorPainter(Icons.Rounded.AccountCircle),
+            // As Icon tints the icons beside it.
+            fallbackTint = LocalContentColor.current,
         )
     }
 }

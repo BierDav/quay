@@ -135,7 +135,9 @@ private fun rememberPlayerNextEpisode(
 private fun PlayerSubtitles(playback: PlayerSession, bottom: Dp, modifier: Modifier = Modifier) {
     val player = playback.player
     val cues = if (playerOwnsSubtitles) player.cues else emptyList()
-    Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+    // The spring that lowers the subtitles swings past its target: below 0 as the player docks, where that is 0.
+    val gap = bottom.coerceAtLeast(0.dp)
+    Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = gap), contentAlignment = Alignment.BottomCenter) {
         if (cues.isNotEmpty()) {
             Text(
                 cues.joinToString("\n"),
