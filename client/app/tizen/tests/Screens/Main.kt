@@ -525,8 +525,8 @@ fun main(args: Array<String>) {
         failures(pictures)
         end()
     }
-    if (args.size > 2 && args[2] == "fonts") {
-        fonts(pictures)
+    if (args.size > 2 && (args[2] == "fonts" || args[2] == "system-fonts")) {
+        fonts(pictures, ofSystem = args[2] == "system-fonts")
         end()
     }
     screen("the image loader is set up") {
