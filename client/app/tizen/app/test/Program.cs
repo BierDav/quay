@@ -202,13 +202,16 @@ internal static class Program
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
         Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
         for (var second = 600; second < 620; second++) Plays(second);
+        Heard();
         See("library-4-playing");
         Behind();
         Press(RemoteKey.Play);
         Plays(800);
+        Heard();
         Press(RemoteKey.Stop);
         Check("Stop closes the player", Wait(() => Host.Playing == null));
         Check("the server gets how far it was watched", Wait(() => Uploaded(800)));
+        Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Rest(100);
         See("library-5-stopped");
         Check("the film's page has the text that came meanwhile", Ink(500, 440, 200, 25) > 1);
@@ -219,17 +222,19 @@ internal static class Program
     }
 
     /// <summary>
-    /// Another app comes in front while the film plays, and nothing is drawn, as on the TV. The position is one that the app has only
-    /// just heard, so that none of its regular saves can have it.
+    /// Another app comes in front while the film plays, and nothing is drawn, as on the TV. The film has only just got to where it
+    /// stands, so that the app's regular saves, every ten seconds, hardly have it.
     /// </summary>
     private static void Behind()
     {
         Check("the sync is on", Streams() == 1);
         Plays(700);
+        Heard();
         FromElsewhere(AppEvent.Hidden);
         var clock = Stopwatch.StartNew();
         Check("behind another app the film pauses", Host.LastType == PlayerCommandType.Pause);
         Check("... and the server gets where it stood", Sleep(30, () => Uploaded(700)));
+        Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Check("the sync is still on then", Streams() == 1);
         var paused = Sleep(120, () => Streams() == 0);
         Check($"the sync pauses after {clock.Elapsed.TotalSeconds:F0} s", paused && clock.Elapsed.TotalSeconds >= 59);
@@ -248,6 +253,12 @@ internal static class Program
             PositionMs = second * 1000, DurationMs = 7_200_000, CommandId = Host.LastCommand,
         });
         Frame();
+    }
+
+    /// <summary>The app looks a few times a second where the player stands.</summary>
+    private static void Heard()
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 1;) Frame();
     }
 
     /// <summary>Waits without a frame.</summary>
@@ -398,8 +409,11 @@ internal static class Program
 
     private static int Streams() => int.Parse(File.ReadAllText(Path.Combine(_server, "streams.txt")));
 
-    private static bool Uploaded(int second) =>
-        Regex.IsMatch(File.ReadAllText(Path.Combine(_server, "uploads.txt")), $"\"position_seconds\":\\s*{second}\\b");
+    /// <summary>Every position that the server got.</summary>
+    private static string Uploads() => string.Join(" ", Regex.Matches(File.ReadAllText(Path.Combine(_server, "uploads.txt")),
+        "\"position_seconds\":\\s*([0-9]+)").Select(m => m.Groups[1].Value));
+
+    private static bool Uploaded(int second) => Uploads().Split(' ').Contains($"{second}");
 
     private static int Polls() => int.Parse(File.ReadAllText(Path.Combine(_server, "polls.txt")));
 
