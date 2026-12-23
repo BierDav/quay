@@ -57,47 +57,25 @@ func (s *Service) RunConverter(ctx context.Context, scratch string, logger *slog
 func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.Logger) (bool, error) {
 	lease := uuid.New()
 	claimed := time.Now()
-	var job sqlcgen.ClaimConversionRow
-	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
-		room := int64(math.MaxInt64)
-		if s.Limit > 0 {
-			// Both packages are in S3 until the swap. An upload must not take
-			// the room between this look and the claim, which reserves it.
-			if lockErr := q.LockMediaBudget(ctx); lockErr != nil {
-				return lockErr
-			}
-			reserved, budgetErr := q.ReservedMediaBytes(ctx)
-			if budgetErr != nil {
-				return budgetErr
-			}
-			room = s.Limit - reserved
-		}
-		var claimErr error
-		job, claimErr = q.ClaimConversion(ctx, sqlcgen.ClaimConversionParams{LeaseID: lease, Room: room})
-		if claimErr != nil || job.OldLeaseID == nil {
-			return claimErr
-		}
-		// A crashed attempt may have published some of its package.
-		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: conversionPrefix(job.VideoID, *job.OldLeaseID), Prefix: true})
-	})
+	id, err := s.DB.Queries().ClaimConversion(ctx, lease)
 	if store.IsNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("claim conversion: %w", err)
 	}
-	logger = logger.With("video_id", job.VideoID)
+	logger = logger.With("video_id", id)
 	jobCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
 	defer cancel()
 	jobCtx, stop := context.WithCancelCause(jobCtx)
 	defer stop(nil)
 	go keepLease(jobCtx, func(ctx context.Context) (int64, error) {
 		return s.DB.Queries().ExtendConversionLease(ctx, sqlcgen.ExtendConversionLeaseParams{
-			LeaseSeconds: packageLease.Seconds(), VideoID: job.VideoID, LeaseID: lease,
+			LeaseSeconds: packageLease.Seconds(), VideoID: id, LeaseID: lease,
 		})
 	}, leaseRenewal, packageLease, claimed, stop, logger)
 
-	err = s.convertVideo(jobCtx, scratch, job.VideoID, lease, logger)
+	err = s.convertVideo(jobCtx, scratch, id, lease, logger)
 	if err == nil {
 		return true, nil
 	}
@@ -106,16 +84,16 @@ func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.
 	defer stopEnd()
 	if errors.Is(err, errNothingToConvert) {
 		logger.Info("keeping the video as it was packaged", "reason", err)
-		_, err = s.DB.Queries().FinishConversion(endCtx, sqlcgen.FinishConversionParams{VideoID: job.VideoID, LeaseID: lease})
+		_, err = s.DB.Queries().FinishConversion(endCtx, sqlcgen.FinishConversionParams{VideoID: id, LeaseID: lease})
 		return true, err
 	}
 	interrupted := ctx.Err() != nil || errors.Is(err, ErrPackageChanged) || errors.Is(context.Cause(jobCtx), errLeaseLost)
-	converted, endErr := s.endConversion(endCtx, job.VideoID, lease, interrupted, err)
+	converted, endErr := s.endConversion(endCtx, id, lease, interrupted, err)
 	if converted {
 		logger.Info("converted a video to HEVC, but the answer to the swap was lost", "error", err)
 		return true, nil
 	}
-	return true, errors.Join(fmt.Errorf("video %s: %w", job.VideoID, err), endErr)
+	return true, errors.Join(fmt.Errorf("video %s: %w", id, err), endErr)
 }
 
 // conversionPrefix is where the attempt with this lease publishes its package.
@@ -175,6 +153,9 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 	}
 	_ = os.Remove(source)
 
+	if err = s.reserveRoom(ctx, video, lease, packageDir, logger); err != nil {
+		return err
+	}
 	prefix := conversionPrefix(id, lease)
 	bytes, err := s.publishFiles(ctx, packageDir, prefix, nil, nil)
 	if err == nil {
@@ -195,6 +176,82 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 	logger.Info("converted a video to HEVC", "from", video.Video.Codec, "main_encoded", plan.main != nil, "bytes_before", video.PackageBytes, "bytes", bytes,
 		"encode_ms", encoded.Sub(started).Milliseconds(), "total_ms", time.Since(started).Milliseconds())
 	return nil
+}
+
+// reserveRoom returns once S3 has room for the package in dir beside the
+// video's current one, and holds that room for the attempt with this lease.
+func (s *Service) reserveRoom(ctx context.Context, video sqlcgen.Video, lease uuid.UUID, dir string, logger *slog.Logger) error {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var bytes int64
+	for _, file := range files {
+		info, infoErr := file.Info()
+		if infoErr != nil {
+			return infoErr
+		}
+		bytes += info.Size()
+	}
+	most := bytes
+	if s.Archive == nil {
+		most += video.PackageBytes // Stays in S3 until the swap.
+	}
+	if s.Limit > 0 && most > s.Limit {
+		return fmt.Errorf("%w: S3 may hold %d bytes, too few for the new version's %d", errNothingToConvert, s.Limit, bytes)
+	}
+	for waited := false; ; waited = true {
+		reserved, err := s.tryReserve(ctx, video.ID, lease, bytes)
+		if err != nil || reserved {
+			return err
+		}
+		if !waited {
+			logger.Info("waiting for room in S3 for the converted video", "bytes", bytes, "limit", s.Limit)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(conversionPoll):
+		}
+	}
+}
+
+// tryReserve holds bytes for the attempt with this lease if they fit into S3.
+func (s *Service) tryReserve(ctx context.Context, id, lease uuid.UUID, bytes int64) (bool, error) {
+	reserved := false
+	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		// An upload must not take the same room.
+		if lockErr := q.LockMediaBudget(ctx); lockErr != nil {
+			return lockErr
+		}
+		used, budgetErr := q.ReservedMediaBytes(ctx)
+		if budgetErr != nil || (s.Limit > 0 && used+bytes > s.Limit) {
+			return budgetErr
+		}
+		count, reserveErr := q.ReserveConversion(ctx, sqlcgen.ReserveConversionParams{Bytes: bytes, VideoID: id, LeaseID: lease})
+		if reserveErr == nil && count != 1 {
+			reserveErr = errLeaseLost
+		}
+		reserved = reserveErr == nil
+		return reserveErr
+	})
+	return reserved && err == nil, err
+}
+
+// endCrashedConversion gives back the job of a converter that died and deletes
+// what it published. It reports whether there was one.
+func (s *Service) endCrashedConversion(ctx context.Context) (bool, error) {
+	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		job, err := q.EndExpiredConversion(ctx)
+		if err != nil {
+			return err
+		}
+		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: conversionPrefix(job.VideoID, *job.LeaseID), Prefix: true})
+	})
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // waitUntilUnwatched returns once no profile plays the video, or after watchingLimit.

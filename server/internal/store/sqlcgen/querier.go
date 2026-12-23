@@ -15,10 +15,8 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
-	// Oldest upload first, of those whose new package fits into room bytes.
-	// Three failed attempts leave the video as it was packaged.
-	// old_lease_id is that of an attempt that ended without giving the job back.
-	ClaimConversion(ctx context.Context, arg ClaimConversionParams) (ClaimConversionRow, error)
+	// Oldest upload first. Three failed attempts leave the video as it was packaged.
+	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (uuid.UUID, error)
 	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
 	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
@@ -49,6 +47,8 @@ type Querier interface {
 	// Forgets a video's archived pack (cleanup is scheduled first), so its current package is archived anew.
 	DeleteVideoArchive(ctx context.Context, videoID uuid.UUID) error
 	DenyPairing(ctx context.Context, userCode string) (int64, error)
+	// Ends an attempt that crashed: its converter gives up before the lease ends.
+	EndExpiredConversion(ctx context.Context) (EndExpiredConversionRow, error)
 	// What FindEvictionCandidate could free with the same arguments.
 	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
 	ExpireCatalogImages(ctx context.Context) error
@@ -62,7 +62,8 @@ type Querier interface {
 	FillVideoStorage(ctx context.Context) (int64, error)
 	FindAbandonedUpload(ctx context.Context) (Video, error)
 	// The archived package played longest ago, other than the one being restored
-	// and those played (or archived) since played_before.
+	// and those played (or archived) since played_before. One larger than the
+	// cache goes first: it would not fit even after all others had gone.
 	FindEvictionCandidate(ctx context.Context, arg FindEvictionCandidateParams) (FindEvictionCandidateRow, error)
 	// The original must already be archived. Otherwise its archive worker could
 	// include the separately archived rendition in the original pack as well.
@@ -106,9 +107,9 @@ type Querier interface {
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
-	// packages counts cached and restoring packages. total adds room for the
-	// packages of unfinished uploads and of the video being converted. Fragmented
-	// uploads stage at most 128 MiB of the source.
+	// packages counts cached and restoring packages, which are archived. total
+	// adds those not archived yet and room for the packages of unfinished uploads
+	// and conversions. Fragmented uploads stage at most 128 MiB of the source.
 	HotMediaBytes(ctx context.Context) (HotMediaBytesRow, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
@@ -208,8 +209,9 @@ type Querier interface {
 	// Swaps in a package made again from the current one: with its bars cut out, or as HEVC.
 	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
+	ReserveConversion(ctx context.Context, arg ReserveConversionParams) (int64, error)
 	// Archived packages do not count: the worker evicts them from S3 for room.
-	// A video being converted needs room for a second package, about as large.
+	// A conversion needs room for a second package until it replaces the first.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
 	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)

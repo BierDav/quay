@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,7 +62,7 @@ func (f *converterFixture) convert(t *testing.T, id uuid.UUID) (sqlcgen.Video, e
 
 func (f *converterFixture) queued(t *testing.T) bool {
 	t.Helper()
-	_, err := f.q.ClaimConversion(t.Context(), sqlcgen.ClaimConversionParams{LeaseID: uuid.New(), Room: math.MaxInt64})
+	_, err := f.q.ClaimConversion(t.Context(), uuid.New())
 	if err != nil && !store.IsNotFound(err) {
 		t.Fatal(err)
 	}
@@ -260,17 +259,33 @@ func TestConverterCleansUpAfterACrash(t *testing.T) {
 	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
 	video := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
 	crashed := uuid.New()
-	if _, err := f.q.ClaimConversion(t.Context(), sqlcgen.ClaimConversionParams{LeaseID: crashed, Room: math.MaxInt64}); err != nil {
+	if _, err := f.q.ClaimConversion(t.Context(), crashed); err != nil {
 		t.Fatal(err)
+	}
+	if ok, err := f.service.tryReserve(t.Context(), video.ID, crashed, 5000); err != nil || !ok {
+		t.Fatalf("no room without a limit: %v %v", ok, err)
+	}
+	if ended, err := f.service.endCrashedConversion(t.Context()); err != nil || ended {
+		t.Fatalf("ended an attempt that still runs: %v %v", ended, err)
 	}
 	if _, err := f.service.DB.Pool().Exec(t.Context(), "UPDATE video_conversions SET lease_until = now()"); err != nil {
 		t.Fatal(err)
 	}
+	// Its files count until they are scheduled for deletion.
+	if f.queued(t) {
+		t.Fatal("the next attempt started before the crashed one was cleaned up")
+	}
+	if ended, err := f.service.endCrashedConversion(t.Context()); err != nil || !ended {
+		t.Fatalf("did not end the crashed attempt: %v %v", ended, err)
+	}
+	if objects := f.cleanup(t); !slices.Equal(objects, []string{conversionPrefix(video.ID, crashed)}) {
+		t.Errorf("cleanup deletes %v", objects)
+	}
+	if reserved, err := f.q.ReservedMediaBytes(t.Context()); err != nil || reserved != video.PackageBytes {
+		t.Errorf("%d bytes are reserved, want the package's %d: %v", reserved, video.PackageBytes, err)
+	}
 	if _, err := f.convert(t, video.ID); err != nil {
 		t.Fatal(err)
-	}
-	if objects := f.cleanup(t); !slices.Contains(objects, conversionPrefix(video.ID, crashed)) {
-		t.Errorf("cleanup deletes only %v", objects)
 	}
 }
 
@@ -278,36 +293,73 @@ func TestConverterCleansUpAfterACrash(t *testing.T) {
 func TestConversionReservesRoomForItsPackage(t *testing.T) {
 	t.Parallel()
 	f := newConverterFixture(t)
-	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
-	video := storeReady(t.Context(), t, f.q, f.root, dir, out, 1000)
-	size := video.PackageBytes
-	f.service.Limit = 2*size - 1
-	if worked, err := f.service.convertNext(t.Context(), t.TempDir(), f.logger); worked || err != nil {
-		t.Fatalf("converted without room for the new package: %v %v", worked, err)
+	video := storeReady(t.Context(), t, f.q, f.root, t.TempDir(), sqlcgen.FinishPackagedVideoParams{Audio: model.TrackList{}, Subtitles: model.TrackList{}}, 1)
+	if _, err := f.service.DB.Pool().Exec(t.Context(), "UPDATE videos SET package_bytes = 1000"); err != nil {
+		t.Fatal(err)
 	}
-	reserved := func(want sqlcgen.HotMediaBytesRow) {
+	lease := uuid.New()
+	if _, err := f.q.ClaimConversion(t.Context(), lease); err != nil {
+		t.Fatal(err)
+	}
+	used := func(packages, total, reserved int64) {
 		t.Helper()
-		if got, err := f.q.HotMediaBytes(t.Context()); err != nil || got != want {
-			t.Errorf("S3 holds %+v, want %+v: %v", got, want, err)
+		if got, err := f.q.HotMediaBytes(t.Context()); err != nil || got.Packages != packages || got.Total != total {
+			t.Errorf("S3 holds %+v, want %d of packages, %d in total: %v", got, packages, total, err)
 		}
-		if got, err := f.q.ReservedMediaBytes(t.Context()); err != nil || got != want.Total {
-			t.Errorf("%d bytes are reserved, want %d: %v", got, want.Total, err)
+		if got, err := f.q.ReservedMediaBytes(t.Context()); err != nil || got != reserved {
+			t.Errorf("%d bytes are reserved, want %d: %v", got, reserved, err)
 		}
 	}
-	reserved(sqlcgen.HotMediaBytesRow{Packages: size, Total: size})
-	if !f.queued(t) { // Claims the job.
-		t.Fatal("the video is no longer queued")
+	used(0, 1000, 1000) // A claim alone takes no room.
+	f.service.Limit = 2999
+	if ok, err := f.service.tryReserve(t.Context(), video.ID, lease, 2000); err != nil || ok {
+		t.Fatalf("reserved more than S3 may hold: %v %v", ok, err)
 	}
-	reserved(sqlcgen.HotMediaBytesRow{Packages: size, Total: 2 * size})
-	if _, err := f.service.DB.Pool().Exec(t.Context(), "UPDATE video_conversions SET lease_until = now()"); err != nil {
+	// Once the old package is archived, the worker can evict it.
+	if _, err := f.q.InsertVideoArchive(t.Context(), sqlcgen.InsertVideoArchiveParams{VideoID: video.ID, ArchiveFileID: "pack", SizeBytes: 1000}); err != nil {
 		t.Fatal(err)
 	}
-	f.service.Limit++
-	after, err := f.convert(t, video.ID)
-	if err != nil {
+	// An upload that is being admitted comes first.
+	if err := f.service.DB.InTx(t.Context(), func(ctx context.Context, q *sqlcgen.Queries) error {
+		if err := q.LockMediaBudget(ctx); err != nil {
+			return err
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		if ok, err := f.service.tryReserve(waitCtx, video.ID, lease, 2000); err == nil || ok {
+			t.Errorf("reserved while an upload was looking for room: %v %v", ok, err)
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	reserved(sqlcgen.HotMediaBytesRow{Packages: after.PackageBytes, Total: after.PackageBytes})
+	if ok, err := f.service.tryReserve(t.Context(), video.ID, lease, 2000); err != nil || !ok {
+		t.Fatalf("no room though the old package can go: %v %v", ok, err)
+	}
+	used(1000, 3000, 2000)
+	f.service.Limit = 0
+	if _, err := f.service.tryReserve(t.Context(), video.ID, uuid.New(), 2000); !errors.Is(err, errLeaseLost) {
+		t.Errorf("another attempt reserved room: %v", err)
+	}
+	if err := f.q.FailConversion(t.Context(), sqlcgen.FailConversionParams{VideoID: video.ID, LeaseID: lease, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	used(1000, 1000, 0)
+}
+
+func TestConversionThatCanNeverFitKeepsTheUpload(t *testing.T) {
+	t.Parallel()
+	f := newConverterFixture(t)
+	dir, out, _, _ := packageLocal(t.Context(), t, synthesize(t.Context(), t, t.TempDir(), false))
+	before := storeReady(t.Context(), t, f.q, f.root, dir, out, 1)
+	f.service.Limit = 2000
+	after, err := f.convert(t, before.ID)
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("the video changed to %+v: %v", after, err)
+	}
+	if f.queued(t) {
+		t.Error("it is tried again")
+	}
 }
 
 func TestOnlyNewUploadsAreConverted(t *testing.T) {

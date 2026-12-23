@@ -293,7 +293,8 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
-	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
+	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(),
+		"storage_limit", cfg.StorageLimit, "cache_limit", cfg.CacheLimit, "version", version)
 	if cfg.Role == config.WorkerRoleConvert {
 		videos.VAAPIDevice = cfg.VAAPIDevice
 		videos.RunConverter(ctx, cfg.ScratchDir, logger)

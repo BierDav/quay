@@ -330,12 +330,13 @@ type VideoArchiveEntry struct {
 }
 
 type VideoConversion struct {
-	VideoID    uuid.UUID
-	Attempts   int32
-	LeaseID    *uuid.UUID
-	LeaseUntil *time.Time
-	Error      *string
-	CreatedAt  time.Time
+	VideoID       uuid.UUID
+	Attempts      int32
+	LeaseID       *uuid.UUID
+	LeaseUntil    *time.Time
+	Error         *string
+	CreatedAt     time.Time
+	ReservedBytes int64
 }
 
 type VideoFallback struct {

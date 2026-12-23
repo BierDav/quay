@@ -62,8 +62,8 @@ type Service struct {
 	// Archive, when set, keeps every package on Google Drive as well; S3
 	// then holds a cache of them within Limit and CacheLimit.
 	Archive Archive
-	// CacheLimit bounds the packages in S3 alone, so that Limit can leave
-	// room for a large upload without the cache filling it. 0 is no limit.
+	// CacheLimit bounds the archived packages in S3 alone, so that Limit can
+	// leave room for a large upload without the cache filling it. 0 is no limit.
 	CacheLimit int64
 	// PackageOnly makes RunWorker package videos only, leaving S3 cleanup,
 	// archiving, restoring and evicting to the one worker without it: two

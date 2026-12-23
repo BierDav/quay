@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -277,7 +278,7 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 		}
 		var candidate sqlcgen.FindEvictionCandidateRow
 		candidate, err = s.DB.Queries().FindEvictionCandidate(ctx, sqlcgen.FindEvictionCandidateParams{
-			Keep: keep, PlayedBefore: playedBefore,
+			Keep: keep, PlayedBefore: playedBefore, CacheLimit: cmp.Or(s.CacheLimit, math.MaxInt64),
 		})
 		if store.IsNotFound(err) {
 			return false, nil
@@ -291,7 +292,8 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 		}
 		if evicted {
 			logger.Info("evicted package to the archive", "video_id", candidate.ID, "bytes", candidate.PackageBytes,
-				"hot_bytes", used.Total-candidate.PackageBytes, "limit", s.Limit, "cache_limit", s.CacheLimit)
+				"hot_bytes", used.Total-candidate.PackageBytes, "limit", s.Limit,
+				"cached_bytes", used.Packages-candidate.PackageBytes, "cache_limit", s.CacheLimit)
 		}
 	}
 	return err == nil, err
