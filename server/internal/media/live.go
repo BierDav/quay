@@ -673,6 +673,9 @@ func (p *livePublisher) publishMaster(ctx context.Context, root *os.Root) error 
 func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string, permits *semaphore.Weighted, publishReady func() error) error {
 	var pending []os.FileInfo
 	seen := make(map[string]bool)
+	// The init section and the first segment stay: finishAudio looks there for
+	// Atmos once ffmpeg has ended.
+	reread := names[:min(2, len(names))]
 	for _, name := range names {
 		p.storedMu.Lock()
 		_, done := p.stored[name]
@@ -706,6 +709,12 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 				if err := p.service.publishFile(writeCtx, root, p.prefix, info, packageContentType(info.Name())); err != nil {
 					return err
 				}
+				if !slices.Contains(reread, info.Name()) {
+					if err := freeSegment(root, info); err != nil {
+						// The package is still whole; it only takes more scratch.
+						p.logger.Warn("could not free a stored segment", "video_id", p.id, "file", info.Name(), "error", err)
+					}
+				}
 				p.storedMu.Lock()
 				p.stored[info.Name()] = info.Size()
 				p.storedMu.Unlock()
@@ -728,6 +737,43 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 		case err := <-finished:
 			return errors.Join(err, publishReady(), ctx.Err())
 		}
+	}
+}
+
+// freeSegment gives back the disk space of a stored segment, so that a film may
+// be larger than the scratch volume. The file keeps its size, without content:
+// the bandwidths of the master playlist and the size of the package are
+// measured from it.
+func freeSegment(root *os.Root, segment os.FileInfo) error {
+	empty := segment.Name() + ".empty"
+	file, err := root.OpenFile(empty, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(file.Truncate(segment.Size()), file.Close())
+	if err == nil {
+		// At no point does the segment have another size.
+		err = root.Rename(empty, segment.Name())
+	}
+	if err != nil {
+		return errors.Join(err, root.Remove(empty))
+	}
+	return nil
+}
+
+// opener reads the files of the package: stored segments from storage, where
+// they still have their content (see freeSegment), and the rest from disk.
+func (p *livePublisher) opener() packageOpener {
+	local := dirOpener(p.dir)
+	return func(ctx context.Context, name string) (io.ReadCloser, error) {
+		p.storedMu.Lock()
+		_, stored := p.stored[name]
+		p.storedMu.Unlock()
+		if !stored {
+			return local(ctx, name)
+		}
+		file, _, _, err := p.service.Storage.Get(ctx, p.prefix+"/"+name)
+		return file, err
 	}
 }
 
