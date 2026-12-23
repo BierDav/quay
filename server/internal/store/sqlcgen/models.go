@@ -306,7 +306,8 @@ type Video struct {
 	Crop          *model.VideoCrop
 	CropCheckedAt *time.Time
 	LivePackaging *bool
-	Storage       *model.VideoStorage
+	// quay:type=VideoStorage
+	Storage *model.VideoStorage
 }
 
 type VideoArchive struct {
