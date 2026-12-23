@@ -55,6 +55,24 @@ using (var server = new TestServer(0, r => r.Path switch
 }
 
 {
+    var film = new OpenFilm();
+    ScenePlayerState State(int request, ScenePlayerPhase phase) => new() { RequestId = request, Phase = phase };
+    void Send(PlayerCommandType type, int request) => film.Sent(new PlayerCommand(type, null, 0, request, 0, 0, false));
+    Send(PlayerCommandType.Open, 1);
+    film.Heard(State(1, ScenePlayerPhase.Opening));
+    Check("a new phase counts once", film.Heard(State(1, ScenePlayerPhase.Ready)) && !film.Heard(State(1, ScenePlayerPhase.Ready)));
+    Send(PlayerCommandType.Pause, 1);
+    Check("the open film's state", film.State?.Phase == ScenePlayerPhase.Ready, film.State);
+    Send(PlayerCommandType.Close, 1);
+    film.Heard(State(1, ScenePlayerPhase.Ready));
+    Check("no film after Close, even when its last state comes later", film.State == null, film.State);
+    Send(PlayerCommandType.Open, 2);
+    film.Heard(State(1, ScenePlayerPhase.Failed));
+    film.Heard(State(2, ScenePlayerPhase.Opening));
+    Check("the next film's state, not the one before's", film.State is { RequestId: 2, Phase: ScenePlayerPhase.Opening }, film.State);
+}
+
+{
     // 4x2, bottom row first: red covers all, half a white, nothing, nothing; the upper row is blue.
     var rgba = new byte[] { 255, 0, 0, 255, 128, 128, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255 };
     var picture = new Picture(rgba, 4, 2);

@@ -13,7 +13,7 @@ internal sealed class TestPlayer : IScenePlayer
 {
     private readonly IScenePlayer _player;
     private volatile MmPlayer? _native;
-    private volatile ScenePlayerState? _state;
+    private readonly OpenFilm _film = new();
     private int _buffering = -1, _streamChanges;
 
     public TestPlayer(IScenePlayer player)
@@ -21,8 +21,7 @@ internal sealed class TestPlayer : IScenePlayer
         _player = player;
         player.StateChanged += s =>
         {
-            if (_state?.Phase != s.Phase) TestLog.Write('I', $"player: {s.Phase}{(s.ErrorKind != SceneErrorKind.None ? $", {s.ErrorKind}: {s.Error}" : "")}");
-            _state = s;
+            if (_film.Heard(s)) TestLog.Write('I', $"player: {s.Phase}{(s.ErrorKind != SceneErrorKind.None ? $", {s.ErrorKind}: {s.Error}" : "")}");
             StateChanged?.Invoke(s);
         };
     }
@@ -33,7 +32,8 @@ internal sealed class TestPlayer : IScenePlayer
     public void Execute(PlayerCommand command)
     {
         TestLog.Write('I', $"player command: {command.Type}");
-        if (command.Type is PlayerCommandType.Close or PlayerCommandType.Open) (_native, _state) = (null, null);
+        if (command.Type is PlayerCommandType.Close or PlayerCommandType.Open) _native = null;
+        _film.Sent(command);
         _player.Execute(command);
     }
 
@@ -63,11 +63,11 @@ internal sealed class TestPlayer : IScenePlayer
         _native = native;
     }
 
-    public bool IsPlaying => _state is { Phase: ScenePlayerPhase.Ready, PlayWhenReady: true, Buffering: false };
+    public bool IsPlaying => _film.State is { Phase: ScenePlayerPhase.Ready, PlayWhenReady: true, Buffering: false };
 
     public object? Report()
     {
-        if (_state is not { } s) return null;
+        if (_film.State is not { } s) return null;
         var native = _native;
         return new
         {
