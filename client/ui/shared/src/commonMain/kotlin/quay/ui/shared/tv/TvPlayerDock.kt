@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -109,6 +110,7 @@ fun TvPlayerDockHost(
     val back = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(back, isBackEnabled = dock.docked && !pip, onBackCompleted = dock::expand)
     ReturnFocusToPages(dock, browse)
+    ExpandOnRemoteKeys(dock)
     Box(
         modifier.fillMaxSize().onPreviewKeyEvent { event ->
             val expand = dock.docked && event.type == KeyEventType.KeyDown && event.key in ExpandKeys
@@ -152,8 +154,26 @@ fun TvSidebarBackHandler(
     NavigationBackHandler(back, isBackEnabled = wanted, onBackCompleted = onBack)
 }
 
-/** The remote's keys that bring the docked player back full screen. */
+/** The remote's keys that bring the docked player back full screen, as key events and as [TvRemote] has them. */
 private val ExpandKeys = setOf(Key.MediaPlayPause, Key.MediaPlay)
+private val ExpandRemoteKeys = setOf(RemoteMediaKey.PLAY_PAUSE, RemoteMediaKey.PLAY)
+
+/**
+ * Brings [dock]'s player back on the same keys where the host takes them before Compose and hands them to a [TvRemote],
+ * as the browser app on a TV does: they never come as key events there.
+ */
+@Composable
+private fun ExpandOnRemoteKeys(dock: TvPlayerDock) {
+    val remote = LocalTvRemote.current ?: return
+    DisposableEffect(remote, dock) {
+        remote.onMediaKey = { key ->
+            val expand = dock.docked && key in ExpandRemoteKeys
+            if (expand) dock.expand()
+            expand
+        }
+        onDispose { remote.onMediaKey = null }
+    }
+}
 
 /** Full screen, the player keeps the remote's focus; docked, focus never enters it. */
 private fun BoxScope.playerFrame(full: Boolean): Modifier = if (full) {
