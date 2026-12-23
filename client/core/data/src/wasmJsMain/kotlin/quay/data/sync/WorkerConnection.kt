@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -78,6 +79,12 @@ internal class WorkerConnection private constructor(
 
     /** Runs [sql] in [block], on the connection held for a transaction or else on one borrowed for it alone. */
     private suspend fun <T> withLease(sql: String, block: suspend (SQLiteConnectionLease) -> T): T {
+        if (!scope.isActive) {
+            // The database closes, and [hold] rolls back. A statement after that would run alone, and be kept.
+            transaction = false
+            release()
+            throw CancellationException("The profile's database is closed")
+        }
         if (held == null && !sql.isBegin()) return pool.write(block)
         val lease = (held ?: hold().also { held = it }).connection
         try {
@@ -94,12 +101,13 @@ internal class WorkerConnection private constructor(
         val done = CompletableDeferred<Unit>()
         scope.launch {
             pool.write { lease ->
+                var stopped = true
                 try {
                     lent.complete(lease)
                     done.await()
+                    stopped = false
                 } finally {
-                    // Room was stopped, maybe while a transaction began, and then the lease doesn't know of it yet.
-                    val stopped = !done.isCompleted
+                    // Stopped while a transaction began, the lease doesn't know of it yet.
                     if (stopped || lease.isInTransaction()) {
                         withContext(NonCancellable) { runCatching { lease.execSQL("ROLLBACK") } }
                     }
