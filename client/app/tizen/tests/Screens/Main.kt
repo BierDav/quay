@@ -438,7 +438,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         tv.goTo("Playback settings", listOf(Key.DirectionUp, Key.DirectionRight, Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Autoplay")
-        tv.goTo("Next episode", listOf(Key.DirectionDown))
+        tv.goTo("Autoplay", listOf(Key.DirectionDown))
         tv.picture("22-autoplay-on")
         tv.press(Key.Enter)
         tv.waitFor("saved setting") { server.RequestCount("putProfileSettings") == 1 }
