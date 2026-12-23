@@ -1,6 +1,7 @@
 // Command schemagen introspects the migrated PostgreSQL 18 schema alongside
-// sync/sync-config.yaml and generates both the PowerSync Kotlin runtime schema
-// and the SQLDelight compile-time schema so all three stay strictly in sync.
+// sync/sync-config.yaml and sync/local-tables.yaml. It generates the PowerSync
+// Kotlin schema, the Room entities the apps read, and the SQL that keeps those
+// equal to PowerSync's rows, so they all stay strictly in sync.
 package main
 
 import (
@@ -44,6 +45,8 @@ type pgColumn struct {
 	TypeName string
 	NotNull  bool
 	Comment  string
+	// Default is the column's default expression as PostgreSQL prints it, or empty.
+	Default string
 }
 
 type pgIndexColumn struct {
@@ -60,8 +63,9 @@ type mappedColumn struct {
 	Name          string
 	PowerSyncType string // "text", "integer", "real"
 	SQLiteType    string // "TEXT", "INTEGER", "REAL"
-	KotlinType    string // optional SQLDelight `AS <Type>`
+	KotlinType    string // optional Kotlin type, else the SQLite type's own
 	NotNull       bool
+	Default       string
 }
 
 type resolvedTable struct {
@@ -96,6 +100,8 @@ var deniedSyncTables = map[string]bool{
 	"sto_title_lookup":       true,
 }
 
+const instantType = "kotlin.time.Instant"
+
 // knownQuayTypes maps `COMMENT ON COLUMN ... IS 'quay:type=<Name>'` values
 // to qualified Kotlin types supported by client/core/data Adapters.kt.
 //
@@ -122,21 +128,25 @@ var (
 func main() {
 	var (
 		syncConfigPath  = flag.String("sync-config", "../sync/sync-config.yaml", "path to PowerSync sync-config.yaml")
-		powersyncOut    = flag.String("powersync-out", "../client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt", "output path for PowerSync Kotlin schema")
-		sqldelightOut   = flag.String("sqldelight-out", "../client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq", "output path for SQLDelight schema")
+		localTablesPath = flag.String("local-tables", "../sync/local-tables.yaml", "path to local-tables.yaml, which says what the apps read")
+		outDir          = flag.String("out", "../client/core/data/src/commonMain/kotlin/quay/data/db", "directory for the generated Kotlin files")
 		databaseURLFlag = flag.String("database-url", "", "optional existing PostgreSQL URL; boots ephemeral Postgres 18 when empty")
 		checkOnly       = flag.Bool("check", false, "fail if generated files differ from disk instead of writing")
 	)
 	flag.Parse()
 
-	if err := run(context.Background(), *syncConfigPath, *powersyncOut, *sqldelightOut, *databaseURLFlag, *checkOnly); err != nil {
+	if err := run(context.Background(), *syncConfigPath, *localTablesPath, *outDir, *databaseURLFlag, *checkOnly); err != nil {
 		fmt.Fprintf(os.Stderr, "schemagen: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, syncConfigPath, powersyncOut, sqldelightOut, databaseURL string, checkOnly bool) error {
+func run(ctx context.Context, syncConfigPath, localTablesPath, outDir, databaseURL string, checkOnly bool) error {
 	specs, err := loadSyncSpecs(syncConfigPath)
+	if err != nil {
+		return err
+	}
+	localCfg, err := loadLocalConfig(localTablesPath)
 	if err != nil {
 		return err
 	}
@@ -196,16 +206,34 @@ func run(ctx context.Context, syncConfigPath, powersyncOut, sqldelightOut, datab
 		})
 	}
 
+	return writeClientFiles(resolved, localCfg, outDir, checkOnly)
+}
+
+func writeClientFiles(resolved []resolvedTable, localCfg localConfig, outDir string, checkOnly bool) error {
 	var psBuf bytes.Buffer
 	writePowerSyncKotlin(&psBuf, resolved)
 
-	var sqBuf bytes.Buffer
-	writeSQLDelight(&sqBuf, resolved)
-
-	if err := writeOrCheck(powersyncOut, psBuf.Bytes(), checkOnly); err != nil {
+	localTables, err := resolveLocalTables(localCfg, resolved)
+	if err != nil {
 		return err
 	}
-	return writeOrCheck(sqldelightOut, sqBuf.Bytes(), checkOnly)
+	var entitiesBuf, tablesBuf bytes.Buffer
+	writeLocalEntities(&entitiesBuf, localTables)
+	writeLocalTables(&tablesBuf, localTables)
+
+	for _, file := range []struct {
+		name    string
+		content []byte
+	}{
+		{"GeneratedPowerSyncSchema.kt", psBuf.Bytes()},
+		{"GeneratedEntities.kt", entitiesBuf.Bytes()},
+		{"GeneratedLocalTables.kt", tablesBuf.Bytes()},
+	} {
+		if err := writeOrCheck(filepath.Join(outDir, file.name), file.content, checkOnly); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func loadSyncSpecs(path string) ([]tableSpec, error) {
@@ -305,12 +333,14 @@ func introspectColumns(ctx context.Context, pool *pgxpool.Pool, table string) ([
 			a.attname,
 			t.typname,
 			a.attnotnull,
-			COALESCE(d.description, '')
+			COALESCE(d.description, ''),
+			COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '')
 		FROM pg_attribute a
 		JOIN pg_class c ON c.oid = a.attrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_type t ON t.oid = a.atttypid
 		LEFT JOIN pg_description d ON d.objoid = a.attrelid AND d.objsubid = a.attnum
+		LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
 		WHERE n.nspname = 'public'
 		  AND c.relname = $1
 		  AND a.attnum > 0
@@ -326,7 +356,7 @@ func introspectColumns(ctx context.Context, pool *pgxpool.Pool, table string) ([
 	var cols []pgColumn
 	for rows.Next() {
 		var c pgColumn
-		if err := rows.Scan(&c.Name, &c.TypeName, &c.NotNull, &c.Comment); err != nil {
+		if err := rows.Scan(&c.Name, &c.TypeName, &c.NotNull, &c.Comment, &c.Default); err != nil {
 			return nil, fmt.Errorf("scan column for %s: %w", table, err)
 		}
 		cols = append(cols, c)
@@ -496,6 +526,7 @@ func mapColumn(table string, c pgColumn) (mappedColumn, error) {
 	mc := mappedColumn{
 		Name:    c.Name,
 		NotNull: c.NotNull,
+		Default: c.Default,
 	}
 
 	switch c.TypeName {
@@ -508,13 +539,18 @@ func mapColumn(table string, c pgColumn) (mappedColumn, error) {
 	case "timestamptz", "timestamp":
 		mc.PowerSyncType = "text"
 		mc.SQLiteType = "TEXT"
-		mc.KotlinType = "kotlin.time.Instant"
+		mc.KotlinType = instantType
 	case "jsonb", "json":
 		mc.PowerSyncType = "text"
 		mc.SQLiteType = "TEXT"
-	case "int2", "int4", "int8":
+	case "int2", "int4":
 		mc.PowerSyncType = "integer"
 		mc.SQLiteType = "INTEGER"
+		mc.KotlinType = "kotlin.Int"
+	case "int8":
+		mc.PowerSyncType = "integer"
+		mc.SQLiteType = "INTEGER"
+		mc.KotlinType = "kotlin.Long"
 	case "bool":
 		mc.PowerSyncType = "integer"
 		mc.SQLiteType = "INTEGER"
@@ -587,40 +623,6 @@ func writePowerSyncKotlin(buf *bytes.Buffer, tables []resolvedTable) {
 	}
 
 	buf.WriteString(")\n")
-}
-
-func writeSQLDelight(buf *bytes.Buffer, tables []resolvedTable) {
-	buf.WriteString("-- Generated by server/cmd/schemagen from PostgreSQL migrations and sync/sync-config.yaml.\n")
-	buf.WriteString("-- DO NOT EDIT MANUALLY — run `make generate` from the repository root.\n")
-	buf.WriteString("--\n")
-	buf.WriteString("-- Compile-time table definitions matching PowerSync's runtime views.\n")
-	buf.WriteString("-- At runtime, PowerSync manages the schema; these statements exist so\n")
-	buf.WriteString("-- SQLDelight validates all hand-written feature queries at build time.\n\n")
-
-	for i, tbl := range tables {
-		fmt.Fprintf(buf, "CREATE TABLE %s (\n", tbl.Name)
-		for j, col := range tbl.Columns {
-			var parts []string
-			parts = append(parts, col.Name, col.SQLiteType)
-			if col.KotlinType != "" {
-				parts = append(parts, "AS", col.KotlinType)
-			}
-			if col.Name == "id" {
-				parts = append(parts, "NOT NULL PRIMARY KEY")
-			} else if col.NotNull {
-				parts = append(parts, "NOT NULL")
-			}
-			comma := ","
-			if j == len(tbl.Columns)-1 {
-				comma = ""
-			}
-			fmt.Fprintf(buf, "    %s%s\n", strings.Join(parts, " "), comma)
-		}
-		buf.WriteString(");\n")
-		if i < len(tables)-1 {
-			buf.WriteString("\n")
-		}
-	}
 }
 
 func writeOrCheck(path string, content []byte, checkOnly bool) error {

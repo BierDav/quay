@@ -1,7 +1,6 @@
 package io.github.bierdav.quay
 
 import android.app.Application
-import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.util.Base64
 import com.powersync.DatabaseDriverFactory
@@ -33,7 +32,7 @@ import quay.data.profiles.refreshAvatars
 import quay.data.profiles.savedAvatar
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
-import quay.data.sync.profileDatabaseFilename
+import quay.data.sync.profileDatabaseFiles
 import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.toChoices
@@ -338,9 +337,9 @@ internal class PhoneAuth(
                 }
                 // Named after the profile alone: the same one, signed in at another address, uses it too.
                 if (left.profiles.none { it.profileId == session.profileId }) {
-                    SQLiteDatabase.deleteDatabase(
-                        File(app.noBackupFilesDir, profileDatabaseFilename(ProfileId(session.profileId))),
-                    )
+                    profileDatabaseFiles(ProfileId(session.profileId)).forEach {
+                        File(app.noBackupFilesDir, it).delete()
+                    }
                 }
                 when {
                     !open && before is PhoneAuthState.SignedIn -> before.copy(error = null)

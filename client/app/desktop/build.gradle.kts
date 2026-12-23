@@ -45,8 +45,6 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.navigationevent.compose)
     implementation(libs.powersync.core)
-    implementation(libs.powersync.sqldelight)
-    implementation(libs.sqldelight.coroutines)
     implementation(libs.nucleus.application)
     implementation(libs.nucleus.window.runtime)
     implementation(libs.nucleus.window.material3)

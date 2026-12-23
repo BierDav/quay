@@ -39,15 +39,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToOneOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import quay.data.db.SelectShowEpisodes
+import quay.data.model.EpisodeId
+import quay.data.model.MarkerKind
+import quay.data.model.ShowEpisode
+import quay.data.model.TitleId
+import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -93,34 +94,32 @@ suspend fun resolveFollowingEpisode(
 ): PlaybackRequest? {
     val episodeId = request.episodeId ?: return null
     if (request.trailer) return null
-    return withContext(IoDispatcher) {
-        val episodes = runCatching {
-            store.session.database.titlesQueries.selectShowEpisodes(request.titleId).awaitAsList()
-        }.getOrElse {
-            if (it is CancellationException) throw it
-            return@withContext null
-        }
-        followingEpisode(episodes, episodeId)?.let { next ->
-            PlaybackRequest(
-                titleId = request.titleId,
-                episodeId = next.id,
-                videoId = next.video_id ?: return@let null,
-                title = request.title,
-                subtitle = episodeLine(next, language),
-            )
-        }
+    val episodes = runCatching {
+        store.session.database.read { titles().episodes(TitleId(request.titleId)) }
+    }.getOrElse {
+        if (it is CancellationException) throw it
+        return null
+    }
+    return followingEpisode(episodes, EpisodeId(episodeId))?.let { next ->
+        PlaybackRequest(
+            titleId = request.titleId,
+            episodeId = next.id.value,
+            videoId = next.videoId?.value ?: return@let null,
+            title = request.title,
+            subtitle = episodeLine(next, language),
+        )
     }
 }
 
 /** The first episode after [episodeId] in [episodes] (in show order) that has a video; null when none follows. */
-internal fun followingEpisode(episodes: List<SelectShowEpisodes>, episodeId: String): SelectShowEpisodes? {
+internal fun followingEpisode(episodes: List<ShowEpisode>, episodeId: EpisodeId): ShowEpisode? {
     val index = episodes.indexOfFirst { it.id == episodeId }
     if (index < 0) return null
-    return episodes.drop(index + 1).firstOrNull { it.video_id != null }
+    return episodes.drop(index + 1).firstOrNull { it.videoId != null }
 }
 
-private fun episodeLine(episode: SelectShowEpisodes, language: String): String? {
-    val code = episodeCode(episode.season_number, episode.episode_number)
+private fun episodeLine(episode: ShowEpisode, language: String): String? {
+    val code = episodeCode(episode.seasonNumber, episode.episodeNumber)
     val name = episode.name.resolve(language).takeIf { it.isNotBlank() }
     return listOfNotNull(code, name).joinToString(" · ").ifEmpty { null }
 }
@@ -239,10 +238,8 @@ fun rememberNextEpisode(
 @Composable
 fun rememberOutroStartMs(store: ProfileSyncStore, videoId: String): Long? {
     val outro = remember(store, videoId) {
-        store.session.database.markersQueries.selectOutro(videoId)
-            .asFlow()
-            .mapToOneOrNull(IoDispatcher)
-            .map { marker -> marker?.let { (it.start_seconds * MILLIS).toLong() } }
+        store.session.database.watch { markers().marker(VideoId(videoId), MarkerKind.OUTRO) }
+            .map { marker -> marker?.let { (it.startSeconds * MILLIS).toLong() } }
     }
     return outro.collectAsState(null).value
 }
