@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import quay.api.generated.models.ConnectDevice
+import quay.api.generated.models.ConnectPlayback
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -164,7 +165,7 @@ fun ConnectOverlay(
     barBottom: Dp = 0.dp,
     cast: ConnectCastTargets? = null,
     onOpenTitle: ((titleId: String) -> Unit)? = null,
-    cover: @Composable (videoId: String) -> Any? = { rememberConnectArtwork(store, it) },
+    cover: @Composable (playback: ConnectPlayback) -> Any? = { rememberConnectArtwork(store, it) },
 ) {
     val connect = host.connect
     val devices by connect.devices.collectAsStateWithLifecycle()
@@ -192,7 +193,7 @@ fun ConnectOverlay(
     ConnectBack(host, seek, paged = nowPlaying != null)
 
     val state = OverlayState(nowPlaying, selected ?: local, true)
-    val look = rememberConnectLook(nowPlaying?.let { cover(it.playback.videoId) })
+    val look = rememberConnectLook(nowPlaying?.let { cover(it.playback) })
     val fillState = rememberBarFill(nowPlaying, seek)
     // Read so a volume set here shows at once.
     connect.pendingVolumes.collectAsStateWithLifecycle().value
