@@ -830,16 +830,19 @@ class SharedScreensRenderTest {
         }
         platform = FakePlatform(QuayApiClient("https://quay.test", { "secret" }, offline))
         val opened = mutableListOf<String>()
-        render("search-offline", 412, 915, waitFor = "Search movies and shows", content = {
-            SharedSearchScreen(platform, onOpenTitle = opened::add, store = store)
-        }) {
-            onNodeWithText("Search movies and shows").performTextInput("mov tes")
-            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
-            assertEquals(0, onAllNodesWithText("Test Show").fetchSemanticsNodes().size)
-            onNodeWithText("Test Movie").performClick()
-            waitForIdle()
+        // The TV passes only the library: its cards have no menu.
+        for (cardMenus in listOf(store, null)) {
+            render("search-offline", 412, 915, waitFor = "Search movies and shows", content = {
+                SharedSearchScreen(platform, onOpenTitle = opened::add, store = cardMenus, library = store)
+            }) {
+                onNodeWithText("Search movies and shows").performTextInput("mov tes")
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(0, onAllNodesWithText("Test Show").fetchSemanticsNodes().size)
+                onNodeWithText("Test Movie").performClick()
+                waitForIdle()
+            }
         }
-        assertEquals(listOf(MOVIE), opened)
+        assertEquals(listOf(MOVIE, MOVIE), opened)
     }
 
     @Test

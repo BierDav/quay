@@ -68,7 +68,7 @@ import quay.ui.shared.tv.tvSnapScroll
 /**
  * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
  * changes. [resultModifier] decorates each result card, keyed by `kind-tmdbId`, e.g. so a TV can return focus to the
- * result it opened.
+ * result it opened. [store] gives the cards their menu; [library] is searched while the server can't be reached.
  */
 @Composable
 fun SharedSearchScreen(
@@ -79,6 +79,7 @@ fun SharedSearchScreen(
     onSearchFocus: () -> Unit = {},
     resultModifier: @Composable (key: String) -> Modifier = { Modifier },
     store: ProfileSyncStore? = null,
+    library: ProfileSyncStore? = store,
 ) {
     var query by rememberPageQuery()
     var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
@@ -92,11 +93,11 @@ fun SharedSearchScreen(
     val lang = tmdbLanguageTag()
     val contentLanguage = contentLanguage()
 
-    LaunchedEffect(query, lang, store, contentLanguage) {
+    LaunchedEffect(query, lang, library, contentLanguage) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) delay(280)
         loading = true
-        results = platform.search(trimmed, lang, store, contentLanguage)
+        results = platform.search(trimmed, lang, library, contentLanguage)
         loading = false
         // New results start from their top, as a fresh list would.
         gridState.requestScrollToItem(0)
@@ -182,7 +183,7 @@ fun SharedSearchScreen(
 private suspend fun QuayPlatformBridge.search(
     query: String,
     lang: String,
-    store: ProfileSyncStore?,
+    library: ProfileSyncStore?,
     contentLanguage: String,
 ): List<SearchResult> = runCatching {
     withApi { api ->
@@ -194,7 +195,7 @@ private suspend fun QuayPlatformBridge.search(
     }
 }.getOrElse { failure ->
     if (failure is CancellationException) throw failure
-    store?.searchLibrary(query, contentLanguage).orEmpty()
+    library?.searchLibrary(query, contentLanguage).orEmpty()
 }
 
 /** What a search found: in TMDB's catalog, or as [titleId] in the library. */
