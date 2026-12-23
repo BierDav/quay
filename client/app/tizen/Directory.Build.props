@@ -18,10 +18,19 @@
     <DotKtXCoroutinesVersion>[0.9.20-bierdav.6]</DotKtXCoroutinesVersion>
     <DotKtXSerializationVersion>[0.1.1-bierdav.6]</DotKtXSerializationVersion>
     <DotKtXAnnotationVersion>[0.1.7-bierdav.6]</DotKtXAnnotationVersion>
+    <!-- From one build of BierDav/dotktx.compose's clr/room (eng/fetch-ports.py), against the Compose packages below. -->
+    <DotKtXRoomVersion>[3.0.3-dotkt.0.2.0-bierdav.2]</DotKtXRoomVersion>
+    <DotKtXSqliteVersion>[2.7.1-dotkt.0.2.0-bierdav.2]</DotKtXSqliteVersion>
+    <DotKtXPagingVersion>[3.5.3-dotkt.0.2.0-bierdav.2]</DotKtXPagingVersion>
     <DotKtXComposeCompilerVersion>[2.4.21]</DotKtXComposeCompilerVersion>
     <QuaySqliteVersion>2.1.14</QuaySqliteVersion>
   </PropertyGroup>
 
+  <ItemDefinitionGroup>
+    <QuayClrPackage>
+      <Version>$(QuayCiVersion)</Version>
+    </QuayClrPackage>
+  </ItemDefinitionGroup>
   <!-- Every other CLR library Quay's shared code needs (docs/tizen-dotnet.md#dependency-matrix), from the ci-* releases
        of the BierDav forks. Those marked Data are all that core/api and core/data need. -->
   <ItemGroup>
@@ -40,6 +49,13 @@
     <QuayClrPackage Include="DotKtX.AndroidX.Navigation3.Runtime" />
     <QuayClrPackage Include="DotKtX.AndroidX.NavigationEvent.Compose" />
     <QuayClrPackage Include="DotKtX.JetBrains.Skiko" />
+    <!-- BierDav/dotktx.compose (clr/room) -->
+    <QuayClrPackage Include="DotKtX.AndroidX.Room3.Runtime" Version="$(DotKtXRoomVersion)" Data="true" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Room3.Paging" Version="$(DotKtXRoomVersion)" Data="true" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Sqlite" Version="$(DotKtXSqliteVersion)" Data="true" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Sqlite.Async" Version="$(DotKtXSqliteVersion)" Data="true" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Paging.Common" Version="$(DotKtXPagingVersion)" Data="true" />
+    <QuayClrPackage Include="DotKtX.AndroidX.Paging.Compose" Version="$(DotKtXPagingVersion)" />
     <!-- BierDav/ktor (clr/dotkt). Client has the engine and the WebSockets plugin. -->
     <QuayClrPackage Include="DotKtX.Kotlinx.Io.Bytestring" Data="true" />
     <QuayClrPackage Include="DotKtX.Kotlinx.Io" Data="true" />

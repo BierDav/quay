@@ -1,0 +1,66 @@
+DotKt can't narrow the type of a property that a base class in another assembly only has from an interface (bug 69).
+--- a/commonMain/io/ktor/client/engine/mock/MockEngine.kt	1980-02-01 00:00:00
++++ b/commonMain/io/ktor/client/engine/mock/MockEngine.kt	2026-12-23 09:45:06
+@@ -24,11 +24,13 @@
+  * [Report a problem](https://ktor.io/feedback/?fqname=io.ktor.client.engine.mock.MockEngine)
+  */
+ public open class MockEngine internal constructor(
+-    override val config: MockEngineConfig,
++    private val mock: MockEngineConfig,
+     throwIfEmptyConfig: Boolean
+ ) : HttpClientEngineBase("ktor-mock") {
+     public constructor(config: MockEngineConfig) : this(config, throwIfEmptyConfig = true)
+ 
++    override val config: HttpClientEngineConfig get() = mock
++
+     override val supportedCapabilities: Set<HttpClientEngineCapability<out Any>> = setOf(
+         HttpTimeoutCapability,
+         WebSocketCapability,
+@@ -45,7 +47,7 @@
+ 
+     init {
+         if (throwIfEmptyConfig) {
+-            check(config.requestHandlers.isNotEmpty()) {
++            check(mock.requestHandlers.isNotEmpty()) {
+                 "No request handler provided in [MockEngineConfig], please provide at least one."
+             }
+         }
+@@ -72,12 +74,12 @@
+         val callContext = callContext()
+ 
+         val handler = synchronized(mutex) {
+-            if (invocationCount >= config.requestHandlers.size) error("Unhandled ${data.url}")
+-            val handler = config.requestHandlers[invocationCount]
++            if (invocationCount >= mock.requestHandlers.size) error("Unhandled ${data.url}")
++            val handler = mock.requestHandlers[invocationCount]
+ 
+             invocationCount += 1
+-            if (config.reuseHandlers) {
+-                invocationCount %= config.requestHandlers.size
++            if (mock.reuseHandlers) {
++                invocationCount %= mock.requestHandlers.size
+             }
+ 
+             handler
+@@ -123,18 +125,18 @@
+      * [Report a problem](https://ktor.io/feedback/?fqname=io.ktor.client.engine.mock.MockEngine.Queue)
+      */
+     public class Queue(
+-        override val config: MockEngineConfig = MockEngineConfig().apply {
++        private val queued: MockEngineConfig = MockEngineConfig().apply {
+             // Every time a handler is called, it gets disposed. So make sure enough handlers are registered for
+             // requests you intend to make!
+             reuseHandlers = false
+         },
+-    ) : MockEngine(config, throwIfEmptyConfig = false) {
++    ) : MockEngine(queued, throwIfEmptyConfig = false) {
+         /**
+          * Appends a new [MockRequestHandler], to be called/removed after any previous handlers have been consumed.
+          *
+          * [Report a problem](https://ktor.io/feedback/?fqname=io.ktor.client.engine.mock.MockEngine.Queue.enqueue)
+          */
+-        public fun enqueue(handler: MockRequestHandler): Boolean = config.requestHandlers.add(handler)
++        public fun enqueue(handler: MockRequestHandler): Boolean = queued.requestHandlers.add(handler)
+ 
+         /**
+          * Just a syntactic shortcut to [enqueue].

@@ -20,6 +20,22 @@ FUN_INTERFACE = "function reference passed as a fun interface: bir2cir \"SAM con
 
 # (file, bug, old, new)
 WORKAROUNDS = [
+    ("core/data/src/nonWebMain/kotlin/quay/data/sync/QuayConnectionFactory.nonWeb.kt",
+     "suspend override with a type parameter of its own that drops a generic result: bir2cir \"Unconsumed executable lowering node\" (tmyt/dotkt#2678)",
+     """        action: suspend (writer: SQLiteConnectionLease, readers: List<SQLiteConnectionLease>) -> R,
+    ) {
+        write { action(it, emptyList()) }
+    }
+""",
+     """        action: suspend (writer: SQLiteConnectionLease, readers: List<SQLiteConnectionLease>) -> R,
+    ) {
+        withWriter(action)
+    }
+
+    private suspend fun withWriter(action: suspend (SQLiteConnectionLease, List<SQLiteConnectionLease>) -> Any?) {
+        write { action(it, emptyList()) }
+    }
+"""),
     ("core/player/src/commonMain/kotlin/quay/player/PlaybackTelemetry.kt", FUN_INTERFACE,
      ".collect(meter::update)", ".collect { meter.update(it) }"),
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
@@ -31,17 +47,6 @@ WORKAROUNDS = [
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/screens/TitleActions.kt",
      "function reference passed as a suspend function: \"the suspend function value is not a coroutine state machine\" when it runs",
      ".onEach(writer::reconcile)", ".onEach { writer.reconcile(it) }"),
-    ("ui/shared/src/commonMain/kotlin/quay/ui/shared/connect/ConnectControls.kt",
-     "suspend lambda that ends in a call declared T?: its result is cast to the return type of the function around it when it runs",
-     """                runCatching {
-                    it.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
-                }.getOrNull()
-""",
-     """                val video: quay.data.db.SelectVideoById? = runCatching {
-                    it.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
-                }.getOrNull()
-                video
-"""),
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/connect/ConnectServer.kt",
      "suspend lambda in the arguments of this(...): bir2cir \"Unconsumed executable lowering node\"",
      """ : this({ block -> platform.withApi(block) })
