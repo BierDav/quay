@@ -816,7 +816,6 @@ private fun TitleSummaryHeader(
         MediaBadges(
             quality = quality,
             textColor = MaterialTheme.colorScheme.onSurface,
-            outlineColor = MaterialTheme.colorScheme.onSurfaceVariant,
             alignment = alignment,
         )
         if (overview.isNotBlank()) {

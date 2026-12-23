@@ -1,6 +1,7 @@
 package quay.ui.shared
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
@@ -35,9 +37,12 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -49,8 +54,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -492,6 +502,9 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
                 stereo("fra"),
                 surround("eng", 6, true),
             )
+            store.powerSync.execute(
+                """UPDATE videos SET subtitles = '[{"language":"fra"},{"language":"deu"}]' WHERE id = '$MOVIE_VIDEO'""",
+            )
             store.setStorage(
                 MOVIE_VIDEO,
                 uploaded = 7_730_000_000,
@@ -501,21 +514,42 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
                 surround = 690_000_000,
             )
         }
-        for ((name, width, height) in listOf(Triple("phone", 412, 1960), Triple("desktop", 1280, 1290))) {
+        for ((name, width, height) in listOf(Triple("phone", 412, 1800), Triple("desktop", 1280, 1300))) {
             render("details-movie-$name", width, height, waitFor = "Storage", content = {
                 TitleTheme(titleColorScheme(Color(0xFFB5522B))) {
                     Surface { SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {}) }
                 }
             }) {
+                expect("About", "4.5 GB", "Full HD · English, Deutsch +1")
+                val about = onNodeWithText("About").getUnclippedBoundsInRoot()
+                val video = onNodeWithText("Video & audio")
+                val storage = onNodeWithText("Storage")
+                for (row in listOf(video, storage)) {
+                    assertTrue(about.bottom < row.getUnclippedBoundsInRoot().top)
+                }
+                onNodeWithText("720p for slow connections").assertDoesNotExist()
+                onNodeWithText("Average bitrate").assertDoesNotExist()
+                video.performClick()
                 expect(
-                    "4.5 GB",
-                    "Uploaded as 7.1 GB · 37% saved",
-                    "720p for slow connections",
-                    "Surround sound",
                     "1920 × 800 · HEVC",
                     "3.7 Mbit/s",
-                    "English Atmos, Deutsch +1",
+                    "English · AAC / E-AC-3 5.1 Atmos\nDeutsch · AAC\nFrançais · AAC",
+                    "Français, Deutsch",
                 )
+                onNodeWithText("720p for slow connections").assertDoesNotExist()
+                storage.performClick()
+                expect(
+                    "Uploaded as 7.1 GB · 37% saved · 2.7 GB per hour",
+                    "720p for slow connections",
+                    "Surround sound",
+                    "87 KB",
+                    "3.7 Mbit/s",
+                )
+                captureScreenshot("details-movie-$name-open")
+                storage.performClick()
+                video.performClick()
+                onNodeWithText("720p for slow connections").assertDoesNotExist()
+                onNodeWithText("Average bitrate").assertDoesNotExist()
             }
         }
     }
@@ -529,7 +563,8 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
             )
             store.powerSync.execute("UPDATE episodes SET season_id = 'season-2' WHERE number > 4")
             for (n in 1..7) {
-                store.setMedia(episodeVideo(n), video(1920, 1080), stereo("eng"))
+                val picture = if (n == 1) video(1280, 720) else video(1920, 1080, "hdr10")
+                store.setMedia(episodeVideo(n), picture, stereo("eng"))
                 store.setStorage(
                     episodeVideo(n),
                     uploaded = 900_000_000,
@@ -539,15 +574,107 @@ internal class MediaBadgesRenderTest : SharedScreenFixture() {
                 )
             }
         }
-        for ((name, width, height) in listOf(Triple("phone", 412, 2080), Triple("desktop", 1280, 1660))) {
+        for ((name, width, height) in listOf(Triple("phone", 412, 1980), Triple("desktop", 1280, 1620))) {
             render("details-show-$name", width, height, waitFor = "Storage", content = {
                 TitleTheme(titleColorScheme(Color(0xFF1F7F86))) {
                     Surface { SharedTitleScreen(SHOW, null, store, session.library, platform, {}, {}) }
                 }
             }) {
+                expect("9.9 GB", "Up to Full HD · English")
+                onNodeWithText("Season 2").assertDoesNotExist()
+                onNodeWithText("Storage").performClick()
                 // Larger than its uploads: nothing is saved, and nothing claims so.
-                expect("9.9 GB", "7 episodes · Uploaded as 5.8 GB", "Season 2", "5.7 GB", "4.2 GB")
+                expect("7 episodes · Uploaded as 5.8 GB · 1.7 GB per hour", "Season 2", "5.7 GB", "4.2 GB")
+                onNodeWithText("saved", substring = true).assertDoesNotExist()
+                onNodeWithText("Video & audio").performClick()
+                expect("1920 × 1080 · HEVC · HDR10\n1280 × 720 · HEVC")
+                onNodeWithText("4.2 GB").assertIsDisplayed()
+                captureScreenshot("details-show-$name-open")
             }
+        }
+    }
+
+    @Test
+    fun `hover previews leave the page in place and keyboard activation keeps details open`() {
+        runBlocking {
+            store.setMedia(MOVIE_VIDEO, video(3840, 2160), stereo("eng"))
+            store.setStorage(MOVIE_VIDEO, uploaded = 800_000_000, video = 500_000_000, small = 0, stereo = 5_000_000)
+        }
+        render("details-interactions", 1000, 1140, waitFor = "Storage", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {})
+        }) {
+            val video = onNodeWithText("Video & audio")
+            val storage = onNodeWithText("Storage")
+            val bounds = storage.getUnclippedBoundsInRoot()
+            storage.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Stereo sound").assertIsDisplayed()
+            assertEquals(bounds, storage.getUnclippedBoundsInRoot())
+            video.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Stereo sound").assertDoesNotExist()
+            onNodeWithText("3840 × 2160 · HEVC").assertIsDisplayed()
+            video.performClick()
+            video.performMouseInput { moveTo(Offset(-10f, -10f)) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("3840 × 2160 · HEVC").assertIsDisplayed()
+            video.requestFocus()
+            video.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("Average bitrate").assertDoesNotExist()
+            storage.requestFocus()
+            storage.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Stereo sound").assertIsDisplayed()
+            storage.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Stereo sound").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `tapping at the bottom of a short phone reveals the expanded rows`() {
+        runBlocking {
+            store.setMedia(MOVIE_VIDEO, video(3840, 1600, "dolby_vision"), stereo("eng"), surround("eng", 6, true))
+            store.setStorage(MOVIE_VIDEO, 7_000_000_000, 3_900_000_000, 500_000_000, 220_000_000, 400_000_000)
+        }
+        val navigation = 84.dp
+        render("details-narrow", 320, 640, waitFor = "87%", content = {
+            CompositionLocalProvider(LocalPagePadding provides PaddingValues(bottom = navigation)) {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {})
+            }
+        }) {
+            val scroll = hasScrollToIndexAction()
+            onNode(scroll and !hasAnyAncestor(scroll)).performScrollToNode(hasText("Storage"))
+            val storage = onNodeWithText("Storage")
+            storage.performScrollTo()
+            storage.performTouchInput { click() }
+            val last = onNodeWithText("87 KB")
+            last.assertIsDisplayed()
+            assertTrue(last.getUnclippedBoundsInRoot().bottom <= 640.dp - navigation)
+            storage.performTouchInput { click() }
+            onNodeWithText("Video & audio").performTouchInput { click() }
+            onNodeWithText("3840 × 1600 · HEVC · Dolby Vision").assertIsDisplayed()
+            val audio = onNodeWithText("English · AAC / E-AC-3 5.1 Atmos")
+            audio.assertIsDisplayed()
+            assertTrue(audio.getUnclippedBoundsInRoot().bottom <= 640.dp - navigation)
+            captureScreenshot("details-narrow-open")
+        }
+    }
+
+    @Test
+    fun `the catalogue stands alone until video and storage information arrive`() {
+        render("details-catalogue", 412, 1500, waitFor = "About", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {})
+        }) {
+            expect("Original title", "Release year", "Runtime")
+            onNodeWithText("Video & audio").assertDoesNotExist()
+            onNodeWithText("Storage").assertDoesNotExist()
+            runBlocking { store.setMedia(MOVIE_VIDEO, video(1920, 800), stereo("deu")) }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Full HD · Deutsch").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Video & audio").performClick()
+            expect("1920 × 800 · HEVC", "Deutsch · AAC")
+            onNodeWithText("Average bitrate").assertDoesNotExist()
+            onNodeWithText("Storage").assertDoesNotExist()
         }
     }
 
@@ -653,7 +780,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
             expect("94%")
             onNodeWithText("More").performClick()
             waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithText("About").fetchSemanticsNodes().isNotEmpty()
             }
             runBlocking {
                 store.powerSync.execute(
@@ -682,7 +809,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
         }) {
             onNodeWithTag(HERO_WATCH_TAG).performClick()
             waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithText("About").fetchSemanticsNodes().isNotEmpty()
             }
             assertTrue(platform.played.isEmpty())
         }
@@ -781,7 +908,7 @@ internal class SharedScreensRenderTest : SharedScreenFixture() {
                 "Continue watching",
                 "S1 · E2",
                 "7 episodes",
-                "Details",
+                "About",
                 "87%",
                 "16+",
                 "2024 · 1 season",

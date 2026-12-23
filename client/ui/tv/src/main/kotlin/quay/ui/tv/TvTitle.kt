@@ -272,7 +272,6 @@ private fun TvTitleHeader(
         MediaBadges(
             quality = quality,
             textColor = MaterialTheme.colorScheme.onSurface,
-            outlineColor = MaterialTheme.colorScheme.onSurfaceVariant,
             textStyle = MaterialTheme.typography.labelMedium,
         )
         if (overview.isNotBlank()) {
