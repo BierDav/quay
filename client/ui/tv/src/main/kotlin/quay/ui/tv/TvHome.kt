@@ -36,6 +36,7 @@ import quay.data.model.TitleId
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.home.HomeLibrary
+import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.pageItems
@@ -239,7 +240,7 @@ private fun LazyListScope.librarySection(
         }
         TvShelf(title, state = row, restoreFocus = false) {
             items(titles.itemCount, key = titles.itemKey { it.id.value }) { index ->
-                val summary = titles[index]
+                val summary = titles.at(index)
                 if (summary == null) {
                     TvArtworkPlace(PosterWidth, aspectRatio = 2f / 3f)
                 } else {

@@ -61,3 +61,12 @@ fun rememberHomeLibrary(viewModel: HomeViewModel): HomeLibrary {
 /** Whether the first page is still on its way, so whether there is anything to show isn't known yet. */
 val LazyPagingItems<*>.loadingFirstPage: Boolean
     get() = itemCount == 0 && loadState.refresh is LoadState.Loading
+
+/**
+ * What is at [place], or null while it loads. Lists read their titles here and not with [LazyPagingItems.get].
+ *
+ * Paging forgets a place it is asked for while it loads its rows again, as after every sync. If the rows then come back
+ * unchanged, nothing is drawn again, nobody asks a second time, and the place stays empty. So an empty place also
+ * reads the load state, which has it drawn again, and asked for again, once the rows are there.
+ */
+fun <T : Any> LazyPagingItems<T>.at(place: Int): T? = this[place] ?: loadState.refresh.let { this[place] }

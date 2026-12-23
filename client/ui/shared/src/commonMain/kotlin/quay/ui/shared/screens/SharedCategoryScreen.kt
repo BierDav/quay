@@ -56,6 +56,7 @@ import quay.ui.resources.category_library_empty
 import quay.ui.resources.category_retry
 import quay.ui.resources.category_watchlist_empty
 import quay.ui.shared.QuayPlatformBridge
+import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.restore.rememberPageListState
@@ -174,7 +175,7 @@ private fun LocalCategoryGrid(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (place in row(index)) {
                             LibraryThumbnailCard(
-                                title = titles[place],
+                                title = titles.at(place),
                                 language = language,
                                 onSelect = onOpen,
                                 modifier = Modifier.weight(1f),
