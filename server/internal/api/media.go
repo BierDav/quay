@@ -70,11 +70,6 @@ type videoOutput struct {
 	Body videoDTO
 }
 
-type introInput struct {
-	ID   uuid.UUID `path:"id" format:"uuid"`
-	Body media.IntroInterval
-}
-
 type createUploadOutput struct {
 	Location string `header:"Location"`
 }
@@ -107,7 +102,7 @@ func mediaError(err error) huma.StatusError {
 		return huma.Error404NotFound("video or catalogue slot not found")
 	case errors.Is(err, media.ErrUploadInput):
 		return huma.Error400BadRequest("invalid upload slot, size, offset or chunk")
-	case errors.Is(err, media.ErrIntroRange):
+	case errors.Is(err, media.ErrMarkerRange):
 		return huma.Error400BadRequest(err.Error())
 	case errors.Is(err, media.ErrUploadConflict):
 		return huma.Error409Conflict("upload state changed or slot already has a pending upload")
@@ -275,34 +270,6 @@ func registerMediaRoutes(api huma.API, service *media.Service) {
 			return nil, mediaError(err)
 		}
 		return &videoOutput{Body: videoResponse(v)}, nil
-	})
-
-	huma.Register(api, huma.Operation{
-		OperationID: "putVideoIntro", Method: http.MethodPut, Path: "/v1/videos/{id}/intro",
-		Summary: "Set an intro marker from playback", Tags: []string{"videos"}, Security: bearerSecurity,
-		DefaultStatus: http.StatusNoContent, Errors: []int{400, 401, 404, 503},
-	}, func(ctx context.Context, input *introInput) (*struct{}, error) {
-		if _, err := requireMedia(ctx, service); err != nil {
-			return nil, err
-		}
-		if err := service.SetIntro(ctx, input.ID, &input.Body); err != nil {
-			return nil, mediaError(err)
-		}
-		return nil, nil
-	})
-
-	huma.Register(api, huma.Operation{
-		OperationID: "deleteVideoIntro", Method: http.MethodDelete, Path: "/v1/videos/{id}/intro",
-		Summary: "Remove a manual intro marker", Tags: []string{"videos"}, Security: bearerSecurity,
-		DefaultStatus: http.StatusNoContent, Errors: []int{401, 404, 503},
-	}, func(ctx context.Context, input *videoIDInput) (*struct{}, error) {
-		if _, err := requireMedia(ctx, service); err != nil {
-			return nil, err
-		}
-		if err := service.SetIntro(ctx, input.ID, nil); err != nil {
-			return nil, mediaError(err)
-		}
-		return nil, nil
 	})
 
 	huma.Register(api, huma.Operation{

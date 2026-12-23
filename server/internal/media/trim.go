@@ -224,6 +224,10 @@ func (s *Service) swapPackage(
 		if err := q.DeleteVideoArchive(ctx, video.ID); err != nil {
 			return err
 		}
+		// The new package gets thumbnails of its own.
+		if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: thumbnailPrefix(*video.S3Prefix), Prefix: true}); err != nil {
+			return err
+		}
 		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: *video.S3Prefix, Prefix: true})
 	})
 }

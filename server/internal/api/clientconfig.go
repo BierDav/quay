@@ -20,12 +20,14 @@ type clientConfigOutput struct {
 	Body         struct {
 		Version   string           `json:"version" doc:"The server's version, which is the browser app's too."`
 		Telemetry *ClientTelemetry `json:"telemetry,omitempty" doc:"Where the apps report; absent when they should not."`
+		// Optional, so apps newer than their server still read the rest.
+		SkipContributions bool `json:"skipContributions,omitempty" doc:"Whether skips can be contributed to SkipDB from here."`
 	}
 }
 
 // registerClientConfigRoutes serves what an app needs to know of its server
 // before anyone signs in. It is public: signing in can fail, too.
-func registerClientConfigRoutes(api huma.API, version string, telemetry *ClientTelemetry) {
+func registerClientConfigRoutes(api huma.API, version string, telemetry *ClientTelemetry, skipContributions bool) {
 	huma.Register(api, huma.Operation{
 		OperationID: "getClientConfig",
 		Method:      http.MethodGet,
@@ -36,6 +38,7 @@ func registerClientConfigRoutes(api huma.API, version string, telemetry *ClientT
 		out := &clientConfigOutput{CacheControl: "no-cache"}
 		out.Body.Version = version
 		out.Body.Telemetry = telemetry
+		out.Body.SkipContributions = skipContributions
 		return out, nil
 	})
 }

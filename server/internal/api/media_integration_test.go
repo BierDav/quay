@@ -403,15 +403,16 @@ waitForReady:
 	if !strings.HasPrefix(segment.Header().Get("Server-Timing"), "quay-open;dur=") {
 		t.Fatal("the segment response did not report time spent opening storage")
 	}
-	introPath := "/v1/videos/" + video.ID.String() + "/intro"
+	markersPath := "/v1/videos/" + video.ID.String() + "/markers/"
+	introPath := markersPath + "intro"
 	introHeaders := map[string]string{"Content-Type": "application/json"}
 	introBody := "{\"startSeconds\":0.2,\"endSeconds\":1.2}"
 	request(http.MethodPut, introPath, "", strings.NewReader(introBody), introHeaders, http.StatusUnauthorized)
 	request(http.MethodPut, introPath, credential, strings.NewReader("{\"startSeconds\":1,\"endSeconds\":3}"),
 		introHeaders, http.StatusBadRequest)
 	request(http.MethodPut, introPath, credential, strings.NewReader(introBody), introHeaders, http.StatusNoContent)
-	if err := q.UpsertCommunityIntro(ctx, sqlcgen.UpsertCommunityIntroParams{
-		VideoID: video.ID, StartSeconds: 0.1, EndSeconds: 1.8,
+	if err := q.UpsertCommunityMarker(ctx, sqlcgen.UpsertCommunityMarkerParams{
+		VideoID: video.ID, Kind: model.MarkerKindIntro, StartSeconds: 0.1, EndSeconds: 1.8,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +421,19 @@ waitForReady:
 		Scan(&start, &end); err != nil || start != 0.2 || end != 1.2 {
 		t.Fatalf("manual intro was not preserved: %v, %v, %v", start, end, err)
 	}
+	request(http.MethodPost, introPath+"/contribution", credential, nil, nil, http.StatusConflict)
 	request(http.MethodDelete, introPath, credential, nil, nil, http.StatusNoContent)
+	// Credits may last until the end, which a player can place a little past the probe's.
+	request(http.MethodPut, markersPath+"outro", credential, strings.NewReader("{\"startSeconds\":1.5,\"endSeconds\":2.1}"),
+		introHeaders, http.StatusNoContent)
+	if err := db.Pool().QueryRow(ctx, "SELECT start_seconds, end_seconds FROM markers WHERE video_id = $1", video.ID).
+		Scan(&start, &end); err != nil || start != 1.5 || end != 2 {
+		t.Fatalf("credits were stored as %v to %v: %v", start, end, err)
+	}
+	request(http.MethodPut, markersPath+"trailer", credential, strings.NewReader(introBody), introHeaders, http.StatusUnprocessableEntity)
+	// Apps from before the other kinds.
+	request(http.MethodPut, "/v1/videos/"+video.ID.String()+"/intro", credential, strings.NewReader(introBody), introHeaders, http.StatusNoContent)
+	request(http.MethodDelete, "/v1/videos/"+video.ID.String()+"/intro", credential, nil, nil, http.StatusNoContent)
 	request(http.MethodGet, "/stream/invalid/segment-000000.m4s", "", nil, nil, http.StatusUnauthorized)
 	if err := q.RevokeSession(ctx, token.ID); err != nil {
 		t.Fatal(err)
