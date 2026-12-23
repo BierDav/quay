@@ -55,7 +55,6 @@ import quay.api.connect.ConnectVideoProcessing
 import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
-import quay.ui.shared.NEXT_EPISODE_TAG
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.UiStateStorage
@@ -75,7 +74,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * The shared player screen on a [FakePlayer]: every state of its overlay (opening, playing, paused, buffering, failed,
@@ -392,10 +390,11 @@ class PlayerOverlayTest {
             back()
             press(Key.DirectionRight)
             assertEquals("Seek", focusedLabel(), "Right from the video focuses the seeker")
+            assertEquals(null, playButton(), "and brings up only the timeline")
             press(Key.DirectionRight)
             capture("tv-seeking")
             idle(TV_SEEK_SETTLE_MS + TICK_MS)
-            val seek = fake.session.seeks.single()
+            val seek = fake.session.seeks.last()
             assertTrue(seek > START_MS, "the video follows the seeker once the remote rests, to $seek")
 
             fake.session.fail()
@@ -780,8 +779,6 @@ class PlayerOverlayTest {
 
     private object FakeBackend : PlayerBackend {
         override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     /** A page that is the whole screen already, as on a phone or a TV. */

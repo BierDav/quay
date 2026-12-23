@@ -72,6 +72,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -79,8 +80,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Job
 import quay.ui.shared.NextEpisodeState
 import quay.ui.shared.tv.tvSnapScroll
@@ -105,8 +108,8 @@ enum class VideoZoom(val label: String, val contentScale: ContentScale) {
 internal fun PlayerOptionsDrawer(
     panel: PlayerPanel?,
     playback: PlayerPlayback,
-    intro: IntroInterval?,
     next: NextEpisodeState?,
+    skips: PlayerSkips?,
     zoom: VideoZoom,
     onZoom: (VideoZoom) -> Unit,
     onDismiss: () -> Unit,
@@ -153,8 +156,7 @@ internal fun PlayerOptionsDrawer(
                     PlayerPanel.SETTINGS -> {
                         VideoSizeOptions(zoom, onZoom = onZoom)
                         SpeedOptions(playback)
-                        if (!playback.trailer && next != null) AutoplayOption(next)
-                        if (!playback.trailer) IntroOptions(playback, intro)
+                        if (!playback.trailer) ProfileOptions(next, skips)
                     }
 
                     PlayerPanel.CONNECT -> with(extras) { ConnectPanel(onDismiss) }
@@ -365,70 +367,54 @@ private fun SpeedOptions(playback: PlayerPlayback) {
     }
 }
 
-/** Whether the next episode starts by itself, for the profile that watches. The whole row switches it. */
+/** What the profile that watches turned on: the next episode starting by itself, and the tools that set skips. */
 @Composable
-private fun AutoplayOption(next: NextEpisodeState) {
-    val autoplay = next.autoplay ?: return
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Autoplay", style = MaterialTheme.typography.titleSmall)
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .toggleable(autoplay, role = Role.Switch, onValueChange = next::setAutoplay)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text("Next episode", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            Switch(
-                checked = autoplay,
-                onCheckedChange = null,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF141414),
-                    checkedTrackColor = playerInk,
-                    uncheckedThumbColor = playerInk.copy(alpha = .72f),
-                    uncheckedTrackColor = Color.White.copy(alpha = .14f),
-                    uncheckedBorderColor = playerInk.copy(alpha = .38f),
-                ),
-            )
-        }
-        if (next.autoplayUnsaved) {
-            Text(
-                "Could not save this to your profile. It applies here until Quay restarts.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
+private fun ProfileOptions(next: NextEpisodeState?, skips: PlayerSkips?) {
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        next?.autoplay?.let { ProfileOption("Autoplay", it, next.autoplayUnsaved, next::setAutoplay) }
+        skips?.tools?.let { ProfileOption("SkipDB tools", it, skips.toolsUnsaved, skips::showTools) }
     }
 }
 
+/** One of the profile's settings; the whole row switches it. [unsaved] says so when the server didn't take it. */
 @Composable
-private fun IntroOptions(playback: PlayerPlayback, intro: IntroInterval?) {
-    Column(Modifier.padding(top = 8.dp)) {
-        val colors = ButtonDefaults.textButtonColors(
-            contentColor = playerInk,
-            disabledContentColor = playerInk.copy(alpha = .38f),
+private fun ProfileOption(label: String, on: Boolean, unsaved: Boolean, onChange: (Boolean) -> Unit) = Column {
+    Row(
+        // Its label lines up with the card's other headings, and what shows a press or focus reaches past it.
+        Modifier.reachingPast(12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Switch(
+            checked = on,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF141414),
+                checkedTrackColor = playerInk,
+                uncheckedThumbColor = playerInk.copy(alpha = .72f),
+                uncheckedTrackColor = Color.White.copy(alpha = .14f),
+                uncheckedBorderColor = playerInk.copy(alpha = .38f),
+            ),
         )
-        Text("Intro", style = MaterialTheme.typography.titleSmall)
-        if (intro?.manual == false) Text("Timing from SkipDB", style = MaterialTheme.typography.bodySmall)
-        playback.introMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        TextButton(onClick = playback::markIntroStart, enabled = !playback.introSaving, colors = colors) {
-            Text(if (playback.introStart == null) "Mark start here" else "Move start here")
-        }
-        if (playback.introStart != null) {
-            Row {
-                TextButton(onClick = playback::markIntroEnd, enabled = !playback.introSaving, colors = colors) {
-                    Text("Mark end here")
-                }
-                TextButton(onClick = playback::cancelIntro, enabled = !playback.introSaving, colors = colors) {
-                    Text("Cancel")
-                }
-            }
-        }
-        if (intro?.manual == true) {
-            TextButton(onClick = playback::clearIntro, enabled = !playback.introSaving, colors = colors) {
-                Text("Remove custom intro")
-            }
-        }
     }
+    if (unsaved) {
+        Text(
+            "Could not save this to your profile. It applies here until Quay restarts.",
+            // Clear of the ring around the row above, while a remote is on it.
+            Modifier.padding(top = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/** Laid out as wide as there is room for, but [by] wider than that at both ends. */
+private fun Modifier.reachingPast(by: Dp): Modifier = layout { measurable, constraints ->
+    val more = by.roundToPx()
+    val placeable = measurable.measure(constraints.offset(horizontal = 2 * more))
+    layout(placeable.width - 2 * more, placeable.height) { placeable.place(-more, 0) }
 }
 
 @Composable

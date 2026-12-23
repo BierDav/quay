@@ -33,7 +33,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** A stream that fails never closes the player: it says why under the play button and tries again for as long. */
 @OptIn(ExperimentalTestApi::class)
@@ -104,8 +103,6 @@ class PlayerRetryTest {
             opens += videoId
             throw IOException("Could not start playback.", UnknownHostException("quay.test"))
         }
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     private object StillWindow : PlayerWindow {
