@@ -339,11 +339,11 @@ private fun homeFeedReplies(feed: String, retry: Boolean): (String?) -> Pair<Str
 }
 
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
-class SharedScreensRenderTest {
+internal abstract class SharedScreenFixture {
     private lateinit var dbDir: File
     private lateinit var scope: CoroutineScope
-    private lateinit var store: ProfileSyncStore
-    private lateinit var platform: FakePlatform
+    protected lateinit var store: ProfileSyncStore
+    protected lateinit var platform: FakePlatform
     private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
@@ -372,13 +372,114 @@ class SharedScreensRenderTest {
         Dispatchers.resetMain()
     }
 
-    private val session get() = QuaySession(
+    protected val session get() = QuaySession(
         "Ada",
         "https://quay.test",
         store,
         OfflineFirstLibraryRepository(store.session.database),
     )
 
+    // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
+    // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
+    // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
+    // TestMotion ends animations on their next frame, as Android's animator duration scale of 0 does.
+    protected fun render(
+        name: String,
+        width: Int,
+        height: Int,
+        waitFor: String,
+        content: @Composable () -> Unit,
+        checks: ComposeUiTest.() -> Unit,
+    ) = runDesktopComposeUiTest(width, height, effectContext = TestMotion(), testTimeout = 6.minutes) {
+        setContent { QuayTheme { Surface(content = content) } }
+        try {
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+        } finally {
+            captureScreenshot(name)
+        }
+        checks()
+    }
+
+    protected fun ComposeUiTest.captureScreenshot(name: String) {
+        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+            .encodeToData(EncodedImageFormat.PNG)
+        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal class MediaBadgesRenderTest : SharedScreenFixture() {
+    @Test
+    fun `the hero of a film shows its picture and sound quality at every width`() {
+        useFakeArtwork()
+        runBlocking {
+            store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
+            // A wide film: its black bars are gone.
+            store.setMedia(
+                MOVIE_VIDEO,
+                video(3840, 1600, "dolby_vision"),
+                stereo("eng"),
+                surround("eng", 6, atmos = true),
+            )
+        }
+        for ((name, width, height) in listOf(
+            Triple("narrow", 320, 700),
+            Triple("phone", 412, 915),
+            Triple("landscape", 915, 412),
+            Triple("desktop", 1280, 820),
+        )) {
+            render("badges-movie-$name", width, height, waitFor = "87%", content = {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+            }) {
+                assertEquals(listOf("4K Ultra HD video", "Dolby Vision video", "Dolby Atmos sound"), badges())
+                val row = onNodeWithTag(MEDIA_BADGES_TAG).getUnclippedBoundsInRoot()
+                assertTrue(row.left >= 0.dp && row.right <= width.dp, "$name: the badges stay on the screen: $row")
+                for (badge in badges()) onNodeWithContentDescription(badge).assertIsDisplayed()
+                val watch = onNodeWithText("Continue watching").getUnclippedBoundsInRoot()
+                assertTrue(row.bottom <= watch.top || row.top >= watch.bottom, "$name: $row lies over $watch")
+            }
+        }
+    }
+
+    @Test
+    fun `the hero of a show has the best of its ready episodes, and nothing of the others`() {
+        runBlocking {
+            store.setMedia(episodeVideo(1), video(1280, 720), stereo("eng"))
+            store.setMedia(episodeVideo(2), video(1920, 800, "hdr10"), stereo("eng"))
+            store.setMedia(episodeVideo(3), video(1920, 1080), stereo("eng"), surround("eng", 6))
+            store.setMedia(episodeVideo(4), video(3840, 2160, "dolby_vision"), surround("eng", 6, atmos = true))
+            store.powerSync.execute("UPDATE videos SET state = 'processing' WHERE id = '${episodeVideo(4)}'")
+        }
+        render("badges-show", 412, 915, waitFor = "87%", content = {
+            SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            assertEquals(listOf("Full HD video", "High dynamic range video", "Dolby surround sound, 5.1"), badges())
+        }
+    }
+
+    @Test
+    fun `a film packaged before surround sound was kept claims none`() {
+        // What such a package recorded: the channels of the source, which the server mixed down.
+        val mixedDown = """{"codec":"aac","language":"eng","channels":6,"default":true}"""
+        runBlocking { store.setMedia(MOVIE_VIDEO, video(1920, 1080), mixedDown) }
+        render("badges-older", 412, 915, waitFor = "87%", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            assertEquals(listOf("Full HD video"), badges())
+        }
+    }
+
+    /** What the hero's badges say to a screen reader. */
+    private fun ComposeUiTest.badges(): List<String> =
+        onAllNodes(hasAnyAncestor(hasTestTag(MEDIA_BADGES_TAG)), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+}
+
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
+internal class SharedScreensRenderTest : SharedScreenFixture() {
     @Test
     fun `phone and desktop shells render the same shared home`() {
         for ((name, size) in listOf("phone" to (412 to 2000), "desktop" to (1280 to 1600))) {
@@ -694,71 +795,6 @@ class SharedScreensRenderTest {
     }
 
     @Test
-    fun `the hero of a film shows its picture and sound quality at every width`() {
-        useFakeArtwork()
-        runBlocking {
-            store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
-            // A wide film: its black bars are gone.
-            store.setMedia(
-                MOVIE_VIDEO,
-                video(3840, 1600, "dolby_vision"),
-                stereo("eng"),
-                surround("eng", 6, atmos = true),
-            )
-        }
-        for ((name, width, height) in listOf(
-            Triple("narrow", 320, 700),
-            Triple("phone", 412, 915),
-            Triple("landscape", 915, 412),
-            Triple("desktop", 1280, 820),
-        )) {
-            render("badges-movie-$name", width, height, waitFor = "87%", content = {
-                SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
-            }) {
-                assertEquals(listOf("4K Ultra HD video", "Dolby Vision video", "Dolby Atmos sound"), badges())
-                val row = onNodeWithTag(MEDIA_BADGES_TAG).getUnclippedBoundsInRoot()
-                assertTrue(row.left >= 0.dp && row.right <= width.dp, "$name: the badges stay on the screen: $row")
-                for (badge in badges()) onNodeWithContentDescription(badge).assertIsDisplayed()
-                val watch = onNodeWithText("Continue watching").getUnclippedBoundsInRoot()
-                assertTrue(row.bottom <= watch.top || row.top >= watch.bottom, "$name: $row lies over $watch")
-            }
-        }
-    }
-
-    @Test
-    fun `the hero of a show has the best of its ready episodes, and nothing of the others`() {
-        runBlocking {
-            store.setMedia(episodeVideo(1), video(1280, 720), stereo("eng"))
-            store.setMedia(episodeVideo(2), video(1920, 800, "hdr10"), stereo("eng"))
-            store.setMedia(episodeVideo(3), video(1920, 1080), stereo("eng"), surround("eng", 6))
-            store.setMedia(episodeVideo(4), video(3840, 2160, "dolby_vision"), surround("eng", 6, atmos = true))
-            store.powerSync.execute("UPDATE videos SET state = 'processing' WHERE id = '${episodeVideo(4)}'")
-        }
-        render("badges-show", 412, 915, waitFor = "87%", content = {
-            SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
-        }) {
-            assertEquals(listOf("Full HD video", "High dynamic range video", "Dolby surround sound, 5.1"), badges())
-        }
-    }
-
-    @Test
-    fun `a film packaged before surround sound was kept claims none`() {
-        // What such a package recorded: the channels of the source, which the server mixed down.
-        val mixedDown = """{"codec":"aac","language":"eng","channels":6,"default":true}"""
-        runBlocking { store.setMedia(MOVIE_VIDEO, video(1920, 1080), mixedDown) }
-        render("badges-older", 412, 915, waitFor = "87%", content = {
-            SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
-        }) {
-            assertEquals(listOf("Full HD video"), badges())
-        }
-    }
-
-    /** What the hero's badges say to a screen reader. */
-    private fun ComposeUiTest.badges(): List<String> =
-        onAllNodes(hasAnyAncestor(hasTestTag(MEDIA_BADGES_TAG)), useUnmergedTree = true).fetchSemanticsNodes()
-            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
-
-    @Test
     fun `settings screen offers watch sync and metered downloads`() {
         render("account", 412, 1400, waitFor = "Link account", content = {
             val profiles = session.profiles.copy(
@@ -994,36 +1030,6 @@ class SharedScreensRenderTest {
                 .any { name.endsWith(".$it") }
         }
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
-    }
-
-    // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
-    // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
-    // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
-    // TestMotion ends animations on their next frame, as Android's animator duration scale of 0 does.
-    private fun render(
-        name: String,
-        width: Int,
-        height: Int,
-        waitFor: String,
-        content: @Composable () -> Unit,
-        checks: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, height, effectContext = TestMotion(), testTimeout = 6.minutes) {
-        setContent { QuayTheme { Surface(content = content) } }
-        try {
-            waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            waitForIdle()
-        } finally {
-            captureScreenshot(name)
-        }
-        checks()
-    }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 
     private fun ComposeUiTest.expect(vararg texts: String) {

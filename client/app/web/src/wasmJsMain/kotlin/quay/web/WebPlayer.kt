@@ -50,11 +50,11 @@ import quay.api.generated.models.IntroInterval as IntroRequest
 /** Whether this browser and its connection do for surround sound (`surround.mjs` in the resources). */
 @JsModule("./surround.mjs")
 private external object Surround {
-    fun plays(bandwidth: Double): Boolean
+    fun sound(bandwidth: Double): String
     fun follow()
 }
 
-/** Streams for the browser player: always the server's HLS stream, played through hls.js (MSE). */
+/** Streams for the browser player: hls.js over MSE, or the browser's own HLS player without MSE. */
 internal class WebPlayerBackend(private val auth: WebAuth, private val profile: String) : PlayerBackend {
     init {
         Surround.follow()
@@ -64,9 +64,9 @@ internal class WebPlayerBackend(private val auth: WebAuth, private val profile: 
         val playback = auth.startPlayback(videoId, profile)
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
-        val surround = Surround.plays(SURROUND_BANDWIDTH.toDouble())
+        val sound = Surround.sound(SURROUND_BANDWIDTH.toDouble())
         return PlayerStream(
-            masterAddress(playback.streamUrl, surround, stereo = false),
+            masterAddress(playback.streamUrl, sound),
             playback.positionSeconds,
             // A Cast device says nothing of what it can play.
             shareUrl = playback.streamUrl,

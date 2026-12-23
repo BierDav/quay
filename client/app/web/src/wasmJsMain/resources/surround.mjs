@@ -28,12 +28,24 @@ function store(bandwidth) {
     }
 }
 
-/** Whether to ask for surround sound: the browser plays it, and the connection reaches `bandwidth` or was never measured. */
-export function plays(bandwidth) {
-    const source = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
-    if (failed || !source || !TYPES.every((type) => source.isTypeSupported(type))) return false;
+/**
+ * What to request in the master URL. Native HLS can choose between both groups.
+ * hls.js needs a single group, with every codec in it supported by MSE.
+ */
+export function sound(bandwidth) {
     const measured = stored();
-    return measured === 0 || measured >= bandwidth;
+    if (failed || (measured > 0 && measured < bandwidth)) return '';
+    const source = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
+    if (source?.isTypeSupported) {
+        const [eac3, ac3] = TYPES.map((type) => source.isTypeSupported(type));
+        if (eac3 && ac3) return 'only';
+        if (eac3) return 'eac3';
+        if (ac3) return 'ac3';
+        return '';
+    }
+    const video = globalThis.document?.createElement('video');
+    if (!video?.canPlayType('application/vnd.apple.mpegurl')) return '';
+    return TYPES.some((type) => video.canPlayType(type)) ? 'true' : '';
 }
 
 /** Notes what every hls.js player in the page measures from now on, and whether surround sound fails in it. */
@@ -49,7 +61,7 @@ export function follow() {
                     if (bandwidth > 0 && bandwidth !== hls.config.abrEwmaDefaultEstimate) store(bandwidth);
                 });
                 hls.on(Hls.Events.ERROR, (event, data) => {
-                    const surround = hls.url?.includes('surround=only');
+                    const surround = hls.url?.includes('surround=');
                     if (data.fatal && data.type === Hls.ErrorTypes.MEDIA_ERROR && surround) failed = true;
                 });
             }

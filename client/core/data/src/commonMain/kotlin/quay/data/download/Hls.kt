@@ -176,19 +176,18 @@ internal object Hls {
 }
 
 /**
- * The bandwidth a connection needs for surround sound, in bits a second. It takes up to 0.6 Mbit/s more than stereo, and
- * a player cannot give it up as it does a sharp picture: on a slower connection it would take longer to start, or stall,
- * although the smaller rendition of the picture with stereo sound plays well.
+ * Minimum measured bandwidth for surround sound, in bits per second. Surround adds up to 0.6 Mbit/s.
+ * Some players keep the same audio even when they switch to the smaller picture on a slow connection.
  */
 const val SURROUND_BANDWIDTH = 5_000_000L
 
-/**
- * The address of the master playlist at [url], with the package's [surround] sound listed beside the stereo version of
- * each track, or in its place without [stereo], or not at all.
- */
-fun masterAddress(url: String, surround: Boolean, failover: Boolean = false, stereo: Boolean = true): String {
-    val sound = if (stereo) "surround=true" else "surround=only"
-    val query = listOfNotNull(sound.takeIf { surround }, "failover=true".takeIf { failover })
+/** The master playlist at [url], optionally with both stereo and surround tracks and a retry variant. */
+fun masterAddress(url: String, surround: Boolean, failover: Boolean = false): String =
+    masterAddress(url, if (surround) "true" else "", failover)
+
+/** [sound] can also request one group of codecs that the browser supports (see surround.mjs). */
+fun masterAddress(url: String, sound: String, failover: Boolean = false): String {
+    val query = listOfNotNull("surround=$sound".takeIf { sound.isNotEmpty() }, "failover=true".takeIf { failover })
     val clean = url.substringBefore('#')
     return if (query.isEmpty()) url else clean + (if ('?' in clean) '&' else '?') + query.joinToString("&")
 }

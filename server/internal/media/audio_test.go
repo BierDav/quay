@@ -307,6 +307,29 @@ func TestSurroundGroupHasEveryLanguage(t *testing.T) {
 	}
 }
 
+func TestBrowserWithOneDolbyDecoder(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"ac3", "eac3"} {
+		master := []byte(`#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",URI="audio-0.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",URI="` + name + `-0.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=200,AUDIO="group_audio"
+main.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=600,AUDIO="group_surround"
+main.m3u8
+`)
+		for _, decoder := range []Sound{AC3Sound, EAC3Sound} {
+			want := StereoSound
+			if string(decoder) == name {
+				want = SurroundOnly
+			}
+			if got := masterWith(master, decoder); !bytes.Equal(got, masterWith(master, want)) {
+				t.Errorf("decoder %s with %s got %s", decoder, name, got)
+			}
+		}
+	}
+}
+
 func TestLivePackageKeepsSurroundSound(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t)
@@ -442,6 +465,24 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 		_, length := playlistFiles(playlist)
 		if math.Abs(length-seconds) > 0.06 {
 			t.Errorf("%s lasts %.3f s, want %d", name, length, seconds)
+		}
+	}
+	// The peak of each playlist can be in a different batch.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	master := readText(t, filepath.Join(dir, "master.m3u8"))
+	peaks := map[string]int64{}
+	for _, name := range masterPlaylists(master) {
+		if peaks[name], err = peakSegmentBitrate(root, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"main.m3u8", "fallback.m3u8"} {
+		if want := withBandwidth([]byte(master), name, peaks[name], peaks); string(want) != master {
+			t.Errorf("%s bandwidth across batches:\n%s\nwant\n%s", name, master, want)
 		}
 	}
 	init, err := readInitTracks([]byte(readText(t, filepath.Join(dir, firstFile(t, dir, "eac3-1")))))

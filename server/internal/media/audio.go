@@ -294,9 +294,11 @@ func finalSurroundMaster(root *os.Root, plan audioPlan, video, fallback *model.V
 		}
 		group := *rendition.Track.Group
 		peaks[group] = max(peaks[group], peak)
+		// Only the stereo tracks without a surround counterpart are in both groups.
+		if _, ok := plan.surroundOf(rendition.Source); !ok {
+			peaks[surroundGroup] = max(peaks[surroundGroup], peak)
+		}
 	}
-	// Tracks without surround sound are in that group too.
-	peaks[surroundGroup] = max(peaks[surroundGroup], peaks[stereoGroup])
 	var variants []masterVariant
 	add := func(stem string, info *model.VideoInfo) error {
 		peak, err := peakSegmentBitrate(root, stem+".m3u8")
@@ -329,6 +331,10 @@ const (
 	// surround sound. hls.js picks the variants of one set of codecs when it
 	// starts and prefers the one with fewer codecs, which is stereo.
 	SurroundOnly Sound = "only"
+	// With just one Dolby decoder, hls.js can play a surround group only
+	// when every track in it is supported.
+	AC3Sound  Sound = "ac3"
+	EAC3Sound Sound = "eac3"
 )
 
 // masterWith drops the audio group from a master playlist that sound does not
@@ -341,6 +347,14 @@ func masterWith(master []byte, sound Sound) []byte {
 		return master
 	case SurroundOnly:
 		unwanted = stereoGroupID
+	case AC3Sound, EAC3Sound:
+		other := "eac3"
+		if sound == EAC3Sound {
+			other = "ac3"
+		}
+		if !strings.Contains(string(master), `URI="`+other+"-") {
+			unwanted = stereoGroupID
+		}
 	case StereoSound:
 	}
 	if !strings.Contains(string(master), `"`+surroundGroupID+`"`) {
