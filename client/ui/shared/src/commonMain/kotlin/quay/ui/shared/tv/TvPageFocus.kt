@@ -87,10 +87,9 @@ internal fun Modifier.tvRememberFocus(): Modifier {
 internal fun Modifier.tvRailFocus(): Modifier {
     val host = LocalTvFocusHost.current ?: return this
     val towardsPage = if (LocalLayoutDirection.current == LayoutDirection.Ltr) Key.DirectionRight else Key.DirectionLeft
-    return onFocusChanged { if (it.hasFocus) host.lastInPage = false }
-        .onKeyEvent { event ->
-            event.type == KeyEventType.KeyDown && event.key == towardsPage && host.restorePage?.invoke() == true
-        }
+    return onKeyEvent { event ->
+        event.type == KeyEventType.KeyDown && event.key == towardsPage && host.restorePage?.invoke() == true
+    }
 }
 
 /**
@@ -135,9 +134,7 @@ internal fun TvPageFocus(
         onDispose { if (host?.restorePage === restore) host.restorePage = null }
     }
     CompositionLocalProvider(LocalTvInitialFocus provides initial, LocalTvFocusMemory provides memory) {
-        Box(
-            modifier.onFocusChanged { if (it.hasFocus) host?.lastInPage = true }.focusRequester(group).focusGroup(),
-        ) { content() }
+        Box(modifier.focusRequester(group).focusGroup()) { content() }
     }
 }
 
