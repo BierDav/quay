@@ -591,8 +591,8 @@ private fun playing(tv: Tv) {
         again("$FILM?surround=only", FILM) {
             tv.waitFor("playing film") { player.playing }
             player.starves = true
-            // The session waits for 15 s of the real clock. Frames take longer under QEMU, and 15 s after the second stream comes a third.
-            for (second in 1..20) if (opened().last() != "open $FILM") tv.frames(1_000 / FRAME_MS)
+            // The session waits for 15 s of the real clock, in which QEMU draws few frames. 15 s after the second stream comes a third.
+            for (look in 1..500) if (opened().last() != "open $FILM") tv.frames(4)
             player.starves = false
         }
         again(FILM)
