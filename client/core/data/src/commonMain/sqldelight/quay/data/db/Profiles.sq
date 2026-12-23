@@ -1,6 +1,0 @@
--- A row synced before the server had a setting carries none, which means what the server's default does: autoplay on,
--- the skip tools off.
-selectSettings:
-SELECT coalesce(autoplay_next, 1) AS autoplay_next, coalesce(skip_tools, 0) AS skip_tools, updated_at
-FROM profiles
-WHERE id = ?;

@@ -39,7 +39,7 @@ data class SavedPage(
     val scrollKey: String? = null,
     /** The item that had focus, on a TV, where focus rather than a drag moves the page. */
     val focus: String? = null,
-    val season: Long? = null,
+    val season: Int? = null,
     val query: String? = null,
 )
 

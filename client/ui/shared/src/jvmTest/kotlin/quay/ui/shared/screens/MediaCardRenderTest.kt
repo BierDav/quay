@@ -56,11 +56,13 @@ import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
-import quay.data.db.SelectShowEpisodes
+import quay.data.model.EpisodeId
 import quay.data.model.LocalizedText
+import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
+import quay.data.model.VideoId
 import quay.ui.shared.ArtworkPreviews
 import quay.ui.shared.LocalArtwork
 import quay.ui.shared.titleArtworkUrl
@@ -113,24 +115,25 @@ class MediaCardRenderTest {
         for (tv in listOf(false, true)) {
             runDesktopComposeUiTest(492, 210, testTimeout = 3.minutes) {
                 val played = mutableListOf<String>()
-                val normal = SelectShowEpisodes(
-                    id = "episode-4",
-                    season_number = 3,
-                    episode_number = 4,
+                val normal = ShowEpisode(
+                    id = EpisodeId("episode-4"),
+                    titleId = TitleId("show"),
+                    seasonNumber = 3,
+                    episodeNumber = 4,
                     name = LocalizedText(en = "Episode 4"),
                     still = "/frame.jpg",
-                    air_date = "2020-12-16",
-                    runtime_minutes = 48,
-                    video_id = "video-4",
+                    airDate = "2020-12-16",
+                    runtimeMinutes = 48,
+                    videoId = VideoId("video-4"),
                     live = false,
                 )
                 val upcoming = normal.copy(
-                    id = "episode-5",
-                    episode_number = 5,
+                    id = EpisodeId("episode-5"),
+                    episodeNumber = 5,
                     name = LocalizedText(en = "A Village for Lydia"),
                     still = null,
-                    air_date = "2099-12-23",
-                    video_id = null,
+                    airDate = "2099-12-23",
+                    videoId = null,
                 )
                 setContent {
                     CompositionLocalProvider(LocalTvMode provides tv, LocalDensity provides Density(1f)) {

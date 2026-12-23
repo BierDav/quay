@@ -69,7 +69,7 @@ fun rememberPageQuery(): MutableState<String> {
  * [titleId] keeps one title's pick from another's where a page shows several in turn.
  */
 @Composable
-fun rememberPageSeason(titleId: String): MutableState<Long?> {
+fun rememberPageSeason(titleId: String): MutableState<Int?> {
     val memory = LocalPageMemory.current
     val season = rememberSaveable(titleId) { mutableStateOf(memory?.season) }
     LaunchedEffect(memory, season.value) { memory?.season = season.value }

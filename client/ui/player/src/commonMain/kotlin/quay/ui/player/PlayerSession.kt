@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import dev.nucleusframework.mediaplayer.InitialPlayerState
 import dev.nucleusframework.mediaplayer.MediaTrack
 import dev.nucleusframework.mediaplayer.TrackType
@@ -25,8 +24,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import quay.data.db.WatchProgress
 import quay.data.model.EpisodeId
 import quay.data.model.TitleId
+import quay.data.model.VideoDetail
+import quay.data.model.VideoId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.video.VideoThumbnails
@@ -522,17 +524,13 @@ class PlayerSession(
                 val saved = if (trailer) {
                     null
                 } else {
-                    withContext(IoDispatcher) {
-                        store.session.database.progressQueries
-                            .selectSlot(store.profileId.value, request.titleId, request.episodeId)
-                            .awaitAsOneOrNull()
-                    }
+                    savedProgress(request)
                 }
                 watched = watched || saved?.watched == true
                 startingPosition = startPosition(
                     recovery.resumeMs ?: retryPosition,
-                    saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis(),
-                    saved?.duration_seconds?.millis(),
+                    saved?.positionSeconds?.millis() ?: opened.positionSeconds?.millis(),
+                    saved?.durationSeconds?.millis(),
                 )
                 openAt(opened.url)
                 lastPositionMs = startingPosition
@@ -547,6 +545,11 @@ class PlayerSession(
                 if (isActive) preparing = false
             }
         }
+    }
+
+    /** What this profile last saved for [request]. */
+    private suspend fun savedProgress(request: PlaybackRequest): WatchProgress? = store.session.database.read {
+        progress().slot(store.profileId, TitleId(request.titleId), request.episodeId?.let(::EpisodeId))
     }
 
     /** Plays [ready], which the previous episode's session opened and seeked for this one. */
@@ -576,13 +579,9 @@ class PlayerSession(
             var nextPlayer: VideoPlayerState? = null
             try {
                 opened = backend.open(next.videoId)
-                val saved = withContext(IoDispatcher) {
-                    store.session.database.progressQueries
-                        .selectSlot(store.profileId.value, next.titleId, next.episodeId)
-                        .awaitAsOneOrNull()
-                }
-                val position = saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis() ?: 0L
-                val savedDuration = saved?.duration_seconds?.millis()
+                val saved = savedProgress(next)
+                val position = saved?.positionSeconds?.millis() ?: opened.positionSeconds?.millis() ?: 0L
+                val savedDuration = saved?.durationSeconds?.millis()
                 val start = if (savedDuration != null && position >= savedDuration - 1_000) 0L else position
                 nextPlayer = newPlayer().apply { volume = this@PlayerSession.volume }
                 nextPlayer.openUri(opened.url, InitialPlayerState.PAUSE)
@@ -685,23 +684,22 @@ class PlayerSession(
     override val showsVideo: Boolean get() = player.playback.videoWidth > 0 && !loading && (settled || recovery.failing)
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
-    override suspend fun preview(): PlayerPreview = withContext(IoDispatcher) {
-        val row = runCatching {
-            store.session.database.titlesQueries.selectVideoById(request.videoId).awaitAsOneOrNull()
-        }.getOrNull() ?: return@withContext PlayerPreview()
-        PlayerPreview(
+    override suspend fun preview(): PlayerPreview {
+        val row = video() ?: return PlayerPreview()
+        return PlayerPreview(
             aspect = row.video?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height },
             coverUrl = tmdbArtworkUrl(row.backdrop, "w1280") ?: tmdbArtworkUrl(row.still, "original"),
         )
     }
 
     /** The episode still, or the title's backdrop, for Now Playing; null when neither is known. */
-    suspend fun artworkUrl(): String? = withContext(IoDispatcher) {
-        val row = runCatching {
-            store.session.database.titlesQueries.selectVideoById(request.videoId).awaitAsOneOrNull()
-        }.getOrNull()
-        tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
+    suspend fun artworkUrl(): String? {
+        val row = video()
+        return tmdbArtworkUrl(row?.still, "w780") ?: tmdbArtworkUrl(row?.backdrop, "w780")
     }
+
+    private suspend fun video(): VideoDetail? =
+        runCatching { store.session.database.read { titles().video(VideoId(request.videoId)) } }.getOrNull()
 
     /** Pauses when play is wanted (even while it loads), plays otherwise; what every play/pause control does. */
     override fun togglePlay() {

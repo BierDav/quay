@@ -1,5 +1,9 @@
 package quay.ui.shared.home
 
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
+import androidx.paging.PagingData
+import androidx.paging.testing.asSnapshot
 import app.cash.turbine.test
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,57 +40,39 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `filters reactive library stream by movies and shows`() = runTest(dispatcher) {
-        val repo = FakeLibraryRepository(
-            listOf(
-                TitleSummary(
-                    id = TitleId("1"),
-                    kind = TitleKind.MOVIE,
-                    name = LocalizedText(en = "Arrival"),
-                    originalTitle = "Arrival",
-                    year = 2016,
-                    poster = LocalizedText(),
-                    backdrop = null,
-                    logo = LocalizedText(),
-                    availableCount = 1,
-                    slotCount = 1,
-                ),
-                TitleSummary(
-                    id = TitleId("2"),
-                    kind = TitleKind.SHOW,
-                    name = LocalizedText(en = "Severance"),
-                    originalTitle = "Severance",
-                    year = 2022,
-                    poster = LocalizedText(),
-                    backdrop = null,
-                    logo = LocalizedText(),
-                    availableCount = 9,
-                    slotCount = 9,
-                ),
-            ),
-        )
+    fun `it has the whole library and the newest titles and follows both`() = runTest(dispatcher) {
+        val library = FakeLibraryRepository((1..60).map(::title))
+        val viewModel = HomeViewModel(library)
 
-        val vm = HomeViewModel(repo)
-        vm.uiState.test {
-            // Skip initial loading state
-            awaitItem()
-            val all = awaitItem()
-            assertEquals(2, all.titles.size)
+        assertEquals(library.titles.value, viewModel.titles.asSnapshot())
+        viewModel.newest.test {
+            assertEquals(emptyList(), awaitItem())
+            assertEquals((1..50).map(::title), awaitItem())
 
-            vm.selectFilter(LibraryFilter.MOVIES)
-            val movies = awaitItem()
-            assertEquals(listOf(TitleId("1")), movies.titles.map { it.id })
-
-            vm.selectFilter(LibraryFilter.SHOWS)
-            val shows = awaitItem()
-            assertEquals(listOf(TitleId("2")), shows.titles.map { it.id })
-            cancelAndIgnoreRemainingEvents()
+            library.titles.value = listOf(title(61)) + library.titles.value
+            assertEquals((listOf(61) + (1..49)).map(::title), awaitItem())
         }
+        assertEquals(61, viewModel.titles.asSnapshot().size)
     }
 
+    private fun title(number: Int) = TitleSummary(
+        id = TitleId("$number"),
+        kind = if (number % 2 == 0) TitleKind.MOVIE else TitleKind.SHOW,
+        name = LocalizedText(en = "Title $number"),
+        originalTitle = "Title $number",
+        year = 2016,
+        poster = LocalizedText(),
+        backdrop = null,
+        logo = LocalizedText(),
+        availableCount = 1,
+        slotCount = 1,
+    )
+
     private class FakeLibraryRepository(initial: List<TitleSummary>) : LibraryRepository {
-        private val items = MutableStateFlow(initial)
-        override fun watchLibrary(): Flow<List<TitleSummary>> = items
-        override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = items.map { null }
+        val titles = MutableStateFlow(initial)
+        private val loaded = LoadState.NotLoading(endOfPaginationReached = true).let { LoadStates(it, it, it) }
+        override fun watchLibrary(): Flow<PagingData<TitleSummary>> = titles.map { PagingData.from(it, loaded) }
+        override fun watchNewest(limit: Int): Flow<List<TitleSummary>> = titles.map { it.take(limit) }
+        override fun watchTitle(titleId: TitleId): Flow<TitleDetail?> = titles.map { null }
     }
 }

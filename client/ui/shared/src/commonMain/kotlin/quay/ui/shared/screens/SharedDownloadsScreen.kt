@@ -53,12 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import quay.data.download.DownloadOrder
 import quay.data.download.DownloadState
 import quay.data.download.DownloadStatus
+import quay.data.model.VideoId
 import quay.data.model.formatDownloadSpeed
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
@@ -99,8 +99,8 @@ private data class DownloadItemUi(
     val subtitle: String?,
     val imageUrl: String?,
     val titleImageUrl: String?,
-    val seasonNumber: Long?,
-    val episodeNumber: Long?,
+    val seasonNumber: Int?,
+    val episodeNumber: Int?,
     val state: DownloadState,
     /** What is on this device: all of it once done, what it saved so far before. */
     val sizeBytes: Long,
@@ -116,7 +116,7 @@ private data class DownloadItemUi(
             titleId == null -> DownloadOrder(videoId)
 
             seasonNumber != null && episodeNumber != null ->
-                DownloadOrder(titleId, seasonNumber.toInt(), episodeNumber.toInt())
+                DownloadOrder(titleId, seasonNumber, episodeNumber)
 
             else -> DownloadOrder(titleId)
         }
@@ -156,14 +156,14 @@ private suspend fun resolveDownloadItems(
 ): List<DownloadItemUi> = withContext(IoDispatcher) {
     states.map { (videoId, state) ->
         val row = runCatching {
-            store.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()
+            store.session.database.read { titles().video(VideoId(videoId)) }
         }.getOrNull()
-        val titleName = row?.title_name?.resolve(language)?.takeIf { it.isNotBlank() }
-            ?: row?.original_title
+        val titleName = row?.titleName?.resolve(language)?.takeIf { it.isNotBlank() }
+            ?: row?.originalTitle
             ?: untitled
-        val episodeLabel = if (row?.season_number != null && row.episode_number != null) {
-            val base = "S${row.season_number} E${row.episode_number}"
-            val episodeName = row.episode_name?.resolve(language)?.takeIf { it.isNotBlank() }
+        val episodeLabel = if (row?.seasonNumber != null && row.episodeNumber != null) {
+            val base = "S${row.seasonNumber} E${row.episodeNumber}"
+            val episodeName = row.episodeName?.resolve(language)?.takeIf { it.isNotBlank() }
             if (episodeName != null) "$base · $episodeName" else base
         } else {
             null
@@ -171,14 +171,14 @@ private suspend fun resolveDownloadItems(
         val titleArtwork = row?.backdrop ?: row?.poster?.resolve(language)
         DownloadItemUi(
             videoId = videoId,
-            titleId = row?.title_id,
-            episodeId = row?.episode_id,
+            titleId = row?.titleId?.value,
+            episodeId = row?.episodeId?.value,
             titleName = titleName,
             subtitle = episodeLabel,
             imageUrl = tmdbArtworkUrl(row?.still ?: titleArtwork, "w500"),
             titleImageUrl = tmdbArtworkUrl(titleArtwork, "w500"),
-            seasonNumber = row?.season_number,
-            episodeNumber = row?.episode_number,
+            seasonNumber = row?.seasonNumber,
+            episodeNumber = row?.episodeNumber,
             state = state,
             sizeBytes = if (state.done) platform.downloadedSizeBytes(videoId) else state.bytes,
         )

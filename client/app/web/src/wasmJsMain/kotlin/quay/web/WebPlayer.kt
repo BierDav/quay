@@ -17,7 +17,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +24,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import quay.data.download.SURROUND_BANDWIDTH
 import quay.data.download.masterAddress
+import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.player.UnsupportedVideoException
 import quay.ui.player.ConnectPlayerEffect
@@ -77,7 +77,7 @@ internal class WebPlayerBackend(
 
     override suspend fun open(videoId: String): PlayerStream {
         // Without this, a browser that lacks the decoder shows a black picture or an error nobody understands.
-        val video = store.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull()?.video
+        val video = store.session.database.read { titles().video(VideoId(videoId)) }?.video
         if (video?.codec == "hevc" && !playsHevc()) throw UnsupportedVideoException()
         val playback = auth.startPlayback(videoId, profile)
         // A package the server still makes grows until it ends; the player shows the whole video's duration.

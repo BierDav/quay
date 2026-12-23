@@ -76,7 +76,7 @@ class PlayerSkipToolsTest {
         bed.capture(this, "desktop-skip-draft")
 
         tap("Save")
-        bed.await(this, "it is saved") { !shows("Save") }
+        bed.await(this, "it is saved") { onAllNodesWithText("Intro saved").fetchSemanticsNodes().isNotEmpty() }
         val times = """{"endSeconds":${(start + 90_000) / 1_000.0},"startSeconds":${start / 1_000.0}}"""
         assertEquals("PUT /v1/videos/video-1/markers/intro $times", bed.requests.single())
         onAllNodesWithText("Intro saved").fetchSemanticsNodes().single()
@@ -205,7 +205,7 @@ class PlayerSkipToolsTest {
         bed.capture(this, "desktop-skip-credits-draft")
 
         tap("Save")
-        bed.await(this, "it is saved") { !shows("Save") }
+        bed.await(this, "it is saved") { onAllNodesWithText("Credits saved").fetchSemanticsNodes().isNotEmpty() }
         bed.play(this, fake, 1_000)
         assertTrue(fake.shown.playing, "it plays on")
         assertTrue(tagged(NEXT_EPISODE_TAG).isNotEmpty(), "in what are the credits now")
