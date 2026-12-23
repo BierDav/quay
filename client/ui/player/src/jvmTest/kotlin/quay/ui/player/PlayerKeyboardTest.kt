@@ -153,15 +153,22 @@ class PlayerKeyboardTest {
     fun `moving up and down between the controls keeps them up`() =
         runDesktopComposeUiTest(WIDTH, HEIGHT, testTimeout = 6.minutes) {
             showPlayer(TvRemote())
+            var lastKey = mainClock.currentTime
             press(Key.DirectionUp)
             assertEquals("Pause", focusedLabel(), "Up focuses the play button")
-            for ((key, control) in listOf(Key.DirectionDown to "Seek", Key.DirectionUp to "Pause")) {
+            for ((key, from, to) in listOf(
+                Triple(Key.DirectionDown, "Pause", "Seek"),
+                Triple(Key.DirectionUp, "Seek", "12:00 / 2:00:00"),
+            )) {
                 // Shortly before the controls would hide, and on until after they would have.
-                idle(HUD_ALMOST_HIDDEN_MS)
+                idle(lastKey + HUD_ALMOST_HIDDEN_MS - mainClock.currentTime)
+                assertEquals(from, focusedLabel(), "the controls are still up as the key comes")
+                val hidden = lastKey + HUD_TIMEOUT_MS
+                lastKey = mainClock.currentTime
                 press(key)
-                assertEquals(control, focusedLabel(), "the remote moves between the controls")
-                idle(HUD_TIMEOUT_MS - HUD_ALMOST_HIDDEN_MS)
-                assertEquals(control, focusedLabel(), "the controls stay up for a while after the last key")
+                assertEquals(to, focusedLabel(), "the remote moves between the controls")
+                idle(hidden - mainClock.currentTime)
+                assertEquals(to, focusedLabel(), "the controls stay up for a while after the last key")
             }
             idle(HUD_TIMEOUT_MS)
             assertEquals(0, onAllNodesWithContentDescription("Pause").fetchSemanticsNodes().size, "then they hide")
@@ -237,8 +244,12 @@ class PlayerKeyboardTest {
     private fun ComposeUiTest.panels(): Int =
         onAllNodesWithContentDescription("Dismiss player panel").fetchSemanticsNodes().size
 
-    private fun ComposeUiTest.focusedLabel(): String = onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()
-        ?.config?.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull().orEmpty()
+    /** The description, or else the text, of what has focus; empty when nothing has or the video does. */
+    private fun ComposeUiTest.focusedLabel(): String {
+        val node = onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull() ?: return ""
+        val description = node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
+        return description ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()
+    }
 
     private object FakeBackend : PlayerBackend {
         override suspend fun open(videoId: String) = PlayerStream("fake://$videoId.m3u8")
