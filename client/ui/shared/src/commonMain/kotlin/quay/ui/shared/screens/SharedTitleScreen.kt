@@ -96,6 +96,9 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.TitleRatingsOutputBody
@@ -107,6 +110,7 @@ import quay.data.db.Title_preferences
 import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeProgressRef
 import quay.data.model.EpisodeRef
+import quay.data.model.MediaQuality
 import quay.data.model.TitleDetail
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
@@ -191,6 +195,7 @@ data class TitleScreenData(
     val progress: List<SelectForTitle>,
     val syncedPref: Title_preferences?,
     val processing: Map<String?, VideoProcessing> = emptyMap(),
+    val quality: MediaQuality = MediaQuality(),
 )
 
 /** The current profile's connection for online-only library updates. */
@@ -217,6 +222,12 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
             .asFlow()
             .mapToOneOrNull(IoDispatcher)
     }.collectAsStateWithLifecycle(initialValue = null)
+    val quality by remember(store, titleId) {
+        store.session.database.titlesQueries.selectReadyMedia(titleId).asFlow().mapToList(IoDispatcher)
+            .map { videos -> MediaQuality.of(videos.mapNotNull { it.video }, videos.flatMap { it.audio }) }
+            .flowOn(IoDispatcher)
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = MediaQuality())
     val connect = LocalLibraryConnect.current
     val liveState = connect?.processing?.collectAsStateWithLifecycle()?.value.orEmpty()
     val slots = remember(liveState, titleId) { liveState.filter { it.titleId == titleId }.latestBySlot() }
@@ -251,7 +262,7 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
                 }
         }
     }
-    return TitleScreenData(title, videos, episodes, progress, syncedPref, processing)
+    return TitleScreenData(title, videos, episodes, progress, syncedPref, processing, quality)
 }
 
 /**
@@ -446,6 +457,7 @@ fun SharedTitleScreen(
             ),
             rottenTomatoes = ratings?.rottenTomatoes,
             ageRating = ratings?.let { ageRatingText(it.minimumAge, it.ageRating) },
+            quality = data.quality,
             overview = title?.overview?.resolve(language).orEmpty(),
             watchNowLabel = quayString(
                 if (hasInProgress) Res.string.title_continue_watching else Res.string.title_watch_now,
@@ -739,6 +751,7 @@ private fun TitleSummaryHeader(
     metadata: List<String>,
     rottenTomatoes: Int?,
     ageRating: String?,
+    quality: MediaQuality,
     overview: String,
     watchNowLabel: String,
     watchNow: Pair<String, () -> Unit>?,
@@ -775,6 +788,12 @@ private fun TitleSummaryHeader(
             textColor = MaterialTheme.colorScheme.onSurface,
             secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant,
             arrangement = Arrangement.spacedBy(10.dp, alignment),
+        )
+        MediaBadges(
+            quality = quality,
+            textColor = MaterialTheme.colorScheme.onSurface,
+            outlineColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            alignment = alignment,
         )
         if (overview.isNotBlank()) {
             val expandable = overview.length > 140
