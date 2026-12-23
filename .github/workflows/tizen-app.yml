@@ -7,7 +7,7 @@ name: Tizen TV app
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet]
+    branches: [t3/tizen-dotnet, t3/tizen-test-port]
     paths:
       - "client/app/tizen/**"
       - "client/core/*/src/commonMain/**"
@@ -285,6 +285,8 @@ jobs:
           eng/fetch-ports.py --app
       - name: Test when the screen stays on
         run: dotnet build tests/Host -v q -o host-tests && dotnet host-tests/HostTests.dll
+      - name: Test the test port
+        run: dotnet build tests/TestPort -v q -o port-tests && dotnet port-tests/TestPortTests.dll
       - name: Install the Tizen workload
         working-directory: client/app/tizen/app/host
         run: |
@@ -299,6 +301,12 @@ jobs:
         run: |
           cp "$(find artifacts/bin/Quay app/host/bin -name '*.tpk' 2>/dev/null | head -1)" Quay.tpk
           app/check-tpk.sh Quay.tpk
+      - name: Check that a test build is told apart
+        # Not uploaded: whoever reaches its port sees the TV's screen and has the remote.
+        run: |
+          (cd app/host && dotnet build Quay.csproj -c Release -p:QuayTestPort=true -p:OutputPath=$OLDPWD/test-build/)
+          said=$(app/check-tpk.sh "$(find test-build -name '*.tpk' | head -1)" 2>&1) && { echo "the check takes it"; exit 1; }
+          grep "this is a test build" <<< "$said"
       - name: Compile its methods on Tizen 9.0's .NET
         run: |
           artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9

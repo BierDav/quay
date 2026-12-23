@@ -38,3 +38,22 @@ dotnet publish app/library -c Release -r linux-x64 -o lib -p:SkikoDir=$PWD/artif
 dotnet build app/test -c Release -o out-test/test && dotnet build app/test/Server -c Release -o out-test/server
 app/test/run.sh linux-x64 lib out-test pictures
 ```
+
+## Look at it on a TV
+
+A TV shows no screen and no log to a computer, so a test build brings a port for that. `-p:QuayTestPort=true` compiles in `host/TestPort`;
+without it nothing of it is in the TPK, and `check-tpk.sh` refuses one that has it. The port is on 127.0.0.1 of the TV only, is reached
+through Samsung's `sdb`, and answers no web page. **Never publish a test build**: whoever reaches the port sees the screen and has the remote.
+
+```
+host/TestPort/native/build.sh testport                        # libtestport.so, writes down where a crash happened
+dotnet build host/Quay.csproj -c Release -p:QuayTestPort=true -p:TestPortDir=$PWD/testport
+export QUAY_TV=<address:port of the TV's sdb>
+./tv.py install Quay.tpk                                      # signed for this TV
+./tv.py start && ./tv.py shot screen.png && ./tv.py state
+./tv.py key Down Enter && ./tv.py text "some words"
+./tv.py log --previous --lines 20000 > log.txt && ./crash.py log.txt <folder with libtvscene.so.dbg>
+```
+
+`shot` is what the app draws. The video is on a plane of its own below, and the TV's keyboard in another app's window: the answer says
+so. The log has no addresses, but a picture may show names and a library.

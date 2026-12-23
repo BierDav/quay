@@ -17,6 +17,18 @@
     <_TizenHost>$(MSBuildThisFileDirectory)../../artifacts/tizen-host/</_TizenHost>
     <NativeDir Condition="'$(NativeDir)' == ''">$(MSBuildThisFileDirectory)../../artifacts/app-armel</NativeDir>
   </PropertyGroup>
+  <!-- -p:QuayTestPort=true: pictures, keys and the log over a port of the TV, for tests (../README.md). check-tpk.sh refuses it. -->
+  <PropertyGroup Condition="'$(QuayTestPort)' == 'true'">
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+  <!-- TestPortDir: libtestport.so (TestPort/native/build.sh), and libfaults.so (tests/Faults) if there is one. -->
+  <ItemGroup Condition="'$(QuayTestPort)' == 'true' and '$(TestPortDir)' != ''">
+    <TizenTpkUserIncludeFiles Include="$(TestPortDir)/*.so" TizenTpkSubDir="lib" />
+    <TizenTpkUserIncludeFiles Include="$(TestPortDir)/test-video.mp4" TizenTpkSubDir="res" Condition="Exists('$(TestPortDir)/test-video.mp4')" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(QuayTestPort)' != 'true'">
+    <Compile Remove="TestPort/**" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="$(_TizenHost)src/QuayTv/Host/*.cs" LinkBase="Host" />
     <!-- Not compiled in: NativeLibraries needs it to be another assembly. -->
