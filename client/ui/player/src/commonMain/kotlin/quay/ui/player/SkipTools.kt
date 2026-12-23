@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -45,6 +49,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import quay.ui.shared.tv.tvShowsOwnFocus
 
 /** What the first of the skip tools does now. */
@@ -135,7 +140,7 @@ private fun TimeStepper(
                 Modifier.padding(horizontal = 4.dp),
                 color = ink,
                 maxLines = 1,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             )
         }
         StepperPart("$label later", { move(true) }) { ink ->
@@ -153,12 +158,22 @@ private fun StepperPart(
 ) {
     val source = remember { MutableInteractionSource() }
     val fill = focusFill(source)
+    val reveal = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     Box(
         modifier.defaultMinSize(minWidth = ChipHeight, minHeight = ChipHeight)
             .drawBehind { drawRect(playerInk.copy(alpha = fill)) }
             .pointerHoverIcon(PointerIcon.Hand)
             .tvShowsOwnFocus()
-            .clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick)
+            .bringIntoViewRequester(reveal)
+            .clickable(source, LocalIndication.current, role = Role.Button) {
+                onClick()
+                // The first edit can insert Save before this button without moving focus.
+                scope.launch {
+                    withFrameNanos {}
+                    reveal.bringIntoView()
+                }
+            }
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content(inkOver(fill)) }
