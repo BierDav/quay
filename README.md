@@ -18,12 +18,13 @@ features under active build.
 | --- | --- |
 | [docs/design.md](docs/design.md) | data model, API, sign-in, upload and packaging, playback, clients |
 | [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
-| [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
+| [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/Room & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
 | [docs/telemetry.md](docs/telemetry.md) | bugs, playback metrics and session replays in Sentry |
 | [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app, no longer maintained: building, installing, TV mode |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
 | [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |
+| [sync/local-tables.yaml](sync/local-tables.yaml) | the synced columns the apps read, as Room tables |
 
 ## Layout
 
@@ -39,7 +40,7 @@ docs/      Architecture, data layer, and metadata specifications
 ## Development
 
 ```bash
-make generate        # Regenerate sqlc, api/openapi.yaml, PowerSync/SQLDelight schemas, KMP SDK
+make generate        # Regenerate sqlc, api/openapi.yaml, PowerSync/Room schemas, KMP SDK
 make check           # Drift checks, golangci-lint, squawk, Spotless, Detekt, Go & KMP tests, builds
 ```
 

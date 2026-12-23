@@ -7,22 +7,22 @@ SHELL := /usr/bin/env bash
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-generate: ## Regenerate sqlc queries, OpenAPI spec, PowerSync/SQLDelight schemas, and KMP API SDK
+# What schemagen and Room write into the client, checked in with the rest.
+CLIENT_GENERATED := 'client/core/data/src/commonMain/kotlin/quay/data/db/Generated*.kt' client/core/data/schemas
+
+generate: ## Regenerate sqlc queries, OpenAPI spec, PowerSync/Room schemas, and KMP API SDK
 	cd server && sqlc generate
 	cd server && go run ./cmd/quay openapi -o ../api/openapi.yaml
 	cd server && go run ./cmd/schemagen
-	cd client && ./gradlew :core:api:openApiGenerate
+	cd client && ./gradlew :core:api:openApiGenerate :core:data:kspKotlinJvm :core:data:copyRoomSchemas
 
 check-generated: ## Verify all generated artifacts are up to date (zero drift)
 	cd server && sqlc generate
 	cd server && go run ./cmd/quay openapi -o ../api/openapi.yaml
 	cd server && go run ./cmd/schemagen --check
-	git diff --exit-code -- server/internal/store/sqlcgen api/openapi.yaml \
-		client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt \
-		client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq
-	test -z "$$(git status --porcelain -- server/internal/store/sqlcgen api/openapi.yaml \
-		client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt \
-		client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq)"
+	cd client && ./gradlew :core:data:kspKotlinJvm :core:data:copyRoomSchemas
+	git diff --exit-code -- server/internal/store/sqlcgen api/openapi.yaml $(CLIENT_GENERATED)
+	test -z "$$(git status --porcelain -- server/internal/store/sqlcgen api/openapi.yaml $(CLIENT_GENERATED))"
 
 lint-migrations: ## Lint PostgreSQL up migrations with squawk
 	@set -euo pipefail; \
