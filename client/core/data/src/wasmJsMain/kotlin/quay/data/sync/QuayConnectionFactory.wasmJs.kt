@@ -6,10 +6,10 @@ import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
-import co.touchlab.kermit.Logger
 import com.powersync.PowerSyncDatabase
 import com.powersync.db.driver.SQLiteConnectionPool
 import com.powersync.db.schema.Schema
+import com.powersync.utils.generateLogger
 import com.powersync.web.WebConnectionFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +74,8 @@ internal actual fun openDatabase(
         scope = scope,
         schema = schema,
         identifier = identifier,
-        logger = Logger,
+        // Kermit's own Logger would log every synced row, in release builds too.
+        logger = generateLogger(null),
     )
     return OpenDatabase(powerSync, room)
 }
