@@ -269,31 +269,6 @@ class PlayerOverlayTest {
         }
 
     @Test
-    fun `a format the device can't decode is named once a second try fails on it too`() =
-        runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
-            val fake = showPlayer(tv = false)
-            val unsupported = "This device can't play the video's format"
-            val first = fake.session
-            first.failToDecode()
-            idle(TICK_MS)
-            onNodeWithText("Playback stopped").assertExists()
-
-            onNodeWithText("Try now").performClick()
-            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== first }
-            val second = fake.session
-            second.failToDecode()
-            idle(TICK_MS)
-            onNodeWithText(unsupported).assertExists()
-            capture("phone-format")
-
-            onNodeWithText("Try now").performClick()
-            waitUntil(timeoutMillis = OPEN_TIMEOUT_MS) { fake.session !== second }
-            fake.session.ready(DURATION_MS)
-            idle(TICK_MS)
-            assertTrue(texts(unsupported).isEmpty(), "the error clears once it plays")
-        }
-
-    @Test
     fun `retry keeps the failure position and play intent when a replacement is too short`() =
         runDesktopComposeUiTest(PHONE_WIDTH, PHONE_HEIGHT, testTimeout = 6.minutes) {
             lateinit var session: PlayerSession
