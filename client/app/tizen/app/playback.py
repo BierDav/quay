@@ -124,6 +124,10 @@ class Playback:
         word = {True: "ok     ", False: "FAILED ", None: "unknown"}[ok]
         self.report["checks"].append({"what": what, "ok": ok, "detail": detail})
         print(f"{word} {what}{f': {detail}' if detail else ''}", flush=True)
+        self.save()
+
+    def save(self):
+        (self.folder / "report.json").write_text(json.dumps(self.report, indent=1, ensure_ascii=False) + "\n")
 
     def shot(self, name, **query):
         png, info = self.ask("/shot", **query)
@@ -167,6 +171,8 @@ class Playback:
         # Not one of the app's own short videos.
         opened = self.wait("opened", lambda p: p.get("phase") == "Ready" and p["durationMs"] > 600_000 and size(p, self.window) == 1, 40)
         self.begin = position(opened)
+        # At once: if the app ends before this is over, somebody has to put it back by hand.
+        (self.folder / "began-at.txt").write_text(f"{self.options.title}: {self.begin} ms, {self.begin // 60_000} min {self.begin // 1000 % 60} s\n")
         began = self.wait("plays", lambda p: playing(p) and position(p) > self.begin + 300, 30)
         self.duration = began["durationMs"]
         self.report["startMs"], self.report["durationMs"] = self.begin, self.duration
@@ -249,11 +255,18 @@ class Playback:
         self.video("5-after-seek")
 
     def dock(self):
-        time.sleep(4)  # the controls go, and Back is the video's
+        # Not while the controls show or go: 0.3.0 can end with an error then (quay#123).
+        time.sleep(4)
+        for _ in range(4):
+            if self.shot("5-controls-gone", width=480, video=0)["clearInRect"] > 0.98:
+                break
+            time.sleep(1.5)
+        else:
+            raise Stopped("the controls stay, so it is not docked")
         small = lambda p: playing(p) and 0 < size(p, self.window) < 0.5
         self.key("Back")
         time.sleep(1)
-        # With controls that are still there, the first Back hides them.
+        # The first Back may only have taken the remote back to the video.
         if size(self.player(), self.window) == 1:
             self.key("Back")
         at = self.wait("docked", small)
@@ -312,9 +325,12 @@ class Playback:
                 failed = e
                 self.check("the title is where it was", None, f"{type(e).__name__}: {e}")
         finally:
-            (self.folder / "log.txt").write_bytes(self.ask("/log", lines=400)[0])
-            (self.folder / "report.json").write_text(json.dumps(self.report, indent=1, ensure_ascii=False) + "\n")
+            self.save()
             print(self.folder / "report.json")
+            try:
+                (self.folder / "log.txt").write_bytes(self.ask("/log", lines=400)[0])
+            except OSError as e:
+                print(f"no log: {e}")
         return failed is None and all(c["ok"] is not False for c in self.report["checks"])
 
 
