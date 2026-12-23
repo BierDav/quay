@@ -452,12 +452,17 @@ dotnet build tests/Screens -o artifacts/screens
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
 
-What the pages showed about the shared code. All six are the same on the JVM, so they are not the port's. All but the first stay as they
+What the pages showed about the shared code. All seven are the same on the JVM, so they are not the port's. All but the first stay as they
 are here:
 
 - **Docking the player ends the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
   subtitles goes to 0 on a springy animation, which first goes below. `ui/player` `PlayerScreen.kt:138` needs
   `bottom.coerceAtLeast(0.dp)`. The TV build has that in its copy (`eng/adapt-sources.py`); the browser's TV mode doesn't.
+- **A key can get lost while a film plays,** if it comes just as the player hides its controls, three seconds after the last key: the
+  controls stay away, and only the next key brings them. `ui/player` `PlayerHud.kt:165`: `reveal()` shows them at once, but the old
+  countdown stops only with the next frame, and can still hide them before that. So the gap is one frame, longer where drawing is slow.
+  On the JVM a Down was lost at 11 of 81 moments a millisecond apart around the third second. None was with one more condition: the
+  effect keeps `hud.touch` from when it starts, and hides only `if (hud.touch == touch)`.
 - **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
   of it. Beside the rail it works. `QuayApp.kt:367`: a `focusProperties` around the rail's `focusGroup` could send Right (`onExit`) to
   the page on top, with `TvFocusHost.restorePage`.
