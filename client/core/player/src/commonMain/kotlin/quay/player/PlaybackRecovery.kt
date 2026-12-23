@@ -23,8 +23,11 @@ enum class PlaybackFailure(val message: String) {
     /** The server no longer accepts the stream's link; the next try asks for a new one. */
     EXPIRED("The stream's link expired"),
 
-    /** The device has no decoder for the video. Trying again does not help, but does no harm either. */
+    /** The browser has no decoder for the video. Trying again does not help, but does no harm either. */
     UNSUPPORTED("This browser can't play HEVC video"),
+
+    /** The player could not decode the picture or the sound, and neither when it tried again. */
+    FORMAT("This device can't play the video's format"),
 
     /** Anything else: the stream or the player stopped. */
     STREAM("Playback stopped"),
