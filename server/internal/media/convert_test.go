@@ -278,6 +278,9 @@ func TestConverterCleansUpAfterACrash(t *testing.T) {
 	if ended, err := f.service.endCrashedConversion(t.Context()); err != nil || !ended {
 		t.Fatalf("did not end the crashed attempt: %v %v", ended, err)
 	}
+	if count, err := f.q.FinishConversion(t.Context(), sqlcgen.FinishConversionParams{VideoID: video.ID, LeaseID: crashed}); err != nil || count != 0 {
+		t.Errorf("the crashed attempt could still swap its package in: %v %v", count, err)
+	}
 	if objects := f.cleanup(t); !slices.Equal(objects, []string{conversionPrefix(video.ID, crashed)}) {
 		t.Errorf("cleanup deletes %v", objects)
 	}
@@ -337,7 +340,10 @@ func TestConversionReservesRoomForItsPackage(t *testing.T) {
 		t.Fatalf("no room though the old package can go: %v %v", ok, err)
 	}
 	used(1000, 3000, 2000)
-	f.service.Limit = 0
+	// Its own reservation is not in the way when it asks again.
+	if ok, err := f.service.tryReserve(t.Context(), video.ID, lease, 2000); err != nil || !ok {
+		t.Errorf("the same attempt cannot reserve again: %v %v", ok, err)
+	}
 	if _, err := f.service.tryReserve(t.Context(), video.ID, uuid.New(), 2000); !errors.Is(err, errLeaseLost) {
 		t.Errorf("another attempt reserved room: %v", err)
 	}
@@ -345,6 +351,49 @@ func TestConversionReservesRoomForItsPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	used(1000, 1000, 0)
+}
+
+func TestConverterWaitsForRoom(t *testing.T) {
+	t.Parallel()
+	f := newConverterFixture(t)
+	video := storeReady(t.Context(), t, f.q, f.root, t.TempDir(), sqlcgen.FinishPackagedVideoParams{Audio: model.TrackList{}, Subtitles: model.TrackList{}}, 1)
+	pool := f.service.DB.Pool()
+	if _, err := pool.Exec(t.Context(), "UPDATE videos SET package_bytes = 1000"); err != nil {
+		t.Fatal(err)
+	}
+	lease, dir := uuid.New(), t.TempDir()
+	if _, err := f.q.ClaimConversion(t.Context(), lease); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.mp4"), make([]byte, 2000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.service.Limit, f.service.Archive = 2999, &stuckArchive{}
+	// The first query fails as during a database outage.
+	if _, err := pool.Exec(t.Context(), "ALTER TABLE video_conversions RENAME TO away"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.service.reserveRoom(t.Context(), video, lease, dir, f.logger) }()
+	time.Sleep(2 * time.Second)
+	if _, err := pool.Exec(t.Context(), "ALTER TABLE away RENAME TO video_conversions"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(conversionPoll)
+	select {
+	case err := <-done:
+		t.Fatalf("went on without room: %v", err)
+	default:
+	}
+	if _, err := f.q.InsertVideoArchive(t.Context(), sqlcgen.InsertVideoArchiveParams{VideoID: video.ID, ArchiveFileID: "pack", SizeBytes: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.q.ReservedMediaBytes(t.Context()); err != nil || got != 2000 {
+		t.Errorf("%d bytes are reserved, want 2000: %v", got, err)
+	}
 }
 
 func TestConversionThatCanNeverFitKeepsTheUpload(t *testing.T) {
