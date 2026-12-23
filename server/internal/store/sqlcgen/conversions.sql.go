@@ -13,29 +13,46 @@ import (
 
 const claimConversion = `-- name: ClaimConversion :one
 WITH job AS (
-    SELECT c.video_id, c.lease_id AS old_lease_id FROM video_conversions c JOIN videos v ON v.id = c.video_id
+    SELECT c.video_id FROM video_conversions c JOIN videos v ON v.id = c.video_id
     WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL AND c.attempts < 3
-      AND (c.lease_until IS NULL OR c.lease_until <= now())
+      AND c.lease_id IS NULL AND (c.lease_until IS NULL OR c.lease_until <= now())
     ORDER BY v.created_at, v.id
     LIMIT 1 FOR UPDATE OF c SKIP LOCKED
 )
 UPDATE video_conversions c
-SET attempts = c.attempts + 1, lease_id = $1::uuid, lease_until = now() + interval '3 minutes'
+SET attempts = c.attempts + 1, lease_id = $1::uuid, lease_until = now() + interval '3 minutes', reserved_bytes = 0
 FROM job WHERE c.video_id = job.video_id
-RETURNING c.video_id, job.old_lease_id
+RETURNING c.video_id
 `
 
-type ClaimConversionRow struct {
-	VideoID    uuid.UUID
-	OldLeaseID *uuid.UUID
+// Oldest upload first. Three failed attempts leave the video as it was packaged.
+func (q *Queries) ClaimConversion(ctx context.Context, leaseID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, claimConversion, leaseID)
+	var video_id uuid.UUID
+	err := row.Scan(&video_id)
+	return video_id, err
 }
 
-// Oldest upload first. Three failed attempts leave the video as it was packaged.
-// old_lease_id is that of an attempt that ended without giving the job back.
-func (q *Queries) ClaimConversion(ctx context.Context, leaseID uuid.UUID) (ClaimConversionRow, error) {
-	row := q.db.QueryRow(ctx, claimConversion, leaseID)
-	var i ClaimConversionRow
-	err := row.Scan(&i.VideoID, &i.OldLeaseID)
+const endExpiredConversion = `-- name: EndExpiredConversion :one
+WITH expired AS (
+    SELECT video_id, lease_id FROM video_conversions WHERE lease_id IS NOT NULL AND lease_until <= now()
+    LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE video_conversions c SET lease_id = NULL, lease_until = NULL, reserved_bytes = 0
+FROM expired WHERE c.video_id = expired.video_id
+RETURNING c.video_id, expired.lease_id
+`
+
+type EndExpiredConversionRow struct {
+	VideoID uuid.UUID
+	LeaseID *uuid.UUID
+}
+
+// Ends an attempt that crashed: its converter gives up before the lease ends.
+func (q *Queries) EndExpiredConversion(ctx context.Context) (EndExpiredConversionRow, error) {
+	row := q.db.QueryRow(ctx, endExpiredConversion)
+	var i EndExpiredConversionRow
+	err := row.Scan(&i.VideoID, &i.LeaseID)
 	return i, err
 }
 
@@ -59,7 +76,8 @@ func (q *Queries) ExtendConversionLease(ctx context.Context, arg ExtendConversio
 }
 
 const failConversion = `-- name: FailConversion :exec
-UPDATE video_conversions SET lease_id = NULL, lease_until = now() + interval '10 minutes', error = $1::text
+UPDATE video_conversions SET lease_id = NULL, lease_until = now() + interval '10 minutes', reserved_bytes = 0,
+    error = $1::text
 WHERE video_id = $2 AND lease_id = $3::uuid
 `
 
@@ -113,7 +131,7 @@ func (q *Queries) IsVideoWatched(ctx context.Context, arg IsVideoWatchedParams) 
 }
 
 const releaseConversion = `-- name: ReleaseConversion :exec
-UPDATE video_conversions SET attempts = attempts - 1, lease_id = NULL, lease_until = NULL
+UPDATE video_conversions SET attempts = attempts - 1, lease_id = NULL, lease_until = NULL, reserved_bytes = 0
 WHERE video_id = $1 AND lease_id = $2::uuid
 `
 
@@ -126,4 +144,23 @@ type ReleaseConversionParams struct {
 func (q *Queries) ReleaseConversion(ctx context.Context, arg ReleaseConversionParams) error {
 	_, err := q.db.Exec(ctx, releaseConversion, arg.VideoID, arg.LeaseID)
 	return err
+}
+
+const reserveConversion = `-- name: ReserveConversion :execrows
+UPDATE video_conversions SET reserved_bytes = $1
+WHERE video_id = $2 AND lease_id = $3::uuid AND lease_until > now()
+`
+
+type ReserveConversionParams struct {
+	Bytes   int64
+	VideoID uuid.UUID
+	LeaseID uuid.UUID
+}
+
+func (q *Queries) ReserveConversion(ctx context.Context, arg ReserveConversionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveConversion, arg.Bytes, arg.VideoID, arg.LeaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
