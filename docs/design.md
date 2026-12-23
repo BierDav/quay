@@ -63,7 +63,7 @@ codegen, and testing architecture.
 | Area | Endpoints |
 | --- | --- |
 | Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `POST /v1/auth/pairings/{poll,lookup,approve,deny}`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session`, `POST /v1/auth/sync-token`, `GET /.well-known/jwks.json` |
-| Profile | `GET /v1/me`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
+| Profile | `GET /v1/me`, `PUT /v1/me/settings`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
 | Catalogue | `GET /v1/home` (continue watching, next up, recently added), `GET /v1/search` (TMDB), `POST /v1/titles` (add by TMDB or IMDb ID), `GET /v1/titles`, `GET`/`DELETE /v1/titles/{id}`, `GET /v1/titles/{id}/seasons/{number}` |
 | Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT /v1/videos/{id}/markers` |
 | People | `GET /v1/people/{id}` (in the library and on TMDB) |
@@ -456,7 +456,10 @@ matched or manually marked intro.
   markers take precedence over SkipDB.
 - **In the player:** "Skip intro" or "Skip recap" while inside one; at the
   outro of an episode, "Next episode" with a countdown; at the outro of a
-  film, it counts as watched.
+  film, it counts as watched. "Autoplay" in the player's playback settings
+  turns the countdown off, so the button only waits to be pressed. The
+  setting belongs to the profile (`profiles.autoplay_next`, on by default)
+  and syncs to all its devices.
 - **Licence:** the data is ODbL 1.0; the apps' About screen credits SkipDB.
   Its "service provider reciprocity" applies to public services, which Quay
   is not, and read-only use to show skip times is exempt anyway.
