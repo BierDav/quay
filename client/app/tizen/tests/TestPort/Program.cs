@@ -208,6 +208,17 @@ using (var server = new TestServer(0, r => r.Path switch
     var variants = Variants.Of("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"s\",URI=\"https://example.org/a.m3u8\"\n"
         + "#EXT-X-STREAM-INF:BANDWIDTH=8140000,RESOLUTION=1920x1080,CODECS=\"hvc1.2.4.L120.B0,ec-3\",AUDIO=\"s\"\nhttps://example.org/main.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\r\nx\n");
     Check("a film's formats", variants.SequenceEqual(new[] { "1920x1080 hvc1.2.4.L120.B0,ec-3 8.1 Mbit/s", "1280x720 ? ?" }), string.Join(" / ", variants));
+    Check("its playlists", Variants.Playlists("#EXT-X-STREAM-INF:A=1\r\nmain.m3u8\r\n#EXT-X-STREAM-INF:A=2\nmain.m3u8\n\n").SequenceEqual(new[] { "main.m3u8" }));
+    Check("their first file", Variants.Init("#EXTM3U\n#EXT-X-MAP:URI=\"init-main.mp4\"\n") == "init-main.mp4" && Variants.Init("#EXTM3U") == null);
+    byte[] Boxes(string text, params byte[] rest) => Encoding.ASCII.GetBytes(text).Concat(rest).ToArray();
+    // "colr", "nclx", then primaries, transfer and matrix in two bytes each.
+    var hdr = Boxes("....hvcC", 1, 0x22, 0, 0).Concat(Boxes("....colrnclx", 0, 9, 0, 16, 0, 9)).ToArray();
+    Check("HDR10", Variants.Picture(hdr) == "HEVC, 10 bit, HDR10", Variants.Picture(hdr));
+    Check("HEVC and H.264", Variants.Picture(Boxes("..hvcC", 1, 1)) == "HEVC, 8 bit" && Variants.Picture(Boxes("..avcC", 1, 1)) == "H.264");
+    // The real clips, where they have been made.
+    if (Environment.GetEnvironmentVariable("CLIPS") is { } made)
+        foreach (var (name, picture) in new[] { ("eac3/init-main.mp4", "HEVC, 8 bit"), ("hdr10-2160/init.mp4", "HEVC, 10 bit, HDR10"), ("mixed/init-fallback.mp4", "H.264") })
+            Check($"{name} is {picture}", Variants.Picture(File.ReadAllBytes(Path.Combine(made, name))) == picture, Variants.Picture(File.ReadAllBytes(Path.Combine(made, name))));
 }
 
 {
