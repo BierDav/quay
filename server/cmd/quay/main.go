@@ -192,6 +192,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Version:         version,
 		Web:             webApp,
 		ClientTelemetry: clientTelemetry(cfg),
+		SkipDB:          skipdb.NewContributor(cfg.SkipDBKey),
 	})
 
 	if episodes != nil {

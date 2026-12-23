@@ -130,6 +130,7 @@ type Profile struct {
 	UpdatedAt    time.Time
 	AvatarUrl    *string
 	AutoplayNext bool
+	SkipTools    bool
 }
 
 type ProfileImagePlaceholder struct {
@@ -373,6 +374,13 @@ type VideoProcessing struct {
 	UpdatedAt       time.Time
 	DurationSeconds *float64
 	PlayableSeconds *float64
+}
+
+type VideoThumbnail struct {
+	VideoID       uuid.UUID
+	PackagePrefix string
+	PublishedAt   *time.Time
+	RetryAt       *time.Time
 }
 
 type VideoUploadChunk struct {

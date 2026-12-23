@@ -55,7 +55,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /** The shared player as a TV's remote drives it (the browser app on a Samsung TV). */
 @OptIn(ExperimentalTestApi::class)
@@ -229,8 +228,6 @@ class PlayerTvRemoteTest {
     /** The stream never comes, so the session stays loading for as long as the test runs. */
     private object StalledBackend : PlayerBackend {
         override suspend fun open(videoId: String): PlayerStream = awaitCancellation()
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     /** A TV's page: the whole screen already, which could go full screen all the same. */

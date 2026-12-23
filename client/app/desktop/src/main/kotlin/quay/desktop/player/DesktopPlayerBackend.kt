@@ -25,7 +25,6 @@ import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
 import quay.ui.shared.restore.UiStateKeeper
 import quay.youtube.YouTubeStreamResolver
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Streams for the macOS player. Finished downloads and single-variant streams use the local HLS server.
@@ -94,10 +93,6 @@ internal class DesktopPlayerBackend(
         val hold = DesktopDownloads.gate.holdForStream()
         val stream = runCatching { youtube.resolve(youtubeId) }.onFailure { hold.release() }.getOrThrow()
         return PlayerStream(stream.url, release = hold::release)
-    }
-
-    override suspend fun setIntro(videoId: String, interval: IntroRequest?) {
-        auth.setIntro(videoId, interval, profile)
     }
 }
 

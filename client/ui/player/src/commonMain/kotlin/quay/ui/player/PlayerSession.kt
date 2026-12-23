@@ -20,20 +20,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import quay.data.db.WatchProgress
 import quay.data.model.EpisodeId
-import quay.data.model.MarkerKind
-import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.model.VideoDetail
 import quay.data.model.VideoId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.data.video.VideoThumbnails
 import quay.player.PlayAction
 import quay.player.PlaybackFailure
 import quay.player.PlaybackReading
@@ -49,12 +47,6 @@ import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.tmdbArtworkUrl
 import kotlin.time.Clock
 import kotlin.time.Instant
-import quay.api.generated.models.IntroInterval as IntroRequest
-
-/** The intro's span in the video; [manual] when someone marked it by hand rather than detection. */
-data class IntroInterval(val startMs: Long, val endMs: Long, val manual: Boolean) {
-    fun contains(position: Long): Boolean = position in startMs until endMs
-}
 
 /** A stream to play: its URL, where the server last saw the profile in it, and what to free on close. */
 class PlayerStream(
@@ -76,13 +68,10 @@ class PlayerStream(
     val downloaded: Boolean = false,
 )
 
-/** Where the shared player gets its streams and saves intro markers; each app has its own. */
+/** Where the shared player gets its streams; each app has its own. */
 interface PlayerBackend {
     /** Opens [videoId] for playback: a local copy where there is one, the server's stream otherwise. */
     suspend fun open(videoId: String): PlayerStream
-
-    /** Saves the intro marker of [videoId]; null removes the manual one. */
-    suspend fun setIntro(videoId: String, interval: IntroRequest?)
 
     /** Opens the YouTube trailer [youtubeId], streamed straight from YouTube; only apps that play trailers do. */
     suspend fun openTrailer(youtubeId: String): PlayerStream =
@@ -132,10 +121,10 @@ internal object PlayerHandoff {
 }
 
 /**
- * One playback session: owns the Nucleus player (AVFoundation on macOS, the page's `<video>` in the
- * browser), resumes from the saved position, writes progress back to the local database, and edits
- * the intro marker. When the stream fails it never gives up: it holds where it stood and opens the stream again,
- * with a fresh link, until it plays ([PlaybackRecovery]); only the user closes the player.
+ * One playback session: owns the Nucleus player (AVFoundation on macOS, the page's `<video>` in the browser), resumes
+ * from the saved position and writes progress back to the local database. When the stream fails it never gives up: it
+ * holds where it stood and opens the stream again, with a fresh link, until it plays ([PlaybackRecovery]); only the
+ * user closes the player.
  */
 class PlayerSession(
     private val request: PlaybackRequest,
@@ -153,7 +142,7 @@ class PlayerSession(
     override val title: String get() = request.title
     override val episode: String? get() = request.subtitle
 
-    /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
+    /** A YouTube trailer: it neither resumes nor saves progress, and has nothing to skip. */
     override val trailer: Boolean get() = request.trailer
 
     /** The player the previous episode's session loaded for this one, if it did; it plays from where it waits. */
@@ -163,14 +152,6 @@ class PlayerSession(
     /** The next episode's player while it loads ahead ([preload]), until it is handed on ([handOver]) or let go. */
     private var preloaded: PreloadedPlayer? = null
     private var preloadJob: Job? = null
-
-    override val intro = store.session.database
-        .watch { markers().marker(VideoId(request.videoId), MarkerKind.INTRO) }
-        .map { marker ->
-            marker?.let {
-                IntroInterval(it.startSeconds.millis(), it.endSeconds.millis(), it.source == MarkerSource.MANUAL)
-            }
-        }
 
     /** Tries the stream again after it failed, from where it stood, for as long as the session is open. */
     private val recovery = PlaybackRecovery(scope) { resume -> open(resume) }
@@ -213,17 +194,6 @@ class PlayerSession(
                 durationMs = durationMs,
             )
         }
-
-    override var introStart by mutableStateOf<Long?>(null)
-        private set
-    override var introOverride by mutableStateOf<IntroInterval?>(null)
-        private set
-    override var introMessage by mutableStateOf<String?>(null)
-        private set
-    override var introSaving by mutableStateOf(false)
-        private set
-    override var ignoreSyncedManualIntro by mutableStateOf(false)
-        private set
 
     /** While the stream fails, where it stopped (or was seeked to since): the player itself may stand anywhere. */
     override val positionMs: Long
@@ -384,7 +354,10 @@ class PlayerSession(
     private var loaded = false
     private var watched = false
     private var loadJob: Job? = null
-    private var stream: PlayerStream? = null
+    private var stream by mutableStateOf<PlayerStream?>(null)
+
+    override var thumbnails by mutableStateOf<VideoThumbnails?>(null)
+        private set
 
     /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
     private val reports = PlaybackReports(
@@ -437,6 +410,12 @@ class PlayerSession(
         scope.launch {
             snapshotFlow { player.playback.positionMs }.collect { position ->
                 if (resumed && !recovery.failing && player.error == null) lastPositionMs = position.coerceAtLeast(0)
+            }
+        }
+        scope.launch {
+            snapshotFlow { stream?.takeUnless { trailer || it.downloaded }?.shareUrl }.collectLatest { url ->
+                // Those of a stream opened before a retry still fit.
+                if (url != null) store.thumbnails(url)?.let { thumbnails = it }
             }
         }
         reports.follow(scope) { PlaybackReading(status.phase, status.playWhenReady, showsVideo, atLiveEdge()) }
@@ -765,54 +744,6 @@ class PlayerSession(
             resumeMissed = false
             reports.asked(StallCause.SEEK)
             seekPlayer(withinAvailable(target))
-        }
-    }
-
-    override fun markIntroStart() {
-        introStart = positionMs
-        introMessage = "Seek to the end of the intro, then mark the end."
-    }
-
-    override fun markIntroEnd() {
-        val start = introStart ?: return
-        val end = positionMs
-        if (end <= start || end >= durationMs) {
-            introMessage = "Choose an end after the start and before the video ends."
-            return
-        }
-        saveIntro(IntroInterval(start, end, manual = true))
-    }
-
-    override fun clearIntro() = saveIntro(null)
-
-    override fun cancelIntro() {
-        introStart = null
-        introMessage = null
-    }
-
-    private fun saveIntro(interval: IntroInterval?) {
-        if (introSaving) return
-        introSaving = true
-        introMessage = null
-        scope.launch {
-            try {
-                backend.setIntro(
-                    request.videoId,
-                    interval?.let {
-                        IntroRequest(it.startMs / 1_000.0, it.endMs / 1_000.0)
-                    },
-                )
-                introOverride = interval
-                ignoreSyncedManualIntro = interval == null
-                introStart = null
-                introMessage = if (interval == null) "Custom intro removed." else "Intro saved."
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                introMessage = "Could not save the intro. Try again."
-            } finally {
-                introSaving = false
-            }
         }
     }
 

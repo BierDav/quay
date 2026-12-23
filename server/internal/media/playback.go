@@ -94,12 +94,17 @@ func (s *Service) Playback(ctx context.Context, videoID, profileID, tokenID uuid
 type StreamStart func(size int64, modified time.Time) int64
 
 // OpenStream authenticates a playback URL and opens one file of its package,
-// from S3 or, while the package is evicted, from the archive. start says
-// where the response will begin; nil means at 0.
+// from S3 or, while the package is evicted, from the archive, or one of its
+// thumbnails. start says where the response will begin; nil means at 0.
 func (s *Service) OpenStream(ctx context.Context, token, name string, start StreamStart) (io.ReadSeekCloser, time.Time, error) {
 	v, err := s.streamVideo(ctx, token)
 	if err != nil {
 		return nil, time.Time{}, err
+	}
+	if thumbnailFile.MatchString(name) {
+		// Beside the package, so they are there while it is evicted.
+		object, _, modified, openErr := s.openObject(ctx, thumbnailPrefix(*v.S3Prefix)+"/"+name, start)
+		return object, modified, openErr
 	}
 	if v.State == model.VideoStateUploading && *v.S3Prefix == fragmentPrefix(v.ID) && strings.HasSuffix(name, ".m3u8") {
 		object, err := s.openFragmentPlaylist(ctx, v.ID, name)

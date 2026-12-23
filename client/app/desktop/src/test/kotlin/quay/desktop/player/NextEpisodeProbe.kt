@@ -26,6 +26,7 @@ import quay.data.model.ProfileId
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.ui.player.FullscreenTransition
+import quay.ui.player.NEXT_EPISODE_TAG
 import quay.ui.player.PlayerBackend
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerScreen
@@ -33,7 +34,6 @@ import quay.ui.player.PlayerSession
 import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
-import quay.ui.shared.NEXT_EPISODE_TAG
 import quay.ui.shared.PlaybackRequest
 import java.io.File
 import java.nio.file.Files
@@ -41,7 +41,6 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * The next episode on the Mac's real player, skipped unless `QUAY_PLAYER_PROBE` names a folder with two short videos,
@@ -189,8 +188,6 @@ class NextEpisodeProbe {
             val file = File(folder, if (videoId == VIDEO_1) "ep1.mp4" else "ep2.mp4")
             return PlayerStream(file.toURI().toString())
         }
-
-        override suspend fun setIntro(videoId: String, interval: IntroRequest?) = Unit
     }
 
     private object StillWindow : PlayerWindow {

@@ -82,6 +82,8 @@ public data class MarkerEntity(
     @ColumnInfo(name = "end_seconds")
     val endSeconds: Double,
     val source: MarkerSource,
+    @ColumnInfo(name = "updated_at")
+    val updatedAt: Instant,
 )
 
 /** What the app reads of the synced table `profile_image_placeholders`. Only [LocalTable]'s triggers write it. */
@@ -109,6 +111,8 @@ public data class ProfileEntity(
     val id: ProfileId,
     @ColumnInfo(name = "autoplay_next")
     val autoplayNext: Boolean,
+    @ColumnInfo(name = "skip_tools")
+    val skipTools: Boolean,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Instant,
 )

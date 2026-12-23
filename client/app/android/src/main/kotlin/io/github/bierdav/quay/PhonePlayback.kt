@@ -42,13 +42,12 @@ import quay.data.download.StreamHold
 import quay.data.download.StreamSession
 import quay.data.download.StreamUrl
 import quay.data.model.EpisodeId
-import quay.data.model.MarkerKind
-import quay.data.model.MarkerSource
 import quay.data.model.TitleId
 import quay.data.model.VideoDetail
 import quay.data.model.VideoId
 import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.sync.ProfileSyncStore
+import quay.data.video.VideoThumbnails
 import quay.player.PlayAction
 import quay.player.PlaybackFailure
 import quay.player.PlaybackReading
@@ -60,7 +59,6 @@ import quay.player.StallCause
 import quay.player.playbackFailureOf
 import quay.player.playbackFailureOfStatus
 import quay.player.playbackStatus
-import quay.ui.player.IntroInterval
 import quay.ui.player.PlayerPlayback
 import quay.ui.player.PlayerPreview
 import quay.ui.player.PlayerTrack
@@ -72,7 +70,6 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PhonePlayback(
@@ -122,14 +119,6 @@ internal class PhonePlayback(
     var castable by mutableStateOf(false)
         private set
 
-    override val intro = store.session.database
-        .watch { markers().marker(VideoId(slot.videoId), MarkerKind.INTRO) }
-        .map { marker ->
-            marker?.let {
-                IntroInterval(it.startSeconds.millis(), it.endSeconds.millis(), it.source == MarkerSource.MANUAL)
-            }
-        }
-
     /**
      * Tries the stream again after it failed, from where it stood and with a new link, for as long as the player is
      * open: an error never closes it.
@@ -175,16 +164,6 @@ internal class PhonePlayback(
     /** The player's tracks as of its last report, and which the profile chose; see [tracks]. */
     private var playerTracks by mutableStateOf(Tracks.EMPTY)
     private val selection = PhoneTrackSelection(player) { reports.asked(StallCause.TRACK) }
-    override var introStart by mutableStateOf<Long?>(null)
-        private set
-    override var introOverride by mutableStateOf<IntroInterval?>(null)
-        private set
-    override var introMessage by mutableStateOf<String?>(null)
-        private set
-    override var introSaving by mutableStateOf(false)
-        private set
-    override var ignoreSyncedManualIntro by mutableStateOf(false)
-        private set
 
     /** Where a seek asked for before the video could seek goes, once it can. */
     private var pendingSeekMs: Long? = null
@@ -211,6 +190,9 @@ internal class PhonePlayback(
 
     /** Whether the video plays from a finished download, all of it on disk. */
     private var downloaded = false
+
+    override var thumbnails by mutableStateOf<VideoThumbnails?>(null)
+        private set
 
     /** The video's size, for the screen's zoom and the ambient glow. */
     var videoSize by mutableStateOf(player.videoSize)
@@ -276,7 +258,7 @@ internal class PhonePlayback(
     /** Whether only the sound plays, as with the screen off; see [playSoundOnly]. */
     val soundOnly: Boolean get() = selection.soundOnly
 
-    /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
+    /** A YouTube trailer: it neither resumes nor saves progress, and has nothing to skip. */
     override val trailer: Boolean get() = slot.trailer
 
     /** Tells telemetry how long the stream takes to start, and of every stall and failure after. */
@@ -403,6 +385,7 @@ internal class PhonePlayback(
                 downloaded = source.downloaded
                 castable = source.castable
                 livePlayer.fullDurationMs = source.liveDurationMs
+                loadThumbnails(source)
                 val saved = savedProgress(slot)
                 watched = watched || saved?.watched == true
                 val metadata = metadata(slot, title, episode)
@@ -455,6 +438,7 @@ internal class PhonePlayback(
         downloaded = ready.source.downloaded
         castable = ready.source.castable
         livePlayer.fullDurationMs = ready.source.liveDurationMs
+        loadThumbnails(ready.source)
         watched = ready.watched
         startingPosition = ready.startMs
         loaded = true
@@ -467,6 +451,13 @@ internal class PhonePlayback(
         sample()
         limitSound()
         player.playWhenReady = wantsPlay
+    }
+
+    /** Fetches the thumbnails the server keeps beside [source]; a download and a trailer have none. */
+    private fun loadThumbnails(source: Source) {
+        if (trailer || source.downloaded) return
+        // Those of a stream opened before a retry still fit.
+        scope.launch { store.thumbnails(source.uri.toString())?.let { thumbnails = it } }
     }
 
     private fun releaseSource() {
@@ -751,58 +742,6 @@ internal class PhonePlayback(
 
     private suspend fun video(slot: PlaybackSlot): VideoDetail? =
         runCatching { store.session.database.read { titles().video(VideoId(slot.videoId)) } }.getOrNull()
-
-    override fun markIntroStart() {
-        introStart = player.currentPosition
-        introMessage = "Seek to the end of the intro, then mark the end."
-    }
-
-    override fun markIntroEnd() {
-        val start = introStart ?: return
-        val end = player.currentPosition
-        if (end <= start || end >= player.duration) {
-            introMessage = "Choose an end after the start and before the video ends."
-            return
-        }
-        saveIntro(IntroInterval(start, end, manual = true))
-    }
-
-    override fun clearIntro() = saveIntro(null)
-
-    override fun cancelIntro() {
-        introStart = null
-        introMessage = null
-    }
-
-    private fun saveIntro(interval: IntroInterval?) {
-        if (introSaving) return
-        introSaving = true
-        introMessage = null
-        scope.launch {
-            try {
-                app.phoneAuth.setIntro(
-                    slot.videoId,
-                    interval?.let {
-                        IntroRequest(
-                            it.startMs / 1_000.0,
-                            it.endMs / 1_000.0,
-                        )
-                    },
-                    slot.profileId,
-                )
-                introOverride = interval
-                ignoreSyncedManualIntro = interval == null
-                introStart = null
-                introMessage = if (interval == null) "Custom intro removed." else "Intro saved."
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                introMessage = "Could not save the intro. Try again."
-            } finally {
-                introSaving = false
-            }
-        }
-    }
 
     fun savePosition(finished: Boolean = false) {
         if (trailer) return

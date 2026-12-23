@@ -167,6 +167,7 @@ internal fun FakeSyncServer.putLibrary(films: Int, shows: Int) {
                     "start_seconds" to 10.5,
                     "end_seconds" to 70.0,
                     "source" to "skipdb",
+                    "updated_at" to "2026-12-01 08:00:00.123456+00",
                 )
             }
         }

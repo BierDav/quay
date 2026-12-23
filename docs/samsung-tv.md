@@ -139,10 +139,11 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
 - **Coming back** to a page gives focus to the item that opened the page above it; a title page opens on its
   watch button.
 - **Player:** OK plays and pauses, up or down bring up the controls with focus on the play button (from where the
-  D-pad reaches every control: audio and subtitles, playback settings, the time, the seeker), left or right with
-  focus on the seeker. On the seeker, left and right move the thumb, by a hundredth of the video a press (5 seconds
-  to a minute) and faster while held; the video seeks there once the remote rests, or at once on OK. The media keys
-  play, pause and stop; rewind and fast-forward move the seeker the same way. The player shows no "Play on",
+  D-pad reaches every control: audio and subtitles, playback settings, the time, the seeker). During an intro or the
+  credits, down goes straight to the button that skips them or starts the next episode. Left or right bring up only
+  the timeline, with pictures of the video to move along: by a hundredth of the video a press (5 seconds to a minute)
+  and faster while held. The video seeks there once the remote rests, or at once on OK; up brings up the rest of the
+  controls. The media keys play, pause and stop; rewind and fast-forward move along the video the same way. The player shows no "Play on",
   picture in picture or full screen button.
 - **Quay Connect:** the TV is always where its remote plays, so it shows no Connect bar; phones and computers see it
   as a TV among the profile's devices, and can play on it and control it as before.

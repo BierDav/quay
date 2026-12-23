@@ -1,7 +1,7 @@
 package quay.ui.player
 
 import androidx.compose.runtime.Stable
-import kotlinx.coroutines.flow.Flow
+import quay.data.video.VideoThumbnails
 import quay.player.PlaybackStatus
 
 /**
@@ -14,7 +14,7 @@ interface PlayerPlayback {
     val title: String
     val episode: String?
 
-    /** A YouTube trailer: it neither resumes nor saves progress, and has no intro to mark. */
+    /** A YouTube trailer: it neither resumes nor saves progress, and has nothing to skip. */
     val trailer: Boolean
 
     /** What playback does, from the shared model every platform uses. */
@@ -44,13 +44,8 @@ interface PlayerPlayback {
     /** Whether the video shows frames of its own yet; until then the screen shows the show's cover. */
     val showsVideo: Boolean
 
-    /** The synced intro marker; the screen offers to skip it. */
-    val intro: Flow<IntroInterval?>
-    val introStart: Long?
-    val introOverride: IntroInterval?
-    val introMessage: String?
-    val introSaving: Boolean
-    val ignoreSyncedManualIntro: Boolean
+    /** Small pictures of the video for the seeker; null while it has none, as a download or a trailer. */
+    val thumbnails: VideoThumbnails? get() = null
 
     /** The audio and subtitle tracks to choose from; [PlayerTrack.selected] marks the chosen ones. */
     val tracks: List<PlayerTrack>
@@ -81,10 +76,6 @@ interface PlayerPlayback {
     fun pause()
     fun seekTo(positionMs: Long)
     fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
-    fun markIntroStart()
-    fun markIntroEnd()
-    fun clearIntro()
-    fun cancelIntro()
 
     /** The video's shape from its synced metadata and the show's cover, for before the first frame. */
     suspend fun preview(): PlayerPreview
