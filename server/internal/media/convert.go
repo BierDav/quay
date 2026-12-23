@@ -59,8 +59,22 @@ func (s *Service) convertNext(ctx context.Context, scratch string, logger *slog.
 	claimed := time.Now()
 	var job sqlcgen.ClaimConversionRow
 	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
+		room := int64(math.MaxInt64)
+		if s.Limit > 0 {
+			// Both packages are in S3 until the swap. An upload must not take
+			// the room between this look and the claim, which reserves it.
+			if lockErr := q.LockMediaBudget(ctx); lockErr != nil {
+				return lockErr
+			}
+			reserved, budgetErr := q.ReservedMediaBytes(ctx)
+			if budgetErr != nil {
+				return budgetErr
+			}
+			room = s.Limit - reserved
+		}
 		var claimErr error
-		if job, claimErr = q.ClaimConversion(ctx, lease); claimErr != nil || job.OldLeaseID == nil {
+		job, claimErr = q.ClaimConversion(ctx, sqlcgen.ClaimConversionParams{LeaseID: lease, Room: room})
+		if claimErr != nil || job.OldLeaseID == nil {
 			return claimErr
 		}
 		// A crashed attempt may have published some of its package.

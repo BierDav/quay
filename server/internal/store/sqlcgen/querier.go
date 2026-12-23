@@ -15,9 +15,10 @@ type Querier interface {
 	ApplyStoWatched(ctx context.Context, arg ApplyStoWatchedParams) error
 	ApprovePairing(ctx context.Context, arg ApprovePairingParams) (int64, error)
 	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
-	// Oldest upload first. Three failed attempts leave the video as it was packaged.
+	// Oldest upload first, of those whose new package fits into room bytes.
+	// Three failed attempts leave the video as it was packaged.
 	// old_lease_id is that of an attempt that ended without giving the job back.
-	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (ClaimConversionRow, error)
+	ClaimConversion(ctx context.Context, arg ClaimConversionParams) (ClaimConversionRow, error)
 	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
 	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
@@ -105,9 +106,10 @@ type Querier interface {
 	GetVideo(ctx context.Context, id uuid.UUID) (Video, error)
 	GetVideoProcessing(ctx context.Context, id uuid.UUID) (VideoProcessing, error)
 	HasOtherActiveUpload(ctx context.Context, arg HasOtherActiveUploadParams) (bool, error)
-	// Count cached and restoring packages, plus package room for unfinished
-	// uploads. Fragmented uploads stage at most 128 MiB of the source.
-	HotMediaBytes(ctx context.Context) (int64, error)
+	// packages counts cached and restoring packages. total adds room for the
+	// packages of unfinished uploads and of the video being converted. Fragmented
+	// uploads stage at most 128 MiB of the source.
+	HotMediaBytes(ctx context.Context) (HotMediaBytesRow, error)
 	InsertArchiveEntries(ctx context.Context, arg InsertArchiveEntriesParams) error
 	InsertFallback(ctx context.Context, arg InsertFallbackParams) (int64, error)
 	// The rendition changes what the video takes: FillVideoStorage adds it up anew.
@@ -207,6 +209,7 @@ type Querier interface {
 	ReplaceVideoPackage(ctx context.Context, arg ReplaceVideoPackageParams) (int64, error)
 	RequeueInterruptedPackage(ctx context.Context, arg RequeueInterruptedPackageParams) error
 	// Archived packages do not count: the worker evicts them from S3 for room.
+	// A video being converted needs room for a second package, about as large.
 	ReservedMediaBytes(ctx context.Context) (int64, error)
 	ResetFallbackWarm(ctx context.Context, videoID uuid.UUID) error
 	RevokeProfileAPIToken(ctx context.Context, arg RevokeProfileAPITokenParams) (int64, error)

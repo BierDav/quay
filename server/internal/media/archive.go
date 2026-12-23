@@ -107,7 +107,7 @@ func (s *Service) runRestore(ctx context.Context, logger *slog.Logger) {
 }
 
 // runEvict evicts archived packages, least recently played first, to keep
-// S3 within the storage limit. It runs apart from restores, which can take
+// S3 within the storage limits. It runs apart from restores, which can take
 // minutes, so uploads never wait on one.
 func (s *Service) runEvict(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(cachePollInterval)
@@ -241,10 +241,10 @@ func (s *Service) writePack(ctx context.Context, prefix string, entries []packEn
 var evictMu sync.Mutex
 
 // evictFor removes archived packages from S3, least recently played first,
-// until need more bytes fit within the storage limit. keep is never evicted,
+// until need more bytes fit within the storage limits. keep is never evicted,
 // nor, when spare is set, a package played (or archived) since then.
 func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spare time.Time, logger *slog.Logger) (bool, error) {
-	if s.Limit <= 0 {
+	if s.Limit <= 0 && s.CacheLimit <= 0 {
 		return true, nil
 	}
 	playedBefore := spare
@@ -259,7 +259,7 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 	if err != nil {
 		return false, err
 	}
-	if need > 0 && used+need > s.Limit {
+	if need > 0 && s.full(used, need) {
 		// Evict nothing for a restore that cannot fit even then.
 		evictable, evictableErr := s.DB.Queries().EvictableMediaBytes(ctx, sqlcgen.EvictableMediaBytesParams{
 			Keep: keep, PlayedBefore: playedBefore,
@@ -267,11 +267,11 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 		if evictableErr != nil {
 			return false, evictableErr
 		}
-		if used-evictable+need > s.Limit {
+		if s.full(used, need-evictable) {
 			return false, nil
 		}
 	}
-	for ; used+need > s.Limit; used, err = s.DB.Queries().HotMediaBytes(ctx) {
+	for ; s.full(used, need); used, err = s.DB.Queries().HotMediaBytes(ctx) {
 		if err != nil {
 			return false, err
 		}
@@ -291,10 +291,15 @@ func (s *Service) evictFor(ctx context.Context, need int64, keep uuid.UUID, spar
 		}
 		if evicted {
 			logger.Info("evicted package to the archive", "video_id", candidate.ID, "bytes", candidate.PackageBytes,
-				"hot_bytes", used-candidate.PackageBytes, "limit", s.Limit)
+				"hot_bytes", used.Total-candidate.PackageBytes, "limit", s.Limit, "cache_limit", s.CacheLimit)
 		}
 	}
 	return err == nil, err
+}
+
+// full reports whether S3 is past a limit with more bytes of packages than used.
+func (s *Service) full(used sqlcgen.HotMediaBytesRow, more int64) bool {
+	return (s.Limit > 0 && used.Total+more > s.Limit) || (s.CacheLimit > 0 && used.Packages+more > s.CacheLimit)
 }
 
 // evict marks the candidate package evicted and, in the same transaction,

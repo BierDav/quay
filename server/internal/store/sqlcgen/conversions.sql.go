@@ -15,7 +15,7 @@ const claimConversion = `-- name: ClaimConversion :one
 WITH job AS (
     SELECT c.video_id, c.lease_id AS old_lease_id FROM video_conversions c JOIN videos v ON v.id = c.video_id
     WHERE v.state = 'ready' AND v.s3_prefix IS NOT NULL AND c.attempts < 3
-      AND (c.lease_until IS NULL OR c.lease_until <= now())
+      AND (c.lease_until IS NULL OR c.lease_until <= now()) AND v.package_bytes <= $2::bigint
     ORDER BY v.created_at, v.id
     LIMIT 1 FOR UPDATE OF c SKIP LOCKED
 )
@@ -25,15 +25,21 @@ FROM job WHERE c.video_id = job.video_id
 RETURNING c.video_id, job.old_lease_id
 `
 
+type ClaimConversionParams struct {
+	LeaseID uuid.UUID
+	Room    int64
+}
+
 type ClaimConversionRow struct {
 	VideoID    uuid.UUID
 	OldLeaseID *uuid.UUID
 }
 
-// Oldest upload first. Three failed attempts leave the video as it was packaged.
+// Oldest upload first, of those whose new package fits into room bytes.
+// Three failed attempts leave the video as it was packaged.
 // old_lease_id is that of an attempt that ended without giving the job back.
-func (q *Queries) ClaimConversion(ctx context.Context, leaseID uuid.UUID) (ClaimConversionRow, error) {
-	row := q.db.QueryRow(ctx, claimConversion, leaseID)
+func (q *Queries) ClaimConversion(ctx context.Context, arg ClaimConversionParams) (ClaimConversionRow, error) {
+	row := q.db.QueryRow(ctx, claimConversion, arg.LeaseID, arg.Room)
 	var i ClaimConversionRow
 	err := row.Scan(&i.VideoID, &i.OldLeaseID)
 	return i, err
