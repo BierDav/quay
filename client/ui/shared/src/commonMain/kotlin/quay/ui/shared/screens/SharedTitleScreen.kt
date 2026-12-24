@@ -624,7 +624,8 @@ fun SharedTitleScreen(
                     IconButton(
                         onClick = onBack,
                         // It lies over the page, where a remote finds nothing below it: Down goes to the first item.
-                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content },
+                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content }
+                            .tvPageTop(under = listState),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
                     }

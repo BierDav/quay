@@ -85,11 +85,37 @@ class TvSnapScrollTest {
         assertEquals("Item 3", focusedLabel())
         repeat(4) { onRoot().performKeyInput { pressKey(Key.DirectionUp) } }
         assertEquals("Below", focusedLabel())
-        assertTrue(focusedShowsWhole(), "too far down to show from the top, but it shows")
-        assertTrue(onNodeWithTag(TOP).fetchSemanticsNode().positionInRoot.y < 0f)
+        val below = onAllNodes(isFocused()).fetchSemanticsNodes().single().boundsInRoot
+        assertEquals(TvFocusRoom.value, below.top, "too far down to show from the top: only as far as shows it")
         onRoot().performKeyInput { pressKey(Key.DirectionUp) }
         assertEquals("In sight", focusedLabel())
         assertEquals(0f, onNodeWithTag(TOP).fetchSemanticsNode().positionInRoot.y, "the page's top")
+    }
+
+    @Test
+    fun `up keeps an item in sight that doesn't show from the top of the page`() = runDesktopComposeUiTest(480, 270) {
+        setContent {
+            TvRemoteScope(TvRemote(), onExit = {}) {
+                val state = rememberLazyListState()
+                LazyColumn(
+                    Modifier.fillMaxSize().testTag(LIST).tvSnapScroll(state, Orientation.Vertical),
+                    state = state,
+                ) {
+                    item {
+                        Column(Modifier.testTag(TOP).tvPageTop()) {
+                            Spacer(Modifier.height(300.dp))
+                            Button(onClick = {}, modifier = Modifier.height(40.dp)) { Text("Below") }
+                        }
+                    }
+                }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { focusedLabel() == "Below" }
+        waitForIdle()
+        onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        assertEquals("Below", focusedLabel())
+        assertTrue(focusedShowsWhole(), "it is in sight")
+        assertTrue(onNodeWithTag(TOP).fetchSemanticsNode().positionInRoot.y < 0f)
     }
 
     @Test

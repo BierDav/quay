@@ -20,6 +20,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusTargetModifierNode
 import androidx.compose.ui.focus.focusRequester
@@ -95,6 +96,9 @@ internal class TvFocusHost {
 
     /** Whether the remote is on its way up: the last key was Up, and no page has placed focus itself since. */
     var goesUp = false
+
+    /** Shows the page from its top; there while what has focus belongs to that ([tvPageTop]). */
+    var showPageTop: (() -> Unit)? = null
 
     /** How many focused items show focus themselves ([tvShowsOwnFocus]): while any does, the ring stays off. */
     var ownFocus = 0
@@ -224,13 +228,21 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
                 }
                 if (event.isOk()) host.okDown = event.type == KeyEventType.KeyDown
                 event.isVertical() &&
-                    (host.verticalFirst?.invoke(event) == true || focusManager.moveFocus(event.direction()))
+                    (host.verticalFirst?.invoke(event) == true || host.moveFocus(focusManager, event.direction()))
             }
             .onKeyEvent { event -> event.isHorizontal() && focusManager.moveFocus(event.direction()) },
     ) {
         CompositionLocalProvider(LocalTvFocusHost provides host) { content() }
         Box(Modifier.matchParentSize().graphicsLayer().drawBehind { ring.draw(this) })
     }
+}
+
+/** Moves focus up or down. Up shows the page's top instead where nothing above takes focus. */
+private fun TvFocusHost.moveFocus(focusManager: FocusManager, direction: FocusDirection): Boolean {
+    if (focusManager.moveFocus(direction)) return true
+    val showTop = showPageTop.takeIf { direction == FocusDirection.Up } ?: return false
+    showTop()
+    return true
 }
 
 @Stable
