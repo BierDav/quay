@@ -248,10 +248,14 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 	playback, next := u.publish(t)
 	u.checkStored(t, playback)
 	begun := u.streamText(t, playback, "fallback.m3u8")
-	master := u.streamText(t, playback, "master.m3u8")
-	if !hasBothVideoPlaylists([]byte(master)) {
-		t.Fatalf("the small rendition is not offered from the start:\n%s", master)
+	// The small rendition is offered when it is complete, and not before.
+	offers := func(when string, want ...string) {
+		t.Helper()
+		if master := u.streamText(t, playback, "master.m3u8"); !slices.Equal(masterPlaylists(master), append([]string{"audio-0.m3u8"}, want...)) {
+			t.Errorf("%s the master playlist is\n%s", when, master)
+		}
 	}
+	offers("after the first publication", "main.m3u8")
 	if next >= len(u.bounds)-3 {
 		t.Fatalf("only the batches from %d of %d are left", next, len(u.bounds)-1)
 	}
@@ -268,6 +272,7 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 	if _, small := playlistFiles(u.streamText(t, playback, "fallback.m3u8")); math.Abs(small-main) > 0.01 {
 		t.Errorf("the small rendition covers %.3f of %.3f s", small, main)
 	}
+	offers("while a worker keeps up", "main.m3u8")
 	u.checkStored(t, playback)
 
 	var video sqlcgen.Video
@@ -278,6 +283,7 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 	if video.State != model.VideoStatePackaging || video.ReceivedBytes != video.SizeBytes {
 		t.Fatalf("a complete upload is %s with %d of %d bytes", video.State, video.ReceivedBytes, video.SizeBytes)
 	}
+	offers("after the upload", "main.m3u8")
 	// It ends where the upload does, except in the rendition that still grows.
 	for _, name := range []string{"main.m3u8", "audio-0.m3u8", "fallback.m3u8"} {
 		if ends := strings.Contains(u.streamText(t, playback, name), "#EXT-X-ENDLIST"); ends != (name != "fallback.m3u8") {
@@ -297,9 +303,7 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 	u.makeFallback(t)
 	u.checkSync(t)
 	u.checkStored(t, playback)
-	if now := u.streamText(t, playback, "master.m3u8"); !slices.Equal(masterPlaylists(now), masterPlaylists(master)) {
-		t.Errorf("the master playlist names other renditions:\n%s\nthan\n%s", now, master)
-	}
+	offers("once the film is ready", "fallback.m3u8", "main.m3u8")
 }
 
 func TestCroppedFragmentUploadStaysInSync(t *testing.T) {
@@ -331,33 +335,6 @@ func TestCroppedFilmWithoutReorderingStaysInSync(t *testing.T) {
 	if u.video(t, u.id).Crop == nil {
 		t.Error("the film is not cropped")
 	}
-}
-
-// A player that changes to a rendition which ends early stops there.
-func TestLaggingFallbackIsNotOffered(t *testing.T) {
-	t.Parallel()
-	u := newFragmentUpload(t, openGOPFilm(t, "168"), 8)
-	playback, next := u.publish(t)
-	for i := next; i < len(u.bounds)-1; i++ {
-		u.batch(t, i)
-	}
-	for {
-		_, main := playlistFiles(u.streamText(t, playback, "main.m3u8"))
-		_, small := playlistFiles(u.streamText(t, playback, "fallback.m3u8"))
-		master := u.streamText(t, playback, "master.m3u8")
-		if offered := hasBothVideoPlaylists([]byte(master)); offered != (main-small <= maxFallbackSeconds) {
-			t.Errorf("the small rendition has %.0f of %.0f s and is offered: %v", small, main, offered)
-		}
-		u.checkStored(t, playback)
-		if main-small <= maxFallbackSeconds {
-			break
-		}
-		if worked, err := u.service.fallbackNext(u.ctx, u.scratch, u.logger); !worked || err != nil {
-			t.Fatalf("%v, %v", worked, err)
-		}
-	}
-	u.makeFallback(t)
-	u.checkSync(t)
 }
 
 func TestInterruptedFallbackResumes(t *testing.T) {
