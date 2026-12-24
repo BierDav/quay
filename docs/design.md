@@ -37,6 +37,7 @@ and fall back to the other, then to the original title.
 | `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
 | `video_thumbnails` | `video_id`, `package_prefix`, `published_at`, `retry_at` | which package's thumbnails are in S3, or when to try again ([Thumbnails](#thumbnails)); not synced |
+| `video_masters` | `video_id`, `package_prefix`, `master_playlist`, `retry_at` | the master playlist a package plays with, once checked, or when to try again ([Master playlist](#master-playlist)); not synced |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `autoplay_next`, `skip_tools`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
@@ -180,10 +181,11 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   the worker checked that it read the whole upload), then the master
   playlist, and records how many seconds play
   (`video_processing.playable_seconds`, beside the probe's
-  `duration_seconds`). ffmpeg writes the master playlist only at the end,
-  once it measured each variant's bandwidth, so until then the worker
-  stores one with the same variants and a bandwidth estimated from the
-  upload's size. When the last chunk arrives the video turns `packaging`
+  `duration_seconds`). ffmpeg writes the master playlist late and without
+  the codec of a copied picture, so until the end the worker stores one with
+  the same variants, their codecs and a bandwidth estimated from the
+  upload's size ([Master playlist](#master-playlist)). When the last chunk
+  arrives the video turns `packaging`
   under the same attempt; once ffmpeg ends, the playlists become VOD,
   subtitles are added, the rest is stored, and the video is `ready` at the
   prefix it played from. The worker checks the opening for black bars
@@ -279,9 +281,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   `videos.audio` lists what is stored, with a track in both groups if it has
   both, and says `atmos` where the packaged frames carry it (E-AC-3's joint
   object coding). Quay writes the master playlist of a package with surround
-  sound itself: every video rendition with either group, `BANDWIDTH` measured
-  for each, `CHANNELS="6"` or `"16/JOC"` (the number of sound objects), and
-  Atmos in the init segment's `dec3` box, which FFmpeg 5.1 leaves out. A track
+  sound itself: every video rendition with either group, `CHANNELS="6"` or
+  `"16/JOC"` (the number of sound objects), and Atmos in the init segment's
+  `dec3` box, which FFmpeg 5.1 leaves out. A track
   without surround sound is in both groups with its stereo playlist, so every
   language is there whichever a player takes. Packages from before this have
   one group without a name and stay as they are: to get their surround sound,
@@ -305,6 +307,33 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the
   thumbnails, the archive pack and the row; the slot stays.
+
+### Master playlist
+
+Players choose a variant by the `BANDWIDTH` and `CODECS` it states, so Quay
+states both itself, from the package's files, whichever way it was made:
+
+- **`CODECS`** comes from the init segments of the video playlist and of its
+  audio group. FFmpeg 5.1 leaves it out for a copied H.264 picture, and hls.js
+  never switches between a variant with codecs and one without: it stayed on
+  720p on any connection. Nor does it switch between HEVC and H.264, so an
+  HEVC film stays on its H.264 small rendition until it is converted. Players
+  refuse a variant with a wrong name, so if one can't be read, the playlist
+  keeps what FFmpeg wrote.
+- **`BANDWIDTH`** is the peak segment bit rate of
+  [RFC 8216](https://www.rfc-editor.org/rfc/rfc8216#section-4.1): the largest
+  of segments in a row that last 0.5 to 1.5 target durations together. A copied
+  picture can have segments of a single frame, which alone came to 74 Mbit/s in
+  a film of 5. The full picture always states more than the small rendition,
+  since downloads and some players take the highest for the best.
+
+The `all` worker goes once through every ready video, the one played last
+first, and keeps the playlist it measured in `video_masters`, where playback
+looks first. So films packaged before get theirs without a change to their
+package, and an evicted one starts without reading the playlist from Drive. It
+reads only playlists and init segments; the sizes are in the archive's index. A
+video whose files can't be read is tried again after an hour and plays with its
+old playlist meanwhile.
 
 ### Thumbnails
 

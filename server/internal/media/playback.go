@@ -113,6 +113,15 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 			return object, time.Time{}, err
 		}
 	}
+	if name == "master.m3u8" && v.State == model.VideoStateReady {
+		master, masterErr := s.DB.Queries().GetMaster(ctx, sqlcgen.GetMasterParams{VideoID: v.ID, PackagePrefix: *v.S3Prefix})
+		if masterErr == nil {
+			return databaseMasterReader{bytes.NewReader(master)}, time.Time{}, nil
+		}
+		if !store.IsNotFound(masterErr) {
+			return nil, time.Time{}, masterErr
+		}
+	}
 	if s.Archive != nil && v.State == model.VideoStateReady {
 		object, modified, fallbackErr := s.openFallbackFile(ctx, v, name, start)
 		if fallbackErr != nil || object != nil {

@@ -67,6 +67,7 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 		return
 	}
 	tiers.Go(telemetry.Guarded(func() { s.runThumbnails(ctx, logger) }))
+	tiers.Go(telemetry.Guarded(func() { s.runMasters(ctx, logger) }))
 	// Only the archiving worker may clean media. A stale cleanup row could
 	// otherwise delete files restored by another worker.
 	ticker := time.NewTicker(5 * time.Second)
@@ -712,7 +713,7 @@ func remuxSource(
 	if packageErr != nil {
 		return errors.New("ffmpeg could not package the staged video")
 	}
-	if err := completePackage(dir, out, audio, fallback); err != nil {
+	if err := completePackage(ctx, dir, out, audio, fallback); err != nil {
 		return err
 	}
 	if live != nil {
@@ -725,7 +726,9 @@ func remuxSource(
 
 // completePackage records in out what the package FFmpeg wrote to dir holds,
 // and corrects its master playlist and what its init segments leave out.
-func completePackage(dir string, out *sqlcgen.FinishPackagedVideoParams, audio audioPlan, fallback *model.VideoInfo) error {
+func completePackage(
+	ctx context.Context, dir string, out *sqlcgen.FinishPackagedVideoParams, audio audioPlan, fallback *model.VideoInfo,
+) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -738,21 +741,32 @@ func completePackage(dir string, out *sqlcgen.FinishPackagedVideoParams, audio a
 		}
 		out.Video.HDRFormat, out.Video.HDR = main.hdr, main.hdr != nil
 	}
-	if !audio.hasSurround() {
-		if fallback != nil {
-			return completeAdaptiveMaster(dir, out)
+	var master []byte
+	if audio.hasSurround() {
+		if err = finishAudio(root, audio); err != nil {
+			return err
 		}
-		return nil
+		out.Audio = audio.tracks()
+		unknown := func(string) int64 { return 0 } // until describeMaster
+		var variants []masterVariant
+		if fallback != nil {
+			variants = append(variants, masterVariant{stem: "fallback", video: fallback, bandwidth: unknown})
+		}
+		variants = append(variants, masterVariant{stem: "main", video: out.Video, bandwidth: unknown})
+		master, err = surroundMaster(root, audio, variants)
+	} else {
+		master, err = root.ReadFile("master.m3u8")
+		if err == nil && fallback != nil {
+			master, err = withMainVariant(master, out)
+		}
 	}
-	if err = finishAudio(root, audio); err != nil {
-		return err
-	}
-	out.Audio = audio.tracks()
-	master, err := finalSurroundMaster(root, audio, out.Video, fallback)
 	if err != nil {
+		return fmt.Errorf("HLS master playlist: %w", err)
+	}
+	if master, err = describeMaster(ctx, master, dirOpener(dir), fileSizes(root)); err != nil {
 		return err
 	}
-	return root.WriteFile("master.m3u8", master, 0o600)
+	return root.WriteFile("master.m3u8", preferFallbackVariant(master), 0o600)
 }
 
 // runFFmpeg runs command, passing the positions (in seconds) ffmpeg writes to

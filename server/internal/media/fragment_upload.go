@@ -299,17 +299,12 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 		if err != nil {
 			return out, err
 		}
-		// The first batch alone can underestimate the rest of the film. Use
-		// the durations as published, including any corrected last segment.
-		if checkpoint.Audio.hasSurround() {
-			batch := strings.NewReader(next.Entries[len(previous.Entries):])
-			peak, peakErr := measureSegmentBitrate(batch, playlist, func(name string) (int64, error) {
-				return sizes[name], nil
-			})
-			if peakErr != nil {
-				return out, peakErr
+		// The first batch alone can underestimate the rest of the film, so the
+		// master playlist is measured over all of them.
+		for _, name := range files {
+			if packageContentType(name) == "video/iso.segment" {
+				next.Sizes = append(next.Sizes, sizes[names[name]])
 			}
-			next.Peak = max(previous.Peak, peak)
 		}
 		next.Sequence = sequence
 		next.DecodeEnds = ends
@@ -317,15 +312,11 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 		next.InitName = names[files[0]]
 		checkpoint.Media[playlist] = next
 	}
-	if checkpoint.Audio.hasSurround() {
-		peaks := make(map[string]int64, len(checkpoint.Media))
-		for name, media := range checkpoint.Media {
-			peaks[name] = media.Peak
-		}
-		for _, name := range []string{"main.m3u8", "fallback.m3u8"} {
-			checkpoint.Master = string(withBandwidth([]byte(checkpoint.Master), name, peaks[name], peaks))
-		}
+	peaks := make(map[string]int64, len(checkpoint.Media))
+	for name, media := range checkpoint.Media {
+		peaks[name] = media.peak()
 	}
+	checkpoint.Master = string(withPeaks([]byte(checkpoint.Master), peaks))
 	if checkpoint.Media["main.m3u8"].Seconds <= 0 {
 		return out, errors.New("fragment batch produced no playable video")
 	}

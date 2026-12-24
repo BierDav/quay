@@ -437,7 +437,7 @@ func (s *Service) encodeHEVC(
 	if plan.fallback != nil {
 		fallback = plan.fallback.video
 	}
-	if err = completePackage(dir, out, audio, fallback); err != nil {
+	if err = completePackage(ctx, dir, out, audio, fallback); err != nil {
 		return plan, err
 	}
 	return plan, addSubtitlePlaylists(dir, out)

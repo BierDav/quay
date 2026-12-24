@@ -34,6 +34,8 @@ type Querier interface {
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
+	// Puts a video whose files could not be read aside for an hour.
+	DeferMaster(ctx context.Context, arg DeferMasterParams) error
 	// Puts a video whose thumbnails could not be made aside for a day, unless it
 	// was deleted meanwhile.
 	DeferThumbnails(ctx context.Context, arg DeferThumbnailsParams) error
@@ -68,6 +70,9 @@ type Querier interface {
 	// The original must already be archived. Otherwise its archive worker could
 	// include the separately archived rendition in the original pack as well.
 	FindFallbackWarmRequest(ctx context.Context) (FindFallbackWarmRequestRow, error)
+	// The ready video whose master playlist to check next, the one played or added
+	// last first.
+	FindMasterJob(ctx context.Context) (FindMasterJobRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
@@ -89,6 +94,7 @@ type Querier interface {
 	GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error)
 	// A marker set by hand, with what names its video at SkipDB.
 	GetManualSkip(ctx context.Context, arg GetManualSkipParams) (GetManualSkipRow, error)
+	GetMaster(ctx context.Context, arg GetMasterParams) ([]byte, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 	// and deletes the progress in one transaction, so reading them apart could see neither.
@@ -177,6 +183,9 @@ type Querier interface {
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	PublishCatalogImages(ctx context.Context) error
+	// Leaves out a package that was replaced meanwhile. Only a rendition added to
+	// the package (replace) may change a playlist that is published already.
+	PublishMaster(ctx context.Context, arg PublishMasterParams) error
 	PublishThumbnails(ctx context.Context, arg PublishThumbnailsParams) error
 	QueueAvatars(ctx context.Context, origin string) error
 	QueueCatalogImages(ctx context.Context) error
@@ -235,7 +244,6 @@ type Querier interface {
 	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UnpublishRemovedImages(ctx context.Context) error
-	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
 	UpsertCommunityMarker(ctx context.Context, arg UpsertCommunityMarkerParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
 	UpsertManualMarker(ctx context.Context, arg UpsertManualMarkerParams) error

@@ -241,29 +241,3 @@ func (q *Queries) RemoveFallback(ctx context.Context, videoID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, removeFallback, videoID)
 	return err
 }
-
-const updateFallbackMaster = `-- name: UpdateFallbackMaster :execrows
-UPDATE video_fallbacks SET master_playlist = $1
-WHERE video_id = $2 AND package_prefix = $3
-  AND master_playlist = $4
-`
-
-type UpdateFallbackMasterParams struct {
-	UpdatedMaster  []byte
-	VideoID        uuid.UUID
-	PackagePrefix  string
-	PreviousMaster []byte
-}
-
-func (q *Queries) UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateFallbackMaster,
-		arg.UpdatedMaster,
-		arg.VideoID,
-		arg.PackagePrefix,
-		arg.PreviousMaster,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}

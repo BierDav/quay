@@ -15,10 +15,23 @@ type fragmentPlaylist struct {
 	Sequence   uint32
 	InitID     string
 	InitName   string
-	Peak       int64 // largest segment bitrate over every batch so far
+	Sizes      []int64 // of the last segments in Entries, all of them since they are kept
 	Target     int
 	Seconds    float64
 	Entries    string
+}
+
+// peak is the peak segment bit rate over every batch so far.
+func (p fragmentPlaylist) peak() int64 {
+	var durations []float64
+	for line := range strings.SplitSeq(p.Entries, "\n") {
+		if value, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
+			value, _, _ = strings.Cut(value, ",")
+			duration, _ := strconv.ParseFloat(value, 64) // appendBatch checked it.
+			durations = append(durations, duration)
+		}
+	}
+	return peakBitrate(durations[len(durations)-len(p.Sizes):], p.Sizes, float64(p.Target))
 }
 
 // appendBatch adds the entries of one batch's playlist text, naming files by
