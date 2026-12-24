@@ -13,9 +13,11 @@ import dev.nucleusframework.mediaplayer.VideoPlayerError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import quay.api.generated.models.PlaybackOutputBody
 import quay.data.download.masterAddress
+import quay.data.model.TitleId
+import quay.data.model.Track
 import quay.data.sync.ProfileSyncStore
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
@@ -31,37 +33,30 @@ import quay.ui.shared.tv.TvPlayerDock
 
 /**
  * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
- * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So after a stream with it failed, everything plays in stereo for as
+ * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So once it says that it can't, everything plays in stereo for as
  * long as the profile is open, as in the browser until its page loads anew (surround.mjs). It belongs to [TizenPlatformBridge]: the player
  * and all that is remembered in it goes with each film.
  */
-internal class SurroundSound {
-    private var failed = false
+class SurroundSound {
+    private var works = true
 
-    /** The video that stood still with it. That is more often the network than the sound, so only this one goes on in stereo. */
-    private var stalled: String? = null
-
-    /** The video that plays with it. */
-    private var playing: String? = null
-
-    fun opening() {
-        playing = null
-    }
+    /** The video that failed with it for another reason, or for none that the player gave. Only this one goes on in stereo. */
+    private var stereo: String? = null
 
     fun address(videoId: String, stream: String): String {
-        if (failed || videoId == stalled) return stream
-        playing = videoId
+        if (!works || videoId == stereo) return stream
         // With both versions of a language, the player would list it twice, or choose between them by bandwidth.
         return masterAddress(stream, "only")
     }
 
-    fun failed(error: VideoPlayerError) {
+    /**
+     * [videoId] failed with [error], or stood still if that is null. [has] says whether its title has surround sound at all: the server
+     * lists stereo where there is none, and then a codec the TV lacks is the picture's.
+     */
+    fun failed(videoId: String, error: VideoPlayerError?, has: Boolean) {
         // A lost connection says nothing about the sound.
-        if (playing != null && error !is VideoPlayerError.NetworkError) failed = true
-    }
-
-    fun stoodStill() {
-        stalled = playing ?: stalled
+        if (!works || videoId == stereo || error is VideoPlayerError.NetworkError) return
+        if (has && error is VideoPlayerError.CodecError && !error.message.contains("Video")) works = false else stereo = videoId
     }
 }
 
@@ -73,10 +68,7 @@ private fun inOneCodec(url: String): String = url + (if ('?' in url) "&" else "?
 
 /** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
 private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
-    private val surround get() = platform.surround
-
     override suspend fun open(videoId: String): PlayerStream {
-        surround.opening()
         val playback: PlaybackOutputBody = platform.withApi { client ->
             val response = client.videos.startPlayback(videoId)
             check(response.success) { "Could not start playback." }
@@ -85,7 +77,7 @@ private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : Pl
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
         return PlayerStream(
-            inOneCodec(surround.address(videoId, playback.streamUrl)),
+            inOneCodec(platform.surround.address(videoId, playback.streamUrl)),
             playback.positionSeconds,
             shareUrl = playback.streamUrl,
             liveDurationSeconds = live,
@@ -135,10 +127,13 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
                 LaunchedEffect(session) {
-                    launch { snapshotFlow { session.player.error }.collect { if (it != null) platform.surround.failed(it) } }
-                    // Stopped without an error of the player's. The session tries again a second later at the earliest.
-                    snapshotFlow { session.error != null }.collect { stopped ->
-                        if (stopped && session.player.error == null) platform.surround.stoodStill()
+                    val stored = store.session.database.watch { titles().storedVideos(TitleId(current.titleId)) }.first()
+                    val has = stored.any { video -> video.audio.any { it.group == Track.SURROUND } }
+                    // Set anew by every failure, a second or more before the next try. There is no stream if the server didn't answer.
+                    snapshotFlow { session.retryAtMs }.collect { next ->
+                        if (next != null && session.streamUrl != null) {
+                            platform.surround.failed(current.videoId, session.player.error, has)
+                        }
                     }
                 }
                 // Behind another app or the TV's menu nobody watches, and the other app may need the TV's player.

@@ -114,6 +114,7 @@ import quay.ui.shared.pagePadding
 import quay.ui.shared.pairing.SignInTvSection
 import quay.ui.shared.restore.rememberPageScrollState
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 
 /** Windows whose page is at least this wide show the profile's settings and the device's side by side. */
@@ -456,7 +457,7 @@ private fun WatchSyncLinkForm(
         OutlinedTextField(
             value = email,
             onValueChange = onEmailChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
             label = { Text(quayString(Res.string.watch_sync_email)) },
             singleLine = true,
             enabled = !busy,
@@ -465,7 +466,7 @@ private fun WatchSyncLinkForm(
         OutlinedTextField(
             value = password,
             onValueChange = onPasswordChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
             label = { Text(quayString(Res.string.watch_sync_password)) },
             singleLine = true,
             enabled = !busy,
@@ -514,7 +515,7 @@ private fun LanguageGroup() {
 @Composable
 private fun LanguageOption(label: String, detail: String?, selected: Boolean, onSelect: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().tvRingShape(8.dp)
             .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

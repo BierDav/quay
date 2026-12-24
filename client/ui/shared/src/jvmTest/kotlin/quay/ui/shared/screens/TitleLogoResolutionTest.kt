@@ -139,9 +139,14 @@ class TitleLogoResolutionTest {
             onAllNodesWithText("Raster Show").assertCountEquals(0)
         }
 
-    /** How many of [tag]'s pixels are the logo's white lettering. */
+    /**
+     * How many of [tag]'s pixels are the logo's white lettering: none while the logo has no size. It can be decoded and
+     * not laid out yet, and there is no picture of nothing ("Can't wrap nullptr").
+     */
     private fun ComposeUiTest.lit(tag: String): Int {
-        val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
+        val logo = onNodeWithTag(tag)
+        if (logo.fetchSemanticsNode().boundsInWindow.isEmpty) return 0
+        val pixels = logo.captureToImage().toPixelMap()
         var count = 0
         for (y in 0 until pixels.height) {
             for (x in 0 until pixels.width) {

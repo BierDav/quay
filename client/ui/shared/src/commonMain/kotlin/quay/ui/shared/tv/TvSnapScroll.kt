@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -16,9 +17,14 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.relocation.BringIntoViewModifierNode
 import androidx.compose.ui.relocation.bringIntoView
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import quay.ui.shared.pagePadding
 import kotlin.math.abs
 
 /**
@@ -33,13 +39,35 @@ fun TvSnapScrolling(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalBringIntoViewSpec provides TvNoFocusScroll, content = content)
 }
 
+/** What a focused item keeps free around it in a scrolling container: the remote's ring, and a gap past that. */
+val TvFocusRoom: Dp = RingReach + 7.dp
+
 /**
  * Under [TvSnapScrolling], scrolls this container at once, in one frame, to show the item the remote moves focus
- * to: as little as shows it, as Compose would, without the glide. Goes on the container just before its scrolling
- * ([state]'s `verticalScroll`, or a lazy list's own modifier). Elsewhere it leaves scrolling to Compose.
+ * to: as little as shows it with [room] to the container's edges, without Compose's glide. The room is for the ring,
+ * which would otherwise be cut off at the screen's edge or lie under what covers the container's: a page that runs
+ * under a header or past the TV's safe area asks for more ([pageFocusRoom]). At the content's ends there is only as
+ * much as its padding leaves. Goes on the container just before its scrolling ([state]'s `verticalScroll`, or a lazy
+ * list's own modifier). Elsewhere it leaves scrolling to Compose.
  */
-fun Modifier.tvSnapScroll(state: ScrollableState, orientation: Orientation): Modifier =
-    this then TvSnapScrollElement(state, orientation)
+fun Modifier.tvSnapScroll(
+    state: ScrollableState,
+    orientation: Orientation,
+    room: PaddingValues = PaddingValues(TvFocusRoom),
+): Modifier = this then TvSnapScrollElement(state, orientation, room)
+
+/**
+ * The room for [tvSnapScroll] in a page that scrolls from one edge of the screen to the other: past the safe area and,
+ * at the top, past a [header] over the page.
+ */
+@Composable
+internal fun pageFocusRoom(header: Dp = 0.dp): PaddingValues {
+    val page = pagePadding()
+    return PaddingValues(
+        top = page.calculateTopPadding() + header + TvFocusRoom,
+        bottom = page.calculateBottomPadding() + TvFocusRoom,
+    )
+}
 
 /**
  * Asks the containers around this one to show all of it when the remote moves focus to an item inside, instead of
@@ -71,27 +99,32 @@ private class TvShowWholeNode :
     }
 }
 
-private class TvSnapScrollElement(private val state: ScrollableState, private val orientation: Orientation) :
-    ModifierNodeElement<TvSnapScrollNode>() {
-    override fun create() = TvSnapScrollNode(state, orientation)
+private class TvSnapScrollElement(
+    private val state: ScrollableState,
+    private val orientation: Orientation,
+    private val room: PaddingValues,
+) : ModifierNodeElement<TvSnapScrollNode>() {
+    override fun create() = TvSnapScrollNode(state, orientation, room)
 
     override fun update(node: TvSnapScrollNode) {
         node.state = state
         node.orientation = orientation
+        node.room = room
     }
 
     override fun InspectorInfo.inspectableProperties() {
         name = "tvSnapScroll"
         properties["orientation"] = orientation
+        properties["room"] = room
     }
 
-    override fun equals(other: Any?) =
-        other is TvSnapScrollElement && other.state === state && other.orientation == orientation
+    override fun equals(other: Any?) = other is TvSnapScrollElement && other.state === state &&
+        other.orientation == orientation && other.room == room
 
-    override fun hashCode() = 31 * state.hashCode() + orientation.hashCode()
+    override fun hashCode() = 31 * (31 * state.hashCode() + orientation.hashCode()) + room.hashCode()
 }
 
-private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orientation) :
+private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orientation, var room: PaddingValues) :
     Modifier.Node(),
     BringIntoViewModifierNode,
     CompositionLocalConsumerModifierNode {
@@ -112,23 +145,40 @@ private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orie
     @OptIn(ExperimentalFoundationApi::class)
     private fun snaps() = currentValueOf(LocalBringIntoViewSpec) === TvNoFocusScroll
 
-    private fun snapDistance(item: Rect, own: LayoutCoordinates): Float = if (orientation == Orientation.Vertical) {
-        scrollDistance(item.top, item.height, own.size.height.toFloat())
-    } else {
-        scrollDistance(item.left, item.width, own.size.width.toFloat())
+    private fun snapDistance(item: Rect, own: LayoutCoordinates): Float = with(currentValueOf(LocalDensity)) {
+        if (orientation == Orientation.Vertical) {
+            val before = room.calculateTopPadding().toPx()
+            val after = room.calculateBottomPadding().toPx()
+            scrollDistance(item.top, item.height, own.size.height.toFloat(), before, after)
+        } else {
+            val direction = currentValueOf(LocalLayoutDirection)
+            val before = room.calculateLeftPadding(direction).toPx()
+            val after = room.calculateRightPadding(direction).toPx()
+            scrollDistance(item.left, item.width, own.size.width.toFloat(), before, after)
+        }
     }
 }
 
 /**
- * How far to scroll to show an item at [offset] of [size] in a container of [containerSize]: nothing when it shows
- * whole, or overflows both edges; otherwise to the nearer edge. Compose's own rule for focus.
+ * How far to scroll to show an item at [offset] of [size] in a container of [containerSize], with room [before] and
+ * [after] it: nothing when it shows whole with that room, or overflows both edges; otherwise to the nearer edge.
+ * Without room it is Compose's own rule for focus. An item too big for all of the room shares what there is.
  */
-internal fun scrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-    val trailing = offset + size
+internal fun scrollDistance(
+    offset: Float,
+    size: Float,
+    containerSize: Float,
+    before: Float = 0f,
+    after: Float = 0f,
+): Float {
+    val free = (containerSize - size).coerceAtLeast(0f)
+    val share = if (before + after > free) free / (before + after) else 1f
+    val leading = offset - before * share
+    val trailing = offset + size + after * share
     return when {
-        offset >= 0f && trailing <= containerSize -> 0f
-        offset < 0f && trailing > containerSize -> 0f
-        abs(offset) < abs(trailing - containerSize) -> offset
+        leading >= 0f && trailing <= containerSize -> 0f
+        leading < 0f && trailing > containerSize -> 0f
+        abs(leading) < abs(trailing - containerSize) -> leading
         else -> trailing - containerSize
     }
 }

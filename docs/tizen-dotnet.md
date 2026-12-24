@@ -100,8 +100,9 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
 
   All `tvs_*` calls come on the GL thread, so they must not wait for the database or the network.
 
-- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`:
-  - `TvHost` scales the window to 960 dp wide (the 10-foot scale), provides a `LocalUriHandler` that opens
+- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`, except for the size:
+  - `TvHost` lays the window out 1280 dp wide (`TV_WIDTH_DP`), so that every page has its desktop layout. The browser app
+    still has Android TV's 960 dp, which leaves its pages a phone's. It also provides a `LocalUriHandler` that opens
     the TV's browser, and wraps the content in `TvRemoteScope`.
   - `TvRemoteScope` provides `LocalTvMode`, `LocalTvRemote` and the focus root, and registers a
     `NavigationEventInput`. Back (`XF86Back`) calls `TvRemote.back()`, which dispatches through that input.
@@ -335,12 +336,14 @@ list. On the TV we tested the window, rendering, key input and keyboard while en
 **HEVC and surround sound.** The app plays the server's HLS stream as it is; the TV's player gets every picture size in it. By Samsung's
 [table for 2024 TVs](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2024-tv-video-specifications.html)
 they decode HEVC up to level 5.1 or 5.2, AC-3 and E-AC-3 5.1, but no DTS, which the server doesn't store either. The table is for web
-apps, and lists Main 10 for some TVs only.
+apps, and lists Main 10 for some TVs only. A 2024 TV played AC-3 and E-AC-3 5.1 with this app on 24 December 2026: a clip of
+each, in which one speaker after the other says its name, and a film in HEVC with AC-3. A person in front of it saw and heard that.
 
 - **Surround sound has to be asked for** (`TizenPlayer.kt`): with `?surround=only` the server lists each language once, in surround
-  sound where the film has it. The player can't be asked whether it plays that. A stream that fails with it opens again in
-  stereo, and so does every later one while the profile is open. One that only stands still for 15 seconds is more often a slow
-  network, so just that video goes on in stereo. A lost connection doesn't count.
+  sound where the film has it. The player can't be asked whether it plays that. If it says that it lacks the codec, and the title has
+  surround sound, the stream opens again in stereo, and so does every later one while the profile is open. After any other error, and
+  after standing still for 15 seconds, just that video goes on in stereo: then it is more often the network, or another app that took
+  the player. A lost connection changes nothing. The library knows only which titles have surround sound, not which stream of a series.
 - **A picture the TV can't decode** says "Playback stopped" and is tried again without end: `PlayerSession.kind()` (ui/player) turns
   only a lost connection into a message of its own.
 
@@ -348,14 +351,16 @@ apps, and lists Main 10 for some TVs only.
 had the test port and surround sound. A person in front of it said what it showed and played: the app can't see the video.
 
 - **H.264 with stereo AAC and HEVC** (8 bit, 1080p, 6.8 Mbit/s) play with picture and sound. The HEVC film changed from its 720p to its
-  1080p version without a fault; both are HEVC. **AC-3 and E-AC-3 5.1** play too, AC-3 also in that film.
-- **From H.264 to HEVC in one stream the picture freezes.** The server lists that for a film uploaded in HEVC until its converter has
-  made the 720p version HEVC too. In a test clip the old picture stood still while the position ran on for 26 seconds; then the player
-  buffered without end, and reported no error. So the app asks for `?video=hevc` (`TizenPlayer.kt`), and the server then lists one codec
-  only. A film that has only H.264 stays as it is. So does every film on a server that doesn't know the question yet. The price: such a
-  mixed film has no 720p version for a slow connection.
+  1080p version without a fault; both are HEVC.
+- **From H.264 to HEVC in one stream the picture freezes.** The server lists that for a film uploaded in HEVC until its converter has made
+  the 720p version HEVC too. A film stays that way if the conversion failed three times, while S3 has no room for it, or if it was ready
+  before migration 00017, which queues only what comes after it. In a test clip the old picture stood still while the position ran on for 26
+  seconds; then the player buffered without end, and reported no error. So the app asks for `?video=hevc` (`TizenPlayer.kt`), and the server
+  then lists one codec only. A film that has only H.264 stays as it is. So does every film on a server that doesn't know the question yet.
+  The price: such a mixed film has no 720p version, so on a slow connection the TV has no smaller picture to fall back to.
 - **A stream that stands still opens again** where it stood, after 15 seconds of buffering without progress: `PlayerSession` (ui/player)
-  does that on every platform. It doesn't notice a frozen picture while the position runs on.
+  does that on every platform. The new stream loads from nothing and drops what the old one had buffered. So on a connection too slow for
+  the only picture there is, that can go on without end. It doesn't notice a frozen picture while the position runs on.
 - **HDR10 showed no picture.** Two test clips (Main 10, PQ, 1080p and 4K) played with sound, and the position ran on. The cause isn't
   known; the clips didn't go through Quay's own player page.
 - **A film opens in 5 to 8 seconds.** Much of it is the player's own buffer: with one second of it (`Player.BufferingTime`) a clip opened
@@ -544,9 +549,8 @@ dotnet artifacts/screens/Screens.dll <folder for the pictures>
 What the pages showed about the shared code. All seven are the same on the JVM, so they are not the port's. All but the first stay as they
 are here:
 
-- **Docking the player ends the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
-  subtitles goes to 0 on a springy animation, which first goes below. `ui/player` `PlayerScreen.kt:138` needs
-  `bottom.coerceAtLeast(0.dp)`. The TV build has that in its copy (`eng/adapt-sources.py`); the browser's TV mode doesn't.
+- **Docking the player ended the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
+  subtitles goes to 0 on a springy animation, which first goes below. The shared `PlayerScaffold` now stops it at 0 (#123).
 - **A key can get lost while a film plays,** if it comes just as the player hides its controls, three seconds after the last key: the
   controls stay away, and only the next key brings them. `ui/player` `PlayerHud.kt:165`: `reveal()` shows them at once, but the old
   countdown stops only with the next frame, and can still hide them before that. So the gap is one frame, longer where drawing is slow.

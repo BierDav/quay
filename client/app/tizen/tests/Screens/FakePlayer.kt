@@ -75,13 +75,14 @@ internal class FakePlayer : SceneHost {
         }
     }
 
-    private fun refuse() {
+    /** The TV's player stops with an error, of one of the kinds in TvPlayer.kt. */
+    fun fail(kind: Int, message: String) {
         TvPlayers.deliver(
             ScenePlayerState(
                 requestId = request, phase = 4, playWhenReady = false, buffering = false, videoWidth = 0, videoHeight = 0,
                 selectedAudio = -1, selectedSubtitle = -1, volume = 1f, rate = 1f, positionMs = 0, durationMs = 0,
                 audioTracks = emptyArray(), subtitleTracks = emptyArray(),
-                cue = null, error = "AudioCodecNotSupported", errorKind = ERROR_CODEC, commandId = command, seekId = 0,
+                cue = null, error = message, errorKind = kind, commandId = command, seekId = 0,
                 bufferedStartMs = 0, bufferedEndMs = 0, isLive = false, seekableStartMs = 0, seekableEndMs = 0,
             ),
         )
@@ -101,7 +102,7 @@ internal class FakePlayer : SceneHost {
     /** Once a frame. The TV says how it stands a few times a second. */
     fun frame(milliseconds: Int) {
         if (request == 0) return
-        if (refuses) return refuse()
+        if (refuses) return fail(ERROR_CODEC, "AudioCodecNotSupported")
         if (playing && !starves) positionMs += milliseconds
         ticks++
         if (ticks % 6 != 0) return
