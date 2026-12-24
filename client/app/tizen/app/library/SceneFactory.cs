@@ -23,7 +23,8 @@ static class SceneFactory
             UseLanguage(environment.locale);
             Tls.Prepare(environment.dataDir, m => environment.host.log(1, m));
         }
-        return QuaySceneKt.createQuayScene(environment);
+        var scene = QuaySceneKt.createQuayScene(environment, TvModel.Read());
+        return QuaySceneKt.screenRecording() is { } recording ? new RecordedScene(scene, environment, recording) : scene;
     }
 
     /// <summary>The TV's, for dates. The texts are English only, as in the browser app (docs/tizen-dotnet.md, ProvideTranslations).</summary>
