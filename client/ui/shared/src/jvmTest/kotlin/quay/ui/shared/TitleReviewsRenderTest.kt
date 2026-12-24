@@ -44,6 +44,8 @@ import quay.ui.i18n.ResolvedLanguage
 import quay.ui.shared.screens.REVIEW_CARD_TAG
 import quay.ui.shared.screens.REVIEW_TEXT_TAG
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.tv.LocalTvFocusHost
+import quay.ui.shared.tv.TvFocusHost
 import quay.ui.shared.tv.TvPageFocus
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
@@ -183,8 +185,10 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
     fun `a TV remote reads a long review and goes back to its card`() {
         platform = FakePlatform(mockApi(reviews = { REVIEWS }))
         val remote = TvRemote()
+        var ring: TvFocusHost? = null
         render("reviews-tv-page", 960, 540, waitFor = "87%", content = {
             TvRemoteScope(remote, onExit = {}) {
+                ring = LocalTvFocusHost.current
                 TvPageFocus(settled = true, holdsFocus = false) { TitlePage(MOVIE) }
             }
         }) {
@@ -196,6 +200,7 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
             press(Key.Enter)
             capture("review-open-tv")
             onNodeWithText("Scan to read it on TMDB").assertIsDisplayed()
+            assertEquals(1, ring?.ownFocus, "the ring on the page behind is gone")
             assertEquals(0f, scrolled())
             press(Key.DirectionDown)
             val once = scrolled()
@@ -209,6 +214,7 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
             runOnIdle { remote.back() }
             waitForIdle()
             assertEquals(0, onAllNodesWithTag(REVIEW_TEXT_TAG).fetchSemanticsNodes().size, "Back closes the review")
+            assertEquals(0, ring?.ownFocus, "the page has its ring again")
             assertTrue("Noel Winter" in focusedText(), "and leaves focus on its card: ${focusedText()}")
         }
     }
