@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.quay.android.application)
+    alias(libs.plugins.ksp)
 }
 
 val quayServerUrl = providers.gradleProperty("quayServerUrl").orElse("")
@@ -63,6 +64,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     // The Cast device picker and controller dialogs (androidx.mediarouter) are AppCompat dialogs.
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.appfunctions)
+    ksp(libs.androidx.appfunctions.compiler)
     implementation(libs.androidx.media3.cast)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)

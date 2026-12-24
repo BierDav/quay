@@ -11,9 +11,11 @@ import com.powersync.sync.SyncOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import quay.api.QuayApiClient
 import quay.data.db.LocalDatabase
 import quay.data.db.QuayLocalTables
@@ -25,6 +27,8 @@ import quay.data.profiles.ProfileSetting
 import quay.data.video.VideoSkips
 import quay.data.video.VideoThumbnails
 import quay.data.video.videoThumbnails
+import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -136,6 +140,24 @@ class ProfileSyncStore private constructor(
             powerSync.disconnect()
         } else {
             powerSync.connect(connector = requireNotNull(connector), options = options)
+        }
+    }
+
+    /**
+     * Waits up to [timeout] for the sync stream to bring what changed elsewhere since it was last open: watched on
+     * another device, say. Returns at once while the stream is open, and early if the server can't be reached; the
+     * local data then stands as it is.
+     */
+    suspend fun catchUp(timeout: Duration) {
+        val status = powerSync.currentStatus
+        if (connector == null || (status.connected && !status.downloading)) return
+        val asked = Clock.System.now().epochSeconds
+        val failedBefore = status.downloadError
+        withTimeoutOrNull(timeout) {
+            status.asFlow().first {
+                val synced = it.lastSyncedAt?.let { at -> at.epochSeconds >= asked } == true
+                (synced && !it.downloading) || (it.downloadError != null && it.downloadError !== failedBefore)
+            }
         }
     }
 

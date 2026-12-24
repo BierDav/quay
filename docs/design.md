@@ -546,6 +546,43 @@ the server relays everything (no LAN discovery).
   needs a fan-out between them (PostgreSQL `LISTEN`/`NOTIFY`), which Quay
   does not have yet.
 
+## Assistants on the phone
+
+On Android 16 and later, assistant apps can use Quay through Android's
+[AppFunctions](https://developer.android.com/ai/appfunctions): find a title,
+play it on the phone or on another device, and control what plays.
+`QuayAppFunctions` declares the functions, with descriptions for a language
+model that knows nothing of Quay; the AppFunctions compiler turns them into
+the metadata Android indexes. Android decides which apps may call them. On
+older Android and on TVs the service is disabled.
+
+- **Same logic as the app:** the search is the app's offline one, and a
+  series goes on with the episode that Watch now plays. Before choosing, Quay
+  waits up to 3 s for sync, so what was watched on another device counts.
+- **On the phone** a background app may not open a window. So a play request
+  answers `ready_to_open` with a `PendingIntent` that opens the player, and
+  the assistant, which is in front, launches it. If the player already has
+  the video, it plays on at once.
+- **On another device** the request goes through Quay Connect, which needs no
+  window. The answer is `playing` once the device reports that the video
+  plays, or `requested` after 15 s without such a report. It never plays on
+  the phone instead.
+- **Devices** are those online in Connect and the TVs they cast to. An
+  Apple TV is found while Quay is open on a Mac in the same network; the
+  Connect bar need not be open. The first time it shows a code, which Quay on
+  the phone asks for. The phone remembers devices for 90 days, so one that is
+  off is told apart from one that doesn't exist. Chromecasts that only the
+  phone itself finds are left out: Quay looks for them only while its device
+  list is on screen, and casts to them from the phone's open player.
+- **Errors** use Android's types, and their message starts with a name such as
+  `TITLE_NOT_FOUND` or `DEVICE_UNREACHABLE` (`AssistantError`).
+- **Knowing when the viewer pauses:** an assistant that steps aside follows
+  the player's media session. `PAUSED` means that playback waits for someone
+  to resume it. Loading is `BUFFERING`, the end of a film `STOPPED`, and
+  closing the player ends the session without a pause before it. While another
+  app takes the sound for a moment the session stays `PLAYING` at speed 0.
+  While another device plays, the phone has no media session.
+
 ## Skip markers
 
 Skip times come from [SkipDB](https://github.com/SkipDB-TV/skipdb):
