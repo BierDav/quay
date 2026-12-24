@@ -8,7 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -29,6 +33,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToNode
@@ -195,6 +200,8 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
             waitUntil(timeoutMillis = 5_000) { "Continue watching" in focusedText() }
             repeat(4) { if ("Noel Winter" !in focusedText()) press(Key.DirectionDown) }
             assertTrue("Noel Winter" in focusedText(), "Down reaches the first review: ${focusedText()}")
+            waitUntil(timeoutMillis = 5_000) { ringBesideFocus() }
+            val card = focusedBounds()
             capture("reviews-tv")
 
             press(Key.Enter)
@@ -216,6 +223,9 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
             assertEquals(0, onAllNodesWithTag(REVIEW_TEXT_TAG).fetchSemanticsNodes().size, "Back closes the review")
             assertEquals(0, ring?.ownFocus, "the page has its ring again")
             assertTrue("Noel Winter" in focusedText(), "and leaves focus on its card: ${focusedText()}")
+            assertEquals(card, focusedBounds(), "which stands where it stood")
+            waitUntil(timeoutMillis = 5_000) { ringBesideFocus() }
+            capture("reviews-tv-back")
         }
     }
 
@@ -273,6 +283,16 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
 
     private fun ComposeUiTest.focusedText(): String = onAllNodes(isFocused()).fetchSemanticsNodes()
         .joinToString { node -> node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty() }
+
+    private fun ComposeUiTest.focusedBounds(): Rect =
+        onAllNodes(isFocused()).fetchSemanticsNodes().single().boundsInRoot
+
+    /** Whether the remote's ring runs just left of the focused item. */
+    private fun ComposeUiTest.ringBesideFocus(): Boolean {
+        val item = focusedBounds()
+        val x = item.left - with(density) { 5.dp.toPx() }
+        return onRoot().captureToImage().toPixelMap()[x.toInt(), item.center.y.toInt()].luminance() > 0.8f
+    }
 
     private fun ComposeUiTest.scrollRange() =
         onNodeWithTag(REVIEW_TEXT_TAG).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
