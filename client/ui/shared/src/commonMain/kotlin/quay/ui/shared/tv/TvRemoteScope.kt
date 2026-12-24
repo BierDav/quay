@@ -93,6 +93,9 @@ fun TvRemoteScope(
 internal class TvFocusHost {
     var keyPresses = 0
 
+    /** Whether the remote is on its way up: the last key was Up, and no page has placed focus itself since. */
+    var goesUp = false
+
     /** How many focused items show focus themselves ([tvShowsOwnFocus]): while any does, the ring stays off. */
     var ownFocus = 0
 
@@ -216,6 +219,7 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     host.keyPresses++
+                    host.goesUp = event.key == Key.DirectionUp
                     ring.wake(glide = true)
                 }
                 if (event.isOk()) host.okDown = event.type == KeyEventType.KeyDown

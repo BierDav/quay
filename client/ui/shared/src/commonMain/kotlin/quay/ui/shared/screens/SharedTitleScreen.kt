@@ -181,6 +181,7 @@ import quay.ui.shared.tv.TvLayer
 import quay.ui.shared.tv.TvRingFrame
 import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvPageTop
 import quay.ui.shared.tv.tvMenuItem
 import quay.ui.shared.tv.tvRingAround
 import quay.ui.shared.tv.tvRingFrame
@@ -729,7 +730,7 @@ private fun TitleHero(
     val pageStart = page.calculateStartPadding(direction)
     val pageEnd = page.calculateEndPadding(direction)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = if (wide) 560.dp else 480.dp).testTag(TITLE_HERO_TAG),
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 560.dp else 480.dp).testTag(TITLE_HERO_TAG).tvPageTop(),
     ) {
         artwork?.let { TitleArtwork(it, Modifier.matchParentSize().heroScrim(scrim, background)) }
         if (summary != null) {
