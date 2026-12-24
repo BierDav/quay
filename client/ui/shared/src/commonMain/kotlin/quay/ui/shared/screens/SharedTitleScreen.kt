@@ -174,6 +174,7 @@ import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.TvRingFrame
+import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvInitialFocus
 import quay.ui.shared.tv.tvRingAround
 import quay.ui.shared.tv.tvRingFrame
@@ -499,7 +500,7 @@ fun SharedTitleScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
                         .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState))
-                        .tvSnapScroll(listState, Orientation.Vertical),
+                        .tvSnapScroll(listState, Orientation.Vertical, pageFocusRoom(StickyHeaderHeight)),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
                 ) {
@@ -1205,6 +1206,9 @@ private fun EpisodeDownloadBadge(downloadProgress: Float?, onDownload: () -> Uni
     }
 }
 
+/** The height of [TitleStickyHeader] below the safe area. */
+private val StickyHeaderHeight = 80.dp
+
 /**
  * Compact header that fades and slides in once the hero's title has scrolled away: the title's logo (or its name
  * without one) over a live blur of the content scrolling beneath it, sharing the screen's floating back button.
@@ -1258,7 +1262,7 @@ private fun TitleStickyHeader(
                 drawLine(hairline, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
             }
             .padding(top = page.calculateTopPadding())
-            .height(80.dp),
+            .height(StickyHeaderHeight),
     ) {
         StickyHeaderTitle(
             name,
