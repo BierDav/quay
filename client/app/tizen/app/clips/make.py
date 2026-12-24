@@ -7,7 +7,7 @@
 surround   HEVC 8 bit with E-AC-3 5.1 or AC-3 5.1: one speaker after the other says its name
 hdr10      HEVC Main 10 with HDR10's metadata, 1080p and 4K: fields that say their colour, brighter and brighter white, a ramp of grey
 try        three short ones with a large number, for which of them can be seen at all: 1 is HDR10, 2 the same without HDR but in 10 bits too,
-           3 is HDR10 and the playlist says so (package.go.in)
+           3 is HDR10 and the playlist says so. In all of them sound and picture share their files (package.go.in)
 mixed      the same minute as HEVC 1080p and as H.264 720p. Each says which one it is
 """
 import subprocess
