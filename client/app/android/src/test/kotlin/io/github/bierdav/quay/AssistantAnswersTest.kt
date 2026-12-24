@@ -20,9 +20,11 @@ import quay.data.model.TitleSummary
 import quay.player.PlaybackPhase
 import quay.player.PlaybackStatus
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.assistant.AskedProfile
 import quay.ui.shared.assistant.TitleChoice
 import quay.ui.shared.connect.WatchPlace
 import quay.ui.shared.connect.WatchPlaceKind
+import quay.ui.shared.screens.ProfileChoice
 import kotlin.reflect.KClass
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -151,6 +153,37 @@ class AssistantAnswersTest {
         assertError(AppFunctionElementNotFoundException::class, AssistantError.DEVICE_NOT_FOUND) {
             emptyList<WatchPlace>().oneCalled("television")
         }
+    }
+
+    @Test
+    fun `whose request it is is asked about with the profiles' names alone, never guessed`() {
+        val ada = ProfileChoice("id-1", "Ada", "https://quay.example")
+        val bea = ProfileChoice("id-2", "Bea", "https://quay.example")
+        val all = listOf(ada, bea)
+
+        assertSame(ada, AskedProfile.One(ada).orThrow("ada", all))
+        assertError(AppFunctionInvalidArgumentException::class, AssistantError.PROFILE_NOT_CHOSEN, ": Ada, Bea.") {
+            AskedProfile.NotChosen.orThrow("", all)
+        }
+        assertError(
+            AppFunctionElementNotFoundException::class,
+            AssistantError.PROFILE_NOT_FOUND,
+            "\"Cem\". There are: Ada, Bea.",
+        ) { AskedProfile.NoSuchProfile.orThrow("Cem", all) }
+        assertError(AppFunctionInvalidArgumentException::class, AssistantError.SEVERAL_PROFILES, "one: Ada, Bea.") {
+            AskedProfile.SeveralProfiles(all).orThrow("a", all)
+        }
+        assertError(
+            AppFunctionInvalidArgumentException::class,
+            AssistantError.SEVERAL_PROFILES,
+            "\"kitchen\"",
+            "that profile: Ada, Bea.",
+        ) { AskedProfile.SeveralOwners(all).orThrow("kitchen", all) }
+        assertError(
+            AppFunctionElementNotFoundException::class,
+            AssistantError.DEVICE_NOT_FOUND,
+            "\"garage\". There are: Bedroom TV.",
+        ) { AskedProfile.NoSuchDevice(listOf(place("Bedroom TV"), place("Bedroom TV"))).orThrow("garage", all) }
     }
 
     @Test
