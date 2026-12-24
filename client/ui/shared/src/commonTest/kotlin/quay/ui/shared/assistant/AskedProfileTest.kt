@@ -125,6 +125,47 @@ class AskedProfileTest {
     }
 
     @Test
+    fun `a device that only another profile has by that very name is that one's`() = runTest {
+        val all = listOf(ada, bea)
+        val hers = mapOf(bea to listOf(tv("Living Room TV")))
+        val airPlay = tv("Living Room", reachable = false).copy(kind = WatchPlaceKind.AIRPLAY)
+        val sameName = airPlay.copy(name = "Living Room TV")
+        val mac = tv("Living Room Mac", reachable = false).copy(kind = WatchPlaceKind.COMPUTER)
+
+        for (own in listOf(airPlay, sameName)) {
+            val places = hers + (ada to listOf(own))
+            assertEquals(AskedProfile.One(bea), all.asked(device = "the living room TV", open = ada, places = places))
+            assertEquals(AskedProfile.One(ada), all.asked(device = "television", open = ada, places = places))
+        }
+        assertEquals(
+            AskedProfile.One(bea),
+            all.asked(
+                device = "Living Room",
+                open = ada,
+                places = mapOf(ada to listOf(mac), bea to listOf(tv("Living Room"))),
+            ),
+        )
+    }
+
+    @Test
+    fun `another profile's device whose name is only what it is does not count as named`() = runTest {
+        val places = mapOf(ada to listOf(tv("Bedroom TV", reachable = false)), bea to listOf(tv("TV")))
+
+        assertEquals(AskedProfile.One(ada), listOf(ada, bea).asked(device = "TV", open = ada, places = places))
+    }
+
+    @Test
+    fun `another profile's browser is never taken for the usual profile's own of the same name`() = runTest {
+        fun chrome(id: String, reachable: Boolean) =
+            tv("Chrome on Mac", reachable).copy(id = id, kind = WatchPlaceKind.BROWSER)
+        val places = mapOf(ada to listOf(chrome("a", reachable = false)), bea to listOf(chrome("b", reachable = true)))
+
+        for (device in listOf("browser", "Chrome on Mac")) {
+            assertEquals(AskedProfile.One(ada), listOf(ada, bea).asked(device = device, open = ada, places = places))
+        }
+    }
+
+    @Test
     fun `a television set up again as another profile is that one's`() = runTest {
         val again = tv("Bedroom TV").copy(id = "new")
         val places = mapOf(ada to listOf(tv("Bedroom TV", reachable = false)), bea to listOf(tv("Kitchen TV"), again))

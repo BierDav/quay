@@ -501,7 +501,9 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     private fun WatchPlace.deviceOrThrow() = device?.takeIf { reachable }
-        ?: throw AssistantError.DEVICE_UNREACHABLE.because("$name can't play now. ${whyUnreachable().orEmpty()}")
+        ?: throw AssistantError.DEVICE_UNREACHABLE.because(
+            "$name can't play now. ${whyUnreachable().orEmpty()}" + if (profiles().size > 1) ASK_FOR_OTHERS else "",
+        )
 
     /** The place called [text]; null for this phone. */
     private suspend fun placeCalled(text: String, store: ProfileSyncStore): WatchPlace? {
@@ -707,6 +709,8 @@ internal class Assistant(private val app: QuayApplication) {
 
     private companion object {
         const val OFFLINE = "This phone has no connection to the Quay server."
+        const val ASK_FOR_OTHERS =
+            " Another profile may have one that can be reached: listDevices shows it. Ask before you use it."
         const val MILLIS = 1_000L
         const val TABLET_WIDTH_DP = 600
         const val SEEK_SLACK_SECONDS = 5.0
