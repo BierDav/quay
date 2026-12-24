@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
@@ -102,6 +104,10 @@ func TestFragmentUploadRetriesAfterFFmpegIsKilled(t *testing.T) {
 	// Run the real FFmpeg, with a one-shot SIGKILL on the selected request.
 	marker := filepath.Join(dir, "kill-next-ffmpeg")
 	script := `#!/bin/sh
+if [ -f "$QUAY_TEST_KILL_FFMPEG.hang" ]; then
+  mv "$QUAY_TEST_KILL_FFMPEG.hang" "$QUAY_TEST_KILL_FFMPEG.hanging"
+  exec sleep 60
+fi
 if [ -f "$QUAY_TEST_KILL_FFMPEG" ]; then
   rm "$QUAY_TEST_KILL_FFMPEG"
   exec 3<&0
@@ -166,6 +172,26 @@ exec "$QUAY_TEST_REAL_FFMPEG" "$@"
 	if after := f.streamText(t, playback, "main.m3u8"); after != before {
 		t.Fatalf("a failed batch changed the committed playlist:\n%s", after)
 	}
+
+	// A client that goes away is no failure of the server's.
+	if writeErr := os.WriteFile(marker+".hang", nil, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	request, leave := context.WithCancel(f.ctx)
+	defer leave()
+	go func() {
+		for request.Err() == nil {
+			if _, statErr := os.Stat(marker + ".hanging"); statErr == nil {
+				leave()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	_, err = f.service.Append(request, video.ID, f.profile, int64(boundaries[1]), int64(boundaries[2]-boundaries[1]), bytes.NewReader(data[boundaries[1]:boundaries[2]]))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("upload of a client that went away = %v, want context.Canceled", err)
+	}
+
 	for i := 1; i < len(boundaries)-1; i++ {
 		if appendErr := appendRange(boundaries[i], boundaries[i+1]); appendErr != nil {
 			t.Fatal(appendErr)
