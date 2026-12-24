@@ -181,6 +181,10 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 		playable := checkpoint.Media["main.m3u8"].Seconds
 		return q.RecordFragmentReadiness(ctx, sqlcgen.RecordFragmentReadinessParams{ID: video.ID, PlayableSeconds: &playable})
 	})
+	if err != nil && ctx.Err() != nil {
+		// A client that went away, or the timeout, ends FFmpeg, which then only reports the signal.
+		err = errors.Join(ctx.Err(), err)
+	}
 	return video, err
 }
 

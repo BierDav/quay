@@ -225,12 +225,24 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		return shutdown(context.WithoutCancel(ctx), srv, 15*time.Second, logger)
 	case serveErr := <-errCh:
 		return serveErr
 	}
+}
+
+// shutdown lets open requests finish for up to grace, then ends them. A rollout
+// can meet a long upload or download any time: its client goes on with the new
+// server, so that is no failure.
+func shutdown(ctx context.Context, srv *http.Server, grace time.Duration, logger *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(ctx, grace)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		logger.Warn("ended requests that were still open at shutdown")
+		return srv.Close()
+	}
+	return err
 }
 
 // clientTelemetry is where the apps report, or nil when no app has a Sentry project.
