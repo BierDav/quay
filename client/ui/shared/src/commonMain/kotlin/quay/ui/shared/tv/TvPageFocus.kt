@@ -135,7 +135,13 @@ internal fun TvPageFocus(
     val host = LocalTvFocusHost.current
     var arrivedBefore by remember { mutableStateOf(false) }
     val holds by rememberUpdatedState(holdsFocus)
-    val restore: () -> Boolean = remember { { memory.last?.enter() == true || group.enter() } }
+    val restore: () -> Boolean = remember(host) {
+        {
+            // The page places the focus now, not the remote.
+            host?.goesUp = false
+            memory.last?.enter() == true || group.enter()
+        }
+    }
     LaunchedEffect(settled) {
         when {
             !settled -> Unit

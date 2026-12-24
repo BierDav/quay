@@ -92,6 +92,7 @@ import quay.ui.shared.pageSides
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvPageTop
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -249,7 +250,7 @@ internal fun HeroPager(
     }
 
     Box(
-        modifier = modifier.fillMaxWidth().height(height).clipToBounds().testTag(HOME_HERO_TAG)
+        modifier = modifier.fillMaxWidth().height(height).clipToBounds().testTag(HOME_HERO_TAG).tvPageTop()
             .onFocusChanged { focusInside = it.hasFocus }
             .then(if (count > 1) Modifier.wheelTurns(pagerState, rtl) { turn(it) } else Modifier),
     ) {
