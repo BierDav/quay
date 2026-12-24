@@ -87,6 +87,7 @@ func fragmentPrefix(id uuid.UUID) string { return videoPrefix(id) + "/fragments"
 // appendFragments commits the tus offset and visible playlists together after
 // storing all referenced HLS objects. A failed FFmpeg run leaves both unchanged.
 func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offset, length int64, source io.Reader) (sqlcgen.Video, error) {
+	request := ctx
 	ctx, cancel := context.WithTimeout(ctx, fragmentBatchTimeout)
 	defer cancel()
 	err := s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
@@ -181,6 +182,10 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 		playable := checkpoint.Media["main.m3u8"].Seconds
 		return q.RecordFragmentReadiness(ctx, sqlcgen.RecordFragmentReadinessParams{ID: video.ID, PlayableSeconds: &playable})
 	})
+	if err != nil && request.Err() != nil {
+		// A client that went away ends FFmpeg too, which then only reports the signal.
+		err = errors.Join(request.Err(), err)
+	}
 	return video, err
 }
 
