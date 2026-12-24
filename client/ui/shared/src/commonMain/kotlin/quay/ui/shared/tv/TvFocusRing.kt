@@ -49,8 +49,9 @@ private const val FULL_SCREEN_SHARE = 0.99f
 
 /**
  * After a key press the ring follows focus every frame until it has held still for [SETTLE_FRAMES] frames, for at
- * most [AWAKE_FRAMES] (a second at 60 Hz); otherwise it looks every [IDLE_LOOK_MS]. Each frame it asks for is a frame
- * the TV draws whole, so it asks for no more than it needs.
+ * most [AWAKE_FRAMES] (a second at 60 Hz); otherwise it looks every [IDLE_LOOK_MS], and not at all while the item shows
+ * focus itself ([TvFocusHost.ownFocus]). Each frame it asks for is a frame the TV's browser draws whole, so it asks for
+ * no more than it needs.
  */
 private const val SETTLE_FRAMES = 6
 private const val AWAKE_FRAMES = 60
@@ -128,7 +129,13 @@ internal class FocusRing(private val host: TvFocusHost) {
                     }
                 }
             }
-            glide = withTimeoutOrNull(IDLE_LOOK_MS) { wakes.receive() } ?: false
+            // Under a menu or a dialog there is no ring to place, and theirs looks already: two that take turns would keep
+            // a slow TV drawing without a pause.
+            glide = if (host.ownFocus > 0) {
+                wakes.receive()
+            } else {
+                withTimeoutOrNull(IDLE_LOOK_MS) { wakes.receive() } ?: false
+            }
         }
     }
 
