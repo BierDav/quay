@@ -176,11 +176,15 @@ internal static class Program
         Shows("signed in");
         Rest();
         See("sign-in-6-picked");
-        Check("the server's Sentry gets pictures of the pages", Wait(() => Pictures().Length > 0));
-        For(10); // the last of them
-        Keep("sign-in");
-        Check($"... of which none was taken while the code showed: {string.Join(" ", Pictures().Select(p => p.Time - codeFrom))}, of {codeTo - codeFrom} ms",
-            !Pictures().Any(p => p.Time >= codeFrom && p.Time <= codeTo));
+        // The versions up to 0.4.0 take none.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER")))
+        {
+            Check("the server's Sentry gets pictures of the pages", Wait(() => Pictures().Length > 0));
+            For(10); // the last of them
+            Keep("sign-in");
+            Check($"... of which none was taken while the code showed: {string.Join(" ", Pictures().Select(p => p.Time - codeFrom))}, of {codeTo - codeFrom} ms",
+                !Pictures().Any(p => p.Time >= codeFrom && p.Time <= codeTo));
+        }
         Press(RemoteKey.Back);
         Check("Back leaves the app from Home", Host.Exited);
     }
