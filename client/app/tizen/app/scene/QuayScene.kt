@@ -146,7 +146,7 @@ private class QuayApplication(env: SceneEnvironment) {
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Throwable,
         ) {
-            reports?.failed(e, how = "start")
+            reports?.failedToStart(e)
             throw e
         }
     }

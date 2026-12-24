@@ -25,8 +25,18 @@ class GuardedContent(
     private val pages: (failed: (Throwable) -> Unit) -> SkiaContent,
     private val sorry: (error: Throwable, again: () -> Unit) -> SkiaContent,
     private val heard: (event: Int) -> Unit = {},
-    private val report: (Throwable) -> Unit = {},
+    report: (Throwable) -> Unit = {},
 ) : SkiaContent {
+    /** An error in the report itself must not reach the host in place of the error page. */
+    private val report: (Throwable) -> Unit = { error ->
+        try {
+            report(error)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Throwable,
+        ) {
+            host.log(LOG_ERROR, "quay: ${e::class.simpleName} while reporting an error")
+        }
+    }
     private var width = 0
     private var height = 0
     private var density = 1f
@@ -55,7 +65,7 @@ class GuardedContent(
 
     private fun fail(error: Throwable) {
         val first = failure == null
-        // Before the report: whatever becomes of that, the error page has to show.
+        // Before the report, which takes its time: the error page can show meanwhile.
         if (first) failure = error
         report(error)
         if (!first) return

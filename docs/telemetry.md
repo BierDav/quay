@@ -64,16 +64,17 @@ metrics and issues above, and errors:
 - **An error in a page or in the background**, after which the app goes on
   (level `error`; the mechanism says what caught it). It is reported once per
   run, by its type and place, and at most 20 are.
-- **One that ends the app** (level `fatal`), always: it is written down first
-  and sent by the next start. That also holds for the TV host, which has a .NET
+- **One that ends the app or its start** (level `fatal`): it is written down
+  first and sent by the next start. That also holds for the TV host, which has a .NET
   of its own.
 
 Reports wait as files in the app's data folder, in a folder for the Sentry
 project they go to: at most 40 of up to 32 KB. When there are too many, playback
 goes first and what ended the app last. An error with a longer way to it has
 fewer calls. Sending starts 20 seconds after the start, except for what ended
-the app the last time, which goes at once: the app may end soon again. After a
-failure the next try comes 10 minutes later. The folder exists only while the
+the app or its start the last time, which goes at once: the app may end soon
+again. After a failure the next try comes 10 minutes later, but 20 seconds after
+the start if it was that first one. The folder exists only while the
 server names a Sentry project for the TV; without it nothing is kept, and what
 waits for another project is deleted.
 
@@ -87,6 +88,11 @@ What it does not report:
 - errors that a library keeps to itself, such as those PowerSync only logs, and
   those of a view model's own scope. Home's is the only one, and
   `ReportingLibrary` reports what it reads; a new one needs the same
+- a part of a long list, such as the library or the watchlist, that can't be
+  read: Paging keeps the error as the list's state, which only the shared pages
+  see
+- errors of the graphics (Skia, OpenGL) outside `GuardedContent`: the TV only
+  shows them
 - the last metric when the app ends in that moment, such as a stall of the film
   that was playing: it is written down off the caller's thread
 
@@ -124,6 +130,7 @@ A stream's URL contains the token that opens it, and errors like to quote URLs.
 (`Redact.kt`, `telemetry.mjs`, `server/internal/telemetry`); change all three
 together.
 
-The TV app also takes the values of JSON keys such as `token`, `code`,
-`password` and `secret` out of an error's message, since exceptions may quote an
-answer (`SentryEnvelope.kt`).
+The TV app also takes the values of the API's secret JSON keys (`token`,
+`pollToken`, `code`, `codeVerifier`, `password`) out of errors, since exceptions
+may quote an answer, and all that kotlinx.serialization quotes of one
+(`SentryEnvelope.kt`). A new secret in the API needs its name there.

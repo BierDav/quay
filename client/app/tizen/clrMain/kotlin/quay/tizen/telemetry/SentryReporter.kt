@@ -78,7 +78,7 @@ internal class SentryReporter(
     }
 
     private val sending = scope.launch {
-        whateverHappens { queue.takeHostCrash()?.let(::keepHostCrash) }
+        whateverHappens { queue.takeHostCrash(::keepHostCrash) }
         send(queue.all(ReportKind.FATAL))
         delay(times.first)
         for (go in toSend) {
@@ -86,12 +86,13 @@ internal class SentryReporter(
         }
     }
 
-    private fun keepHostCrash(lines: List<String>) {
+    private fun keepHostCrash(lines: List<String>): Boolean {
         val now = DateTimeOffset.UtcNow
         val written = lines[0].toLongOrNull()?.takeIf { it in 0..now.ToUnixTimeMilliseconds() } ?: now.ToUnixTimeMilliseconds()
         val calls = lines.drop(HOST_LINES).map { it.trim() }.filter { it.startsWith("at ") }
         val error = ReportedException(lines[1], lines.getOrNull(2).orEmpty(), calls)
-        queue.add(envelopes.failure(DateTimeOffset.FromUnixTimeMilliseconds(written), listOf(error), how = null, account = null), ReportKind.FATAL)
+        val at = DateTimeOffset.FromUnixTimeMilliseconds(written)
+        return queue.add(envelopes.failure(at, listOf(error), how = null, "fatal", account = null), ReportKind.FATAL)
     }
 
     override fun distribution(name: String, value: Double, unit: String, attributes: Map<String, Any>) {
@@ -110,12 +111,14 @@ internal class SentryReporter(
      * Keeps [error] before it returns, because the app may end next. One that something caught is kept once, by its type and place, and
      * only so many are; one that ends the app always is.
      *
-     * @param how what caught it, or null if nothing did and it ends the app
+     * @param how what caught it, or null if nothing did
+     * @param ends whether it ends the app or its start, so that it goes first at the next one
      */
-    fun failed(error: Throwable, how: String?) = whateverHappens {
+    fun failed(error: Throwable, how: String?, ends: Boolean) = whateverHappens {
         val chain = reported(error)
         if (how == null || isNew(chain)) {
-            queue.add(envelopes.failure(DateTimeOffset.UtcNow, chain, how, account), if (how == null) ReportKind.FATAL else ReportKind.ERROR)
+            val report = envelopes.failure(DateTimeOffset.UtcNow, chain, how, if (ends) "fatal" else "error", account)
+            queue.add(report, if (ends) ReportKind.FATAL else ReportKind.ERROR)
             toSend.trySend(Unit)
         }
     }

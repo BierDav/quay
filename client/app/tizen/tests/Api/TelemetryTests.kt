@@ -4,6 +4,7 @@ import System.IO.Directory
 import System.IO.File
 import System.IO.Path
 import System.IO.SearchOption
+import System.Threading.ManualResetEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +30,10 @@ import kotlin.time.TimeSource
 
 private val AT_ONCE = SendTimes(first = 0.milliseconds, again = 200.milliseconds)
 private val NEVER = SendTimes(first = 60.minutes)
+
+/** Late enough to do something before, and soon enough to wait for that nothing is sent. */
+private val SOON = SendTimes(first = 3_000.milliseconds, again = 200.milliseconds)
+private val AFTER_SOON = 4_000.milliseconds
 
 /** One run of the app: its reports, with whoever [tv] signs in. */
 private suspend fun reporting(dir: String, times: SendTimes = AT_ONCE, tv: Tv? = null, body: suspend (TizenTelemetry) -> Unit) =
@@ -190,6 +195,7 @@ internal fun telemetryTests() {
             }
             val next = nextStart(dir)
             FakeSentry.CrashHost(next)
+            assertEquals(2, waiting(next), "reports with the host's")
             val asked = server.RequestCount("getClientConfig")
             // At once, also when everything else waits: it may end soon again.
             reporting(next, NEVER) {
@@ -276,10 +282,12 @@ internal fun telemetryTests() {
                     val next = nextStart(dir)
                     val old = project(next)
                     server.SentryDsn = second.Dsn
-                    reporting(next, NEVER, tv) {
+                    reporting(next, SOON, tv) {
                         until("the second is in use") { Directory.Exists(folder(next)) && Directory.GetDirectories(folder(next)).any { it != old } }
                         assertEquals(false, Directory.Exists(old), "the first one's folder")
                         assertEquals(0, waiting(next), "reports")
+                        delay(AFTER_SOON)
+                        assertEquals(0, first.Requests, "what the first got")
                     }
                     until("the second is saved") {
                         val saved: String = File.ReadAllText(Path.Combine(next, "telemetry.json"))
@@ -291,7 +299,9 @@ internal fun telemetryTests() {
                     val last = nextStart(next)
                     Directory.CreateDirectory(Path.Combine(folder(last), "first"))
                     File.WriteAllText(Path.Combine(folder(last), "first", "1.fatal"), "old")
+                    // The host can't know whose folder is whose.
                     FakeSentry.CrashHost(last)
+                    assertEquals(1, waiting(last), "files with two folders")
                     reporting(last) { telemetry ->
                         assertEquals(false, Directory.Exists(Path.Combine(folder(last), "first")), "a folder that was left")
                         telemetry.failed(lost(), how = "new")
@@ -319,17 +329,25 @@ internal fun telemetryTests() {
                         otherTv.auth.start()
                         otherTv.signInByPhone()
                         val states = MutableStateFlow(tv.auth.state.value)
-                        reporting(dir, NEVER, states) { telemetry ->
+                        reporting(dir, SOON, states) { telemetry ->
                             untilInUse(dir)
                             val old = project(dir)
                             telemetry.failed(lost(), how = "old")
                             assertEquals(1, waiting(dir), "reports")
+                            val late = Late()
+                            Telemetry.problem("late", "title", mapOf("value" to late))
+                            late.untilAsked()
                             states.value = otherTv.auth.state.value
                             until("the other server's Sentry is in use") {
                                 Directory.Exists(folder(dir)) && Directory.GetDirectories(folder(dir)).any { it != old }
                             }
                             assertEquals(false, Directory.Exists(old), "the first one's folder")
                             assertEquals(0, waiting(dir), "reports")
+                            // As if the folder couldn't have been deleted, while a report was being written.
+                            Directory.CreateDirectory(old)
+                            late.goOn()
+                            delay(AFTER_SOON)
+                            assertEquals(0, waiting(dir), "reports that were too late")
                         }
                     }
                 }
@@ -417,6 +435,26 @@ internal fun telemetryTests() {
             }
         }
     }
+    test("what the app can't start with is sent at once by its next start") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, NEVER, tv) { telemetry ->
+                    untilInUse(dir)
+                    telemetry.failedToStart(lost())
+                    assertEquals(1, waiting(dir), "reports when the start failed")
+                }
+            }
+            reporting(nextStart(dir), NEVER) {
+                until("it arrives") { sentry.Items("event").size == 1 }
+                val event = sentry.item("event")
+                assertEquals("fatal", event.at("level"))
+                val error = event.getValue("exception").jsonObject.getValue("values").jsonArray.last().jsonObject
+                assertEquals("start", error.at("mechanism", "type"))
+            }
+        }
+    }
     test("a report that can't be written doesn't end the ones after it") { dir ->
         withSentry { server, sentry ->
             withTv(server, dir) { tv ->
@@ -440,12 +478,27 @@ internal fun telemetryTests() {
                 tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
-                    val quoted = """{"token": "SECRET\"SECRET", "loginCode":"SECRET","title":"kept","body":"{\"password\":\"SECRET\"}","clientSecret":"SECRET"""
+                    val quoted = listOf(
+                        """{"token": "SECRET\"SECRET", "title":"kept 1","body":"{\"password\":\"SECRET\"}","pollToken":"SECRET""",
+                        """.....code":"SECRET", "statusCode":"kept 2", "videoCodec":"kept 3", "code":"PSYNC_S2103"}""",
+                        """.....codeVerifier" : "SECRET"}""",
+                        // Lines like these look like calls.
+                        "at https://quay.example/stream/SECRET/x.m3u8?token=SECRET",
+                        """at line 1 {"token":"SECRET"}""",
+                    ).joinToString("\n")
                     telemetry.failed(IllegalStateException(quoted), how = "background")
-                    until("it arrives") { sentry.Items("event").size == 1 }
+                    // As kotlinx.serialization quotes an answer: the end of a secret without its name.
+                    val answer = """{"title":"${"x".repeat(200)}","token":"${"SECRET".repeat(20)}"oops}"""
+                    val unreadable = assertFails { Json.parseToJsonElement(answer) }
+                    val message: String = unreadable.message.orEmpty()
+                    if ("SECRET" !in message) throw AssertionError("Nothing to leave out: $message")
+                    telemetry.failed(unreadable, how = "background")
+                    until("both arrive") { sentry.Items("event").size == 2 }
                     val all: String = sentry.All
                     if ("SECRET" in all) throw AssertionError("A secret was sent: $all")
-                    if ("kept" !in all) throw AssertionError("Too much was left out: $all")
+                    for (kept in listOf("kept 1", "kept 2", "kept 3", "PSYNC_S2103", "x.m3u8")) {
+                        if (kept !in all) throw AssertionError("Too much was left out: $kept in $all")
+                    }
                 }
             }
         }
@@ -506,6 +559,24 @@ internal fun endByError(dir: String) {
     val telemetry = TizenTelemetry(dir, "0.4.0", CoroutineScope(SupervisorJob() + Dispatchers.Default), NEVER)
     telemetry.startSaved()
     FakeSentry.EndByError(telemetry::crashed)
+}
+
+/** Holds the report that it is in up until [goOn]. */
+private class Late {
+    private val asked = ManualResetEvent(false)
+    private val go = ManualResetEvent(false)
+
+    suspend fun untilAsked() = until("the report is being written") { asked.WaitOne(0) }
+
+    fun goOn() {
+        go.Set()
+    }
+
+    override fun toString(): String {
+        asked.Set()
+        go.WaitOne()
+        return "late"
+    }
 }
 
 private class Unprintable {
