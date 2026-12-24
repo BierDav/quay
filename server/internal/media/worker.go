@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -742,10 +743,12 @@ func remuxSource(
 		go telemetry.Guarded(func() { defer close(done); live.run(liveCtx) })()
 		stopLive = func() { cancel(); <-done }
 	}
+	var messages outputEnd
+	command.Stderr = &messages
 	packageErr := runFFmpeg(command, report)
 	stopLive()
 	if packageErr != nil {
-		return errors.New("ffmpeg could not package the staged video")
+		return fmt.Errorf("ffmpeg could not package the staged video: %w: %s", packageErr, &messages)
 	}
 	if err := completePackage(ctx, dir, out, audio, fallback); err != nil {
 		return err
@@ -818,6 +821,34 @@ func runFFmpeg(command *exec.Cmd, report func(float64)) error {
 	}
 	readFFmpegProgress(stdout, report)
 	return command.Wait()
+}
+
+// outputEnd keeps the end of what a command writes, which says why it failed.
+type outputEnd struct{ text []byte }
+
+// outputEndSize is enough for FFmpeg's last few messages.
+const outputEndSize = 1 << 10
+
+func (o *outputEnd) Write(p []byte) (int, error) {
+	o.text = append(o.text, p...)
+	if extra := len(o.text) - outputEndSize; extra > 0 {
+		o.text = append(o.text[:0], o.text[extra:]...)
+	}
+	return len(p), nil
+}
+
+// urlQuery is the part of a private S3 URL that opens it.
+var urlQuery = regexp.MustCompile(`(https?://[^\s?'"]*)\?[^\s'"]*`)
+
+// String leaves out the signatures of URLs, because errors are logged and
+// reported. The first line can be cut off anywhere, even within a URL, so a
+// full buffer goes without it.
+func (o *outputEnd) String() string {
+	text := string(o.text)
+	if len(o.text) == outputEndSize {
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	return urlQuery.ReplaceAllString(strings.TrimSpace(text), "$1")
 }
 
 func dirOpener(dir string) packageOpener {
