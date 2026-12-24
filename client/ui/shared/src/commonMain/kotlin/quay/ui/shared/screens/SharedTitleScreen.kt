@@ -182,6 +182,7 @@ import quay.ui.shared.tv.TvRingFrame
 import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvInitialFocus
 import quay.ui.shared.tv.tvMenuItem
+import quay.ui.shared.tv.tvPageTop
 import quay.ui.shared.tv.tvRingAround
 import quay.ui.shared.tv.tvRingFrame
 import quay.ui.shared.tv.tvRingShape
@@ -626,7 +627,8 @@ fun SharedTitleScreen(
                     IconButton(
                         onClick = onBack,
                         // It lies over the page, where a remote finds nothing below it: Down goes to the first item.
-                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content },
+                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content }
+                            .tvPageTop(under = listState),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
                     }
@@ -732,7 +734,7 @@ private fun TitleHero(
     val pageStart = page.calculateStartPadding(direction)
     val pageEnd = page.calculateEndPadding(direction)
     BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = if (wide) 560.dp else 480.dp).testTag(TITLE_HERO_TAG),
+        Modifier.fillMaxWidth().heightIn(min = if (wide) 560.dp else 480.dp).testTag(TITLE_HERO_TAG).tvPageTop(),
     ) {
         artwork?.let { TitleArtwork(it, Modifier.matchParentSize().heroScrim(scrim, background)) }
         if (summary != null) {

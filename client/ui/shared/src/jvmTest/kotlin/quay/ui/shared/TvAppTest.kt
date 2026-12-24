@@ -41,6 +41,7 @@ import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.tv.TV_WIDTH_DP
@@ -92,30 +93,39 @@ abstract class TvAppTest {
         Dispatchers.resetMain()
     }
 
-    /** The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. */
-    internal fun tvTest(width: Int, profiles: DeviceProfiles? = null, body: ComposeUiTest.() -> Unit) =
-        runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
-            val library = OfflineFirstLibraryRepository(store.session.database)
-            val session = QuaySession("Ada", "https://quay.test", store, library)
-            setContent {
-                QuayTheme {
-                    Surface {
-                        TvRemoteScope(remote, onExit = {}) {
-                            QuayApp(
-                                remember { HomeViewModel(library) },
-                                if (profiles == null) session else session.copy(profiles = profiles),
-                                platform,
-                                applyTheme = false,
-                                windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
-                            )
-                        }
+    /**
+     * The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. [uiState] is from the last run, whose
+     * page can begin [at] another item.
+     */
+    internal fun tvTest(
+        width: Int,
+        profiles: DeviceProfiles? = null,
+        uiState: UiStateKeeper? = null,
+        at: String = "Continue watching",
+        body: ComposeUiTest.() -> Unit,
+    ) = runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
+        val library = OfflineFirstLibraryRepository(store.session.database)
+        val session = QuaySession("Ada", "https://quay.test", store, library)
+        setContent {
+            QuayTheme {
+                Surface {
+                    TvRemoteScope(remote, onExit = {}) {
+                        QuayApp(
+                            remember { HomeViewModel(library) },
+                            if (profiles == null) session else session.copy(profiles = profiles),
+                            platform,
+                            applyTheme = false,
+                            uiState = uiState,
+                            windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
+                        )
                     }
                 }
             }
-            waitUntil("Home's button has focus", TIMEOUT_MS) { focusedLabel().startsWith("Continue watching") }
-            waitForIdle()
-            body()
         }
+        waitUntil("$at has focus", TIMEOUT_MS) { focusedLabel().startsWith(at) }
+        waitForIdle()
+        body()
+    }
 
     /** From Home to the page of the title it shows first. */
     internal fun ComposeUiTest.openTitle() {
