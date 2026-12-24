@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -46,9 +47,7 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
-import quay.ui.shared.tv.TvRingFrame
-import quay.ui.shared.tv.tvRingAround
-import quay.ui.shared.tv.tvRingFrame
+import quay.ui.shared.tv.tvRingShape
 
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
 internal const val LOCAL_WATCHLIST_SOURCE = "local:watchlist"
@@ -113,28 +112,26 @@ internal fun CategoryRowHeader(
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
 ) {
-    // The whole row takes the click and a TV remote's focus, but the remote's ring goes around what there is to see.
-    val ring = remember { TvRingFrame() }
-    val rowModifier = if (onSeeAll != null) {
-        // Nor does it light up on a TV: that would run under the rail, from one edge of the screen to the other.
-        val indication = LocalIndication.current.takeUnless { LocalTvMode.current }
-        modifier.fillMaxWidth().tvRingAround(ring)
+    val tv = LocalTvMode.current
+    val seeAll = if (onSeeAll != null) {
+        // On a TV the ring is enough: the highlight would end right at the letters.
+        val indication = LocalIndication.current.takeUnless { tv }
+        Modifier.tvRingShape(Dp.Infinity, padding = 0.dp, horizontalPadding = 10.dp)
             .clickable(interactionSource = null, indication = indication, onClick = onSeeAll)
     } else {
-        modifier.fillMaxWidth()
+        Modifier
     }
-    Box(rowModifier.padding(gutters(horizontalPadding - HeaderInset))) {
-        CategoryRowTitle(title, seeAll = onSeeAll != null, Modifier.tvRingFrame(ring))
-    }
-}
-
-/** Between the title of a row and the ends of the pill that a TV remote's ring makes around it. */
-private val HeaderInset = 10.dp
-
-@Composable
-private fun CategoryRowTitle(title: String, seeAll: Boolean, modifier: Modifier = Modifier) {
+    // The whole row takes a click, but a TV remote's focus is only on what there is to see. The middle of the whole
+    // row is the middle of the screen: Down from the first cards would pass it by, and from it lead to a card far off.
+    // It starts where the cards do, so that Left from the first one leads to the rail and not up here.
+    val row = modifier.fillMaxWidth()
+    val sides = Modifier.padding(gutters(horizontalPadding))
     Row(
-        modifier = modifier.padding(horizontal = HeaderInset, vertical = 2.dp),
+        modifier = if (tv) {
+            row.then(sides).wrapContentWidth(Alignment.Start).then(seeAll).padding(vertical = 2.dp)
+        } else {
+            row.then(seeAll).then(sides).padding(vertical = 2.dp)
+        },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -145,7 +142,7 @@ private fun CategoryRowTitle(title: String, seeAll: Boolean, modifier: Modifier 
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        if (seeAll) {
+        if (onSeeAll != null) {
             Box(
                 modifier = Modifier.size(28.dp)
                     .clip(CircleShape)

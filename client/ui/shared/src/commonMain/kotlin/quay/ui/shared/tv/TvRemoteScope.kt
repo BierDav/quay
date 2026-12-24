@@ -407,7 +407,9 @@ private class FocusRing(private val host: TvFocusHost) {
                 val round = minOf(item.width, item.height) <= ROUND_RING_MAX.toPx()
                 RingPlace(item, cornerOf(item, if (round) Dp.Infinity else RING_CORNER))
             } else {
-                val padded = around.inflate(frame.padding.toPx())
+                val x = frame.horizontalPadding.toPx()
+                val y = frame.verticalPadding.toPx()
+                val padded = Rect(around.left - x, around.top - y, around.right + x, around.bottom + y)
                 RingPlace(padded, cornerOf(padded, frame.corner))
             }
         }
