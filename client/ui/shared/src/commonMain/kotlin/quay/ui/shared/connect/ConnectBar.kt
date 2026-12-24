@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -64,6 +65,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
@@ -88,6 +91,9 @@ import quay.ui.resources.connect_this_device
 import quay.ui.resources.connect_through_hide
 import quay.ui.resources.connect_through_show
 import quay.ui.resources.connect_watch_on
+import quay.ui.shared.screens.rememberShimmer
+import quay.ui.shared.screens.shimmerBlock
+import quay.ui.shared.tv.LocalTvMode
 
 /**
  * The bar's content: the show's cover, what plays with its episode beside it, the device it plays on and
@@ -121,6 +127,7 @@ internal fun ConnectBar(
         ConnectCover(
             look,
             corner = sizes.coverCorner,
+            playing = playing != null,
             modifier = Modifier.height(sizes.cover).staggered(stagger[0]).then(
                 if (opens) {
                     Modifier.clip(RoundedCornerShape(sizes.coverCorner))
@@ -131,7 +138,12 @@ internal fun ConnectBar(
                 },
             ),
         ) {
-            IdleIcon(device.takeIf { playing == null }, look.tint.accent)
+            val icon = when {
+                playing == null -> device.kind.icon()
+                look.artwork != null || look.coming || opens -> null
+                else -> Icons.Rounded.Movie
+            }
+            CoverIcon(icon, look.tint.accent)
             OpenHint(opens)
         }
         Column(Modifier.weight(1f).staggered(stagger[1]), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -148,23 +160,21 @@ internal fun ConnectBar(
     }
 }
 
-/** Over the empty cover while nothing plays: the [device]'s icon in the accent; it fades as a cover takes over. */
+/** Over the empty cover, in the accent: the device's icon or a film's; it fades as a cover takes over. */
 @Composable
-private fun BoxScope.IdleIcon(device: ConnectDevice?, accent: Color) {
+private fun BoxScope.CoverIcon(icon: ImageVector?, accent: Color) {
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
-        targetState = device?.kind,
+        targetState = icon,
         modifier = Modifier.matchParentSize(),
         transitionSpec = { fadeIn(motion.defaultEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) },
         contentAlignment = Alignment.Center,
-        label = "idle-icon",
-    ) { kind ->
+        label = "cover-icon",
+    ) { shown ->
         // Its own box: the cover's size passes down as a fixed one, which would blow the icon up to fill it.
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (kind !=
-                null
-            ) {
-                Icon(kind.icon(), contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            if (shown != null) {
+                Icon(shown, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -337,18 +347,31 @@ internal fun TitleLine(title: String, subtitle: String?, modifier: Modifier = Mo
 }
 
 /**
- * The show's cover in a 16:9 frame, crossfading to the next title's and tinted while it loads, with [overlay]
- * drawn over it inside its corners.
+ * The show's cover in a 16:9 frame, crossfading to the next title's, with [overlay] drawn over it inside its corners.
+ * While something is [playing], a tile lighter than either of the bar's fills holds its place, shimmering as long as
+ * the cover may still come.
  */
 @Composable
 internal fun ConnectCover(
     look: ConnectLook,
     corner: Dp,
+    playing: Boolean,
     modifier: Modifier = Modifier,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(corner)).background(look.tint.progress)) {
-        Crossfade(look.artwork, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "cover") {
+    val motion = MaterialTheme.motionScheme
+    val tile by animateFloatAsState(if (playing) 1f else 0f, motion.defaultEffectsSpec(), label = "tile")
+    val fill = lerp(look.tint.progress, look.tint.tile, tile)
+    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(corner)).background(fill)) {
+        AnimatedVisibility(
+            // On a TV every frame costs a whole screen, so the tile keeps still there.
+            visible = look.coming && !LocalTvMode.current,
+            enter = fadeIn(motion.defaultEffectsSpec()),
+            exit = fadeOut(motion.defaultEffectsSpec()),
+        ) {
+            Box(Modifier.fillMaxSize().shimmerBlock(rememberShimmer(), Color.Transparent, look.tint.shimmer, 0.dp))
+        }
+        Crossfade(look.artwork, animationSpec = motion.defaultEffectsSpec(), label = "cover") {
             if (it != null) {
                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }

@@ -33,12 +33,13 @@ and fall back to the other, then to the original title.
 | `titles` | `id`, `kind` (`movie`/`show`), `tmdb_id`, `imdb_id`, `original_title`, `original_language`, `name`, `overview`, `tagline`, `genres`, `year`, `runtime_minutes`, `poster`, `backdrop`, `logo`, `status` (ended, returning), `fetched_at`, `added_at` | unique `(kind, tmdb_id)`. Only titles somebody added. |
 | `seasons` | `id`, `title_id`, `number`, `name`, `overview`, `poster`, `air_date` | season 0 holds specials |
 | `episodes` | `id`, `season_id`, `title_id`, `number`, `name`, `overview`, `still`, `air_date`, `runtime_minutes` | unique `(season_id, number)` |
-| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, HDR), `audio` and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
+| `videos` | `id`, `title_id`, `episode_id` (null for films), `state` (`uploading`, `queued`, `packaging`, `ready`, `failed`), `attempts`, `lease_until`, `size_bytes`, `received_bytes`, `live_packaging`, `duration_seconds`, `video` (codec, width, height, kind of HDR), `audio` (tracks with language, group, channels, Atmos) and `subtitles` (tracks with language), `error`, `uploaded_by`, `created_at` | at most one `ready` video per slot; a new one replaces the old once it is ready |
 | `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
+| `video_thumbnails` | `video_id`, `package_prefix`, `published_at`, `retry_at` | which package's thumbnails are in S3, or when to try again ([Thumbnails](#thumbnails)); not synced |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
-| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
+| `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `autoplay_next`, `skip_tools`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
 | `tokens` | `id`, `profile_id`, `kind` (`session`, `api`), `name`, `hash` (SHA-256), `created_at`, `last_used_at`, `expires_at` | sessions of the apps and API tokens, revocable |
 | `progress` | `id`, `profile_id`, `title_id`, `episode_id` (null for films), `position_seconds`, `duration_seconds`, `watched`, `updated_at` | unique `(profile_id, title_id, episode_id)` `NULLS NOT DISTINCT` |
 
@@ -65,7 +66,7 @@ codegen, and testing architecture.
 | Sign-in | `GET /auth/login`, `GET /auth/callback` (browser), `POST /v1/auth/pairings`, `POST /v1/auth/pairings/{poll,lookup,approve,deny}`, `GET /pair` (browser), `POST /v1/auth/token`, `DELETE /v1/auth/session`, `POST /v1/auth/sync-token`, `GET /.well-known/jwks.json` |
 | Profile | `GET /v1/me`, `PUT /v1/me/settings`, `GET`/`POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` |
 | Catalogue | `GET /v1/home` (continue watching, next up, recently added), `GET /v1/search` (TMDB), `POST /v1/titles` (add by TMDB or IMDb ID), `GET /v1/titles`, `GET`/`DELETE /v1/titles/{id}`, `GET /v1/titles/{id}/seasons/{number}` |
-| Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT /v1/videos/{id}/markers` |
+| Videos | `POST /v1/uploads`, `HEAD`/`PATCH /v1/uploads/{id}`, `GET`/`DELETE /v1/videos/{id}`, `POST /v1/videos/{id}/playback`, `PUT`/`DELETE /v1/videos/{id}/markers/{kind}`, `POST /v1/videos/{id}/markers/{kind}/contribution` |
 | People | `GET /v1/people/{id}` (in the library and on TMDB) |
 | Progress | `GET /v1/progress?since=`, `PUT /v1/progress` (one or many) |
 | Sync | `POST /v1/sync/upload` (PowerSync's upload queue) |
@@ -163,7 +164,7 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   uploads reserve the same amount again for the source stored in S3.
   Fragmented uploads reserve up to 128 MiB extra for the opening batches,
   capped at the declared upload size. Ready videos count at their actual
-  package size.
+  package size. A conversion to HEVC reserves the size of its new package.
   With the archive ([Archive](#archive)), packages already on Google Drive
   do not count: the worker evicts them from S3 to make room.
 - **Packaging while it uploads:** besides the queue, every worker packages
@@ -205,13 +206,20 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   `ffprobe` and `ffmpeg` read the upload with range requests from S3 (the
   chunks served on the loopback interface, or a short-lived internal S3 URL
   for an upload from before chunks), so the worker's scratch only holds the
-  output.
+  output. A segment's space there is given back as soon as it is stored, so a
+  film may be larger than the scratch volume.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
-  and Dolby Vision metadata kept). Anything else is encoded to H.264
+  metadata kept). FFmpeg 5.1 does not signal Dolby Vision in HLS segments, so
+  such a film plays its HDR10 or HLG base layer. Anything else is encoded to
+  H.264
   (`libx264 -crf 20`), which should be rare. Every video also gets a 720p
   H.264 rendition (about 3 Mbit/s, SDR) for weak connections; HLS players
   switch between the two by bandwidth. It costs about a tenth more storage
-  and some minutes of CPU per film.
+  and some minutes of CPU per film. A converter later replaces
+  both ([Conversion to HEVC](#conversion-to-hevc)). `videos.video` records the kind of HDR a
+  player gets (`hdr10`, `hlg`, `dolby_vision`), read from the finished init
+  segment. `quay fill-hdr [-dry-run]` does that for packages from before it
+  was recorded.
 - **Black bars:** Quay looks for black bars burned into the picture, such
   as a 2.39:1 film letterboxed in a 16:9 frame or a pillarboxed 4:3 show.
   Before publishing, Quay samples keyframes from the opening,
@@ -260,15 +268,28 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
     when needed. The archive then copies it anew.
 - **Audio:** every track in every language is kept, each as HLS alternate
   renditions with its language and name, in two groups:
-  - `stereo`: AAC for every track (copied if it already is AAC, otherwise
-    downmixed to stereo AAC); every device plays it.
-  - `surround`: the original multichannel track. AC-3 and E-AC-3 are copied;
-    DTS, DTS-HD, TrueHD and others become E-AC-3 with the same channels,
-    since HLS players do not take them. TrueHD's Atmos does not survive
-    that; Atmos in E-AC-3 does.
+  - `stereo` (`audio-N.m3u8`): AAC for every track, copied if it already is
+    stereo AAC, otherwise downmixed; every device plays it.
+  - `surround` (`ac3-N.m3u8`, `eac3-N.m3u8`): tracks with more than two
+    channels. AC-3 and E-AC-3 are copied, up to 7.1. DTS, DTS-HD, DTS:X,
+    TrueHD and others become E-AC-3 at 640 kbit/s with up to 5.1 channels,
+    the most FFmpeg encodes, since HLS players do not take them. Atmos in
+    E-AC-3 survives as it is; Atmos in TrueHD and DTS:X objects do not.
 
-  Variants pair the video with either group, so a TV with a receiver plays
-  surround and a phone plays stereo.
+  `videos.audio` lists what is stored, with a track in both groups if it has
+  both, and says `atmos` where the packaged frames carry it (E-AC-3's joint
+  object coding). Quay writes the master playlist of a package with surround
+  sound itself: every video rendition with either group, `BANDWIDTH` measured
+  for each, `CHANNELS="6"` or `"16/JOC"` (the number of sound objects), and
+  Atmos in the init segment's `dec3` box, which FFmpeg 5.1 leaves out. A track
+  without surround sound is in both groups with its stereo playlist, so every
+  language is there whichever a player takes. Packages from before this have
+  one group without a name and stay as they are: to get their surround sound,
+  the original has to be uploaded again.
+
+  A surround track adds 200-350 MB an hour (448-768 kbit/s), beside 72 MB for
+  its stereo version. Which one plays is up to the app
+  ([Surround sound](#surround-sound)).
 - **Subtitles:** every track is kept, with language and the forced flag.
   Text subtitles (SRT, ASS, mov_text) become WebVTT (ASS loses its styling).
   Picture subtitles (PGS from Blu-rays, VobSub from DVDs) are read with
@@ -282,14 +303,75 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   (segments first, the master playlist last), marks the video `ready`,
   deletes the upload's chunks and an older video of the slot, and sets the
   skip markers ([Skip markers](#skip-markers)).
-- **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the archive
-  pack and the row; the slot stays.
+- **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the
+  thumbnails, the archive pack and the row; the slot stays.
+
+### Thumbnails
+
+The seek bar shows small pictures of the video. The worker makes them once a
+video is ready, the most recently played or added first, so the library's
+older videos get theirs in the background.
+
+- **Pictures:** the first keyframe of segments at least 5 s apart, 320 px on
+  the longer side, from the smaller rendition where there is one. The start
+  of a segment (256 KB) holds it nearly always, so the worker reads only that,
+  from S3 or, for an evicted package, from Drive.
+- **Files:** sheets of 5 × 5 pictures (`thumbnails-000.jpg`, …) and a WebVTT
+  index, `thumbnails.vtt`, whose cues name a sheet and the part of it
+  (`thumbnails-000.jpg#xywh=320,0,320,180`), as web players know it. They
+  lie in S3 under `thumbnails/<video id>/<attempt>/`, outside the package,
+  so they stay when it is evicted.
+- **Served** as `/stream/<token>/thumbnails.vtt` beside the playlists. A
+  player that finds none (a package still being made, an older server) shows
+  the time alone; downloads and trailers have none either.
+- **Limits:** a video that fails is tried again after a day. HDR pictures are
+  not tone-mapped, so they look flat.
+
+## Conversion to HEVC
+
+Packaging is made for speed: an upload plays while it arrives. A `quay worker`
+with `QUAY_WORKER_ROLE=convert` then makes finished uploads small, one at a
+time, on a graphics chip (`QUAY_VAAPI_DEVICE`, VA-API) or, without one, with
+libx265 on the processor.
+
+- **Queue:** a trigger adds a row to `video_conversions` when a video becomes
+  ready. Videos from before that migration have none and stay as they are.
+  Jobs have leases like packaging; three failures leave the video as it is.
+  The `all` worker ends an attempt whose converter died and deletes its files.
+- **Room:** S3 holds both packages until the swap. Once the new one is made, the
+  converter reserves its size within `QUAY_STORAGE_LIMIT`. If it must, it waits
+  up to three days until uploads finish and packages are archived; other videos
+  wait behind it. One that does not fit even then leaves the video as it is.
+- **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
+  3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
+  source's bitrate. HEVC is copied, so HDR10 stays as it is and Dolby Vision
+  keeps what packaging left of it, its HDR10 or HLG base layer.
+- **Small rendition:** 720p HEVC with about 1 Mbit/s, in ten bits and HDR when
+  the source is. Players do not switch between codecs, or between HDR and SDR,
+  so it always has those of the full picture. Dolby Vision profile 5 gets none.
+- **Scaling:** the chip skips pixels when it shrinks a picture a lot, so it only
+  brings 4K down to 1080p and the processor does the rest. In a test with one
+  clip that raised the VMAF score of the 720p picture from 74 to 88.
+- **Check:** both renditions must have as many pictures as the source and decode
+  without an error, picture and sound must last as long as in the old package's
+  files, and no track or kind of HDR may be missing. The old playlists are no
+  measure: those of a fragmented upload can list seconds less than a film lasts.
+  Only then does the new package replace the old one, like after `trim-bars`,
+  and not while a profile is watching the video (for at most four hours). A
+  player that still holds the old link asks for a new one and resumes. A
+  download running at that moment stops and has to be started again.
+- **Browsers** without an HEVC decoder cannot play converted videos; the web
+  app says so.
 
 ## Archive
 
 With `QUAY_DRIVE_*` set, every package also goes to Google Drive, and S3
-becomes a cache of the packages played most recently, within
-`QUAY_STORAGE_LIMIT`. Drive has terabytes; the cluster's disks do not.
+becomes a cache of the packages played most recently. Drive has terabytes;
+the cluster's disks do not. `QUAY_STORAGE_LIMIT` bounds packages, uploads and
+conversions together, and so the largest upload: all of it for a fragmented one,
+half for an ordinary one. `QUAY_CACHE_LIMIT` bounds the archived packages alone,
+so that the room for a large upload stays free until one arrives. A package
+larger than the cache leaves S3 once it is archived and plays from Drive.
 
 ```
 ready package in S3 ── worker ──► Drive: <video id>.pack (files back to back)
@@ -309,10 +391,11 @@ playback of an evicted package ── each file is a ranged read of the pack
   (`supportsAllDrives`, an OAuth refresh token), about 0.5-2 s to the first
   byte and a 6 s segment in 2-3 s. Through rclone's union and `serve s3`
   the same read took 11-36 s, too slow for playback.
-- **Evict:** whenever cached packages and unfinished upload reservations
-  exceed the limit, the worker deletes the archived package played
-  longest ago from S3. Packages not archived yet are never evicted; they
-  still count against the limit for new uploads.
+- **Evict:** whenever archived packages exceed the cache limit, or packages,
+  unfinished uploads and conversions the storage limit, the worker deletes the
+  archived package played longest ago from S3, but first one that is larger
+  than the cache. Packages not archived yet are never evicted; they still count
+  against the limit for new uploads.
 - **Play:** `POST /v1/videos/{id}/playback` marks the package played. If it
   is evicted, `/stream` serves each file as a ranged read of the pack (the
   player's `Range` maps into it) and the worker restores the package to S3
@@ -380,6 +463,41 @@ S3 is never reachable from outside, so Quay serves the files itself.
    rendition from a timeout with under 10 s buffered until none happened for
    20 s and 20 s are buffered (`StreamBandwidth.m`).
 
+### Surround sound
+
+`master.m3u8` lists stereo sound only, as every app before surround sound, and
+every Cast device, expects. An app that can play more asks for it:
+`?surround=true` lists both groups, `?surround=only` just the variants with
+the surround group. Players choose the picture by bandwidth but not the
+sound: AVPlayer and hls.js settle on a group when they open a stream. So the
+apps ask only where the connection carries it, from 5 Mbit/s
+(`SURROUND_BANDWIDTH`). Below that a surround track delays the start by many
+seconds (AVPlayer at 2.3 Mbit/s: 11 s instead of 3 s) or stalls a connection
+that plays the 720p rendition in stereo well. A connection nobody measured
+yet counts as fast enough.
+
+- **Android and Android TV** ask when the device decodes AC-3 or E-AC-3 or
+  passes it on over HDMI. Media3 picks the surround version of a track where
+  the output has a use for it, and stereo otherwise.
+  `SurroundPlaylistParserFactory` tells it each track's codec from the name of
+  its playlist, as HLS states codecs only for a whole variant. Once Media3
+  measures a slow connection, the video goes on in stereo; so it does at any
+  speed but the normal one, which a receiver cannot change.
+- **The Mac** always decodes it. It remembers how fast the last video
+  streamed and whether requests timed out, and opens the next one accordingly.
+  A stream that stalls for 15 s is opened again, then in stereo. AirPlay TVs
+  get the same.
+- **Browsers and Samsung TVs** ask for `only` when Media Source Extensions
+  take both codecs (Safari does; Chrome and Firefox on a computer do not),
+  and remember what hls.js measured. One that takes a single codec asks for
+  `ac3` or `eac3`, and gets surround sound if all of a film's is in it. If a
+  browser fails on it all the same, it gets stereo until the page is loaded
+  again. A browser without Media Source Extensions, such as Safari on an
+  iPhone before iOS 17.1, gets stereo: nothing measures its connection.
+- **Downloads** keep both versions on a device that plays surround sound.
+
+The audio menu lists a language once: the version is not a choice.
+
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
 create.
@@ -435,14 +553,13 @@ community-submitted intro, recap, outro and preview times, keyed by IMDb ID
 (season and episode for shows). On 2026-12-12 it held 134,000 approved
 segments for 3,900 titles (1,900 films, 69,000 episodes), mostly popular
 English-language shows, and 60 % of them record the duration of the video
-they were timed on. Android shows **Skip intro** when playback reaches a
-matched or manually marked intro.
+they were timed on.
 
 - **Sync:** the worker queries the live SkipDB API in the background using the
   IMDb ID, episode numbers and runtime of ready videos. It caches the result
   for 30 minutes per lookup and saves matched markers in PostgreSQL.
   Playback history and user information stay in Quay.
-- **Matching:** SkipDB picks the intro and outro for the requested runtime and
+- **Matching:** SkipDB picks a segment of each kind for the requested runtime and
   adjusts them for short differences between cuts. For a result SkipDB returns
   as out of range, Quay still checks for a PAL speedup or a runtime difference
   of up to 30 seconds. A match needs a comparable source runtime and timestamps
@@ -450,19 +567,39 @@ matched or manually marked intro.
 
   The IMDb ID comes from TMDB; seasons and episodes are matched by number,
   which fits all but shows that TMDB and IMDb number differently.
-- **Corrections:** in Android playback settings, mark the intro start,
-  seek to the end and mark it there. Any signed-in user can set or remove
-  a manual intro (`PUT` or `DELETE /v1/videos/{id}/intro`). Manual
-  markers take precedence over SkipDB.
-- **In the player:** "Skip intro" or "Skip recap" while inside one; at the
-  outro of an episode, "Next episode" with a countdown; at the outro of a
-  film, it counts as watched. "Autoplay" in the player's playback settings
-  turns the countdown off, so the button only waits to be pressed. The
-  setting belongs to the profile (`profiles.autoplay_next`, on by default)
-  and syncs to all its devices.
+- **In the player:** one button at the end of the timeline's row: "Skip
+  intro", "Skip recap", "Skip credits" or "Skip preview" while inside one, and
+  "Next episode" with a countdown in an episode's credits. It belongs to the
+  HUD, but shows without it for the first 8 seconds, and while the countdown
+  runs, at exactly the spot it has in the HUD, so it never moves away from
+  the pointer that brings the HUD up. "Autoplay" in the playback settings
+  turns the countdown off. The setting belongs to the profile
+  (`profiles.autoplay_next`, on by default) and syncs to all its devices.
+- **Set by hand:** "SkipDB tools" in the playback settings
+  (`profiles.skip_tools`, off by default) puts them beside the time. "Skip
+  starts here" (`I`) marks a start and fills in the end: the video's for the
+  credits, else as far on as the same skip is long in the nearest episode.
+  Without one to go by, "Ends here" (`O`) marks it. Skipping something by
+  hand (15 s to 5 min) offers just that as a skip. With both ends known the
+  player plays the skip as it will be, from 2 s before it on past its end,
+  and again after every change, and shows pictures of what it takes out, so
+  nobody saves a skip unseen. Nothing else of the HUD shows meanwhile, and
+  the next episode waits.
+- **Precedence:** any signed-in user can set or remove a manual skip of each
+  kind (`PUT` or `DELETE /v1/videos/{id}/markers/{kind}`), for everyone on
+  the server. Manual skips take precedence over SkipDB's; once one is
+  removed, the next sync brings SkipDB's back. `/v1/videos/{id}/intro` does
+  the same for the intro alone, for apps from before the other kinds.
+- **Contributing:** `POST /v1/videos/{id}/markers/{kind}/contribution` sends a
+  manual skip to SkipDB with the title's IMDb ID, the episode's numbers and
+  the video's duration, and nothing about who watches. It needs an API key
+  of a SkipDB account (`QUAY_SKIPDB_KEY`); without one the apps leave
+  "Contribute" out (`skipContributions` in `/v1/client-config`). SkipDB takes
+  it at once or after a moderator looked at it, or says why it doesn't.
 - **Licence:** the data is ODbL 1.0; the apps' About screen credits SkipDB.
   Its "service provider reciprocity" applies to public services, which Quay
-  is not, and read-only use to show skip times is exempt anyway.
+  is not, and read-only use to show skip times is exempt anyway. What is
+  contributed becomes part of the data under the same licence.
 
 ## Cast
 
@@ -593,8 +730,8 @@ and macOS.
   baked into the image). It signs in through the same OIDC flow with the
   server root as its return address, keeps its PowerSync database in the
   browser (PowerSync's SQLite web worker, OPFS or IndexedDB) and plays videos
-  in an HTML `<video>` over the canvas (native HLS in Safari, hls.js
-  elsewhere). It streams only: no downloads, no hero previews.
+  in an HTML `<video>` over the canvas (hls.js wherever the browser has Media
+  Source Extensions, native HLS elsewhere). It streams only: no downloads, no hero previews.
 - **Downloads** (Android first): Media3's DownloadManager fetches the
   original rendition with every audio and subtitle track into app-private
   storage. A data source puts a fresh stream token into each request, so a
@@ -634,11 +771,12 @@ and macOS.
 
 ```
 api/                    openapi.yaml: generated HTTP contract (Go Huma -> Kotlin SDK, downloader)
-sync/                   PowerSync edition 3 sync streams (sync-config.yaml)
+sync/                   PowerSync edition 3 sync streams (sync-config.yaml), what the apps read of them
+                        (local-tables.yaml)
 docs/                   design.md, data-layer.md, metadata.md
 server/                 Go module, one binary `quay` (server | worker | migrate | openapi)
   cmd/quay/
-  cmd/schemagen/        introspects migrated Postgres 18 + sync-config.yaml -> PowerSync & SQLDelight schemas
+  cmd/schemagen/        introspects migrated Postgres 18 + sync/*.yaml -> PowerSync schema & Room tables
   internal/
     api/                Huma v2 router, bearer auth, RFC 9457 Problem Details, OpenAPI export & /docs
     auth/               OIDC client, PKCE and TV pairing, sessions and API tokens, stream HMACs, PowerSync JWTs
@@ -647,7 +785,7 @@ server/                 Go module, one binary `quay` (server | worker | migrate 
     media/              worker: ffprobe, packaging plan, ffmpeg, OCR, HLS output
     model/              shared domain value types (sqlc + Huma)
     s3/                 multipart uploads, internal range reads, stream proxy
-    skipdb/             live marker sync and matching
+    skipdb/             live marker sync and matching, contributions
     store/              pgx pool, sqlc queries, job queue and leases, LISTEN/NOTIFY, advisory-lock leader
       migrations/       SQL, embedded, applied with goose under an advisory lock (linted with squawk)
       sqlcgen/          generated type-safe query code from sqlc
@@ -658,7 +796,7 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   build-logic/          included build: convention plugins quay.kmp.library, quay.cmp.library,
                         quay.android.library, quay.android.application, quay.lint
   core/api/             KMP: Ktor client generated from api/openapi.yaml (OpenAPI Generator), chunked uploader
-  core/data/            KMP: generated PowerSync + SQLDelight schemas, per-profile database, upload connector,
+  core/data/            KMP: generated PowerSync schema + Room tables, per-profile database, upload connector,
                         offline-first repositories, profiles and token storage
   core/player/          KMP + CMP: player controller and surface (Media3, downloads, Cast, PiP on Android;
                         AVPlayer on macOS)
@@ -683,10 +821,10 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   `org.jetbrains.compose.material3.adaptive`); the plain AndroidX artifacts
   have only JVM stubs and would break the Mac app. Versions live only in the
   version catalog.
-- **Single-source schemas:** PostgreSQL migrations and `sync/sync-config.yaml`
+- **Single-source schemas:** PostgreSQL migrations and the two files in `sync/`
   are the sole hand-written schema sources; `cmd/schemagen` introspects a live
-  migrated Postgres 18 catalog and generates both `GeneratedPowerSyncSchema.kt`
-  and `00_GeneratedSchema.sq` (SQLDelight). CI fails on any drift. See
+  migrated Postgres 18 catalog and generates `GeneratedPowerSyncSchema.kt` as
+  well as Room's entities and the SQL that fills them. CI fails on any drift. See
   [data-layer.md](data-layer.md).
 - **Images** are built by GitHub Actions and pushed to
   `ghcr.io/bierdav/quay` as public packages. They contain no configuration:
@@ -694,6 +832,13 @@ client/                 Gradle root (wrapper, gradle/libs.versions.toml)
   environment. Releases carry the APK, the DMG and a `SHA256SUMS` file.
 - **Deployment** (two Deployments, PowerSync, Service, Ingress, secrets,
   database role, bucket) lives with the deployment, not here.
+- **Rollout:** a push to `main` is a release. The deployment follows the
+  image's `main` tag and rolls each new one out without asking: the server
+  with its migrations, then the sync rules, then the workers, and last the
+  converter outside the cluster, which moves to the version
+  `/v1/client-config` reports. The version before runs beside the new
+  database until its turn, so a migration must leave it working; drop a
+  column only once no running version reads it.
 
 ## Statelessness and high availability
 
@@ -718,8 +863,8 @@ scale and fail over by replica count alone.
   jobs are queued.
 - **Workers** package one queued video each at a time, plus one upload
   still arriving ([Packaging while it uploads](#upload-and-packaging)), so
-  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting and the
-  SkipDB sync run only in the single `all` worker ([Archive](#archive));
+  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting, making
+  thumbnails and the SkipDB sync run only in the single `all` worker ([Archive](#archive));
   `package` workers only package and delete scheduled S3 objects (a second
   delete changes nothing).
 - **Scratch** of a worker is an `emptyDir`: losing it only restarts the job.
@@ -733,13 +878,16 @@ scale and fail over by replica count alone.
 | `QUAY_DATABASE_URL` | PostgreSQL connection |
 | `QUAY_OIDC_ISSUER`, `QUAY_OIDC_CLIENT_ID`, `QUAY_OIDC_CLIENT_SECRET`, `QUAY_OIDC_ROLE` | sign-in (`QUAY_OIDC_ROLE` defaults to `media`) |
 | `QUAY_S3_ENDPOINT`, `QUAY_S3_BUCKET`, `QUAY_S3_ACCESS_KEY`, `QUAY_S3_SECRET_KEY` | video storage |
-| `QUAY_STORAGE_LIMIT` | refuse uploads past this size; with the archive, the size of the S3 cache |
+| `QUAY_STORAGE_LIMIT` | server and worker: the most S3 may hold; refuses uploads and holds back conversions that do not fit (thumbnails and files awaiting deletion come on top) |
+| `QUAY_CACHE_LIMIT` | worker, with the archive: the most the archived packages in S3 may take (default: `QUAY_STORAGE_LIMIT`) |
 | `QUAY_DRIVE_CLIENT_ID`, `QUAY_DRIVE_CLIENT_SECRET`, `QUAY_DRIVE_REFRESH_TOKEN`, `QUAY_DRIVE_FOLDER_ID` | archive on Google Drive (all or none; server and worker) |
 | `QUAY_SCRATCH_DIR` | worker: packaging output before it goes to S3 |
-| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts and syncs SkipDB; one replica only) or `package` (packages only; any number); other values stop the worker at startup |
+| `QUAY_WORKER_ROLE` | worker: `all` (default; packages, archives, restores, evicts, makes thumbnails and syncs SkipDB; one replica only), `package` (packages only; any number) or `convert` (only converts finished uploads to HEVC); other values stop the worker at startup |
+| `QUAY_VAAPI_DEVICE` | worker with the `convert` role: the graphics chip to encode on, such as `/dev/dri/renderD128`; without it, the processor encodes |
 | `QUAY_STREAM_KEY` | HMAC key for stream tokens |
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
+| `QUAY_SKIPDB_KEY` | server: API key of a SkipDB account, for contributing skips; without one they can't be ([Skip markers](#skip-markers)) |
 | `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
 | `QUAY_TRUSTED_PROXIES` | reverse proxies whose `X-Forwarded-For` names the client, as addresses or CIDRs; none by default. Behind Traefik on the host network: the node ranges, e.g. `10.240.0.0/16,10.250.0.0/16` |
 

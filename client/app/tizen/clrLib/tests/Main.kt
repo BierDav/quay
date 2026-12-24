@@ -1,9 +1,9 @@
 fun main() {
-    sqlDelightTests()
     powerSyncTests()
     syncTests()
     serializationTests()
     dateTimeTests()
     mapTests()
+    quayTests()
     finish()
 }

@@ -32,7 +32,7 @@ streams:
         FROM episodes
       - SELECT
           id, title_id, episode_id, state, size_bytes, duration_seconds,
-          video, audio, subtitles, created_at, updated_at
+          video, audio, subtitles, storage, created_at, updated_at
         FROM videos
         WHERE state = 'ready'
       - SELECT
@@ -51,7 +51,7 @@ streams:
     auto_subscribe: true
     queries:
       - SELECT
-          id, username, display_name, autoplay_next, created_at, updated_at
+          id, username, display_name, autoplay_next, skip_tools, created_at, updated_at
         FROM profiles
         WHERE id = auth.user_id()
       - SELECT id, path, blurhash FROM profile_image_placeholders

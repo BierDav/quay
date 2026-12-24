@@ -1,6 +1,6 @@
 package quay.data.sync
 
-import app.cash.sqldelight.db.SqlDriver
+import androidx.room3.useReaderConnection
 import com.powersync.PowerSyncDatabase
 import com.powersync.connectors.PowerSyncCredentials
 import com.powersync.db.crud.CrudTransaction
@@ -15,11 +15,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import quay.api.QuayApiClient
+import quay.data.db.LocalDatabase
+import quay.data.db.QuayLocalTables
 import quay.data.db.QuayPowerSyncSchema
-import quay.data.db.createQuayDatabase
+import quay.data.db.follow
 import quay.data.di.ProfileSession
 import quay.data.model.ProfileId
-import quay.data.profiles.AutoplayNext
+import quay.data.profiles.ProfileSetting
+import quay.data.video.VideoSkips
+import quay.data.video.VideoThumbnails
+import quay.data.video.videoThumbnails
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -51,6 +56,10 @@ fun profileDatabaseFilename(profileId: ProfileId): String {
     return "quay_$normalized.db"
 }
 
+/** The SQLite files and Room lock to delete after [profileId] signs out. */
+fun profileDatabaseFiles(profileId: ProfileId): List<String> =
+    listOf("", "-wal", "-shm", "-journal", ".lck").map { profileDatabaseFilename(profileId) + it }
+
 /**
  * Optional configuration for opening a [ProfileSyncStore].
  */
@@ -62,8 +71,8 @@ class ProfileSyncStoreOptions(
 
 /**
  * Owns one profile's isolated PowerSync SQLite database, durable queue identifier,
- * PowerSync-backed SQLDelight driver, Koin [ProfileSession], and optional [QuayUploadConnector]
- * (present when opened for an authenticated remote profile session).
+ * Room's view of it in the Koin [ProfileSession], and optional [QuayUploadConnector] (present when opened for an
+ * authenticated remote profile session).
  */
 class ProfileSyncStore private constructor(
     val profileId: ProfileId,
@@ -71,12 +80,22 @@ class ProfileSyncStore private constructor(
     val dbFilename: String,
     val dbDirectory: String?,
     val powerSync: PowerSyncDatabase,
-    private val driver: SqlDriver,
     val session: ProfileSession,
     val connector: QuayUploadConnector?,
-    /** Whether the next episode starts by itself, for this profile. */
-    val autoplayNext: AutoplayNext,
+    private val apiClient: QuayApiClient?,
 ) {
+    /** Whether the next episode starts by itself, for this profile. */
+    val autoplayNext: ProfileSetting = ProfileSetting.autoplayNext(session.database, profileId, apiClient)
+
+    /** Whether the player shows this profile the tools that create skips and contribute them to SkipDB. */
+    val skipTools: ProfileSetting = ProfileSetting.skipTools(session.database, profileId, apiClient)
+
+    /** The parts of videos to skip, and setting them by hand. */
+    val skips: VideoSkips = VideoSkips(session.database, apiClient)
+
+    /** The thumbnails of the video streaming from the server's [streamUrl]; null without any. */
+    suspend fun thumbnails(streamUrl: String): VideoThumbnails? = apiClient?.httpClient?.videoThumbnails(streamUrl)
+
     private val syncMutex = Mutex()
 
     /** What [connect] last asked for; null before it, or since [disconnect]. */
@@ -130,28 +149,11 @@ class ProfileSyncStore private constructor(
         activeConnector.uploadData(powerSync)
     }
 
-    private val closeMutex = Mutex()
-    private var closed = false
-
     /**
-     * Closes the SQLDelight driver and underlying PowerSync SQLite database cleanly.
+     * Closes the profile's database, letting what runs on it finish.
      * Safe to invoke more than once.
      */
-    suspend fun close() {
-        withContext(NonCancellable) {
-            closeMutex.withLock {
-                if (closed) {
-                    return@withLock
-                }
-                closed = true
-                try {
-                    driver.close()
-                } finally {
-                    powerSync.close()
-                }
-            }
-        }
-    }
+    suspend fun close() = withContext(NonCancellable) { session.database.close() }
 
     companion object {
         /**
@@ -174,8 +176,8 @@ class ProfileSyncStore private constructor(
 
         /**
          * Opens (or creates) the isolated PowerSync database for [profileId], resolves or persists
-         * its durable unique [queueId] in [QuayLocalMetadataTable], and wires the PowerSync SQLDelight driver,
-         * [ProfileSession], and [QuayUploadConnector].
+         * its durable unique [queueId] in [QuayLocalMetadataTable], and wires the [ProfileSession] and
+         * [QuayUploadConnector].
          */
         suspend fun open(
             profileId: ProfileId,
@@ -210,27 +212,24 @@ class ProfileSyncStore private constructor(
         ): ProfileSyncStore {
             scope.ensureActive()
             val dbFilename = options.dbFilename ?: profileDatabaseFilename(profileId)
-            val powerSync = openPowerSyncDatabase(
+            val opened = openDatabase(
                 factory = connectionFactory,
                 schema = QuayClientSchema,
                 dbFilename = dbFilename,
                 dbDirectory = options.dbDirectory,
                 scope = scope,
             )
-            var opened = false
+            val powerSync = opened.powerSync
+            var ready = false
             val queueId = try {
-                resolveOrCreateQueueId(powerSync).also { opened = true }
+                // Room creates its tables with its first connection.
+                opened.room.useReaderConnection {}
+                QuayLocalTables.follow(powerSync)
+                resolveOrCreateQueueId(powerSync).also { ready = true }
             } finally {
-                if (!opened) {
-                    withContext(NonCancellable) {
-                        powerSync.close()
-                    }
-                }
+                if (!ready) withContext(NonCancellable) { powerSync.close() }
             }
-            val driver = powerSyncSqlDriver(db = powerSync, scope = scope)
-                .rejectTransactions()
-                .cancelQueriesOnceClosed()
-            val database = createQuayDatabase(driver)
+            val database = LocalDatabase(opened.room, powerSync)
             val session = ProfileSession(profileId = profileId, database = database)
             val connector = connectorFactory?.invoke(queueId)
             return ProfileSyncStore(
@@ -239,10 +238,9 @@ class ProfileSyncStore private constructor(
                 dbFilename = dbFilename,
                 dbDirectory = options.dbDirectory,
                 powerSync = powerSync,
-                driver = driver,
                 session = session,
                 connector = connector,
-                autoplayNext = AutoplayNext(database, profileId, apiClient),
+                apiClient = apiClient,
             )
         }
 

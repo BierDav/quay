@@ -5,6 +5,7 @@
 //   - watch-sync: synchronize watched episodes with an opted-in SerienStream account
 //   - trim-bars: cut black bars burned into already packaged videos out of them
 //   - backfill-fallback: add a low-bandwidth rendition to an existing package
+//   - fill-hdr: record which already packaged videos are HDR
 //   - openapi: emit the deterministic OpenAPI 3.1 contract from registered handlers
 package main
 
@@ -57,7 +58,7 @@ func run() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|backfill-fallback|openapi> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: quay <server|worker|migrate|watch-sync|trim-bars|backfill-fallback|fill-hdr|openapi> [flags]")
 		return 2
 	}
 
@@ -79,10 +80,12 @@ func run() int {
 		err = runTrimBars(ctx, logger, os.Args[2:])
 	case "backfill-fallback":
 		err = runBackfillFallback(ctx, logger, os.Args[2:])
+	case "fill-hdr":
+		err = runFillHDR(ctx, logger, os.Args[2:])
 	case "openapi":
 		err = runOpenAPI(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, backfill-fallback, or openapi)", os.Args[1])
+		err = fmt.Errorf("unknown subcommand %q (expected server, worker, migrate, watch-sync, trim-bars, backfill-fallback, fill-hdr, or openapi)", os.Args[1])
 	}
 
 	if err != nil {
@@ -189,6 +192,7 @@ func runServer(ctx context.Context, logger *slog.Logger) error {
 		Version:         version,
 		Web:             webApp,
 		ClientTelemetry: clientTelemetry(cfg),
+		SkipDB:          skipdb.NewContributor(cfg.SkipDBKey),
 	})
 
 	if episodes != nil {
@@ -285,11 +289,17 @@ func runWorker(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	packageOnly := cfg.Role == config.WorkerRolePackage
-	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit, PackageOnly: packageOnly}
+	videos := &media.Service{DB: s, Storage: bucket, Limit: cfg.StorageLimit, CacheLimit: cfg.CacheLimit, PackageOnly: packageOnly}
 	if cfg.Drive.Enabled() {
 		videos.Archive = drive.New(ctx, cfg.Drive.ClientID, cfg.Drive.ClientSecret, cfg.Drive.RefreshToken, cfg.Drive.FolderID)
 	}
-	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(), "version", version)
+	logger.Info("quay worker ready", "role", cfg.Role, "scratch_dir", cfg.ScratchDir, "archive", cfg.Drive.Enabled(),
+		"storage_limit", cfg.StorageLimit, "cache_limit", cfg.CacheLimit, "version", version)
+	if cfg.Role == config.WorkerRoleConvert {
+		videos.VAAPIDevice = cfg.VAAPIDevice
+		videos.RunConverter(ctx, cfg.ScratchDir, logger)
+		return nil
+	}
 	var background sync.WaitGroup
 	if !packageOnly {
 		background.Go(telemetry.Guarded(func() { skipdb.Run(ctx, s, logger) }))
@@ -351,6 +361,24 @@ func runBackfillFallback(ctx context.Context, logger *slog.Logger, args []string
 	}
 	logger.Info("fallback backfill finished", "video_id", id, "published", published)
 	return nil
+}
+
+// runFillHDR records which videos packaged before HDR was recorded are HDR. It
+// takes the worker's configuration and can run beside it.
+func runFillHDR(ctx context.Context, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("fill-hdr", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "only report the HDR videos found; change nothing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	videos, _, err := openMediaMaintenance(ctx)
+	if err != nil {
+		return err
+	}
+	defer videos.DB.Close()
+	report, err := videos.FillHDR(ctx, *dryRun, logger)
+	logger.Info("fill-hdr finished", "checked", report.Checked, "hdr", report.HDR, "failed", report.Failed, "dry_run", *dryRun)
+	return err
 }
 
 func openMediaMaintenance(ctx context.Context) (*media.Service, string, error) {

@@ -64,6 +64,7 @@ func TestLoadWorker(t *testing.T) {
 		"QUAY_DATABASE_URL":  "postgres://localhost/quay",
 		"QUAY_SCRATCH_DIR":   "/var/tmp/quay",
 		"QUAY_STORAGE_LIMIT": "1073741824",
+		"QUAY_CACHE_LIMIT":   "536870912",
 	}))
 	if err != nil {
 		t.Fatalf("LoadWorker failed: %v", err)
@@ -73,6 +74,9 @@ func TestLoadWorker(t *testing.T) {
 	}
 	if cfg.StorageLimit != 1073741824 {
 		t.Errorf("StorageLimit = %d, want 1073741824", cfg.StorageLimit)
+	}
+	if cfg.CacheLimit != 536870912 {
+		t.Errorf("CacheLimit = %d, want 536870912", cfg.CacheLimit)
 	}
 	if cfg.Role != config.WorkerRoleAll {
 		t.Errorf("Role = %q, want %q", cfg.Role, config.WorkerRoleAll)

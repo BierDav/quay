@@ -149,25 +149,38 @@ func shiftMP4Time(field []byte, version byte, delta int64) error {
 
 // fragmentInitID compares decoder parameters and fragment defaults. FFmpeg's
 // per-batch edit lists and estimated bitrates do not affect decoder compatibility.
+// AC-3 and E-AC-3 have no extradata; their parameters are in a box of their own.
 func fragmentInitID(init []byte, streams []json.RawMessage) (string, error) {
 	if len(streams) == 0 {
 		return "", errFragmentTimeline
 	}
 	h := sha256.New()
+	dolbyConfig := false
+	_, err := mapMP4Boxes(init, func(kind string, box []byte) ([]byte, error) {
+		if kind == "dac3" || kind == "dec3" {
+			dolbyConfig = true
+			_, _ = h.Write(box)
+		}
+		return box, nil
+	})
+	if err != nil {
+		return "", err
+	}
 	for _, stream := range streams {
 		var config struct {
-			Hash string `json:"extradata_hash"`
+			Codec string `json:"codec_name"`
+			Hash  string `json:"extradata_hash"`
 		}
-		if err := json.Unmarshal(stream, &config); err != nil {
+		if err = json.Unmarshal(stream, &config); err != nil {
 			return "", err
 		}
-		if config.Hash == "" {
+		if config.Hash == "" && (!dolbyConfig || (config.Codec != "ac3" && config.Codec != "eac3")) {
 			return "", nil
 		}
 		_, _ = h.Write(stream)
 	}
 	found := false
-	err := walkMP4Boxes(init, func(kind string, box []byte) error {
+	err = walkMP4Boxes(init, func(kind string, box []byte) error {
 		if kind != "moov" {
 			return nil
 		}

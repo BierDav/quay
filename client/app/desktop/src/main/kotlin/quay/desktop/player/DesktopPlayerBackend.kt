@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import quay.data.download.StreamUrl
+import quay.data.download.masterAddress
 import quay.data.sync.ProfileSyncStore
 import quay.desktop.DesktopAuth
 import quay.desktop.DesktopConnect
@@ -24,7 +25,6 @@ import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
 import quay.ui.shared.restore.UiStateKeeper
 import quay.youtube.YouTubeStreamResolver
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Streams for the macOS player. Finished downloads and single-variant streams use the local HLS server.
@@ -47,6 +47,7 @@ internal class DesktopPlayerBackend(
             remote.streamUrl,
             remote.packageId,
             cacheAdaptiveStreams = false,
+            surround = StreamBandwidth.allowsSurround(),
         ) {
             auth.startPlayback(videoId, profile).let { StreamUrl(it.streamUrl, it.packageId) }
         }
@@ -62,7 +63,7 @@ internal class DesktopPlayerBackend(
             session.close()
             return PlayerStream(
                 // With somewhere to go but the larger rendition when a request times out (StreamBandwidth.m).
-                url = if (bandwidth != null) "$directUrl?failover=true" else directUrl,
+                url = masterAddress(directUrl, session.directSurround, failover = bandwidth != null),
                 positionSeconds = remote.positionSeconds,
                 release = hold::release,
                 shareUrl = directUrl,
@@ -92,10 +93,6 @@ internal class DesktopPlayerBackend(
         val hold = DesktopDownloads.gate.holdForStream()
         val stream = runCatching { youtube.resolve(youtubeId) }.onFailure { hold.release() }.getOrThrow()
         return PlayerStream(stream.url, release = hold::release)
-    }
-
-    override suspend fun setIntro(videoId: String, interval: IntroRequest?) {
-        auth.setIntro(videoId, interval, profile)
     }
 }
 

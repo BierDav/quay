@@ -27,6 +27,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -140,11 +141,21 @@ internal fun TvShelf(
 
 /** Scrolls [state] to the item of [focusKeys] that [memory] waits to focus, unless it is on screen already. */
 @Composable
-internal fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, focusKeys: List<String>) {
+internal fun ScrollToRestoredFocus(memory: TvFocusMemory, state: LazyListState, focusKeys: List<String>) =
+    ScrollToRestoredFocus(memory, state, focusKeys) { key -> focusKeys.indexOf(key).takeIf { it >= 0 } }
+
+/** As above for a list that isn't all loaded: [indexOf] finds an item by its key, again whenever [items] change. */
+@Composable
+internal fun ScrollToRestoredFocus(
+    memory: TvFocusMemory,
+    state: LazyListState,
+    items: Any,
+    indexOf: suspend (key: String) -> Int?,
+) {
     val restore = memory.restoreKey
-    LaunchedEffect(state, restore, focusKeys) {
-        val index = focusKeys.indexOf(restore)
-        if (index < 0) return@LaunchedEffect
+    val findIndex by rememberUpdatedState(indexOf)
+    LaunchedEffect(state, restore, items) {
+        val index = restore?.let { findIndex(it) } ?: return@LaunchedEffect
         // Laid out first, so what the row shows is known.
         withFrameNanos {}
         if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
@@ -246,6 +257,19 @@ internal fun TvArtworkCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/** The empty place of a [TvArtworkCard] that is still loading. It takes no focus, so the D-pad waits for the card. */
+@Composable
+internal fun TvArtworkPlace(width: Dp, aspectRatio: Float, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(aspectRatio)
+                .background(MaterialTheme.colorScheme.surfaceVariant, TvCardShape),
+        )
+        Text("", style = MaterialTheme.typography.labelLarge)
+        Text("", style = MaterialTheme.typography.labelMedium)
     }
 }
 

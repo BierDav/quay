@@ -231,7 +231,7 @@ private fun progressTests() {
         }
     }
 
-    test("saves progress in the profile's database", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("saves progress in the profile's database") { dir ->
         withQuay { quay ->
             quay.signIn()
             withProfile(quay, dir) { host ->

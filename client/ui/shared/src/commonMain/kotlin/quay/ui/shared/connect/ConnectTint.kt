@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
@@ -28,6 +29,12 @@ import kotlin.math.pow
  */
 @Immutable
 data class ConnectTint(val container: Color, val progress: Color, val sheet: Color, val accent: Color) {
+    /** The tile that holds a missing cover's place: lighter than either fill, and still 3:1 under an [accent] icon. */
+    val tile: Color get() = lerp(progress, accent, TILE_SHARE)
+
+    /** The shimmer that passes over the [tile] while its cover may still come. */
+    val shimmer: Color get() = lerp(progress, accent, SHIMMER_SHARE)
+
     companion object {
         /** The tint for a show whose artwork's theme colour is [seed]. Vivid colours are calmed down. */
         fun from(seed: Color): ConnectTint {
@@ -51,6 +58,8 @@ data class ConnectTint(val container: Color, val progress: Color, val sheet: Col
         private const val PROGRESS_LUMINANCE = 0.06
         private const val SHEET_LUMINANCE = 0.011
         private const val ACCENT_LUMINANCE = 0.52
+        private const val TILE_SHARE = 0.2f
+        private const val SHIMMER_SHARE = 0.32f
     }
 }
 

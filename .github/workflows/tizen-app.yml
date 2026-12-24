@@ -11,6 +11,7 @@ on:
     paths:
       - "client/app/tizen/**"
       - "client/core/*/src/commonMain/**"
+      - "client/core/*/src/nonWebMain/**"
       - "client/ui/*/src/commonMain/**"
       - ".github/workflows/tizen-app.yml"
 
@@ -141,7 +142,12 @@ jobs:
         with: { name: "library-${{ matrix.rid }}", path: client/app/tizen/lib }
       - uses: actions/upload-artifact@v4
         if: matrix.rid == 'linux-armel'
-        with: { name: data-linux-armel, path: client/app/tizen/data/DataTestsAot }
+        with:
+          name: data-linux-armel
+          # And the database of a released version, which its tests update.
+          path: |
+            client/app/tizen/data/DataTestsAot
+            client/app/tizen/data/*.zip
       - name: Compile the test
         if: matrix.rid == 'linux-x64'
         run: |
@@ -167,7 +173,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: client/app/tizen/artifacts/maven-sources/jars
-          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/SqlDelight/SqlDelight.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - uses: actions/download-artifact@v4
         with: { name: tools, path: client/app/tizen }
       - name: Install the linker
@@ -228,6 +234,7 @@ jobs:
           - { rid: linux-armel, system: true }
           # The published version signs in, and this one goes on with its data.
           - { rid: linux-armel, from: ci-clr-quay-0.2.0 }
+          - { rid: linux-armel, from: ci-clr-quay-0.3.0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -264,8 +271,11 @@ jobs:
       - name: Test the data layer, with the SQLite that the library contains
         if: matrix.rid == 'linux-armel' && !matrix.system && !matrix.from
         run: |
+          # core/data makes ids with .NET's cryptography. The app brings the OpenSSL for that, and is tested on a system without one.
+          cp -a /tmp/tizen9 /tmp/tizen9-openssl
+          python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9-openssl libopenssl3
           chmod +x qemu-arm data/DataTestsAot
-          timeout 600 tests/Faults/qemu-count.sh -L /tmp/tizen9 data/DataTestsAot
+          timeout 2400 tests/Faults/qemu-count.sh -L /tmp/tizen9-openssl data/DataTestsAot
       - name: Test
         if: ${{ !cancelled() }}
         run: |
@@ -276,7 +286,7 @@ jobs:
           app/test/run.sh ${{ matrix.rid }} lib out-test pictures
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && '-update' || '' }}", path: client/app/tizen/pictures }
+        with: { name: "pictures-${{ matrix.rid }}${{ matrix.system && '-system' || '' }}${{ matrix.from && format('-from-{0}', matrix.from) || '' }}", path: client/app/tizen/pictures }
 
   tpk:
     name: TPK
