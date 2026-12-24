@@ -118,6 +118,7 @@ import quay.ui.shared.tv.TvLayer
 import quay.ui.shared.tv.tvLayerStart
 import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
+import quay.ui.shared.tv.tvTextField
 
 /** Windows whose page is at least this wide show the profile's settings and the device's side by side. */
 private val TWO_COLUMNS_MIN_WIDTH = 840.dp
@@ -464,7 +465,7 @@ private fun WatchSyncLinkForm(
         OutlinedTextField(
             value = email,
             onValueChange = onEmailChange,
-            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
+            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner).tvTextField(),
             label = { Text(quayString(Res.string.watch_sync_email)) },
             singleLine = true,
             enabled = !busy,
@@ -473,7 +474,7 @@ private fun WatchSyncLinkForm(
         OutlinedTextField(
             value = password,
             onValueChange = onPasswordChange,
-            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
+            modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner).tvTextField(),
             label = { Text(quayString(Res.string.watch_sync_password)) },
             singleLine = true,
             enabled = !busy,
