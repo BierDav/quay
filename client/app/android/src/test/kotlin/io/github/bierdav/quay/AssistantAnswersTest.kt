@@ -26,6 +26,7 @@ import quay.ui.shared.connect.WatchPlaceKind
 import kotlin.reflect.KClass
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -172,6 +173,34 @@ class AssistantAnswersTest {
         assertEquals(STATE_PAUSED, state(PlaybackPhase.LOADING, false))
         assertEquals(STATE_ENDED, state(PlaybackPhase.ENDED, true))
         assertEquals(STATE_FAILED, state(PlaybackPhase.FAILED, true))
+    }
+
+    @Test
+    fun `only a player that plays is said to play`() {
+        fun start(phase: PlaybackPhase) = PlaybackStatus(phase, playWhenReady = true).asStart()
+
+        assertEquals(START_PLAYING, start(PlaybackPhase.PLAYING))
+        // Loading, trying again after an error, or silent while another app has the sound.
+        for (phase in listOf(PlaybackPhase.LOADING, PlaybackPhase.FAILED, PlaybackPhase.PAUSED)) {
+            assertEquals(START_READY_TO_OPEN, start(phase), "$phase")
+        }
+    }
+
+    @Test
+    fun `a paused player plays on where it is seen, and out of sight only once it is opened`() {
+        val paused = PlaybackStatus(PlaybackPhase.PAUSED, playWhenReady = false)
+
+        assertTrue(paused.mayPlayOn(inView = true, casting = false))
+        assertTrue(paused.mayPlayOn(inView = false, casting = true), "a television shows it")
+        assertFalse(paused.mayPlayOn(inView = false, casting = false))
+        assertTrue(paused.copy(playWhenReady = true).mayPlayOn(inView = false, casting = false), "it plays already")
+    }
+
+    @Test
+    fun `the media session changes only where there are assistants to read it`() {
+        assertTrue(sessionTellsPauses(tv = false, sdk = 36))
+        assertFalse(sessionTellsPauses(tv = false, sdk = 35))
+        assertFalse(sessionTellsPauses(tv = true, sdk = 36))
     }
 
     @Test

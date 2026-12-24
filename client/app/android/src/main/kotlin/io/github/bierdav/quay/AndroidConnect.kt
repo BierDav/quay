@@ -71,6 +71,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     private var started = 0
     private var playing: PhonePlayback? = null
     private var closePlayer: () -> Unit = {}
+    private var inView: () -> Boolean = { false }
     private var idle: Job? = null
 
     /** How many questions of assistants are being answered ([whileAsked]). */
@@ -142,6 +143,9 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     /** The open profile's player, while one is open. */
     fun player(): PhonePlayback? = playing?.takeIf(::ofOpenProfile)
+
+    /** Whether the open player is on this device's screen, picture in picture included. */
+    fun playerInView(): Boolean = playing != null && inView()
 
     /** Closes the open player, if any. */
     fun closeOpenPlayer() = closePlayer()
@@ -240,10 +244,11 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         }
     }
 
-    /** Makes [playback] the player commands act on; [close] closes it. */
-    fun bind(playback: PhonePlayback, close: () -> Unit) {
+    /** Makes [playback] the player commands act on; [close] closes it, and [inView] says whether it can be seen. */
+    fun bind(playback: PhonePlayback, close: () -> Unit, inView: () -> Boolean = { true }) {
         playing = playback
         closePlayer = close
+        this.inView = inView
         updateOnline()
         updateInUse()
     }
@@ -252,6 +257,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         if (playing !== playback) return
         playing = null
         closePlayer = {}
+        inView = { false }
         if (ofOpenProfile(playback)) hostState.value?.connect?.report(null)
         updateOnline()
         updateInUse()

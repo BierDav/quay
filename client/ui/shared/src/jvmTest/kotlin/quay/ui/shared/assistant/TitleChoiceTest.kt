@@ -180,6 +180,23 @@ class TitleChoiceTest {
     }
 
     @Test
+    fun `a season watched to its end starts over when it is asked for`() = runBlocking {
+        secondSeason()
+        for (n in 1..2) {
+            store.powerSync.execute(
+                """
+                INSERT INTO progress (id, profile_id, title_id, episode_id, position_seconds, duration_seconds,
+                    duration_updated_at, watched, created_at, updated_at)
+                VALUES ('s2p$n', '$PROFILE', '$SHOW', 's2e$n', 2900, 3000, NULL, 1, '$TS', '2026-12-13 1$n:00:00+00')
+                """.trimIndent(),
+            )
+        }
+        val again = ready("Test Show", season = 2).request
+        assertEquals("s2e1", again.episodeId)
+        assertEquals(0.0, again.startPositionSeconds)
+    }
+
+    @Test
     fun `an episode without a video is not available, rather than another one played`() = runBlocking<Unit> {
         secondSeason(playable = false)
         assertIs<TitleChoice.NotAvailable>(choose("Test Show", season = 2, episode = 1))
@@ -187,9 +204,7 @@ class TitleChoiceTest {
 
     @Test
     fun `what to go on with is what was watched last, without what is finished`() = runBlocking {
-        val started = store.continueWatching("en")
-        assertEquals(listOf(SHOW, MOVIE), started.map { it.title.id.value })
-        assertEquals(listOf<Int?>(2, null), started.map { it.nextEpisode?.episodeNumber })
+        assertEquals(listOf(SHOW, MOVIE), store.continueWatching("en").map { it.title.id.value })
 
         store.powerSync.execute("UPDATE progress SET updated_at = '2026-12-13 09:00:00+00' WHERE id = 'p3'")
         assertEquals(listOf(MOVIE, SHOW), store.continueWatching("en").map { it.title.id.value })

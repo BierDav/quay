@@ -110,7 +110,8 @@ adb shell "cmd app_function execute-app-function --package io.github.bierdav.qua
   --parameters '{\"query\": \"Home Alone\"}' --brief-yaml"
 ```
 
-To open the player that `playTitle` and `continueWatching` return, add
+To open the player that `playTitle`, `continueWatching` and `resumePlayback`
+return, add
 `--pending-intent-path property/androidAppfunctionsReturnValue.property/openPlayer`.
 
 ## Data & Licences

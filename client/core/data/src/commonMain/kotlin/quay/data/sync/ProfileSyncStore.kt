@@ -11,7 +11,10 @@ import com.powersync.sync.SyncOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,6 +25,7 @@ import quay.data.db.QuayLocalTables
 import quay.data.db.QuayPowerSyncSchema
 import quay.data.db.follow
 import quay.data.di.ProfileSession
+import quay.data.model.FoundTitle
 import quay.data.model.ProfileId
 import quay.data.profiles.ProfileSetting
 import quay.data.video.VideoSkips
@@ -29,6 +33,8 @@ import quay.data.video.VideoThumbnails
 import quay.data.video.videoThumbnails
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -87,6 +93,7 @@ class ProfileSyncStore private constructor(
     val session: ProfileSession,
     val connector: QuayUploadConnector?,
     private val apiClient: QuayApiClient?,
+    scope: CoroutineScope,
 ) {
     /** Whether the next episode starts by itself, for this profile. */
     val autoplayNext: ProfileSetting = ProfileSetting.autoplayNext(session.database, profileId, apiClient)
@@ -143,23 +150,49 @@ class ProfileSyncStore private constructor(
         }
     }
 
+    /** Whether the open sync stream has brought what changed before it opened; see [catchUp]. */
+    private val caughtUp = MutableStateFlow(false)
+    private val following = connector?.let { scope.launch { followSync() } }
+
+    /**
+     * Keeps [caughtUp]. A stream is open for a moment before it brings anything, and PowerSync says when it last
+     * synced, in whole seconds, but not whether that was on this stream.
+     */
+    private suspend fun followSync() {
+        var opened: Instant? = null
+        powerSync.currentStatus.asFlow().collect { status ->
+            opened = if (status.connected) opened ?: Clock.System.now() else null
+            val since = opened?.let { it - 1.seconds }
+            val synced = status.lastSyncedAt
+            caughtUp.value = since != null && synced != null && synced >= since && !status.downloading
+        }
+    }
+
     /**
      * Waits up to [timeout] for the sync stream to bring what changed elsewhere since it was last open: watched on
-     * another device, say. Returns at once while the stream is open, and early if the server can't be reached; the
+     * another device, say. Returns at once if the open stream has, and early if the server can't be reached; the
      * local data then stands as it is.
      */
     suspend fun catchUp(timeout: Duration) {
+        if (connector == null || caughtUp.value) return
         val status = powerSync.currentStatus
-        if (connector == null || (status.connected && !status.downloading)) return
-        val asked = Clock.System.now().epochSeconds
         val failedBefore = status.downloadError
         withTimeoutOrNull(timeout) {
-            status.asFlow().first {
-                val synced = it.lastSyncedAt?.let { at -> at.epochSeconds >= asked } == true
-                (synced && !it.downloading) || (it.downloadError != null && it.downloadError !== failedBefore)
-            }
+            combine(caughtUp, status.asFlow()) { done, now ->
+                done || (now.downloadError != null && now.downloadError !== failedBefore)
+            }.first { it }
         }
     }
+
+    /**
+     * The titles [text] finds in the library, at most [limit] ([LocalDatabase.searchTitles]). If there are none, it
+     * waits up to [wait] for what was added while the sync stream was closed ([catchUp]) and looks again.
+     */
+    suspend fun findTitles(text: String, limit: Int, wait: Duration): List<FoundTitle> =
+        session.database.searchTitles(text, limit).ifEmpty {
+            catchUp(wait)
+            session.database.searchTitles(text, limit)
+        }
 
     /**
      * Drains all pending local `ps_crud` transactions through [connector] in FIFO order.
@@ -175,7 +208,10 @@ class ProfileSyncStore private constructor(
      * Closes the profile's database, letting what runs on it finish.
      * Safe to invoke more than once.
      */
-    suspend fun close() = withContext(NonCancellable) { session.database.close() }
+    suspend fun close() = withContext(NonCancellable) {
+        following?.cancel()
+        session.database.close()
+    }
 
     companion object {
         /**
@@ -263,6 +299,7 @@ class ProfileSyncStore private constructor(
                 session = session,
                 connector = connector,
                 apiClient = apiClient,
+                scope = scope,
             )
         }
 

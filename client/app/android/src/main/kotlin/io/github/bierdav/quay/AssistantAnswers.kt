@@ -1,5 +1,6 @@
 package io.github.bierdav.quay
 
+import android.os.Build
 import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.player.PlaybackPhase
@@ -95,6 +96,23 @@ internal fun WatchPlaceKind.asDeviceKind(): String = when (this) {
     WatchPlaceKind.AIRPLAY -> DEVICE_AIRPLAY
     WatchPlaceKind.CHROMECAST -> DEVICE_CHROMECAST
 }
+
+/** How far this phone's player got after it was told to play on, in the words of [PlaybackStart.status]. */
+internal fun PlaybackStatus.asStart(): String = if (playing) START_PLAYING else START_READY_TO_OPEN
+
+/**
+ * Whether playing on now is what the viewer means: they see the player ([inView]) or it plays on a TV ([casting]).
+ * Hidden behind another app it would be sound alone, so there it plays on once it is opened.
+ */
+internal fun PlaybackStatus.mayPlayOn(inView: Boolean, casting: Boolean): Boolean = showsPause || inView || casting
+
+/**
+ * Whether the media session of a phone's player is kept so that assistants can tell the viewer's own pause from
+ * anything else that stops the picture. Without app functions there are none to tell, and a TV's home screen reads the
+ * session its own way: there it stays as it always was.
+ */
+internal fun sessionTellsPauses(tv: Boolean, sdk: Int = Build.VERSION.SDK_INT): Boolean =
+    !tv && sdk >= Build.VERSION_CODES.BAKLAVA
 
 /** What this phone's player does, in the words of [NowPlaying.state]. */
 internal fun PlaybackStatus.asState(): String = when (phase) {

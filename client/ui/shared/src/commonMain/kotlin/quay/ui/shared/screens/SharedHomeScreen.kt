@@ -84,13 +84,7 @@ import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tv.tvSnapScroll
 
 /** One Continue watching entry: the title, how far along it is, and the next episode to play for shows. */
-data class ContinueWatchingItem(
-    val title: TitleSummary,
-    val progressFraction: Float?,
-    /** [nextEpisode] as the card shows it, with its name. */
-    val nextEpisodeHint: String?,
-    val nextEpisode: EpisodeRef? = null,
-)
+data class ContinueWatchingItem(val title: TitleSummary, val progressFraction: Float?, val nextEpisodeHint: String?)
 
 private const val NO_NEXT_PAGE = -1L
 
@@ -282,7 +276,6 @@ private fun StartedTitle.nextEpisode(rows: List<WatchProgress>, language: String
         title = title,
         progressFraction = pivotProgress?.fraction(),
         nextEpisodeHint = if (episodeName.isNotBlank()) "$code · $episodeName" else code,
-        nextEpisode = pivot,
     )
 }
 
