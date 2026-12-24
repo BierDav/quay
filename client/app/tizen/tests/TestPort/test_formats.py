@@ -32,7 +32,7 @@ class FormatsTest(unittest.TestCase):
                 at = max(0, now[0] - clip["since"] - 3)
                 failed = fails == clip["name"]
                 player = dict(phase="Failed" if failed else "Ready", playWhenReady=True, buffering=at == 0, positionMs=int(at * 1000), errorKind="Codec", error="no",
-                              variants=["x"], tv=dict(positionMs=int(at * 1000), codec="hevc", stream="1920x1080"))
+                              variants=["x"], tv=dict(positionMs=int(at * 1000), codec="hevc", stream="1920x1080", audio="eac3, 6 channels, 48000 Hz"))
             return json.dumps(dict(startedUtc="1", remotePresses=int(remote_at is not None and now[0] > remote_at), player=player, films=dict(count=0), clipAsked=asked)).encode()
 
         def sleep(seconds):
@@ -47,7 +47,7 @@ class FormatsTest(unittest.TestCase):
     def test_all_play(self):
         self.assertTrue(self.go(list(formats.CLIPS)))
         self.assertLess(self.seconds, 240)
-        self.assertEqual(self.report["eac3"]["player"], ["hevc 1920x1080"])
+        self.assertEqual(self.report["eac3"]["player"], ["hevc 1920x1080, sound: eac3, 6 channels, 48000 Hz"])
 
     def test_one_that_fails_does_not_stop_the_others(self):
         self.assertFalse(self.go(["eac3", "ac3"], fails="eac3"))

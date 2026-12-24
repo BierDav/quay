@@ -119,6 +119,8 @@ internal sealed class TestPlayer : IScenePlayer
                 positionMs = Try(() => native.GetPlayPosition()),
                 stream = Try(() => native.StreamInfo.GetVideoProperties() is var v ? $"{v.Size.Width}x{v.Size.Height}, {v.Fps} frames a second, {v.BitRate} bit/s" : ""),
                 codec = Try(() => native.StreamInfo.GetVideoCodec()),
+                // What it decodes, also when the film has several: surround sound has 6 channels.
+                audio = Try(() => native.StreamInfo.GetAudioProperties() is var a ? $"{native.StreamInfo.GetAudioCodec()}, {a.Channels} channels, {a.SampleRate} Hz" : ""),
                 rawVideo = Try(() => Tizen.System.Information.TryGetValue("http://tizen.org/feature/multimedia.raw_video", out bool has) ? has : "unknown"),
                 visible = Try(() => native.DisplaySettings.IsVisible),
                 mode = Try(() => native.DisplaySettings.Mode.ToString()),
