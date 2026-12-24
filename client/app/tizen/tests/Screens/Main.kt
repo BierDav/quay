@@ -430,18 +430,18 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     }
     page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {
         firstEpisode()
-        tv.plays("$FILM?surround=only", FILM) { player.fail(ERROR_UNKNOWN, "The TV took the player away (ResourceConflict)") }
+        tv.plays(SURROUND, STEREO) { player.fail(ERROR_UNKNOWN, "The TV took the player away (ResourceConflict)") }
         tv.back()
     }
     page(tv, "a film without surround sound that the TV can't play says nothing about the others", null) {
         openFilmAgain(tv)
-        tv.plays("$FILM?surround=only", FILM, from = 600_000) { player.fail(ERROR_CODEC, "CodecNotSupported") }
+        tv.plays(SURROUND, STEREO, from = 600_000) { player.fail(ERROR_CODEC, "CodecNotSupported") }
         tv.back()
     }
     page(tv, "a TV that fails on surround sound gets stereo, from then on at once", "Home") {
         firstEpisode()
         player.stereoOnly = true
-        tv.plays("$FILM?surround=only", FILM)
+        tv.plays(SURROUND, STEREO)
         tv.back()
         // The next page counts the streams: one for each episode, in stereo.
     }
@@ -492,6 +492,8 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
 }
 
 private const val FILM = "https://stream.example.test/film.m3u8"
+private const val STEREO = "$FILM?video=hevc"
+private const val SURROUND = "$FILM?surround=only&video=hevc"
 private val full get() = "0 0 $width $height"
 
 /** The film's page from Home, after the player closed. */
@@ -510,7 +512,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open $FILM?surround=only") { "asked: ${player.asked}" }
+        check(player.asked.first() == "open $SURROUND") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -586,17 +588,17 @@ private fun playing(tv: Tv) {
     page(tv, "after a lost connection, a film that stands still goes on in stereo from where it was", null) {
         val ten = 600_000L
         openFilmAgain(tv)
-        tv.plays("$FILM?surround=only", "$FILM?surround=only", FILM, from = ten) {
+        tv.plays(SURROUND, SURROUND, STEREO, from = ten) {
             player.playedTo(ten)
             tv.waitFor("film that goes on") { player.positionMs > ten + 1_000 }
             player.fail(ERROR_NETWORK, "ConnectionFailed")
             player.starves = true
             // The session waits for 15 s of the real clock, in which QEMU draws few frames.
-            for (look in 1..1_000) if (player.asked.last { it.startsWith("open ") } != "open $FILM") tv.frames(4)
+            for (look in 1..1_000) if (player.asked.last { it.startsWith("open ") } != "open $STEREO") tv.frames(4)
             player.starves = false
         }
         openFilmAgain(tv)
-        tv.plays(FILM, from = ten)
+        tv.plays(STEREO, from = ten)
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }

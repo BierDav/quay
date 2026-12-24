@@ -204,7 +204,7 @@ internal static class Program
         See("library-3-film");
 
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
-        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8?surround=only" }));
+        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8?surround=only&video=hevc" }));
         for (var second = 600; second < 620; second++) Plays(second);
         Heard();
         See("library-4-playing");
@@ -287,7 +287,7 @@ internal static class Program
     private static void Leave()
     {
         OpenFilm("leave", library: true);
-        Play("film.m3u8"); // 0.3.0 doesn't ask for surround sound.
+        Play("film.m3u8"); // 0.3.0 asks for neither surround sound nor one kind of picture.
         Plays(650);
         // It saves every ten seconds, and when the player closes.
         Check("the server gets how far it was watched", Wait(() => Uploaded(650)));
@@ -313,7 +313,7 @@ internal static class Program
         OpenFilm("updated");
         Check("the server gets what the older version left", Wait(() => Uploaded(750)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
-        Play("film.m3u8?surround=only");
+        Play("film.m3u8?surround=only&video=hevc");
         // A film that goes on somewhere opens paused, and moves there once it is open.
         Plays(0, playing: false);
         Wait(() => Host.Sought != null);
