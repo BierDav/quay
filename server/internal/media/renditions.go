@@ -1,11 +1,14 @@
 package media
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -136,6 +139,79 @@ func MasterFor(object io.ReadSeeker, sound Sound, failover bool) ([]byte, error)
 		master = failoverMaster(master)
 	}
 	return master, nil
+}
+
+var variantCodecs = regexp.MustCompile(`[:,]CODECS="([^"]+)"`)
+
+// withVideoCodec drops the variants of a master playlist whose video is not in
+// codec, unless none would be left. HEVC goes without CODECS in some packages;
+// then codecsOf reads those of a playlist from its init segment.
+func withVideoCodec(master []byte, codec string, codecsOf func(playlist string) ([]string, error)) ([]byte, error) {
+	lines := strings.Split(string(master), "\n")
+	playlist := func(i int) string {
+		name, _, _ := strings.Cut(strings.TrimSpace(lines[i+1]), "?")
+		return name
+	}
+	var variants []int
+	names := map[string]string{} // the codec by playlist: surround sound lists each twice
+	for i := range len(lines) - 1 {
+		if strings.HasPrefix(lines[i], "#EXT-X-STREAM-INF:") {
+			variants = append(variants, i)
+			names[playlist(i)] = ""
+		}
+	}
+	if len(names) < 2 {
+		return master, nil
+	}
+	found := false
+	for _, i := range variants {
+		name := playlist(i)
+		if names[name] != "" {
+			continue
+		}
+		var codecs []string
+		if match := variantCodecs.FindStringSubmatch(lines[i]); match != nil {
+			codecs = strings.Split(match[1], ",")
+		}
+		names[name] = videoCodec(codecs)
+		if names[name] == "" {
+			codecs, err := codecsOf(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				return master, nil // still being made
+			}
+			if err != nil {
+				return nil, err
+			}
+			names[name] = videoCodec(codecs)
+		}
+		found = found || names[name] == codec
+	}
+	if !found {
+		return master, nil
+	}
+	var kept []string
+	for i := 0; i < len(lines); i++ {
+		if slices.Contains(variants, i) && names[playlist(i)] != codec {
+			i++ // and the URI after it
+			continue
+		}
+		kept = append(kept, lines[i])
+	}
+	return []byte(strings.Join(kept, "\n")), nil
+}
+
+// videoCodec is the one of RFC 6381 names that is a video's, as FFprobe calls it.
+func videoCodec(names []string) string {
+	for _, name := range names {
+		kind, _, _ := strings.Cut(strings.TrimSpace(name), ".")
+		switch kind {
+		case "avc1", "avc3":
+			return "h264"
+		case "hvc1", "hev1", "dvh1", "dvhe":
+			return "hevc"
+		}
+	}
+	return ""
 }
 
 // failoverMaster lists the smaller rendition a second time, as a redundant

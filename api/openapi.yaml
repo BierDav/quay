@@ -2048,6 +2048,16 @@ paths:
               - ac3
               - eac3
             type: string
+        - description: "For the master playlist: lists only the renditions with this codec, for players that cannot change to another one while they play. A package without any lists all it has."
+          explode: false
+          in: query
+          name: video
+          schema:
+            description: "For the master playlist: lists only the renditions with this codec, for players that cannot change to another one while they play. A package without any lists all it has."
+            enum:
+              - hevc
+              - h264
+            type: string
         - description: "For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."
           explode: false
           in: query

@@ -1,6 +1,9 @@
 package media
 
 import (
+	"errors"
+	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,6 +42,84 @@ main.m3u8
 		got, err := MasterFor(strings.NewReader(c.master), StereoSound, true)
 		if err != nil || string(got) != c.want {
 			t.Errorf("%s: %v\n%s", name, err, got)
+		}
+	}
+}
+
+func TestVideoCodecKeepsTheVariantsInIt(t *testing.T) {
+	t.Parallel()
+	const avc, hevc = `,CODECS="avc1.64001f,mp4a.40.2"`, `,CODECS="hvc1.1.6.L120.90,mp4a.40.2"`
+	master := func(fallback, main string) string {
+		return "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group_audio\",URI=\"audio-0.m3u8\"\n" + fallback + main
+	}
+	small := func(codecs string) string { return "#EXT-X-STREAM-INF:BANDWIDTH=2" + codecs + "\nfallback.m3u8\n" }
+	large := func(codecs string) string { return "#EXT-X-STREAM-INF:BANDWIDTH=9" + codecs + "\nmain.m3u8\n" }
+	inits := func(codecs map[string]string) func(string) ([]string, error) {
+		return func(playlist string) ([]string, error) {
+			if codec, ok := codecs[playlist]; ok {
+				return []string{codec, "mp4a.40.2"}, nil
+			}
+			return nil, fs.ErrNotExist
+		}
+	}
+	for name, c := range map[string]struct {
+		master, hevc, h264 string
+		inits              map[string]string
+	}{
+		"both":                  {master(small(avc), large(hevc)), master("", large(hevc)), master(small(avc), ""), nil},
+		"HEVC without a name":   {master(small(avc), large("")), master("", large("")), master(small(avc), ""), map[string]string{"main.m3u8": "hvc1.1.6.L120.90"}},
+		"H.264 without a name":  {master(small(avc), large("")), master(small(avc), large("")), master(small(avc), large("")), map[string]string{"main.m3u8": "avc1.640028"}},
+		"HEVC only":             {master(small(hevc), large(hevc)), master(small(hevc), large(hevc)), master(small(hevc), large(hevc)), nil},
+		"one rendition":         {master("", large(avc)), master("", large(avc)), master("", large(avc)), nil},
+		"not known yet":         {master(small(avc), large("")), master(small(avc), large("")), master(small(avc), large("")), nil},
+		"with a second listing": {master(small(avc)+strings.Replace(small(avc), ".m3u8", ".m3u8?retry=1", 1), large(hevc)), master("", large(hevc)), master(small(avc)+strings.Replace(small(avc), ".m3u8", ".m3u8?retry=1", 1), ""), nil},
+	} {
+		for codec, want := range map[string]string{"hevc": c.hevc, "h264": c.h264, "av1": c.master} {
+			got, err := withVideoCodec([]byte(c.master), codec, inits(c.inits))
+			if err != nil || string(got) != want {
+				t.Errorf("%s, %s: %v\n%s", name, codec, err, got)
+			}
+		}
+	}
+	broken := errors.New("no connection")
+	if _, err := withVideoCodec([]byte(master(small(avc), large(""))), "hevc", func(string) ([]string, error) { return nil, broken }); !errors.Is(err, broken) {
+		t.Errorf("a playlist that cannot be read gives %v", err)
+	}
+}
+
+// An HEVC film that is packaged, but not converted yet, has its smaller rendition in H.264.
+func TestOneVideoCodecOfAnHEVCFilm(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	root := t.TempDir()
+	f.service.Storage = dirStorage{root: root}
+	dir, out, _, _ := packageLocal(f.ctx, t, hdrSource(t, "bt709"))
+	video := storeReady(f.ctx, t, f.db.Queries(), root, dir, out, 1)
+	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Split(playback.StreamURL, "/")[4]
+	named := f.streamText(t, playback, "master.m3u8")
+	unnamed := variantCodecs.ReplaceAllString(named, "") // as FFmpeg writes it
+	if !strings.Contains(named, `CODECS="hvc1`) || strings.Contains(unnamed, "CODECS") || !hasBothVideoPlaylists([]byte(unnamed)) {
+		t.Fatalf("master:\n%s", named)
+	}
+	for _, master := range []string{named, unnamed} {
+		for codec, want := range map[string]string{"hevc": "main.m3u8", "h264": "fallback.m3u8"} {
+			got, err := f.service.OneVideoCodec(f.ctx, token, []byte(master), codec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var videos []string
+			for _, playlist := range masterPlaylists(string(got)) {
+				if playlist == "main.m3u8" || playlist == "fallback.m3u8" {
+					videos = append(videos, playlist)
+				}
+			}
+			if !slices.Equal(videos, []string{want}) {
+				t.Errorf("%s has %v:\n%s", codec, videos, got)
+			}
 		}
 	}
 }
