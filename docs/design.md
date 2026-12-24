@@ -1101,7 +1101,7 @@ scale and fail over by replica count alone.
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
 | `QUAY_SKIPDB_KEY` | server: API key of a SkipDB account, for contributing skips; without one they can't be ([Skip markers](#skip-markers)) |
-| `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
+| `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN`, `QUAY_SENTRY_TIZEN_NO_REPLAYS`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
 | `QUAY_TRUSTED_PROXIES` | reverse proxies whose `X-Forwarded-For` names the client, as addresses or CIDRs; none by default. Behind Traefik on the host network: the node ranges, e.g. `10.240.0.0/16,10.250.0.0/16` |
 
 ## Leaving Jellyfin
