@@ -19,9 +19,15 @@ enum class TelemetryApp {
     TIZEN,
 }
 
-/** The Sentry project [server] has for this app. */
+/** The Sentry project [server] has for this app, and whether it takes [replays]; only the Samsung TV app asks that. */
 @Serializable
-data class TelemetryConfig(val server: String, val dsn: String, val environment: String, val serverVersion: String)
+data class TelemetryConfig(
+    val server: String,
+    val dsn: String,
+    val environment: String,
+    val serverVersion: String,
+    val replays: Boolean = true,
+)
 
 /** Keeps the last configuration on the device, so the next start reports from its first moment. */
 interface TelemetryStore {
@@ -68,7 +74,8 @@ class TelemetrySetup(
 
             is TelemetryAnswer.Server -> {
                 val config = answer.telemetry?.dsn(app)?.let {
-                    TelemetryConfig(server, it, answer.telemetry.environment, answer.version)
+                    val replays = app != TelemetryApp.TIZEN || answer.telemetry.tizenNoReplays != true
+                    TelemetryConfig(server, it, answer.telemetry.environment, answer.version, replays)
                 }
                 use(config)
             }

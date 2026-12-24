@@ -14,7 +14,9 @@ using Quay.FakeSync;
 //   uploads.txt        what the app's sync uploaded
 //   refused.txt        how many uploads it refused
 //   streams.txt        how many sync streams are open
-//   sentry.txt         what the app reported to the server's Sentry
+//   sentry.txt         what the app reported to the server's Sentry: a line each, after a line for what was wrong with one
+//   replays/           the pictures of the replays that the app sent there, and
+//   replays.txt        for each of them when it was taken, in ms since 1970, its replay and its file
 // and it takes from answers.txt, line by line as they come, what the next such question gets (FakeQuay.AnswerNextPoll), or
 // "library": from then on the sync service has a film and a series; "overview": the film has another text; "refuse" and "accept": what it does with uploads.
 var folder = Path.GetFullPath(args[0]);
@@ -42,7 +44,8 @@ File.WriteAllText(Path.Combine(folder, "certificates", "authority.pem"), authori
 quay.SyncAddress = WithTls(sync.Url);
 File.WriteAllText(Path.Combine(folder, "address.txt"), WithTls(quay.Url));
 
-int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, reports = -1;
+int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, reports = -1, written = 0;
+var replays = Directory.CreateDirectory(Path.Combine(folder, "replays")).FullName;
 var answers = Path.Combine(folder, "answers.txt");
 while (!File.Exists(Path.Combine(folder, "stop")))
 {
@@ -72,7 +75,11 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     if (reports != sentry.Requests)
     {
         reports = sentry.Requests;
-        Write("sentry.txt", $"{sentry.Problem}\n{sentry.All}");
+        var pictures = sentry.Pictures();
+        var files = pictures.Select((p, i) => Path.Combine(replays, $"{i:000}.webp")).ToArray();
+        for (; written < files.Length; written++) File.WriteAllBytes(files[written], pictures[written].Webp);
+        Write("replays.txt", string.Concat(pictures.Zip(files, (p, file) => $"{p.Time} {p.Replay} {file}\n")));
+        Write("sentry.txt", $"{sentry.Problem}\n{sentry.Reports}");
     }
     await Task.Delay(50);
 }
