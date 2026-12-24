@@ -272,8 +272,13 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
     /**
      * Opens a page from the rail, whatever has the focus. It comes from another page: opening the one that shows leaves the focus
      * on the rail, and from there Right doesn't lead into Home, because its first picture runs under the rail (on the JVM too).
+     * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
+        if (failed > 0 && player.isOpen) {
+            media("XF86AudioStop")
+            waitFor("closed player after a failed test") { !player.isOpen }
+        }
         press(if (page == "Account") "Home" else "Account")
         press(page)
     }
