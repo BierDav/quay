@@ -424,7 +424,8 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     fun firstEpisode() {
         tv.goTo("Harbour", listOf(Key.DirectionDown))
         tv.press(Key.Enter)
-        tv.waitForText("Low tide")
+        tv.waitForText("A town by the sea.")
+        // The episodes are below the screen's edge, and come as the remote gets there.
         tv.goTo("High tide", listOf(Key.DirectionDown))
     }
     page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {
@@ -445,10 +446,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         // The next page counts the streams: one for each episode, in stereo.
     }
     page(tv, "in the credits, the next episode starts by itself", "Home") {
-        tv.goTo("Harbour", listOf(Key.DirectionDown))
-        tv.press(Key.Enter)
-        tv.waitForText("Low tide")
-        tv.goTo("High tide", listOf(Key.DirectionDown))
+        firstEpisode()
         val before = player.opened
         tv.press(Key.Enter)
         tv.waitFor("first episode") { player.opened == before + 1 && player.playing && player.positionMs > 1_000 }
