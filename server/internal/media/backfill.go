@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
@@ -159,7 +160,7 @@ func (s *Service) BackfillFallback(ctx context.Context, scratch string, id uuid.
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	source := filepath.Join(dir, "original.mp4")
-	if err = s.stageFallbackSource(ctx, video, open, source); err != nil {
+	if err = s.joinStoredPlaylist(ctx, video, open, "main.m3u8", source); err != nil {
 		return false, err
 	}
 	fallback, err := encodeArchivedFallback(ctx, dir, source, len(audio) > 0)
@@ -409,11 +410,24 @@ func archivedFallbackMaster(master []byte, fallback model.VideoInfo) ([]byte, er
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
-// stageFallbackSource uses the archive index to read adjacent media slices in
-// one request when the original package is evicted. Older package layouts
-// that do not store the slices contiguously use the per-file reader.
-func (s *Service) stageFallbackSource(ctx context.Context, video sqlcgen.Video, open packageOpener, target string) error {
-	const playlist = "main.m3u8"
+const (
+	// joinConcurrency is how many files a join reads at once: half as many as a
+	// restore, which can run beside it.
+	joinConcurrency = 8
+	// A join stops adding neighbours to an archive read at this size, so that a
+	// long track is read in several parts at once.
+	joinPartBytes = 32 << 20
+)
+
+// joinStoredPlaylist is joinPlaylist for a stored package. While the package is
+// evicted, it uses the archive index to read files that are adjacent in the
+// pack in one request, and writes several such parts at once, each straight to
+// its place in target. A request for each segment took about half a second, and
+// a film has thousands of them in every track.
+func (s *Service) joinStoredPlaylist(ctx context.Context, video sqlcgen.Video, open packageOpener, playlist, target string) error {
+	if s.Archive == nil {
+		return joinPlaylist(ctx, open, playlist, target)
+	}
 	q := s.DB.Queries()
 	archive, err := q.GetStreamArchive(ctx, video.ID)
 	if store.IsNotFound(err) || (err == nil && archive.EvictedAt == nil) {
@@ -422,19 +436,18 @@ func (s *Service) stageFallbackSource(ctx context.Context, video sqlcgen.Video, 
 	if err != nil {
 		return err
 	}
-	file, err := open(ctx, playlist)
+	text, err := open(ctx, playlist)
 	if err != nil {
-		return err
+		return fmt.Errorf("open %s: %w", playlist, err)
 	}
-	sections, err := parseVideoPlaylistSections(file)
-	_ = file.Close()
+	sections, err := parseVideoPlaylistSections(text)
+	_ = text.Close()
 	if err != nil {
 		return fmt.Errorf("%s: %w", playlist, err)
 	}
 	if len(sections) > 1 {
 		return joinPlaylist(ctx, open, playlist, target)
 	}
-	initName, segments := sections[0].init, sections[0].segments
 	rows, err := q.ListArchiveEntries(ctx, sqlcgen.ListArchiveEntriesParams{
 		VideoID: video.ID, ArchiveFileID: archive.ArchiveFileID, PackagePrefix: *video.S3Prefix,
 	})
@@ -447,26 +460,52 @@ func (s *Service) stageFallbackSource(ctx context.Context, video sqlcgen.Video, 
 			entries[row.Name] = row
 		}
 	}
-	offset := entries[segments[0]].ByteOffset
-	end := offset
-	for _, name := range segments {
+	type packPart struct{ offset, size, target int64 }
+	var parts []packPart
+	var total int64
+	for _, name := range append([]string{sections[0].init}, sections[0].segments...) {
 		entry := entries[name]
-		if entry.SizeBytes <= 0 || entry.ByteOffset != end {
+		if entry.SizeBytes <= 0 {
 			return joinPlaylist(ctx, open, playlist, target)
 		}
-		end += entry.SizeBytes
+		if last := len(parts) - 1; last >= 0 && parts[last].size < joinPartBytes && parts[last].offset+parts[last].size == entry.ByteOffset {
+			parts[last].size += entry.SizeBytes
+		} else {
+			parts = append(parts, packPart{offset: entry.ByteOffset, size: entry.SizeBytes, target: total})
+		}
+		total += entry.SizeBytes
 	}
-	init, err := open(ctx, initName)
+	//nolint:gosec // A scratch path built by the caller.
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = init.Close() }()
-	media, _, err := s.openArchivedFile(ctx, archive.ArchiveFileID, offset, end-offset, archive.ArchivedAt, nil)
+	copies, copyCtx := errgroup.WithContext(ctx)
+	copies.SetLimit(joinConcurrency)
+	for _, part := range parts {
+		if copyCtx.Err() != nil {
+			break
+		}
+		copies.Go(func() error {
+			body, _, readErr := s.openArchivedFile(copyCtx, archive.ArchiveFileID, part.offset, part.size, archive.ArchivedAt, nil)
+			if readErr == nil {
+				_, readErr = io.Copy(io.NewOffsetWriter(file, part.target), body)
+				_ = body.Close()
+			}
+			if readErr != nil {
+				return fmt.Errorf("read %s from the archive: %w", playlist, readErr)
+			}
+			return nil
+		})
+	}
+	if err = copies.Wait(); err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
+		_ = file.Close()
 		return err
 	}
-	defer func() { _ = media.Close() }()
-	return writeFile(target, io.MultiReader(init, media))
+	return file.Close()
 }
 
 // encodeArchivedFallback encodes the staged original video. Separate audio

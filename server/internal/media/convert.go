@@ -141,7 +141,7 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 	encodeCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
 	defer cancel()
 	source := filepath.Join(dir, "source.mkv")
-	if err = joinPackage(encodeCtx, s.packageOpener(video), video.Audio, video.Subtitles, dir, source); err != nil {
+	if err = s.joinPackage(encodeCtx, video, dir, source); err != nil {
 		return err
 	}
 	probe, err := probeSource(encodeCtx, sourceInput(source, true))
