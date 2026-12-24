@@ -48,7 +48,7 @@ internal fun ShelfRow(
     val snap = rememberSnapFlingBehavior(layout)
     val fling = remember(snap, layout) { ShelfFling(snap, layout) }
     LazyRow(
-        modifier = modifier.tvSnapScroll(state, Orientation.Horizontal).shelfInput(state, fling),
+        modifier = modifier.tvSnapScroll(state, Orientation.Horizontal, contentPadding).shelfInput(state, fling),
         state = state,
         contentPadding = contentPadding,
         horizontalArrangement = horizontalArrangement,
