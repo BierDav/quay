@@ -435,8 +435,9 @@ class PlayerSession(
             snapshotFlow { player.error }.collect { failure ->
                 if (failure != null && loaded) {
                     val resume = if (settled && !resumeMissed) lastPositionMs else startingPosition
-                    reports.failed(failure.kind(), failure.toString())
-                    recovery.fail(failure.kind(), resume)
+                    val kind = failure.kind(again = recovery.attempts > 0)
+                    reports.failed(kind, failure.toString())
+                    recovery.fail(kind, resume)
                 }
             }
         }
@@ -795,8 +796,13 @@ class PlayerSession(
     private companion object {
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
 
-        fun VideoPlayerError.kind(): PlaybackFailure = when (this) {
+        /**
+         * What the error card says, [again] for an error that follows another. A single codec error can pass: hls.js
+         * calls any media error one, and the next try may open with other sound.
+         */
+        fun VideoPlayerError.kind(again: Boolean): PlaybackFailure = when (this) {
             is VideoPlayerError.NetworkError -> PlaybackFailure.OFFLINE
+            is VideoPlayerError.CodecError -> if (again) PlaybackFailure.FORMAT else PlaybackFailure.STREAM
             else -> PlaybackFailure.STREAM
         }
     }

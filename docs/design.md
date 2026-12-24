@@ -434,6 +434,12 @@ playback of an evicted package ── each file is a ranged read of the pack
   two hours: with room for one, the episode being played and the next one
   evicted each other in turn and copied 1.7 GB from Drive every 90 seconds.
   A file evicted while a stream looks it up is read from Drive.
+- **Convert or crop:** both first join each track of the package into one
+  file. For an evicted package, files that are adjacent in the pack come in
+  one request of about 32 MiB, up to eight at once. In a pack a track is one
+  run of segments, or one for each batch of a fragmented upload. A request
+  for each segment took 37 minutes for one audio track of a long film. A
+  track with several init segments still comes file by file, eight at once.
 - **Restore order:** the worker copies playlists, init segments and
   subtitles first, then the media segments by their place in the video,
   every rendition side by side. `/stream` serves each file from S3 as soon
@@ -973,7 +979,7 @@ scale and fail over by replica count alone.
 | `QUAY_JWT_KEY` | Ed25519 key that signs PowerSync's JWTs |
 | `QUAY_TMDB_TOKEN` | TMDB API read access token |
 | `QUAY_SKIPDB_KEY` | server: API key of a SkipDB account, for contributing skips; without one they can't be ([Skip markers](#skip-markers)) |
-| `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
+| `QUAY_SENTRY_DSN`, `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN`, `QUAY_SENTRY_ENVIRONMENT` | where the server and the apps report; nowhere by default ([telemetry.md](telemetry.md)) |
 | `QUAY_TRUSTED_PROXIES` | reverse proxies whose `X-Forwarded-For` names the client, as addresses or CIDRs; none by default. Behind Traefik on the host network: the node ranges, e.g. `10.240.0.0/16,10.250.0.0/16` |
 
 ## Leaving Jellyfin

@@ -148,7 +148,7 @@ func TestStageFallbackSourceFromEvictedArchive(t *testing.T) {
 	}
 	f.service.cleanMedia(f.ctx, f.logger)
 	before := archive.reads.Load()
-	if err = f.service.stageFallbackSource(f.ctx, video, open, filepath.Join(dir, "staged.mp4")); err != nil {
+	if err = f.service.joinStoredPlaylist(f.ctx, video, open, "main.m3u8", filepath.Join(dir, "staged.mp4")); err != nil {
 		t.Fatal(err)
 	}
 	if reads := archive.reads.Load() - before; reads != 3 {
