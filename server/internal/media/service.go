@@ -79,6 +79,8 @@ type Service struct {
 	// chunkBytes replaces ChunkSize in tests, so a live package can be made
 	// from a small video sent in several chunks.
 	chunkBytes int64
+	// fallbackTime replaces maxFallbackTime in tests.
+	fallbackTime time.Duration
 }
 
 func (s *Service) chunkSize() int64 {

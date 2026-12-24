@@ -201,6 +201,24 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   released attempt does not count against the three, and its prefix is
   deleted. Players read the package of a live attempt through `/stream`
   like any other; archive and eviction only ever see `ready` packages.
+- **Fragmented uploads:** the server packages an `fmp4-fragments-v1` upload
+  itself, batch by batch. A PATCH is answered once its segments of the full
+  picture and the sound are stored. The first one that publishes also makes the
+  beginning of the 720p rendition. After that the workers make it from the
+  stored segments of the full picture, at most a minute at a time and the oldest
+  upload first (`video_fragment_fallbacks`). They read one segment more, because
+  the first pictures of a segment can need the one before it. Until they are
+  done, a complete upload is `packaging` and plays to its end. If a part fails
+  three times, or hangs for 20 minutes each time, the video becomes `ready`
+  without the 720p rendition. While both slots of every worker package other
+  films, it waits. Until the video is `ready`, its master playlist lists only
+  the full picture: a player would stop where the 720p rendition ends so far,
+  and the Android app drops what it has loaded when a master playlist loses a
+  rendition. A player that started before then gets the 720p rendition when it
+  opens the video again.
+  Each batch is placed where its pictures play in the source, not where the
+  batch before it ended. An encoder drops the pictures it cannot decode without
+  that batch, and everything after them would play too early.
 - **Worker:** `quay worker`, the same image as a second Deployment, so
   packaging never slows the API and can run on the node with the most CPU.
   It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
@@ -535,6 +553,31 @@ yet counts as fast enough.
 - **Downloads** keep both versions on a device that plays surround sound.
 
 The audio menu lists a language once: the version is not a choice.
+
+### Choosing the resolution
+
+The playback settings offer "Auto", where the player picks the picture by the
+connection, and each resolution the stream has, once and by the name the title
+page gives it. A video with one, a trailer and a video on a Cast device have no
+such choice. It lasts for the open video, as the speed does, also when the
+stream opens again. A chosen resolution stays on a slow connection too: the
+video then waits for it.
+
+- **Android and Android TV** hold Media3 to the track. The stream cache then
+  fetches only that picture ahead. Where the full picture still states no
+  `CODECS` ([Master playlist](#master-playlist)), as in an older download,
+  Media3 would leave it out; `SurroundPlaylistParserFactory` gives it those
+  of the smaller one.
+- **Browsers and Samsung TVs** hold hls.js to the level, also after a failed
+  request. The player's `<video>` isn't on the page, and Chrome doesn't wait
+  for the picture of such a one while it has sound; `surround.mjs` makes it.
+- **The Mac:** AVPlayer takes only an upper limit, plays what it has loaded
+  first, and never leaves the 720p rendition for a picture without `CODECS`.
+  So the video opens again where it stands, with a master playlist of the
+  chosen resolution alone. `LocalHlsServer` makes that from the server's, with
+  every sound and `EXT-X-START` at the position; the media still comes
+  straight from the server. That playlist's address is the Mac's loopback one,
+  which an AirPlay receiver can't reach, so AirPlay needs "Auto".
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
@@ -983,7 +1026,8 @@ scale and fail over by replica count alone.
   jobs are queued.
 - **Workers** package one queued video each at a time, plus one upload
   still arriving ([Packaging while it uploads](#upload-and-packaging)), so
-  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting, making
+  replicas on several nodes package several at once; every role does both. The
+  720p rendition of fragmented uploads takes either place. Archiving, restoring, evicting, making
   thumbnails and the SkipDB sync run only in the single `all` worker ([Archive](#archive));
   `package` workers only package and delete scheduled S3 objects (a second
   delete changes nothing).
