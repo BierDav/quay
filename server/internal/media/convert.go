@@ -411,7 +411,7 @@ func (s *Service) encodeHEVC(
 		}
 		args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, plan.arguments(s.VAAPIDevice, hardware, source, probe)...)
 		args = appendAudioCodecs(args, audio)
-		args = appendPlaylists(args, audio, subtitles, false, plan.fallback != nil)
+		args = appendPlaylists(args, audio, subtitles, false, plan.fallback != nil, false)
 		//nolint:gosec // Fixed executable and flags, with a scratch file and the operator's device.
 		command := exec.CommandContext(ctx, "ffmpeg", args...)
 		command.Dir = dir

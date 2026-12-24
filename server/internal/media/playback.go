@@ -106,7 +106,7 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 		object, _, modified, openErr := s.openObject(ctx, thumbnailPrefix(*v.S3Prefix)+"/"+name, start)
 		return object, modified, openErr
 	}
-	if v.State == model.VideoStateUploading && *v.S3Prefix == fragmentPrefix(v.ID) && strings.HasSuffix(name, ".m3u8") {
+	if v.State != model.VideoStateReady && *v.S3Prefix == fragmentPrefix(v.ID) && strings.HasSuffix(name, ".m3u8") {
 		object, err := s.openFragmentPlaylist(ctx, v.ID, name)
 		// Finalization writes the VOD playlists before removing the checkpoint.
 		if !store.IsNotFound(err) {
@@ -182,7 +182,7 @@ func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Vide
 	if v.State == model.VideoStateReady && v.S3Prefix != nil && *v.S3Prefix != "" {
 		return v, false, nil
 	}
-	if row.Fragmented && v.State == model.VideoStateUploading && row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
+	if row.Fragmented && (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) && row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
 		prefix := fragmentPrefix(id)
 		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds
 		return v, true, nil
@@ -225,6 +225,17 @@ func (s *Service) openFragmentPlaylist(ctx context.Context, id uuid.UUID, name s
 		playlist, ok := checkpoint.Media[name]
 		if !ok {
 			return nil, fs.ErrNotExist
+		}
+		if name == "fallback.m3u8" && checkpoint.FallbackDeferred {
+			progress, err := s.DB.Queries().GetFragmentFallback(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			var made fragmentFallback
+			if err := json.Unmarshal(progress, &made); err != nil {
+				return nil, err
+			}
+			playlist = made.Playlist
 		}
 		text = playlist.render(false)
 	}

@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 )
 
@@ -274,6 +275,7 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 				steps[id], latest[id] = dts-latest[id], dts
 			}
 		}
+		track.Packets++
 		// FFprobe 5 can omit the first AAC packet's duration. Its DTS
 		// still establishes the start, and a later packet establishes the end.
 		if packet.Duration != nil && *packet.Duration != 0 {
@@ -304,17 +306,103 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 }
 
 type fragmentTrackRange struct {
-	First int64
-	End   int64
+	First   int64
+	End     int64
+	Packets int
 }
 
-// trailingFragmentSeconds measures how long the last segment of a batch plays:
-// from its first decode time (tfdt) to the end its track reaches in the batch
-// (tracks, in each track's timescale from init's mdhd, as fragmentTrackRanges
-// reads them). FFmpeg 5.1 can end a batch's audio with a one-packet segment
-// that stores no duration for that packet and gets `#EXTINF:0.000000`; the
-// batch's end still accounts for the packet, and the next batch starts there.
-func trailingFragmentSeconds(init, segment []byte, tracks map[uint32]fragmentTrackRange) (float64, error) {
+// pictureTrack is the picture's track ID in the renditions FFmpeg writes.
+const pictureTrack = 1
+
+// maxPictureOverlap is how long before the end of one batch the next may begin,
+// in seconds: less than a picture lasts, so that they stay in order.
+const maxPictureOverlap = 0.005
+
+// pictureTimes is when the pictures of a batch play in its source, in seconds.
+type pictureTimes struct {
+	// start is the decode time of the first one.
+	start float64
+	// shown are their presentation times, in order.
+	shown []float64
+}
+
+// probePictures reads the pictures of a batch that begin at byte from of its
+// source or later.
+func probePictures(ctx context.Context, input []string, source io.Reader, from int64) (pictureTimes, error) {
+	args := append([]string{"-v", "error", "-ignore_editlist", "1"}, input...)
+	args = append(args, "-select_streams", "V:0", "-show_entries", "packet=pts_time,dts_time,pos", "-of", "json")
+	//nolint:gosec // Fixed executable and flags, with stdin or a scratch file.
+	command := exec.CommandContext(ctx, "ffprobe", args...)
+	command.Stdin = source
+	raw, err := command.Output()
+	if err != nil {
+		return pictureTimes{}, fmt.Errorf("probe the pictures of a fragment batch: %w", err)
+	}
+	var result struct {
+		Packets []struct {
+			PTS string `json:"pts_time"`
+			DTS string `json:"dts_time"`
+			Pos string
+		}
+	}
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return pictureTimes{}, err
+	}
+	var pictures pictureTimes
+	for _, packet := range result.Packets {
+		pts, ptsErr := strconv.ParseFloat(packet.PTS, 64)
+		dts, dtsErr := strconv.ParseFloat(packet.DTS, 64)
+		pos, posErr := strconv.ParseInt(packet.Pos, 10, 64)
+		if ptsErr != nil || dtsErr != nil || posErr != nil {
+			return pictureTimes{}, errFragmentTimeline
+		}
+		if pos < from {
+			continue
+		}
+		if len(pictures.shown) == 0 {
+			pictures.start = dts
+		}
+		pictures.shown = append(pictures.shown, pts)
+	}
+	if len(pictures.shown) == 0 {
+		return pictureTimes{}, errFragmentTimeline
+	}
+	slices.Sort(pictures.shown)
+	return pictures, nil
+}
+
+// place says where a rendition's pictures of this batch begin in its decode
+// time, so that each plays when it does in the source, and how far that time
+// is ahead of the source's (see fragmentPlaylist.Lead).
+//
+// Put right after the batch before it, a batch would pass on every rounding,
+// and also the length of the pictures its encoder never got: those that open a
+// batch may need the one before it to be decoded, and are left out.
+func (p pictureTimes) place(previous fragmentPlaylist, track fragmentTrackRange, scale float64) (at int64, lead float64) {
+	end, continued := previous.DecodeEnds[pictureTrack]
+	switch {
+	case previous.Lead != nil:
+		lead = *previous.Lead
+	case continued: // begun before this was recorded
+		lead = float64(end)/scale - p.start
+	default:
+		lead = float64(track.First)/scale - p.start
+	}
+	first := p.start
+	if missing := len(p.shown) - track.Packets; missing > 0 && track.Packets > 0 {
+		first += p.shown[missing] - p.shown[0]
+	}
+	at = int64(math.Round((first + lead) * scale))
+	if continued {
+		// Where the last batch ends counts the length of its last picture, which
+		// FFmpeg may have guessed. Waiting for that end would add the guesses up.
+		at = max(at, end-int64(maxPictureOverlap*scale))
+	}
+	return at, lead
+}
+
+// trackTimescales reads the timescale of each track from its mdhd in init.
+func trackTimescales(init []byte) (map[uint32]uint32, error) {
 	timescales := make(map[uint32]uint32)
 	err := walkMP4Boxes(init, func(kind string, moov []byte) error {
 		if kind != "moov" {
@@ -327,38 +415,7 @@ func trailingFragmentSeconds(init, segment []byte, tracks map[uint32]fragmentTra
 			return readTrackTimescale(trak, timescales)
 		})
 	})
-	if err != nil {
-		return 0, err
-	}
-	starts := make(map[uint32]int64)
-	err = walkMP4Boxes(segment, func(kind string, moof []byte) error {
-		if kind != "moof" {
-			return nil
-		}
-		return walkMP4Boxes(moof, func(kind string, traf []byte) error {
-			if kind != "traf" {
-				return nil
-			}
-			return readTrackStart(traf, starts)
-		})
-	})
-	if err != nil {
-		return 0, err
-	}
-	seconds := 0.0
-	for track, start := range starts {
-		batch, ok := tracks[track]
-		end := batch.End
-		scale := timescales[track]
-		if !ok || scale == 0 || end <= start {
-			return 0, fmt.Errorf("track %d has no length in its batch: %w", track, errFragmentTimeline)
-		}
-		seconds = max(seconds, float64(end-start)/float64(scale))
-	}
-	if seconds <= 0 {
-		return 0, errFragmentTimeline
-	}
-	return seconds, nil
+	return timescales, err
 }
 
 // readTrackTimescale records a trak's track ID with its media timescale.
@@ -402,38 +459,4 @@ func readTrackTimescale(trak []byte, timescales map[uint32]uint32) error {
 	}
 	timescales[track] = scale
 	return nil
-}
-
-// readTrackStart records the earliest decode time of a traf's track.
-func readTrackStart(traf []byte, starts map[uint32]int64) error {
-	var track uint32
-	return walkMP4Boxes(traf, func(kind string, box []byte) error {
-		switch kind {
-		case "tfhd":
-			if len(box) < 8 {
-				return errFragmentTimeline
-			}
-			track = binary.BigEndian.Uint32(box[4:])
-		case "tfdt":
-			if track == 0 || len(box) < 8 {
-				return errFragmentTimeline
-			}
-			var start uint64
-			switch {
-			case box[0] == 1 && len(box) >= 12:
-				start = binary.BigEndian.Uint64(box[4:])
-			case box[0] == 0:
-				start = uint64(binary.BigEndian.Uint32(box[4:]))
-			default:
-				return errFragmentTimeline
-			}
-			if start > math.MaxInt64 {
-				return errFragmentTimeline
-			}
-			if previous, ok := starts[track]; !ok || int64(start) < previous {
-				starts[track] = int64(start)
-			}
-		}
-		return nil
-	})
 }
