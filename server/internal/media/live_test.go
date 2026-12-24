@@ -691,7 +691,7 @@ func TestPlaybackURLIsBoundToItsPackage(t *testing.T) {
 
 // ffmpeg may take a failed or stalled read for the end of its source, so the
 // playlists published while it runs never end: only finishing does that.
-func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
+func TestCompletePackageRestoresOriginalVariant(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
@@ -713,7 +713,7 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 		Audio: model.TrackList{{Language: "eng"}},
 	}
 	for range 2 {
-		if err := completeAdaptiveMaster(dir, out); err != nil {
+		if err := completePackage(t.Context(), dir, out, nil, &model.VideoInfo{Width: 1280, Height: 720}); err != nil {
 			t.Fatal(err)
 		}
 	}

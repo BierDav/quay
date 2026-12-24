@@ -3,6 +3,8 @@ package media
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -87,27 +89,46 @@ func TestVideoCodecKeepsTheVariantsInIt(t *testing.T) {
 	}
 }
 
-// An HEVC film that is packaged, but not converted yet, has its smaller rendition in H.264.
+// An HEVC film that is packaged, but not converted yet, has its smaller rendition in H.264. Its master playlist comes
+// from the package's own file, where FFmpeg may leave out the codecs, until the database has the corrected one.
 func TestOneVideoCodecOfAnHEVCFilm(t *testing.T) {
 	t.Parallel()
 	f := newLiveFixture(t)
 	root := t.TempDir()
-	f.service.Storage = dirStorage{root: root}
 	dir, out, _, _ := packageLocal(f.ctx, t, hdrSource(t, "bt709"))
+	file := filepath.Join(dir, "master.m3u8")
+	master := variantCodecs.ReplaceAllString(readText(t, file), "")
+	if err := os.WriteFile(file, []byte(master), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	video := storeReady(f.ctx, t, f.db.Queries(), root, dir, out, 1)
+	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(*video.S3Prefix), "*.m*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		text := readText(t, name)
+		if err = f.storage.Put(f.ctx, *video.S3Prefix+"/"+filepath.Base(name), strings.NewReader(text), int64(len(text)), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
 	if err != nil {
 		t.Fatal(err)
 	}
 	token := strings.Split(playback.StreamURL, "/")[4]
-	named := f.streamText(t, playback, "master.m3u8")
-	unnamed := variantCodecs.ReplaceAllString(named, "") // as FFmpeg writes it
-	if !strings.Contains(named, `CODECS="hvc1`) || strings.Contains(unnamed, "CODECS") || !hasBothVideoPlaylists([]byte(unnamed)) {
-		t.Fatalf("master:\n%s", named)
-	}
-	for _, master := range []string{named, unnamed} {
+	for _, source := range []string{"package", "database"} {
+		if source == "database" {
+			if worked, workErr := f.service.correctNextMaster(f.ctx, f.logger); workErr != nil || !worked {
+				t.Fatal(worked, workErr)
+			}
+		}
+		served := f.streamText(t, playback, "master.m3u8")
+		if strings.Contains(served, `CODECS="hvc1`) != (source == "database") || !hasBothVideoPlaylists([]byte(served)) {
+			t.Fatalf("master from the %s:\n%s", source, served)
+		}
 		for codec, want := range map[string]string{"hevc": "main.m3u8", "h264": "fallback.m3u8"} {
-			got, err := f.service.OneVideoCodec(f.ctx, token, []byte(master), codec)
+			got, err := f.service.OneVideoCodec(f.ctx, token, []byte(served), codec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +139,7 @@ func TestOneVideoCodecOfAnHEVCFilm(t *testing.T) {
 				}
 			}
 			if !slices.Equal(videos, []string{want}) {
-				t.Errorf("%s has %v:\n%s", codec, videos, got)
+				t.Errorf("%s from the %s has %v:\n%s", codec, source, videos, got)
 			}
 		}
 	}

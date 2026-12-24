@@ -491,6 +491,15 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 	}
 }
 
+func peakSegmentBitrate(root *os.Root, name string) (int64, error) {
+	file, err := root.Open(name)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = file.Close() }()
+	return measureSegmentBitrate(file, name, fileSizes(root))
+}
+
 func firstFile(t *testing.T, dir, rendition string) string {
 	t.Helper()
 	files, _ := playlistFiles(readText(t, filepath.Join(dir, rendition+".m3u8")))
@@ -548,11 +557,8 @@ func TestTrimmingKeepsSurroundSound(t *testing.T) {
 	service := &Service{Storage: dirStorage{root: root}}
 	scratch := t.TempDir()
 	joined := filepath.Join(scratch, "joined.mkv")
-	open := func(ctx context.Context, name string) (io.ReadCloser, error) {
-		file, _, _, err := service.Storage.Get(ctx, prefix+"/"+name)
-		return file, err
-	}
-	if err := joinPackage(ctx, open, out.Audio, out.Subtitles, scratch, joined); err != nil {
+	video := sqlcgen.Video{S3Prefix: &prefix, Audio: out.Audio, Subtitles: out.Subtitles}
+	if err := service.joinPackage(ctx, video, scratch, joined); err != nil {
 		t.Fatal(err)
 	}
 	again, repackaged, _, _ := packageLocal(ctx, t, joined)
