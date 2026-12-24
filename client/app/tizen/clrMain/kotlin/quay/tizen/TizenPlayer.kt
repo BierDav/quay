@@ -1,16 +1,23 @@
 package quay.tizen
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nucleusframework.mediaplayer.VideoPlayerError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import quay.api.generated.models.PlaybackOutputBody
+import quay.data.download.masterAddress
+import quay.data.model.TitleId
+import quay.data.model.Track
 import quay.data.sync.ProfileSyncStore
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
@@ -24,6 +31,41 @@ import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.TvPlayerDock
 
+/**
+ * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
+ * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So once it says that it can't, everything plays in stereo for as
+ * long as the profile is open, as in the browser until its page loads anew (surround.mjs). It belongs to [TizenPlatformBridge]: the player
+ * and all that is remembered in it goes with each film.
+ */
+class SurroundSound {
+    private var works = true
+
+    /** The video that failed with it for another reason, or for none that the player gave. Only this one goes on in stereo. */
+    private var stereo: String? = null
+
+    fun address(videoId: String, stream: String): String {
+        if (!works || videoId == stereo) return stream
+        // With both versions of a language, the player would list it twice, or choose between them by bandwidth.
+        return masterAddress(stream, "only")
+    }
+
+    /**
+     * [videoId] failed with [error], or stood still if that is null. [has] says whether its title has surround sound at all: the server
+     * lists stereo where there is none, and then a codec the TV lacks is the picture's.
+     */
+    fun failed(videoId: String, error: VideoPlayerError?, has: Boolean) {
+        // A lost connection says nothing about the sound.
+        if (!works || videoId == stereo || error is VideoPlayerError.NetworkError) return
+        if (has && error is VideoPlayerError.CodecError && !error.message.contains("Video")) works = false else stereo = videoId
+    }
+}
+
+/**
+ * The stream at [url], in one kind of picture: HEVC where the film has it, or else what it has. The server's list may mix HEVC with
+ * H.264 for slow connections. The TV's player changes to such a picture, but the old one stands still while the sound plays on.
+ */
+private fun inOneCodec(url: String): String = url + (if ('?' in url) "&" else "?") + "video=hevc"
+
 /** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
 private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
@@ -34,7 +76,12 @@ private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : Pl
         }
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
-        return PlayerStream(playback.streamUrl, playback.positionSeconds, liveDurationSeconds = live)
+        return PlayerStream(
+            inOneCodec(platform.surround.address(videoId, playback.streamUrl)),
+            playback.positionSeconds,
+            shareUrl = playback.streamUrl,
+            liveDurationSeconds = live,
+        )
     }
 }
 
@@ -79,6 +126,16 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             playNext = platform::play,
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
+                LaunchedEffect(session) {
+                    val stored = store.session.database.watch { titles().storedVideos(TitleId(current.titleId)) }.first()
+                    val has = stored.any { video -> video.audio.any { it.group == Track.SURROUND } }
+                    // Set anew by every failure, a second or more before the next try. There is no stream if the server didn't answer.
+                    snapshotFlow { session.retryAtMs }.collect { next ->
+                        if (next != null && session.streamUrl != null) {
+                            platform.surround.failed(current.videoId, session.player.error, has)
+                        }
+                    }
+                }
                 // Behind another app or the TV's menu nobody watches, and the other app may need the TV's player.
                 LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.pause() }
                 remember(session, platform) { TizenPlayerExtras(session, platform.playerDock) }

@@ -1,3 +1,4 @@
+import dotktx.compose.tizen.player.ERROR_CODEC
 import dotktx.compose.tizen.player.TvPlayers
 import tvscene.SceneHost
 import tvscene.ScenePlayerCommand
@@ -22,6 +23,13 @@ internal class FakePlayer : SceneHost {
         private set
     var playing = false
         private set
+
+    /** Fails every stream with surround sound, as a TV without a decoder for it. */
+    var stereoOnly = false
+    private var refuses = false
+
+    /** Waits for more of the stream, as on a slow connection. */
+    var starves = false
     private var request = 0
     private var command = 0L
     private var seek = 0L
@@ -42,6 +50,7 @@ internal class FakePlayer : SceneHost {
                 seek = 0
                 audio = 0
                 subtitle = -1
+                refuses = stereoOnly && "surround=" in command.url.orEmpty()
             }
             2 -> {
                 asked.add("close")
@@ -66,6 +75,22 @@ internal class FakePlayer : SceneHost {
         }
     }
 
+    /** The TV's player stops with an error, of one of the kinds in TvPlayer.kt. */
+    fun fail(kind: Int, message: String) {
+        TvPlayers.deliver(
+            ScenePlayerState(
+                requestId = request, phase = 4, playWhenReady = false, buffering = false, videoWidth = 0, videoHeight = 0,
+                selectedAudio = -1, selectedSubtitle = -1, volume = 1f, rate = 1f, positionMs = 0, durationMs = 0,
+                audioTracks = emptyArray(), subtitleTracks = emptyArray(),
+                cue = null, error = message, errorKind = kind, commandId = command, seekId = 0,
+                bufferedStartMs = 0, bufferedEndMs = 0, isLive = false, seekableStartMs = 0, seekableEndMs = 0,
+            ),
+        )
+        request = 0
+        playing = false
+        refuses = false
+    }
+
     /** As if it had played until there. */
     fun playedTo(milliseconds: Long) {
         positionMs = milliseconds
@@ -77,12 +102,13 @@ internal class FakePlayer : SceneHost {
     /** Once a frame. The TV says how it stands a few times a second. */
     fun frame(milliseconds: Int) {
         if (request == 0) return
-        if (playing) positionMs += milliseconds
+        if (refuses) return fail(ERROR_CODEC, "AudioCodecNotSupported")
+        if (playing && !starves) positionMs += milliseconds
         ticks++
         if (ticks % 6 != 0) return
         TvPlayers.deliver(
             ScenePlayerState(
-                requestId = request, phase = 2, playWhenReady = playing, buffering = false, videoWidth = 1920, videoHeight = 800,
+                requestId = request, phase = 2, playWhenReady = playing, buffering = starves, videoWidth = 1920, videoHeight = 800,
                 selectedAudio = audio, selectedSubtitle = subtitle, volume = 1f, rate = 1f, positionMs = positionMs, durationMs = DURATION_MS,
                 audioTracks = arrayOf(SceneTrack(0, "en", "Stereo"), SceneTrack(1, "de", "Stereo")),
                 subtitleTracks = arrayOf(SceneTrack(0, "en", null), SceneTrack(1, "de", null)),
