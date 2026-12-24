@@ -221,7 +221,8 @@ abstract class QuayAppFunctions : AppFunctionService() {
      * @param device The device to go on with: its deviceId or name, or what it is, such as "television", "Apple TV" or
      * "this phone". Leave it out to go on where it plays now, or on this phone if nothing does.
      * @param profile Whose watching to go on with: the name of a profile, if the owner named one. Leave it out
-     * otherwise: then it is the profile in use or, for a device that only another profile has, that one.
+     * otherwise: then it is the profile in use or, for a device that only another profile has, that one. On this phone,
+     * naming another profile closes what plays there.
      * @return What plays, where, and whether it plays already.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
@@ -241,8 +242,8 @@ abstract class QuayAppFunctions : AppFunctionService() {
      * Tells what plays or is paused now, on this phone or on another of the owner's devices, and where it stands.
      *
      * @param device Only what this device plays: its deviceId or name, or what it is. Leave it out for any device.
-     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out for the
-     * profile in use.
+     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out otherwise:
+     * then it is the profile in use or, for a device that only another profile has, that one.
      * @return What plays. If nothing does, the call fails.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
@@ -253,8 +254,8 @@ abstract class QuayAppFunctions : AppFunctionService() {
      * Pauses what plays now, on whichever device it plays. It stays paused until it is told to go on.
      *
      * @param device Only what this device plays: its deviceId or name, or what it is. Leave it out for any device.
-     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out for the
-     * profile in use.
+     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out otherwise:
+     * then it is the profile in use or, for a device that only another profile has, that one.
      * @return What was paused, and where it stands.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
@@ -266,8 +267,8 @@ abstract class QuayAppFunctions : AppFunctionService() {
      * the call fails. With the state "ready_to_open" nothing plays yet: launch openPlayer.
      *
      * @param device Only what this device plays: its deviceId or name, or what it is. Leave it out for any device.
-     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out for the
-     * profile in use.
+     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out otherwise:
+     * then it is the profile in use or, for a device that only another profile has, that one.
      * @return What plays, and where it stands.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
@@ -279,8 +280,8 @@ abstract class QuayAppFunctions : AppFunctionService() {
      * continued later.
      *
      * @param device Only what this device plays: its deviceId or name, or what it is. Leave it out for any device.
-     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out for the
-     * profile in use.
+     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out otherwise:
+     * then it is the profile in use or, for a device that only another profile has, that one.
      * @return What was stopped, and where.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
@@ -293,8 +294,8 @@ abstract class QuayAppFunctions : AppFunctionService() {
      * @param positionSeconds The position to go to, in seconds from the beginning.
      * @param offsetSeconds How far to go from the current position, in seconds. Negative goes back.
      * @param device Only what this device plays: its deviceId or name, or what it is. Leave it out for any device.
-     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out for the
-     * profile in use.
+     * @param profile The profile it plays for, if an earlier answer or the owner named one. Leave it out otherwise:
+     * then it is the profile in use or, for a device that only another profile has, that one.
      * @return What plays, and where it stands now.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)

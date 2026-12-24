@@ -7,11 +7,13 @@ import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
@@ -23,6 +25,7 @@ import quay.player.PlaybackStatus
 import quay.ui.i18n.LanguageMapping
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.assistant.AskedProfile
+import quay.ui.shared.assistant.ProfilePlaces
 import quay.ui.shared.assistant.TitleChoice
 import quay.ui.shared.assistant.askedFor
 import quay.ui.shared.assistant.chooseTitle
@@ -653,7 +656,7 @@ internal class Assistant(private val app: QuayApplication) {
         val asked = profiles.askedFor(named, elsewhere, openStore()?.profileId?.value) { profile ->
             val now = app.connect.placesNow(profile)
             if (now != null) online = true
-            app.connect.known(profile.id).with(now.orEmpty())
+            ProfilePlaces(app.connect.known(profile.id).with(now.orEmpty()), asOfNow = now != null)
         }
         if (asked is AskedProfile.NoSuchDevice && !online) {
             throw AssistantError.SERVER_UNREACHABLE.because("Other devices can't be reached. $OFFLINE")
@@ -679,15 +682,16 @@ internal class Assistant(private val app: QuayApplication) {
         val open = openStore()
         val playing = open?.let(app.connect::player)
         if (open != null && playing != null) {
-            if (!asked) {
-                throw AssistantError.PLAYING_FOR_ANOTHER.because(
-                    "${nameOf(open)} has ${playing.title} open on this phone. Ask whether to close it. To play as " +
-                        "${profile.name} instead, give that profile.",
-                )
+            val inTheWay = "${nameOf(open)} has ${playing.title} open on this phone"
+            val refusal = when {
+                !asked -> "$inTheWay. Ask whether to close it. To play as ${profile.name} instead, give that profile."
+                !closeHere(open) -> "$inTheWay, and it did not close. Try again."
+                else -> null
             }
-            closeHere(open)
+            if (refusal != null) throw AssistantError.PLAYING_FOR_ANOTHER.because(refusal)
         }
-        app.phoneAuth.choose(profile)
+        // Cancelled halfway, it would leave Quay starting until its process ends.
+        withContext(NonCancellable) { app.phoneAuth.choose(profile) }
         if (!profile.isOpen()) {
             throw AssistantError.PROFILE_NOT_CHOSEN.because(
                 "Quay could not open ${profile.name}'s profile on this phone. Open Quay and pick it there.",
