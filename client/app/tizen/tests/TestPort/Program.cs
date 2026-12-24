@@ -110,8 +110,11 @@ using (var server = new TestServer(0, r => r.Path switch
     remote.Came("Up", true, 1_001);
     remote.Came("Up", false, 1_050);
     Check("somebody's key between ours", remote.Presses == 1, remote.Presses);
-    remote.Came("Down", true, 9_000);
+    remote.Came("Down", true, 20_000);
     Check("a key of ours that never came hides nobody's later on", remote.Presses == 2, remote.Presses);
+    remote.Pressing("Right", true, 30_000);
+    remote.Came("Right", true, 38_000);
+    Check("a key of ours that comes seconds late is still ours", remote.Presses == 2, remote.Presses);
 }
 
 {

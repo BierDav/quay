@@ -5,7 +5,8 @@ namespace Quay.Host.TestPort;
 /// <summary>Whether somebody uses the TV's remote. The keys that the test port presses come to the window like those, so it says them here first.</summary>
 internal sealed class RemoteUse
 {
-    private const long Patience = 3_000;
+    /// <summary>On a TV, 19 of 52 keys pressed twice a second came to the window more than 3 seconds late, and looked like somebody's.</summary>
+    private const long Patience = 15_000;
     private readonly object _lock = new();
     private readonly List<(string Name, bool Down, long At)> _ours = new();
     private int _presses;
