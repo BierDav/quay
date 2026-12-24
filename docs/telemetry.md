@@ -84,7 +84,8 @@ as its owner set it, and its model. Unlike the other apps, it names the profile 
 its id alone: `user.name` is missing, and the names of the profiles signed in on
 the TV are taken out of every text but a video's title and the TV's name. Two
 things can still name a person: a TV that is called after one ("Anna's TV"), and
-a [replay](#replays), whose pictures show what the pages show.
+a [replay](#replays), whose pictures show what the pages show. The account page
+shows the names of all profiles on the TV.
 
 What it does not report:
 
@@ -129,8 +130,8 @@ break of 5 minutes starts a new replay.
 - **Samsung TV**: `ReplayRecorder` as on the Mac, with a picture a second at
   most, 540 pixels high. The film isn't in it, because the TV shows it behind the
   app: where it plays, the picture is black. Only the pages of a profile that is
-  signed in are recorded, never the screens before: they show the code that signs
-  the TV in, the server's address and who has a profile there. The TV's keyboard
+  signed in are recorded, never the screens before, which show the code that signs
+  the TV in and the server's address. The TV's keyboard
   isn't in the pictures either, but a text field that shows what was typed is.
   Pieces go from memory to Sentry, at the earliest 20 seconds after the start, and
   are forgotten after three tries. Another profile starts another replay.
