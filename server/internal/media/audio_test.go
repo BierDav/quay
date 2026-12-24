@@ -431,6 +431,7 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 			t.Fatalf("batch %d: %v", i, err)
 		}
 	}
+	f.makeFallback(t)
 	ready := f.video(t, video.ID)
 	if want := (model.TrackList{
 		trackOf("stereo", "aac", "eng", 2, false, false), trackOf("stereo", "aac", "deu", 2, true, false), trackOf("stereo", "aac", "fra", 2, false, false),
@@ -461,9 +462,9 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 		if copied >= 0 && !bytes.Equal(soundOf(t, source, copied), soundOf(t, filepath.Join(dir, name+".m3u8"), 0)) {
 			t.Errorf("%s is not the source's sound", name)
 		}
-		// Each batch used to add 30 ms to the encoded tracks.
+		// Each batch used to add 30 ms to the encoded tracks. Two frames of E-AC-3 are 64 ms.
 		_, length := playlistFiles(playlist)
-		if math.Abs(length-seconds) > 0.06 {
+		if math.Abs(length-seconds) > 0.0645 {
 			t.Errorf("%s lasts %.3f s, want %d", name, length, seconds)
 		}
 	}
