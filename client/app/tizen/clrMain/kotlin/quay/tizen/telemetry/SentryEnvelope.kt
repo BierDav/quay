@@ -3,6 +3,7 @@ package quay.tizen.telemetry
 import System.DateTimeOffset
 import System.Globalization.CultureInfo
 import System.Guid
+import System.Uri
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -49,19 +50,29 @@ internal fun reported(error: Throwable): List<ReportedException> = buildList {
     }
 }
 
-/** Writes reports the way Sentry's own SDKs do: https://develop.sentry.dev/sdk/foundations/transport/envelopes/ */
-internal class SentryEnvelopes(private val config: TelemetryConfig, private val version: String, private val system: String?) {
+/**
+ * Writes reports the way Sentry's own SDKs do: https://develop.sentry.dev/sdk/foundations/transport/envelopes/
+ *
+ * Whose TV it was is said by the profile's id alone. [names] are those of the profiles signed in here; they are taken out of all texts.
+ */
+internal class SentryEnvelopes(
+    private val config: TelemetryConfig,
+    private val version: String,
+    private val system: String?,
+    private val names: () -> List<String>,
+) {
     private val release = "quay-tv@$version"
     private val trace = id()
 
     fun metric(at: DateTimeOffset, name: String, value: Double, unit: String, attributes: Map<String, Any>, account: TelemetryAccount?): String {
-        val all = attributes + listOfNotNull(
+        val known = known(account)
+        val nameless = attributes.mapValues { (key, value) -> if (value is String && key != TITLE) withoutNames(value, known) else value }
+        val all = nameless + listOfNotNull(
             "sentry.release" to release,
             "sentry.environment" to config.environment,
             "sentry.sdk.name" to SDK_NAME,
             "sentry.sdk.version" to version,
             account?.let { "user.id" to it.profileId },
-            account?.let { "user.name" to it.name },
         )
         val item = json(
             "timestamp" to JsonPrimitive(at.ToUnixTimeMilliseconds() / 1000.0),
@@ -84,10 +95,15 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         at,
         "warning",
         account,
-        "message" to json("message" to text(clean(title).take(MAX_TEXT))),
+        "message" to json("message" to text(clean(title, known(account)).take(MAX_TEXT))),
         "fingerprint" to JsonArray(listOf(text(kind))),
         // Telemetry has taken the secrets of URLs out.
-        "tags" to JsonObject(attributes.mapValues { (_, value) -> text(withoutJsonSecrets(plain(value)).take(MAX_TAG)) }),
+        "tags" to JsonObject(
+            attributes.mapValues { (key, value) ->
+                val tag = withoutJsonSecrets(plain(value))
+                text((if (key == TITLE) tag else withoutNames(tag, known(account))).take(MAX_TAG))
+            },
+        ),
     )
 
     /**
@@ -113,14 +129,15 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         account: TelemetryAccount?,
         calls: Int,
     ): String {
+        val known = known(account)
         val mechanism = json("type" to text(how ?: "unhandled"), "handled" to JsonPrimitive(how != null))
         // The cause comes first.
         val values = chain.reversed().map {
             json(
                 "type" to text(it.type),
-                "value" to text(clean(it.message).take(MAX_TEXT)),
+                "value" to text(clean(it.message, known).take(MAX_TEXT)),
                 "mechanism" to mechanism,
-                "stacktrace" to json("frames" to JsonArray(it.calls.take(calls).reversed().map(::frame))),
+                "stacktrace" to json("frames" to JsonArray(it.calls.take(calls).reversed().map { call -> frame(call, known) })),
             )
         }
         return event(at, level, account, "exception" to json("values" to JsonArray(values)))
@@ -141,7 +158,7 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
                 "os" to json("name" to text("Tizen"), "version" to text(system.orEmpty())),
             ),
         )
-        if (account != null) fields["user"] = json("id" to text(account.profileId), "username" to text(account.name))
+        if (account != null) fields["user"] = json("id" to text(account.profileId))
         what.forEach { (name, value) -> fields[name] = value }
         return envelope(json("event_id" to text(id), "sdk" to sdk), json("type" to text("event")), JsonObject(fields))
     }
@@ -154,9 +171,11 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
 
     private val sdk get() = json("name" to text(SDK_NAME), "version" to text(version))
 
-    private fun frame(call: String): JsonObject {
+    private fun known(account: TelemetryAccount?): List<String> = names() + listOfNotNull(account?.name)
+
+    private fun frame(call: String, known: List<String>): JsonObject {
         // A line of the message can look like a call, and have an address in it.
-        val line = clean(call)
+        val line = clean(call, known)
         val parts = CALL.matchEntire(line)?.groupValues ?: return json("function" to text(line.take(MAX_TEXT)))
         val module = parts[1].substringBeforeLast('.', "").trimEnd('.')
         val frame = linkedMapOf(
@@ -175,17 +194,47 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         /** `at quay.Some.method(String text) + 0x1c in /a/file.kt:line 12`; what comes after the arguments may be missing. */
         val CALL = Regex("""at ([^(]+?)(?:\(.*?\))?(?: \+ 0x[0-9a-fA-F]+)?(?: in (.*):line (\d+))?""")
 
+        /** The keys of Quay's API whose values are secrets, or names of people. */
+        const val SECRET_KEYS = "token|pollToken|code|codeVerifier|password|username|displayName|display_name"
+
         /**
-         * A secret of Quay's API in JSON that an error quotes, also when that is cut off in front of the name or behind the value, or is
-         * a string in JSON itself. PowerSync's own codes are none.
+         * One of them in JSON that an error quotes, also when that is cut off in front of the name or behind the value, or is a string in
+         * JSON itself. PowerSync's own codes are none.
          */
-        val JSON_SECRET =
-            Regex("""(?<![A-Za-z0-9_])((?:token|pollToken|code|codeVerifier|password)\\*"\s*:\s*\\*")(?!PSYNC_)(?:[^"\\\r\n]|\\.)*""")
+        val JSON_SECRET = Regex("""(?<![A-Za-z0-9_])((?:$SECRET_KEYS)\\*"\s*:\s*\\*")(?!PSYNC_)(?:[^"\\\r\n]|\\.)*""")
 
         /** kotlinx.serialization ends its errors with some characters around the place: maybe the end of a secret without its name. */
         val JSON_INPUT = Regex("""(JSON input: )[\s\S]*""")
 
-        fun clean(text: String): String = withoutJsonSecrets(redacted(text))
+        /** The one text that may have a profile's name in it: films are called after people. */
+        const val TITLE = "video.title"
+
+        fun clean(text: String, names: List<String>): String = withoutNames(withoutJsonSecrets(redacted(text)), names)
+
+        /** The longest first, so that nothing of it stays when a part of it is a name too. */
+        fun withoutNames(text: String, names: List<String>): String {
+            var left = text
+            for (name in names.filter { it.isNotBlank() }.distinct().sortedByDescending { it.length }) {
+                // In a variable: DotKt can't use a string right from .NET as a CharSequence.
+                val inAddress: String = Uri.EscapeDataString(name)
+                for (form in listOf(name, inAddress, inAddress.replace("%20", "+")).distinct()) left = withoutWord(left, form)
+            }
+            return left
+        }
+
+        /** Only whole words: the profile "Al" isn't meant by "Also". */
+        private fun withoutWord(text: String, word: String): String {
+            val left = StringBuilder()
+            var from = 0
+            while (true) {
+                val at = text.indexOf(word, from, ignoreCase = true)
+                if (at < 0) return left.append(text.substring(from)).toString()
+                val end = at + word.length
+                val whole = !(at > 0 && text[at - 1].isLetterOrDigit()) && !(end < text.length && text[end].isLetterOrDigit())
+                left.append(text.substring(from, at)).append(if (whole) "[profile]" else text.substring(at, end))
+                from = end
+            }
+        }
 
         fun withoutJsonSecrets(text: String): String = text.replace(JSON_INPUT, "$1[redacted]").replace(JSON_SECRET, "$1[redacted]")
 

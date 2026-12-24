@@ -218,7 +218,8 @@ internal static class Program
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         // Twenty seconds after the start at the earliest.
         Check("the server's Sentry gets how long the film took to start", Wait(() => Reports().Contains("\"name\":\"playback.startup\"")));
-        Check("... and by whom it was watched, in a report as Sentry wants it", Reports().StartsWith('\n') && Reports().Contains("\"user.id\""));
+        Check("... and by whom it was watched, by id and not by name, in a report as Sentry wants it",
+            Reports().StartsWith('\n') && Reports().Contains("\"user.id\"") && !Reports().Contains("\"user.name\"") && !Reports().Contains("\"username\""));
         Rest(100);
         See("library-5-stopped");
         Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);

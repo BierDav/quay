@@ -5,6 +5,7 @@ import System.IO.File
 import System.IO.Path
 import System.IO.SearchOption
 import System.Threading.ManualResetEvent
+import System.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +108,15 @@ private suspend fun withSentry(body: suspend (FakeQuay, FakeSentry) -> Unit) = w
     }
 }
 
+/** Neither the profile's [name], in any way it can be written, nor what the server signs it in with. */
+private fun expectNoName(sentry: FakeSentry, name: String, what: String) {
+    val all: String = sentry.All
+    val inAddress: String = Uri.EscapeDataString(name)
+    for (form in listOf(name, inAddress, inAddress.replace("%20", "+"), "LOGIN", "user.name")) {
+        if (all.contains(form, ignoreCase = true)) throw AssertionError("The reports $what have \"$form\": $all")
+    }
+}
+
 private fun lost(): Throwable = try {
     error("https://quay.example/stream/SECRET/x.m3u8?token=SECRET failed")
 } catch (e: IllegalStateException) {
@@ -131,11 +141,11 @@ internal fun telemetryTests() {
             }
         }
     }
-    test("playback and errors are reported, with the profile and without secrets") { dir ->
+    test("playback and errors are reported, with the profile's id and without secrets") { dir ->
         withSentry { server, sentry ->
             withTv(server, dir) { tv ->
                 tv.auth.start()
-                val name = tv.signInByPhone().name
+                tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
                     Telemetry.distribution("playback.stall", 250.0, Telemetry.MILLISECONDS, mapOf("slow" to true, "position_s" to 12L))
@@ -167,7 +177,7 @@ internal fun telemetryTests() {
                     val failure = events.single { "exception" in it }
                     assertEquals("error", failure.at("level"))
                     assertEquals(ALICE, failure.at("user", "id"))
-                    assertEquals(name, failure.at("user", "username"))
+                    assertEquals(setOf("id"), failure.getValue("user").jsonObject.keys, "what is said about the user")
                     val values = failure.getValue("exception").jsonObject.getValue("values").jsonArray.map { it.jsonObject }
                     assertEquals(2, values.size, "the error and its cause")
                     assertEquals("https://quay.example/stream/[redacted]/x.m3u8?token=[redacted] failed", values[0].at("value"))
@@ -500,6 +510,42 @@ internal fun telemetryTests() {
                         if (kept !in all) throw AssertionError("Too much was left out: $kept in $all")
                     }
                 }
+            }
+        }
+    }
+    test("no report has a profile's name, wherever it comes from") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                val name = tv.signInByPhone().name
+                val inAddress: String = Uri.EscapeDataString(name)
+                val text = "kept before $name, /data/$name/x.db, https://quay.example/u/$inAddress?q=${inAddress.replace("%20", "+")} kept after"
+                reporting(dir, tv = tv) { telemetry ->
+                    untilInUse(dir)
+                    val attributes = mapOf("video.title" to "kept title", "detail" to text)
+                    Telemetry.distribution("playback.startup", 250.0, Telemetry.MILLISECONDS, attributes)
+                    Telemetry.problem("playback.failure", "Playback failed: $text", attributes)
+                    val answer = """{"username":"LOGIN","displayName":"LOGIN","display_name":"LOGIN"}"""
+                    // The last line looks like a call.
+                    telemetry.failed(RuntimeException(text, IllegalStateException("$answer\nat ${name.uppercase()} $text")), how = "background")
+                    until("all three arrive") { sentry.Items("event").size == 2 && sentry.Items("trace_metric").size == 1 }
+                }
+                expectNoName(sentry, name, "of a run")
+                val kept: String = sentry.All
+                for (part in listOf("kept before", "kept after", "kept title", "x.db", ALICE)) {
+                    if (part !in kept) throw AssertionError("Too much was left out: $part in $kept")
+                }
+
+                // What ended the app and its host: the next start sends it before anyone is signed in.
+                val next = nextStart(dir)
+                File.Copy(Path.Combine(dir, "profiles.json"), Path.Combine(next, "profiles.json"))
+                reporting(next, NEVER) { it.crashed(IllegalStateException(text)) }
+                val crash = "1\nInvalidOperationException\n$text\nat Quay.Host.Program.Main() in /home/$name/x.cs:line 1"
+                File.WriteAllText(Path.Combine(project(next), "host.crash"), crash)
+                val after = nextStart(next)
+                File.Copy(Path.Combine(next, "profiles.json"), Path.Combine(after, "profiles.json"))
+                reporting(after, NEVER) { until("both arrive") { sentry.Items("event").size == 4 } }
+                expectNoName(sentry, name, "of the next start")
             }
         }
     }
