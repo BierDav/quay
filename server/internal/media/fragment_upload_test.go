@@ -171,6 +171,7 @@ exec "$QUAY_TEST_REAL_FFMPEG" "$@"
 			t.Fatal(appendErr)
 		}
 	}
+	f.makeFallback(t)
 	ready, err := f.service.UploadStatus(f.ctx, video.ID, f.profile)
 	if err != nil || ready.State != model.VideoStateReady || ready.ReceivedBytes != int64(len(data)) {
 		t.Fatalf("upload did not finish: %+v, %v", ready, err)
@@ -216,7 +217,7 @@ exec "$QUAY_TEST_REAL_FFMPEG" "$@"
 		t.Fatal(err)
 	}
 	var baseline sqlcgen.FinishPackagedVideoParams
-	if remuxErr := remuxSource(f.ctx, uninterrupted, fragmentedInput, bytes.NewReader(data), probe, planAudio(probe, true), &baseline, nil, nil, nil); remuxErr != nil {
+	if remuxErr := remuxSource(f.ctx, uninterrupted, fragmentedInput, bytes.NewReader(data), probe, planAudio(probe, true), &baseline, nil, nil, nil, false); remuxErr != nil {
 		t.Fatal(remuxErr)
 	}
 	baselineBytes, err := directoryBytes(uninterrupted)

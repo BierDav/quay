@@ -74,12 +74,10 @@ func fallbackVideo(probe probeResult, video *model.VideoInfo) *model.VideoInfo {
 	return nil
 }
 
-func appendFallbackCodec(args []string, stream int, video *model.VideoInfo, crop *model.VideoCrop) []string {
+// appendFallbackCodec encodes the small rendition of what filters leave of the picture.
+func appendFallbackCodec(args []string, stream int, video *model.VideoInfo, filters ...string) []string {
 	spec := ":v:" + strconv.Itoa(stream)
-	filter := fmt.Sprintf("scale=%d:%d", video.Width, video.Height)
-	if crop != nil {
-		filter = fmt.Sprintf("crop=%d:%d:%d:%d,%s", crop.Width, crop.Height, crop.X, crop.Y, filter)
-	}
+	filter := strings.Join(append(filters, fmt.Sprintf("scale=%d:%d", video.Width, video.Height)), ",")
 	return append(args, "-c"+spec, "libx264", "-preset"+spec, "veryfast", "-tune"+spec, "zerolatency",
 		"-threads"+spec, "2", "-crf"+spec, "21", "-maxrate"+spec, strconv.Itoa(fallbackBitrate), "-bufsize"+spec, "1100k",
 		"-pix_fmt"+spec, "yuv420p", "-force_key_frames"+spec, "expr:gte(t,n_forced*2)", "-filter"+spec, filter)
@@ -144,7 +142,7 @@ func MasterFor(object io.ReadSeeker, sound Sound, failover bool) ([]byte, error)
 var variantCodecs = regexp.MustCompile(`[:,]CODECS="([^"]+)"`)
 
 // withVideoCodec drops the variants of a master playlist whose video is not in
-// codec, unless none would be left. HEVC goes without CODECS in some packages;
+// codec, unless none would be left or one is not known. HEVC goes without CODECS in some packages;
 // then codecsOf reads those of a playlist from its init segment.
 func withVideoCodec(master []byte, codec string, codecsOf func(playlist string) ([]string, error)) ([]byte, error) {
 	lines := strings.Split(string(master), "\n")
@@ -182,7 +180,9 @@ func withVideoCodec(master []byte, codec string, codecsOf func(playlist string) 
 			if err != nil {
 				return nil, err
 			}
-			names[name] = videoCodec(codecs)
+			if names[name] = videoCodec(codecs); names[name] == "" {
+				return master, nil
+			}
 		}
 		found = found || names[name] == codec
 	}
@@ -364,8 +364,9 @@ func isTextSubtitle(codec string) bool {
 
 // appendPlaylists writes HLS playlists: EVENT playlists, rewritten after each
 // segment, for a package published as it is made (event), else VOD playlists
-// written at the end.
-func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fallback bool) []string {
+// written at the end. A package with a fallback that is made apart from the
+// others (deferred) gets the same playlists without it.
+func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fallback, deferred bool) []string {
 	playlistType := "vod"
 	if event {
 		playlistType = "event"
@@ -385,7 +386,7 @@ func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fal
 			group = ",agroup:audio"
 		}
 		fmt.Fprintf(&variants, "v:0%s,name:main", group)
-		if fallback {
+		if fallback && !deferred {
 			fmt.Fprintf(&variants, " v:1%s,name:fallback", group)
 		}
 		for i, rendition := range audio {

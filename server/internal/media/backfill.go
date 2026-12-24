@@ -426,6 +426,12 @@ func (s *Service) joinStoredPlaylist(ctx context.Context, video sqlcgen.Video, o
 	return file.Close()
 }
 
+// fallbackOutput writes the small rendition alone, named as beside others.
+var fallbackOutput = []string{
+	"-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
+	"-hls_fmp4_init_filename", "init-fallback.mp4", "-hls_segment_filename", "segment-fallback-%06d.m4s", "fallback.m3u8",
+}
+
 // encodeArchivedFallback encodes the staged original video. Separate audio
 // stays in its existing rendition. Muxed audio stays with the video.
 func encodeArchivedFallback(ctx context.Context, dir, source string, sharedAudio bool) (*model.VideoInfo, error) {
@@ -447,9 +453,8 @@ func encodeArchivedFallback(ctx context.Context, dir, source string, sharedAudio
 		if !sharedAudio {
 			args = append(args, "-map", "0:a?", "-c:a", "copy")
 		}
-		args = appendFallbackCodec(args, 0, fallback, nil)
-		args = append(args, "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
-			"-hls_fmp4_init_filename", "init-fallback.mp4", "-hls_segment_filename", "segment-fallback-%06d.m4s", "fallback.m3u8")
+		args = appendFallbackCodec(args, 0, fallback)
+		args = append(args, fallbackOutput...)
 		//nolint:gosec // Fixed executable and flags, with a scratch input made from the stored video.
 		command := exec.CommandContext(ctx, "ffmpeg", args...)
 		command.Dir = dir
