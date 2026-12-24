@@ -90,7 +90,7 @@ class TvPageTopTest : TvAppTest() {
     }
 
     @Test
-    fun `one Up leads a title's page to its top when it opens further down`() {
+    fun `one Up on Back leads a title's page to its top when it opens further down`() {
         addTitles("Film", 30, year = 2028)
         val storage = leave {
             pressUntil(Key.DirectionDown, "Your library")
@@ -99,7 +99,13 @@ class TvPageTopTest : TvAppTest() {
             waitUntil("the title is open", TIMEOUT_MS) { focusedLabel() == "Back" }
             repeat(3) { press(Key.DirectionDown) }
         }
-        tvTest(WIDTH, uiState = UiStateKeeper(storage, "tv"), at = "Back") { upLeadsToTop() }
+        // The button that is just above what shows gets focus. Back lies over the page, which stays where it is until
+        // nothing is above what has focus.
+        tvTest(WIDTH, uiState = UiStateKeeper(storage, "tv"), at = "Trailer") {
+            press(Key.DirectionUp)
+            assertEquals("Back", focusedLabel())
+            upLeadsToTop()
+        }
     }
 
     @Test
