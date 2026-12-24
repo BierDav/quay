@@ -60,18 +60,10 @@ class TvPageTopTest : TvAppTest() {
 
     @Test
     fun `a page that opens further down stays there until the remote goes up`() {
-        val storage = Storage()
         var place = 0f
-        val last = UiStateKeeper(storage, "tv")
-        tvTest(WIDTH, uiState = last) {
+        val storage = leave {
             press(Key.DirectionDown)
             place = scrolled()
-            assertTrue(place > 0f)
-            waitUntil("the page has noted its place", TIMEOUT_MS) {
-                mainClock.advanceTimeByFrame()
-                last.saveAndFreeze()
-                storage.saved.isNotEmpty()
-            }
         }
         tvTest(WIDTH, uiState = UiStateKeeper(storage, "tv")) {
             assertEquals(place, scrolled(), "after a restart")
@@ -89,6 +81,68 @@ class TvPageTopTest : TvAppTest() {
             press(Key.DirectionUp)
             assertEquals(0f, scrolled(), "up again")
         }
+    }
+
+    @Test
+    fun `one Up leads Home to its top when it opens further down`() {
+        val storage = leave { press(Key.DirectionDown) }
+        tvTest(WIDTH, uiState = UiStateKeeper(storage, "tv")) { upLeadsToTop() }
+    }
+
+    @Test
+    fun `one Up leads a title's page to its top when it opens further down`() {
+        addTitles("Film", 30, year = 2028)
+        val storage = leave {
+            pressUntil(Key.DirectionDown, "Your library")
+            press(Key.DirectionDown)
+            press(Key.Enter)
+            waitUntil("the title is open", TIMEOUT_MS) { focusedLabel() == "Back" }
+            repeat(3) { press(Key.DirectionDown) }
+        }
+        tvTest(WIDTH, uiState = UiStateKeeper(storage, "tv"), at = "Back") { upLeadsToTop() }
+    }
+
+    @Test
+    fun `Up still leads to what is above a title's button when its page opens further down`() {
+        val storage = leave {
+            openTitle()
+            pressUntil(Key.DirectionDown) { it.startsWith("Second") }
+        }
+        tvTest(WIDTH, uiState = UiStateKeeper(storage, "tv")) {
+            assertTrue(atTitle() && scrolled() > 0f, "opens on ${focusedLabel()} at ${scrolled()}")
+            for (label in listOf("Trailer", "Back", "Back")) {
+                pressOnce(Key.DirectionUp)
+                assertEquals(label, focusedLabel())
+                assertEquals(0f, scrolled(), "with $label")
+            }
+        }
+    }
+
+    /** From further down a page, whose topmost item has focus: Up shows its top, and does nothing after that. */
+    private fun ComposeUiTest.upLeadsToTop() {
+        val label = focusedLabel()
+        assertTrue(scrolled() > 0f, "it opens where it was left")
+        repeat(2) {
+            pressOnce(Key.DirectionUp)
+            assertEquals(0f, scrolled(), "the page's top")
+            assertEquals(label, focusedLabel(), "nothing above it takes focus")
+        }
+    }
+
+    /** What the app keeps when it is left where [way] leads, scrolled. */
+    private fun leave(way: ComposeUiTest.() -> Unit): Storage {
+        val storage = Storage()
+        val keeper = UiStateKeeper(storage, "tv")
+        tvTest(WIDTH, uiState = keeper) {
+            way()
+            assertTrue(scrolled() > 0f, "scrolled on ${focusedLabel()}")
+            waitUntil("the page has noted its place", TIMEOUT_MS) {
+                mainClock.advanceTimeByFrame()
+                keeper.saveAndFreeze()
+                storage.saved.isNotEmpty()
+            }
+        }
+        return storage
     }
 
     /** Down to the end of the title's page and back up to [first], which it has at its top. */

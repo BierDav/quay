@@ -6,9 +6,12 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -26,6 +29,7 @@ import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.launch
 import quay.ui.shared.pagePadding
 import kotlin.math.abs
 
@@ -81,19 +85,23 @@ fun Modifier.tvShowWhole(): Modifier = this then TvShowWholeElement
  * Marks what a page begins with when the remote can't get to the top of that, such as a big picture over its button:
  * when Up leads to an item in here, the page goes back to its very beginning, as long as the item shows there too.
  * [tvSnapScroll] alone would leave the page where the item has just come into view, and no key would lead further up.
- * Only Up does this: a page that opens somewhere further down, or that focus returns to, stays there. Nothing off a TV.
+ * Only Up does this: a page that opens somewhere further down, or that focus returns to, stays there until Up, which
+ * then leads to the top also when nothing above the item takes focus. An item that doesn't scroll but lies over the
+ * page's top, such as a Back button, has the page [under] it. Nothing off a TV.
  */
 @Composable
-internal fun Modifier.tvPageTop(): Modifier {
+internal fun Modifier.tvPageTop(under: LazyListState? = null): Modifier {
     val host = LocalTvFocusHost.current ?: return this
-    return this then TvPageTopElement(host)
+    return this then TvPageTopElement(host, under)
 }
 
-private data class TvPageTopElement(private val host: TvFocusHost) : ModifierNodeElement<TvPageTopNode>() {
-    override fun create() = TvPageTopNode(host)
+private data class TvPageTopElement(private val host: TvFocusHost, private val under: LazyListState?) :
+    ModifierNodeElement<TvPageTopNode>() {
+    override fun create() = TvPageTopNode(host, under)
 
     override fun update(node: TvPageTopNode) {
         node.host = host
+        node.under = under
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -101,10 +109,30 @@ private data class TvPageTopElement(private val host: TvFocusHost) : ModifierNod
     }
 }
 
-private class TvPageTopNode(var host: TvFocusHost) :
+private class TvPageTopNode(var host: TvFocusHost, var under: LazyListState?) :
     Modifier.Node(),
-    BringIntoViewModifierNode {
+    BringIntoViewModifierNode,
+    FocusEventModifierNode {
+    /** Shows the item that has focus in here once more, as it asked for when it got it. */
+    private var showFocused: (suspend () -> Unit)? = null
+    private val showTop: () -> Unit = { coroutineScope.launch { under?.scrollToItem(0) ?: showFocused?.invoke() } }
+
+    override fun onFocusEvent(focusState: FocusState) {
+        if (focusState.hasFocus) host.showPageTop = showTop else leave()
+    }
+
+    override fun onDetach() = leave()
+
+    private fun leave() {
+        if (host.showPageTop === showTop) host.showPageTop = null
+    }
+
     override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
+        showFocused = { show(childCoordinates, boundsProvider) }
+        show(childCoordinates, boundsProvider)
+    }
+
+    private suspend fun show(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
         if (!isAttached) return
         val child = boundsProvider() ?: return
         if (!childCoordinates.isAttached) return

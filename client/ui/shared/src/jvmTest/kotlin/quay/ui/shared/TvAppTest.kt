@@ -93,11 +93,15 @@ abstract class TvAppTest {
         Dispatchers.resetMain()
     }
 
-    /** The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. [uiState] is from the last run. */
+    /**
+     * The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. [uiState] is from the last run, whose
+     * page can begin [at] another item.
+     */
     internal fun tvTest(
         width: Int,
         profiles: DeviceProfiles? = null,
         uiState: UiStateKeeper? = null,
+        at: String = "Continue watching",
         body: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
         val library = OfflineFirstLibraryRepository(store.session.database)
@@ -118,7 +122,7 @@ abstract class TvAppTest {
                 }
             }
         }
-        waitUntil("Home's button has focus", TIMEOUT_MS) { focusedLabel().startsWith("Continue watching") }
+        waitUntil("$at has focus", TIMEOUT_MS) { focusedLabel().startsWith(at) }
         waitForIdle()
         body()
     }
