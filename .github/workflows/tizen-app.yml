@@ -7,7 +7,7 @@ name: Tizen TV app
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet, t3/tizen-room]
+    branches: [t3/tizen-dotnet]
     paths:
       - "client/app/tizen/**"
       - "client/core/*/src/commonMain/**"

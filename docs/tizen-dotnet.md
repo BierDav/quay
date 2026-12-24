@@ -436,7 +436,7 @@ function references, constructor references to private nested classes, and `try 
 
 ## What CI shows today
 
-Runs of 2026-12-22 with DotKt 0.9.42-bierdav.6.
+Runs of 2026-12-23 with DotKt 0.9.42-bierdav.6.
 
 **Data layer**: PowerSync's SDK against a fake sync service in C# (`clrLib/tests/FakeSync`), and 168 of core/data's own 170 tests:
 
@@ -484,9 +484,9 @@ native program. Only a rough guide to a TV, which has a GPU and a slower process
 
 | | under QEMU (ARM) | Linux x64 |
 |---|---|---|
-| `libtvscene.so` | 74.3 MB | |
-| start until the first picture | 6 to 8 s | 0.25 to 0.8 s |
-| memory at rest on Home, less what the process has without the library | 253 to 281 MB | 331 to 365 MB |
+| `libtvscene.so` | 80.2 MB | |
+| start until the first picture | 3 to 6 s | 0.25 to 0.8 s |
+| memory at rest on Home, less what the process has without the library | 276 to 308 MB | 331 to 365 MB |
 | pictures drawn while nothing happens | 0 of 200 | 0 of 200 |
 
 Home's first picture zooms for ten seconds, which redraws the whole screen each time. In software that takes about ten seconds a picture
