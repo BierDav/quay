@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -36,6 +37,26 @@ func TestPackageClips(t *testing.T) {
 		if !strings.HasPrefix(name, "mixed") {
 			// One thing at a time: only "mixed" has the picture in H.264 too.
 			master = regexp.MustCompile(`#EXT-X-STREAM-INF:[^\n]*\nfallback\.m3u8\n`).ReplaceAll(master, nil)
+		}
+		if name == "try-2-sdr" {
+			// The server gives only HDR one version with the sound in the same files. Here nothing else may differ.
+			folder := filepath.Join(to, name)
+			if err := os.RemoveAll(folder); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			made, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", source, "-map", "0", "-c", "copy", "-tag:v", "hvc1",
+				"-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4", "-master_pl_name", "master.m3u8",
+				"-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", filepath.Join(folder, "segment-%06d.m4s"),
+				filepath.Join(folder, "main.m3u8")).CombinedOutput()
+			if err != nil {
+				t.Fatal(err, string(made))
+			}
+			if master, err = os.ReadFile(file); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if strings.HasSuffix(name, "-listed") {
 			// As Apple asks for it; the server doesn't say it yet.
