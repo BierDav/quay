@@ -544,26 +544,22 @@ dotnet build tests/Screens -o artifacts/screens
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
 
-What the pages showed about the shared code. All seven are the same on the JVM, so they are not the port's. All but the first stay as they
-are here:
+What the pages showed about the shared code. All six are the same on the JVM, so they were not the port's. #123 fixed them in the
+shared code:
 
-- **Docking the player ended the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
-  subtitles goes to 0 on a springy animation, which first goes below. The shared `PlayerScaffold` now stops it at 0 (#123).
-- **A key can get lost while a film plays,** if it comes just as the player hides its controls, three seconds after the last key: the
-  controls stay away, and only the next key brings them. `ui/player` `PlayerHud.kt:165`: `reveal()` shows them at once, but the old
-  countdown stops only with the next frame, and can still hide them before that. So the gap is one frame, longer where drawing is slow.
-  On the JVM a Down was lost at 11 of 81 moments a millisecond apart around the third second. None was with one more condition: the
-  effect keeps `hud.touch` from when it starts, and hides only `if (hud.touch == touch)`.
-- **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
-  of it. Beside the rail it works. `QuayApp.kt:367`: a `focusProperties` around the rail's `focusGroup` could send Right (`onExit`) to
-  the page on top, with `TvFocusHost.restorePage`.
-- **Left from "Start watching" goes to a button that can't be seen,** that of the title before. OK opens that title. Only the next Left
-  reaches the rail. `screens/HomeHero.kt:452`: a page that isn't `leading` should let no focus in on a TV (`onEnter` with
-  `cancelFocusChange()`, on a `focusGroup`); now only the page itself can't have it, but its buttons can.
-- **When the player closes over a page, the rail gets the focus,** not the button that opened it. `tv/TvPlayerDock.kt:189`
-  (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
-  (`TvFocusHost.restorePage`), which remembers its button.
-- **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
+- **Docking the player ended the app** ("Padding must be non-negative") while its controls showed or a moment after: the gap under the
+  subtitles goes to 0 on a springy animation, which first goes below. `PlayerScaffold` now stops it at 0.
+- **A key could get lost while a film played,** if it came just as the player hid its controls, three seconds after the last key: the old
+  countdown stopped only with the next frame, and could still hide the controls that the key had brought. It now hides them only if no key
+  has come since it began (`PlayerHud`).
+- **Right didn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
+  of it. The rail now sends Right to the page on top (`tvRailFocus`).
+- **Left from "Start watching" went to a button that couldn't be seen,** that of the title before. On a TV, only the title on show now
+  takes the focus (`HomeHero`).
+- **When the player closed over a page, the rail got the focus,** not the button that opened it. `TvPlayerDock` now asks the page on top
+  first, which remembers its button.
+- **The Account icon was black, not grey, when a profile's photo couldn't be loaded:** the picture that replaces it had no tint. It now has
+  the other icons' colour.
 
 ## Layout
 
