@@ -10,6 +10,7 @@ import quay.telemetry.TelemetryAccount
 import quay.telemetry.TelemetryApp
 import quay.telemetry.TelemetrySetup
 import quay.telemetry.TelemetryStore
+import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.TizenAuthState
 import quay.tizen.auth.replacePrivately
 
@@ -21,8 +22,13 @@ class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times
     @Volatile
     private var reporter: SentryReporter? = null
     private val folder = Path.Combine(data, "reports")
+    private val profiles = ProfileStore(data)
+
+    /** Also of those who aren't signed in yet, as at the start: an error's text could name anyone. */
+    private fun names(): List<String> = runCatching { profiles.load().profiles.map { it.name } }.getOrDefault(emptyList())
+
     private val setup = TelemetrySetup(TelemetryApp.TIZEN, FileTelemetryStore(data)) { config ->
-        SentryReporter(config, version, tizenVersion(), folder, scope, times, onClose = { if (reporter === it) reporter = null })
+        SentryReporter(config, version, tizenVersion(), folder, scope, times, ::names, onClose = { if (reporter === it) reporter = null })
             .also { reporter = it }
     }
 

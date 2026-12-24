@@ -49,10 +49,11 @@ internal class SentryReporter(
     folder: String,
     scope: CoroutineScope,
     private val times: SendTimes,
+    names: () -> List<String>,
     private val onClose: (SentryReporter) -> Unit,
 ) : TelemetrySink {
     private val address = SentryAddress(config.dsn)
-    private val envelopes = SentryEnvelopes(config, version, system)
+    private val envelopes = SentryEnvelopes(config, version, system, names)
     private val queue = ReportQueue(folder, config.dsn)
 
     /** Reports to be written, off the caller's thread. */

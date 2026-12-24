@@ -79,7 +79,9 @@ server names a Sentry project for the TV; without it nothing is kept, and what
 waits for another project is deleted.
 
 The release is `quay-tv@` and the app's version. There are no replays, and the
-TV's name and model are left out.
+TV's name and model are left out. Unlike the other apps, it names the profile by
+its id alone: `user.name` is missing, and the names of the profiles signed in on
+the TV are taken out of every text but a video's title.
 
 What it does not report:
 
@@ -131,6 +133,7 @@ A stream's URL contains the token that opens it, and errors like to quote URLs.
 together.
 
 The TV app also takes the values of the API's secret JSON keys (`token`,
-`pollToken`, `code`, `codeVerifier`, `password`) out of errors, since exceptions
+`pollToken`, `code`, `codeVerifier`, `password`) and those of `username` and
+`displayName` out of errors, since exceptions
 may quote an answer, and all that kotlinx.serialization quotes of one
 (`SentryEnvelope.kt`). A new secret in the API needs its name there.
