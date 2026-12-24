@@ -617,6 +617,15 @@ private fun playing(tv: Tv) {
         tv.waitForText("in two lines")
         tv.back()
         tv.waitFor("focus back on the button") { tv.focused() == "Audio and subtitles" }
+        // The TV's player reports no video tracks, so the settings must not offer a choice of resolution, which would do nothing.
+        tv.goTo("Playback settings", listOf(Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("Video size")
+        tv.waitForText("Speed")
+        check(tv.texts().none { it == "Resolution" || it == "Auto" }) { "The settings: ${tv.texts()}" }
+        tv.picture("12-player-settings")
+        tv.back()
+        tv.waitFor("focus back on the settings' button") { tv.focused() == "Playback settings" }
         tv.media("XF86AudioPlay")
         tv.waitFor("controls that hide while it plays, and the focus back on the video") {
             "Video" in tv.focused() && "Pause" !in tv.focused() && tv.isHole(50, 50)

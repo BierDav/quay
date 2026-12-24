@@ -342,8 +342,11 @@ each, in which one speaker after the other says its name, and a film in HEVC wit
   surround sound, the stream opens again in stereo, and so does every later one while the profile is open. After any other error, and
   after standing still for 15 seconds, just that video goes on in stereo: then it is more often the network, or another app that took
   the player. A lost connection changes nothing. The library knows only which titles have surround sound, not which stream of a series.
-- **A picture the TV can't decode** says "Playback stopped" and is tried again without end: `PlayerSession.kind()` (ui/player) turns
-  only a lost connection into a message of its own.
+- **A picture the TV can't decode** is tried again without end. After the second such error in a row the player says "This device can't
+  play the video's format" (`PlayerSession`, ui/player).
+- **The player's settings have no choice of resolution on a TV.** The TV's player reports its audio and subtitle tracks only, so there is
+  nothing to choose from, and `tests/Screens` checks that the menu stays away. Offering it would take a server that lists one resolution
+  only, as `?video=hevc` does for the codec.
 
 **The player on a TV** <a id="the-player-on-a-tv"></a>was tried on a 2024 TV with Tizen 9.0 on 24 December 2026, with a build that also
 had the test port and surround sound. A person in front of it said what it showed and played: the app can't see the video.
