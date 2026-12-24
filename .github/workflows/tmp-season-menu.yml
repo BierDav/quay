@@ -1,0 +1,63 @@
+name: Season menu hang (temporary)
+
+# Looks for what keeps two of TvWaysTest's tests from ending on some runs. Goes again before merging.
+on:
+  push:
+    branches: [t3/tizen-ui-focus]
+    paths: [".github/tmp-season-menu/**", ".github/workflows/tmp-season-menu.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmp-season-menu
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - run: python3 .github/tmp-season-menu/hook.py
+      - working-directory: client
+        run: CP_OUT=$RUNNER_TEMP/cp.txt ./gradlew --no-configuration-cache -I ../.github/tmp-season-menu/classpath.init.gradle.kts :ui:shared:printTestClasspath
+      - run: |
+          mkdir -p out/cp; i=0
+          while read -r p; do i=$((i+1)); if [ -d "$p" ]; then cp -R "$p" "out/cp/$i-dir"; else cp "$p" "out/cp/$i-$(basename "$p")"; fi; done < "$RUNNER_TEMP/cp.txt"
+          cp .github/tmp-season-menu/Loop.java .github/tmp-season-menu/run.sh out/; tar -C out -cf out.tar .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: season-menu-classes
+          path: out.tar
+          retention-days: 1
+  run:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/download-artifact@v4
+        with:
+          name: season-menu-classes
+      - run: tar -xf out.tar && bash run.sh 270
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: season-menu-logs-${{ matrix.machine }}
+          path: logs
+          retention-days: 3
