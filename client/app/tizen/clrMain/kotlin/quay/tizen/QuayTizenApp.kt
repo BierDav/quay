@@ -36,6 +36,7 @@ import quay.ui.shared.tv.TvPlayerDockHost
  */
 @Composable
 fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, uiStates: UiStateStorage, scope: CoroutineScope) {
+    remember { followSceneWithMain() } // before anything asks for Dispatchers.Main
     // TODO(quay-integration): keep the choice in Tizen's Preference store instead of memory.
     val languageSettings = remember { LanguageSettings(InMemoryLanguageStore()) }
     val pairings = remember(scope) { TvPairingRunner(scope) }

@@ -72,6 +72,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.launch
 import quay.ui.shared.ArtworkImage
 import quay.ui.shared.tv.tvRememberFocus
+import quay.ui.shared.tv.tvRingAround
 import kotlin.math.roundToInt
 
 /** Windows at least this wide show a card's actions as a menu at the pointer; narrower ones as a bottom sheet. */
@@ -189,6 +190,7 @@ internal fun MediaCard(
     Box(
         modifier = modifier
             .tvRememberFocus()
+            .tvRingAround(motion.ring)
             .mediaCardClickable(motion, enabled, state.takeIf { actions.isNotEmpty() }, onClick)
             .cardMenuSemantics(actions),
     ) {
