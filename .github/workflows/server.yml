@@ -19,8 +19,7 @@ on:
       - "server/**"
       - "sync/**"
       - "api/openapi.yaml"
-      - "client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt"
-      - "client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq"
+      - "client/core/data/src/commonMain/kotlin/quay/data/db/Generated*.kt"
       - "Makefile"
       - ".squawk.toml"
       - ".github/scripts/install-postgres.sh"
@@ -98,7 +97,7 @@ jobs:
             awk '/^-- \+goose Down/{exit} {print}' "$f" | squawk --config .squawk.toml
           done
 
-      - name: Verify sqlc, OpenAPI, and PowerSync/SQLDelight schema drift
+      - name: Verify sqlc, OpenAPI, and PowerSync/Room schema drift
         run: |
           set -euo pipefail
           cd server
@@ -109,8 +108,7 @@ jobs:
           GENERATED_PATHS=(
             server/internal/store/sqlcgen
             api/openapi.yaml
-            client/core/data/src/commonMain/kotlin/quay/data/db/GeneratedPowerSyncSchema.kt
-            client/core/data/src/commonMain/sqldelight/quay/data/db/00_GeneratedSchema.sq
+            ":(glob)client/core/data/src/commonMain/kotlin/quay/data/db/Generated*.kt"
           )
           git diff --exit-code -- "${GENERATED_PATHS[@]}"
           if [ -n "$(git status --porcelain -- "${GENERATED_PATHS[@]}")" ]; then
@@ -224,6 +222,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/quay
+          # The deployment follows the main tag: pushing it rolls this image out (docs/design.md, "Rollout").
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}

@@ -19,16 +19,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.HeroItemDTO
 import quay.api.generated.models.PutTitlePreferenceInputBody
@@ -48,7 +44,6 @@ import quay.ui.resources.card_play
 import quay.ui.resources.card_play_from_start
 import quay.ui.resources.card_remove_from_watchlist
 import quay.ui.resources.card_resume
-import quay.ui.shared.IoDispatcher
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.titleArtworkUrl
@@ -118,19 +113,15 @@ internal fun ProvideTitleActions(
         TitlePreferenceWriter { titleId, preference -> saveTitlePreference(platform, titleId, preference) }
     }
     val preferences = remember(store, writer) {
-        store.session.database.preferencesQueries.selectAllForProfile(store.profileId.value)
-            .asFlow()
-            .mapToList(IoDispatcher)
+        store.session.database.watch { preferences().ofProfile(store.profileId) }
             .map { rows ->
-                rows.associate { it.title_id to TitlePreference(it.watchlisted, it.watched, it.rating?.toInt()) }
+                rows.associate { it.titleId.value to TitlePreference(it.watchlisted, it.watched, it.rating?.toInt()) }
             }
             .onEach(writer::reconcile)
     }.collectAsStateWithLifecycle(initialValue = null)
     val libraryIds = remember(store) {
-        store.session.database.titlesQueries.selectLibraryTmdbIds()
-            .asFlow()
-            .mapToList(IoDispatcher)
-            .map { rows -> rows.associate { TmdbKey(it.kind == TitleKind.SHOW, it.tmdb_id.toInt()) to it.id } }
+        store.session.database.watch { titles().catalogKeys() }
+            .map { rows -> rows.associate { TmdbKey(it.kind == TitleKind.SHOW, it.tmdbId) to it.id.value } }
     }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val openTitle by rememberUpdatedState(onOpenTitle)
     val actions = remember(store, platform, scope) {
@@ -202,7 +193,7 @@ private class StoreTitleActions(
 
     override fun setEpisodeWatched(titleId: String, episodeId: String, watched: Boolean) {
         scope.launch {
-            OfflineFirstProgressRepository(store.session.database, IoDispatcher).saveProgress(
+            OfflineFirstProgressRepository(store.session.database).saveProgress(
                 profileId = store.profileId,
                 titleId = TitleId(titleId),
                 episodeId = EpisodeId(episodeId),
@@ -277,7 +268,7 @@ internal suspend fun saveTitlePreference(
         )
         if (response.success) response.body() else null
     }
-}.getOrNull()?.let { TitlePreference(it.watchlisted, it.watched, it.rating) }
+}.getOrNull()?.let { TitlePreference(it.watchlisted, it.watched, it.rating?.toInt()) }
 
 internal suspend fun saveTitlePreference(
     platform: QuayPlatformBridge,
@@ -292,18 +283,16 @@ internal suspend fun saveTitlePreference(
 )
 
 /** What playing a library title starts: a show's next episode, or the film; null when nothing is playable. */
-internal suspend fun resolveTitlePlayback(store: ProfileSyncStore, titleId: String, name: String): PlaybackRequest? =
-    withContext(IoDispatcher) {
-        val db = store.session.database
-        val episodes = runCatching { db.titlesQueries.selectShowEpisodes(titleId).awaitAsList() }
-            .getOrDefault(emptyList())
-        if (episodes.isNotEmpty()) return@withContext resolveShowPlayback(store, titleId, name, episodes)
-        val film = runCatching { db.titlesQueries.selectPlayableVideos(titleId).awaitAsList() }
-            .getOrDefault(emptyList())
-            .firstOrNull { it.episode_id == null }
-            ?: return@withContext null
-        PlaybackRequest(titleId, null, film.id, name, null)
-    }
+internal suspend fun resolveTitlePlayback(store: ProfileSyncStore, titleId: String, name: String): PlaybackRequest? {
+    val database = store.session.database
+    val id = TitleId(titleId)
+    val episodes = runCatching { database.read { titles().episodes(id) } }.getOrDefault(emptyList())
+    if (episodes.isNotEmpty()) return resolveShowPlayback(store, titleId, name, episodes)
+    val film = runCatching { database.read { titles().playableVideos(id) } }.getOrDefault(emptyList())
+        .firstOrNull { it.episodeId == null }
+        ?: return null
+    return PlaybackRequest(titleId, null, film.id.value, name, null)
+}
 
 /**
  * The secondary actions of a card showing [ref]: play or resume it (and play from the start when [inProgress]),

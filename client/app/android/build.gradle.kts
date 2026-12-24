@@ -83,8 +83,6 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.powersync.core)
-    implementation(libs.powersync.sqldelight)
-    implementation(libs.sqldelight.coroutines)
     // ExoPlayer on the JVM under Robolectric, with Media3's fake clock and renderers: no emulator or device.
     testImplementation(kotlin("test"))
     testImplementation(libs.robolectric)

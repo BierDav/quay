@@ -34,7 +34,7 @@ import quay.ui.resources.Res
 import quay.ui.resources.pair_sign_in_first
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
-import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.pairing.PairingApprovalDialog
 import quay.ui.shared.pairing.QuayTvPairingApi
 import quay.ui.shared.pairing.SharedTvSignInScreen
@@ -133,7 +133,7 @@ private fun WebApp(
             }
 
             is WebAuthState.SignedIn -> {
-                val viewModel = remember(profileHost) { HomeViewModel(profileHost.libraryRepository) }
+                val viewModel = homeViewModel(profileHost.libraryRepository)
                 val platform = remember(state.store) { WebPlatformBridge(auth, state.store.profileId.value) }
                 val uiState = remember(state.store) {
                     UiStateKeeper(uiStateStorage, uiStateKey(auth.server, state.store.profileId.value))

@@ -1,5 +1,0 @@
--- A row synced before the server had the setting carries none, which means on, as the server's default does.
-selectAutoplayNext:
-SELECT coalesce(autoplay_next, 1) AS autoplay_next, updated_at
-FROM profiles
-WHERE id = ?;

@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -377,6 +378,7 @@ type livePublisher struct {
 	sourceBytes int64
 	logger      *slog.Logger
 	fallback    *model.VideoInfo
+	audio       audioPlan
 
 	// stored holds the size of every file stored, by name, and the text of
 	// every playlist as stored.
@@ -393,14 +395,50 @@ func (s *Service) newLivePublisher(dir string, out *sqlcgen.FinishPackagedVideoP
 	}
 }
 
+// provisionalFallbackBandwidth is what the smaller rendition takes with
+// stereo sound, until its segments can be measured.
+const provisionalFallbackBandwidth = fallbackBitrate + 400_000
+
+// sourceBandwidth estimates what the original rendition takes from its source.
+func sourceBandwidth(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64) int64 {
+	if out.DurationSeconds != nil && *out.DurationSeconds > 0 {
+		return int64(float64(sourceBytes) * 8 / *out.DurationSeconds * 1.1)
+	}
+	return 8_000_000
+}
+
+// surroundMaster is the master playlist of a package with surround sound
+// while it is made, or an fs.ErrNotExist error before one can be written.
+func (p *livePublisher) surroundMaster(root *os.Root, mainReady bool) ([]byte, error) {
+	var surround int64
+	for _, rendition := range p.audio {
+		if rendition.surround() {
+			surround = max(surround, rendition.Bitrate*11/10)
+		}
+	}
+	estimate := func(stereo int64) func(string) int64 {
+		return func(group string) int64 {
+			if group == surroundGroup {
+				return stereo + surround
+			}
+			return stereo
+		}
+	}
+	var variants []masterVariant
+	if p.fallback != nil {
+		variants = append(variants, masterVariant{stem: "fallback", video: p.fallback, bandwidth: estimate(provisionalFallbackBandwidth)})
+	}
+	if mainReady {
+		variants = append(variants, masterVariant{stem: "main", video: p.out.Video, bandwidth: estimate(sourceBandwidth(p.out, p.sourceBytes))})
+	}
+	return surroundMaster(root, p.audio, variants)
+}
+
 // provisionalMaster is the master playlist ffmpeg writes for the package of
 // out (see appendPlaylists), with a bandwidth estimated from the size and
 // duration of its source.
 func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo, mainReady bool) []byte {
-	bandwidth := int64(8_000_000)
-	if out.DurationSeconds != nil && *out.DurationSeconds > 0 {
-		bandwidth = int64(float64(sourceBytes) * 8 / *out.DurationSeconds * 1.1)
-	}
+	bandwidth := sourceBandwidth(out, sourceBytes)
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
 	group := ""
@@ -425,7 +463,7 @@ func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64
 	}
 	if fallback != nil {
 		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nfallback.m3u8\n",
-			fallbackBitrate+400_000, fallback.Width, fallback.Height, group)
+			provisionalFallbackBandwidth, fallback.Width, fallback.Height, group)
 	}
 	if mainReady {
 		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d%s%s\nmain.m3u8\n", bandwidth, resolution, group)
@@ -483,6 +521,12 @@ func (p *livePublisher) publish(ctx context.Context) error {
 		files, _ := playlistFiles(string(text))
 		if len(files) == 0 {
 			continue
+		}
+		if strings.HasPrefix(name, "eac3-") && p.playlists[name] == "" {
+			// Before its init segment is stored.
+			if _, atmosErr := completeAtmos(root, string(text)); atmosErr != nil {
+				return fmt.Errorf("%s: %w", name, atmosErr)
+			}
 		}
 		if p.playlists[name] != string(text) {
 			changed = append(changed, &mediaPlaylist{name: name, text: text, files: files})
@@ -543,30 +587,45 @@ func (p *livePublisher) publish(ctx context.Context) error {
 	return errors.Join(publicationErr, p.publishMaster(ctx, root))
 }
 
-// publishMaster advertises only playlists that have been stored. Calls are
-// serialized with media playlist writes so availability follows storage order.
-func (p *livePublisher) publishMaster(ctx context.Context, root *os.Root) error {
+// masterSoFar returns the master playlist of what ffmpeg has written. With a
+// fallback, the smaller rendition can start while ffmpeg is still closing the
+// first main segment (mainReady is false).
+func (p *livePublisher) masterSoFar(root *os.Root, mainReady bool) ([]byte, error) {
+	if p.audio.hasSurround() {
+		return p.surroundMaster(root, mainReady || p.fallback == nil)
+	}
+	if p.fallback != nil && !mainReady {
+		return provisionalMaster(p.out, p.sourceBytes, p.fallback, false), nil
+	}
 	// ffmpeg writes its master playlist once it knows each variant's
 	// bandwidth, which for a copied stream is at the end; until then players
 	// get one that estimates it from the source.
 	master, err := root.ReadFile("master.m3u8")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
-	_, mainReady := p.playlists["main.m3u8"]
 	switch {
-	case p.fallback != nil && !mainReady:
-		// The smaller rendition can start while FFmpeg is still closing
-		// the first main slice. Keep advertising the main once published.
-		if hasBothVideoPlaylists([]byte(p.playlists["master.m3u8"])) {
-			return nil
-		}
-		master = provisionalMaster(p.out, p.sourceBytes, p.fallback, false)
-	case !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) ||
-		(p.fallback != nil && !hasBothVideoPlaylists(master)):
-		master = provisionalMaster(p.out, p.sourceBytes, p.fallback, true)
+	case !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) || (p.fallback != nil && !hasBothVideoPlaylists(master)):
+		return provisionalMaster(p.out, p.sourceBytes, p.fallback, true), nil
 	case p.fallback != nil:
-		master = preferFallbackVariant(master)
+		return preferFallbackVariant(master), nil
+	}
+	return master, nil
+}
+
+// publishMaster advertises only playlists that have been stored. Calls are
+// serialized with media playlist writes so availability follows storage order.
+func (p *livePublisher) publishMaster(ctx context.Context, root *os.Root) error {
+	_, mainReady := p.playlists["main.m3u8"]
+	if p.fallback != nil && !mainReady && hasBothVideoPlaylists([]byte(p.playlists["master.m3u8"])) {
+		return nil // keep advertising the main rendition once published
+	}
+	master, err := p.masterSoFar(root, mainReady)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // a rendition has no segment yet
+	}
+	if err != nil {
+		return err
 	}
 	playable, ok := 0.0, false
 	for _, name := range masterPlaylists(string(master)) {
@@ -614,6 +673,9 @@ func (p *livePublisher) publishMaster(ctx context.Context, root *os.Root) error 
 func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root, playlist string, names []string, permits *semaphore.Weighted, publishReady func() error) error {
 	var pending []os.FileInfo
 	seen := make(map[string]bool)
+	// The init section and the first segment stay: finishAudio looks there for
+	// Atmos once ffmpeg has ended.
+	reread := names[:min(2, len(names))]
 	for _, name := range names {
 		p.storedMu.Lock()
 		_, done := p.stored[name]
@@ -647,6 +709,12 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 				if err := p.service.publishFile(writeCtx, root, p.prefix, info, packageContentType(info.Name())); err != nil {
 					return err
 				}
+				if !slices.Contains(reread, info.Name()) {
+					if err := freeSegment(root, info); err != nil {
+						// The package is still whole; it only takes more scratch.
+						p.logger.Warn("could not free a stored segment", "video_id", p.id, "file", info.Name(), "error", err)
+					}
+				}
 				p.storedMu.Lock()
 				p.stored[info.Name()] = info.Size()
 				p.storedMu.Unlock()
@@ -669,6 +737,43 @@ func (p *livePublisher) publishPlaylistFiles(ctx context.Context, root *os.Root,
 		case err := <-finished:
 			return errors.Join(err, publishReady(), ctx.Err())
 		}
+	}
+}
+
+// freeSegment gives back the disk space of a stored segment, so that a film may
+// be larger than the scratch volume. The file keeps its size, without content:
+// the bandwidths of the master playlist and the size of the package are
+// measured from it.
+func freeSegment(root *os.Root, segment os.FileInfo) error {
+	empty := segment.Name() + ".empty"
+	file, err := root.OpenFile(empty, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(file.Truncate(segment.Size()), file.Close())
+	if err == nil {
+		// At no point does the segment have another size.
+		err = root.Rename(empty, segment.Name())
+	}
+	if err != nil {
+		return errors.Join(err, root.Remove(empty))
+	}
+	return nil
+}
+
+// opener reads the files of the package: stored segments from storage, where
+// they still have their content (see freeSegment), and the rest from disk.
+func (p *livePublisher) opener() packageOpener {
+	local := dirOpener(p.dir)
+	return func(ctx context.Context, name string) (io.ReadCloser, error) {
+		p.storedMu.Lock()
+		_, stored := p.stored[name]
+		p.storedMu.Unlock()
+		if !stored {
+			return local(ctx, name)
+		}
+		file, _, _, err := p.service.Storage.Get(ctx, p.prefix+"/"+name)
+		return file, err
 	}
 }
 
@@ -739,9 +844,15 @@ func playlistFiles(text string) ([]string, float64) {
 	return files, seconds
 }
 
-// masterPlaylists returns the media playlists a master playlist names.
+// masterPlaylists returns the media playlists a master playlist names, each
+// once: with surround sound, it names the video for either audio group.
 func masterPlaylists(text string) []string {
 	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -749,10 +860,10 @@ func masterPlaylists(text string) []string {
 		case strings.HasPrefix(line, "#"):
 			if _, rest, found := strings.Cut(line, `URI="`); found {
 				name, _, _ := strings.Cut(rest, `"`)
-				names = append(names, name)
+				add(name)
 			}
 		default:
-			names = append(names, line)
+			add(line)
 		}
 	}
 	return names

@@ -1,23 +1,12 @@
 <Project Sdk="DotKt.Sdk.Mpp">
-  <!-- SQLite for PowerSync's SDK on .NET: androidx.sqlite's interfaces (upstream's sources, unchanged) over SQLitePCLRaw. -->
+  <!-- SQLite for PowerSync's SDK and Room on .NET: a driver for androidx.sqlite's interfaces over SQLitePCLRaw. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <AssemblyName>Quay.Sqlite</AssemblyName>
-    <DotKtKotcOptions>-Xexpect-actual-classes</DotKtKotcOptions>
-    <SqliteKtVersion>2.7.1</SqliteKtVersion>
-    <_SqliteMaven>https://dl.google.com/dl/android/maven2/androidx/sqlite/</_SqliteMaven>
   </PropertyGroup>
   <ItemGroup>
-    <QuayMavenSources Include="sqlite" Version="$(SqliteKtVersion)" Actuals="nonWebMain"
-                      Url="$(_SqliteMaven)sqlite/$(SqliteKtVersion)/sqlite-$(SqliteKtVersion)-sources.jar"
-                      Sha256="911C5E953867BE9EA0A7382A0663C198C5E21D507D5D392C756276BBE6206818" />
-    <QuayMavenSources Include="sqlite-async" Version="$(SqliteKtVersion)" Actuals="nonWebMain"
-                      Url="$(_SqliteMaven)sqlite-async/$(SqliteKtVersion)/sqlite-async-$(SqliteKtVersion)-sources.jar"
-                      Sha256="CF8B1A0D2C5A3E0A3DA0E265A5A8A3137A6B0E50B2DFA2D7582236FC33EBBA0C" />
-  </ItemGroup>
-  <Import Project="../../eng/MavenSources.targets" />
-  <ItemGroup>
-    <PackageReference Include="DotKtX.AndroidX.Annotation" Version="$(DotKtXAnnotationVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Sqlite" Version="$(DotKtXSqliteVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Sqlite.Async" Version="$(DotKtXSqliteVersion)" />
     <!-- 2.1.x ships libe_sqlite3.so for linux-armel, enough for the tests. The TV app compiles SQLite itself (app/library). -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="$(QuaySqliteVersion)" />
   </ItemGroup>

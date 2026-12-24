@@ -1,0 +1,16 @@
+DotKt can't build a suspend override with a type parameter of its own that drops a generic result (tmyt/dotkt#2678).
+--- a/commonMain/com/powersync/integrations/room/RoomConnectionPool.kt
++++ b/commonMain/com/powersync/integrations/room/RoomConnectionPool.kt
+@@ -48,7 +48,11 @@
+         schema?.let { syncRoomUpdatesToPowerSync(it) }
+     }
+ 
+-    override suspend fun <R> withAllConnections(action: suspend (SQLiteConnectionLease, List<SQLiteConnectionLease>) -> R) {
++    override suspend fun <R> withAllConnections(action: suspend (SQLiteConnectionLease, List<SQLiteConnectionLease>) -> R) {
++        withWriter(action)
++    }
++
++    private suspend fun withWriter(action: suspend (SQLiteConnectionLease, List<SQLiteConnectionLease>) -> Any?) {
+         // We can't obtain a list of all connections on Room. That's fine though, we expect this to
+         // be used with raw tables, and withAllConnections is only used to apply a PowerSync schema.
+         write {

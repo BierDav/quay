@@ -28,7 +28,6 @@ import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.TvPlayerDock
-import quay.api.generated.models.IntroInterval as IntroRequest
 
 /**
  * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
@@ -84,11 +83,6 @@ private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : Pl
             shareUrl = playback.streamUrl,
             liveDurationSeconds = live,
         )
-    }
-
-    override suspend fun setIntro(videoId: String, interval: IntroRequest?) = platform.withApi { client ->
-        val response = if (interval == null) client.videos.deleteVideoIntro(videoId) else client.videos.putVideoIntro(videoId, interval)
-        check(response.success) { "Could not save the intro marker." }
     }
 }
 

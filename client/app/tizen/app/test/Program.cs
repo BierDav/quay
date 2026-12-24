@@ -19,6 +19,8 @@ using static Screen;
 ///              comes in front: the server still gets how far it was watched, a minute later the sync pauses, and once Quay shows again
 ///              it catches up
 ///   restart    afterwards, without the server: shows the profiles, and opens one
+///   leave      after sign-in, by an older version: its library comes, and it plays the film while the server refuses what it uploads
+///   updated    after leave and restart, by this version: uploads that, and goes on with the film where the older version stopped
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
@@ -63,6 +65,8 @@ internal static class Program
             case "sign-in": SignIn(before); break;
             case "library": Library(); break;
             case "restart": Restart(); break;
+            case "leave": Leave(); break;
+            case "updated": Updated(); break;
             case "untrusted": Untrusted(); break;
             case "website": Website(); break;
             default: throw new ArgumentException(args[1]);
@@ -214,7 +218,7 @@ internal static class Program
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Rest(100);
         See("library-5-stopped");
-        Check("the film's page has the text that came meanwhile", Ink(500, 440, 200, 25) > 1);
+        Check("the film's page has the text that came meanwhile", Ink(250, 440, 200, 25) > 1);
         Press(RemoteKey.Back);
         Rest();
         Press(RemoteKey.Back);
@@ -245,11 +249,11 @@ internal static class Program
         Check("in front again, the sync is on", Wait(() => Streams() == 1));
     }
 
-    private static void Plays(int second)
+    private static void Plays(int second, bool playing = true)
     {
         _scene.SetPlayerState(new ScenePlayerState
         {
-            RequestId = Host.Playing!.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = true, VideoWidth = 1920, VideoHeight = 1080,
+            RequestId = Host.Playing!.RequestId, Phase = ScenePlayerPhase.Ready, PlayWhenReady = playing, VideoWidth = 1920, VideoHeight = 1080,
             PositionMs = second * 1000, DurationMs = 7_200_000, CommandId = Host.LastCommand,
         });
         Frame();
@@ -278,6 +282,81 @@ internal static class Program
         Shows("signed in");
         Rest();
         See("restart-2-signed-in");
+    }
+
+    private static void Leave()
+    {
+        OpenFilm("leave", library: true);
+        Play();
+        Plays(650);
+        // It saves every ten seconds, and when the player closes.
+        Check("the server gets how far it was watched", Wait(() => Uploaded(650)));
+        Answer("refuse");
+        Thread.Sleep(1000); // The server looks for answers twenty times a second.
+        Plays(700);
+        Check("the server refuses the next one", Wait(() => Refused() > 0));
+        Plays(750);
+        Heard();
+        Stop();
+        See("leave-3-stopped");
+        Press(RemoteKey.Back);
+        Rest();
+        Press(RemoteKey.Back);
+        Check("Back leaves the film, then the app", Host.Exited);
+        Check("the server has nothing of the last two", !Uploaded(700) && !Uploaded(750));
+    }
+
+    private static void Updated()
+    {
+        Check("the server has nothing yet", !Uploaded(700) && !Uploaded(750));
+        Answer("accept");
+        OpenFilm("updated");
+        Check("the server gets what the older version left", Wait(() => Uploaded(750)));
+        Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
+        Play();
+        // A film that goes on somewhere opens paused, and moves there once it is open.
+        Plays(0, playing: false);
+        Wait(() => Host.Sought != null);
+        Check($"... which goes on from second {Host.Sought / 1000}", Host.Sought == 750_000);
+        Plays(800);
+        Heard();
+        Stop();
+        Check("... and what comes after", Wait(() => Uploaded(800)));
+    }
+
+    /// <summary>From the profiles to the film's page, where the remote is on "Watch now".</summary>
+    private static void OpenFilm(string pictures, bool library = false)
+    {
+        Shows("choosing a profile");
+        Rest();
+        Press(RemoteKey.Enter);
+        Shows("signed in");
+        Rest();
+        var before = _drawn;
+        if (library)
+        {
+            Answer("library");
+            Check("Home changes when the library comes", Wait(() => _drawn > before));
+            Rest(200);
+        }
+        See($"{pictures}-1-home");
+        Press(RemoteKey.Right); // "More", beside "Start watching"
+        Press(RemoteKey.Enter);
+        Rest(100);
+        See($"{pictures}-2-film");
+    }
+
+    private static void Play()
+    {
+        Press(RemoteKey.Enter);
+        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+    }
+
+    private static void Stop()
+    {
+        Press(RemoteKey.Stop);
+        Check("Stop closes the player", Wait(() => Host.Playing == null));
+        Rest(100);
     }
 
     private static void Untrusted()
@@ -415,6 +494,8 @@ internal static class Program
 
     private static bool Uploaded(int second) => Uploads().Split(' ').Contains($"{second}");
 
+    private static int Refused() => int.Parse(File.ReadAllText(Path.Combine(_server, "refused.txt")));
+
     private static int Polls() => int.Parse(File.ReadAllText(Path.Combine(_server, "polls.txt")));
 
     private static void Answer(string answer) => File.AppendAllText(Path.Combine(_server, "answers.txt"), answer + "\n");
@@ -450,6 +531,8 @@ internal static class Program
 
         /// <summary>How the player was opened, until it is closed. The scene hears from it only what the test says.</summary>
         public PlayerCommand? Playing { get; private set; }
+        /// <summary>Where the app last moved it to.</summary>
+        public long? Sought { get; private set; }
         public long LastCommand { get; private set; }
         public PlayerCommandType LastType { get; private set; }
 
@@ -471,7 +554,8 @@ internal static class Program
         public void Player(PlayerCommand command)
         {
             (LastCommand, LastType) = (command.CommandId, command.Type);
-            if (command.Type == PlayerCommandType.Open) Playing = command;
+            if (command.Type == PlayerCommandType.Open) (Playing, Sought) = (command, null);
+            if (command.Type == PlayerCommandType.Seek) Sought = command.PositionMs;
             if (command.Type == PlayerCommandType.Close) Playing = null;
         }
 

@@ -419,7 +419,7 @@ class HlsDownloads(
         if (Path(dir, COMPLETE).exists()) return true
         awaitNetwork(videoId, whileStreaming = { reportSaved(videoId) })
         val stream = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { streamUrl(videoId) }
-        val pkg = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { HlsPackage.fetch(http, stream.url) }
+        val pkg = retryTransient(::isTransientDownloadFailure, retryDelaysMs) { cache.fetchPackage(http, stream.url) }
         currentCoroutineContext().ensureActive()
         // Files from an earlier try, or that a player streamed, stay while the package is the same; a repackaged
         // video starts over.
@@ -680,8 +680,9 @@ internal class HlsPackage(
     val estimatedBytes: Long = 0L,
 ) {
     companion object {
-        suspend fun fetch(http: HlsHttp, masterUrl: String): HlsPackage {
-            val masterText = http.text(masterUrl)
+        /** Reads the package at [masterUrl], with its [surround] sound beside the stereo version. */
+        suspend fun fetch(http: HlsHttp, masterUrl: String, surround: Boolean = false): HlsPackage {
+            val masterText = http.text(masterAddress(masterUrl, surround))
             val masterName = masterUrl.substringBefore('#').substringBefore('?').substringAfterLast('/')
             check(isSafeFileName(masterName) && masterName != HlsDownloads.ENTRY) { UNSUPPORTED }
             if (!Hls.isMaster(masterText)) {
@@ -723,12 +724,16 @@ internal class HlsPackage(
         private fun offlineVariant(master: HlsMaster): HlsVariant =
             master.variants.maxByOrNull { it.bandwidth } ?: error("The master playlist has no variant")
 
-        /** The media playlists a download keeps: the best variant, and every audio track and subtitle it plays with. */
+        /**
+         * The media playlists a download keeps: the best variant, and every audio track and subtitle it plays with,
+         * stereo and surround.
+         */
         private fun offlinePlaylists(master: HlsMaster): List<String> {
             val variant = offlineVariant(master)
+            val audioGroups = master.variants.filter { it.uri == variant.uri }.map { it.audioGroup }
             val renditions = master.renditions.filter { rendition ->
                 when (rendition.type) {
-                    "AUDIO" -> variant.audioGroup == null || rendition.groupId == variant.audioGroup
+                    "AUDIO" -> null in audioGroups || rendition.groupId in audioGroups
                     "SUBTITLES" -> variant.subtitlesGroup == null || rendition.groupId == variant.subtitlesGroup
                     else -> false
                 }

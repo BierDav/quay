@@ -15,6 +15,8 @@ WHERE id = sqlc.arg(video_id) AND state = 'ready' AND s3_prefix = sqlc.arg(packa
 ON CONFLICT (video_id) DO NOTHING;
 
 -- name: InsertFallbackEntries :exec
+-- The rendition changes what the video takes: FillVideoStorage adds it up anew.
+WITH recount AS (UPDATE videos SET storage = NULL WHERE id = sqlc.arg(video_id)::uuid)
 INSERT INTO video_fallback_entries (video_id, name, byte_offset, size_bytes)
 SELECT sqlc.arg(video_id)::uuid, unnest(sqlc.arg(names)::text[]),
        unnest(sqlc.arg(offsets)::bigint[]), unnest(sqlc.arg(sizes)::bigint[]);

@@ -8,7 +8,7 @@ import quay.data.repository.OfflineFirstProgressRepository
 import quay.data.repository.ProgressRepository
 
 /**
- * Profile-scoped data layer bindings. Keeps `QuayDatabase` encapsulated inside `:core:data`
+ * Profile-scoped data layer bindings. Keeps the database encapsulated inside `:core:data`
  * so UI modules depend only on [LibraryRepository], [ProgressRepository], and [ProfileSession].
  */
 fun quayDataModule(): Module = module {

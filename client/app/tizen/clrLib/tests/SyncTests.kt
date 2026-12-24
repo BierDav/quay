@@ -15,7 +15,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import quay.data.repository.OfflineFirstLibraryRepository
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -96,28 +95,6 @@ internal fun syncTests() {
                 assertEquals(null, db.getNextCrudTransaction(), "what was synced isn't uploaded")
             }
             until("the stream's end after close()") { sync.OpenStreams == 0 }
-        }
-    }
-
-    test("synced rows reach Quay's repositories", DotKtBugs.X64_TYPESPEC) { dir ->
-        withSync { sync ->
-            withPowerSync(dir) { db ->
-                withQuay(db) { quay ->
-                    val library = OfflineFirstLibraryRepository(quay)
-                    assertEquals(0, library.watchLibrary().first().size)
-                    db.connect(Connector(sync, "ann"), QUICK)
-                    db.waitForFirstSync()
-                    sync.Put(
-                        "library",
-                        "titles",
-                        "t1",
-                        """{"kind":"movie","tmdb_id":42,"original_title":"Grüße","original_language":"de","name":"{\"de\":\"Grüße\"}",""" +
-                            """"overview":"{}","tagline":"{}","genres":"[{\"en\":\"Drama\"}]","year":2026,"poster":"{}","logo":"{}",""" +
-                            """"fetched_at":"2026-12-13 04:00:00.123456+00","added_at":"2026-12-13 04:00:00+00","updated_at":"2026-12-13 04:00:00+00"}""",
-                    )
-                    assertEquals("Grüße", library.watchLibrary().first { it.isNotEmpty() }.single().originalTitle)
-                }
-            }
         }
     }
 

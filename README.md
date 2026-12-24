@@ -6,9 +6,10 @@ served from the server's own address.
 
 Quay keeps metadata (from TMDB) in PostgreSQL and one web-ready copy of each
 video (HLS, fMP4, every audio and subtitle track) in S3. Skip times for intros
-and outros come from SkipDB. Everyone signs in through OpenID Connect; there
-are no local accounts and no anonymous access. Nothing is transcoded while
-playing: a video is remuxed once, when it is uploaded.
+and outros come from SkipDB, and can be set in the player and contributed back.
+Everyone signs in through OpenID Connect; there are no local accounts and no
+anonymous access. Nothing is transcoded while playing: a video is remuxed once,
+when it is uploaded.
 
 **Status:** repository skeleton and standardized data layer in place; core
 features under active build.
@@ -17,12 +18,13 @@ features under active build.
 | --- | --- |
 | [docs/design.md](docs/design.md) | data model, API, sign-in, upload and packaging, playback, clients |
 | [docs/watch-sync.md](docs/watch-sync.md) | optional SerienStream watch-history sync |
-| [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/SQLDelight & OpenAPI → KMP data layer |
+| [docs/data-layer.md](docs/data-layer.md) | standardized Postgres → Go → PowerSync/Room & OpenAPI → KMP data layer |
 | [docs/metadata.md](docs/metadata.md) | metadata sources compared; why TMDB, fetched on demand |
 | [docs/telemetry.md](docs/telemetry.md) | bugs, playback metrics and session replays in Sentry |
 | [docs/samsung-tv.md](docs/samsung-tv.md) | the Samsung TV (Tizen) app, no longer maintained: building, installing, TV mode |
 | [api/openapi.yaml](api/openapi.yaml) | generated OpenAPI 3.1 contract (`quay openapi`) |
 | [sync/sync-config.yaml](sync/sync-config.yaml) | PowerSync edition 3 sync streams |
+| [sync/local-tables.yaml](sync/local-tables.yaml) | the synced columns the apps read, as Room tables |
 
 ## Layout
 
@@ -38,7 +40,7 @@ docs/      Architecture, data layer, and metadata specifications
 ## Development
 
 ```bash
-make generate        # Regenerate sqlc, api/openapi.yaml, PowerSync/SQLDelight schemas, KMP SDK
+make generate        # Regenerate sqlc, api/openapi.yaml, PowerSync/Room schemas, KMP SDK
 make check           # Drift checks, golangci-lint, squawk, Spotless, Detekt, Go & KMP tests, builds
 ```
 
@@ -55,6 +57,10 @@ device. Run these from `client/`:
 # paused, buffering, failed, controls shown and hidden, and seeking, at phone
 # (915×412) and TV (960×540) sizes, with the TV remote's D-pad and Back.
 ./gradlew :ui:player:jvmTest --tests 'quay.ui.player.PlayerOverlayTest'
+
+# The same player with a server behind it: skipping intros and credits, setting
+# skips and contributing them, and moving along the video by its thumbnails.
+./gradlew :ui:player:jvmTest --tests 'quay.ui.player.Player*Test'
 
 # The rest of the shared UI headless: screens, TV focus and D-pad, Connect.
 ./gradlew :ui:shared:jvmTest
@@ -99,7 +105,10 @@ This product uses the TMDB API but is not endorsed or certified by
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The apps use the
 [Google Sans](https://github.com/googlefonts/googlesans) font under the
 [SIL Open Font License 1.1](https://openfontlicense.org); Quay is not
-affiliated with Google.
+affiliated with Google. Dolby, Dolby Atmos, Dolby Audio, Dolby Vision and the
+double-D symbol are trademarks of Dolby Laboratories Licensing Corporation; the
+apps show them for videos that carry these formats, and Quay is not affiliated
+with, certified or licensed by Dolby.
 
 ## Licence
 

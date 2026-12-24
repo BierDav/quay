@@ -1,15 +1,20 @@
 package io.github.bierdav.quay
 
 import android.app.Application
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.metadata.MetadataRenderer
 import androidx.media3.test.utils.FakeAudioRenderer
 import androidx.media3.test.utils.FakeClock
@@ -33,6 +38,7 @@ import org.robolectric.annotation.Config
 import quay.data.download.DownloadHttpException
 import quay.data.download.StreamCache
 import quay.data.download.StreamUrl
+import quay.ui.player.PlayerTrackKind
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -228,6 +234,115 @@ class PhoneExoPlayerTest {
         assertTrue(server.requests("audio-1.m4s") == 2, "the sound played")
     }
 
+    @Test
+    fun `a film plays its surround sound, and the menu lists each language once`() {
+        val exo = openSurround()
+
+        val formats = exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.map { group ->
+            (0 until group.length).map { group.getTrackFormat(it).sampleMimeType }
+        }
+        val atmos = listOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_E_AC3_JOC)
+        assertEquals(listOf(atmos, listOf(MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_AC3)), formats)
+        val menu = exo.audioMenu()
+        assertEquals(listOf("en", "de"), menu.map { it.language })
+
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertNull(exo.playerError)
+        assertEquals(1, server.requests(ATMOS_SEGMENT), "the Atmos track played")
+        assertEquals(0, server.requests("segment-audio-0-000000.m4s"), "its stereo version stayed on the server")
+        assertEquals(0, server.requests(AC3_SEGMENT), "the other language did too")
+
+        // The other language, chosen by hand, has surround sound as well.
+        playAgain(exo) { it.setOverrideForType(menu[1].key as TrackSelectionOverride) }
+        assertEquals(1, server.requests(AC3_SEGMENT))
+        assertEquals(listOf(false, true), exo.audioMenu().map { it.selected })
+    }
+
+    @Test
+    fun `over a slow connection every language plays in stereo`() {
+        val exo = openSurround(::inStereo)
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertNull(exo.playerError)
+        assertEquals(1, server.requests("segment-audio-0-000000.m4s"))
+
+        // A language chosen while there was surround sound.
+        val german = exo.currentTracks.groups.last { it.type == C.TRACK_TYPE_AUDIO }.mediaTrackGroup
+        val chosen = exo.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(german, 1))
+        exo.trackSelectionParameters = inStereo(chosen.build())
+        playAgain(exo) { it }
+        assertEquals(1, server.requests("segment-audio-1-000000.m4s"))
+
+        assertEquals(0, server.requests(ATMOS_SEGMENT) + server.requests(AC3_SEGMENT), "no surround sound loaded")
+        assertEquals(listOf("en", "de"), exo.audioMenu().map { it.language })
+    }
+
+    @Test
+    fun `a device without Dolby decoders plays stereo`() {
+        val exo = openSurround(dolby = false)
+        val menu = exo.audioMenu()
+        assertEquals(listOf("en", "de"), menu.map { it.language })
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        playAgain(exo) { it.setOverrideForType(menu[1].key as TrackSelectionOverride) }
+
+        assertNull(exo.playerError)
+        assertEquals(1, server.requests("segment-audio-0-000000.m4s"))
+        assertEquals(1, server.requests("segment-audio-1-000000.m4s"))
+        assertEquals(0, server.requests(ATMOS_SEGMENT) + server.requests(AC3_SEGMENT), "no surround sound loaded")
+    }
+
+    /**
+     * Opens the film in `hls-surround` until its tracks are known: English in Dolby Atmos and German in AC-3 5.1, each
+     * in stereo too. [dolby] is whether the device decodes the surround sound.
+     */
+    private fun openSurround(
+        parameters: (TrackSelectionParameters) -> TrackSelectionParameters = { it },
+        dolby: Boolean = true,
+    ): ExoPlayer {
+        for (name in SURROUND_FIXTURE) {
+            server.files[name] =
+                checkNotNull(javaClass.getResourceAsStream("/hls-surround/$name")) { name }.use { it.readBytes() }
+        }
+        val clock = FakeClock(true)
+        val context = RuntimeEnvironment.getApplication()
+        val built = TestExoPlayerBuilder(context)
+            .setClock(clock)
+            .setMediaSourceFactory(LivePackageMediaSourceFactory(DefaultDataSource.Factory(context)))
+            .setRenderersFactory { handler, video, audio, _, _ ->
+                arrayOf(
+                    FakeVideoRenderer(clock.createHandler(handler.looper, null), video),
+                    object : FakeAudioRenderer(clock.createHandler(handler.looper, null), audio) {
+                        override fun supportsFormat(format: Format): Int =
+                            if (dolby || format.sampleMimeType !in DOLBY_FORMATS) {
+                                super.supportsFormat(format)
+                            } else {
+                                RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+                            }
+                    },
+                )
+            }
+            .build()
+        player = built
+        built.trackSelectionParameters = parameters(built.trackSelectionParameters)
+        built.setMediaItem(MediaItem.fromUri(server.url("master.m3u8")))
+        built.prepare()
+        TestPlayerRunHelper.advance(built).untilState(Player.STATE_READY)
+        built.play()
+        return built
+    }
+
+    private fun playAgain(
+        exo: ExoPlayer,
+        choice: (TrackSelectionParameters.Builder) -> TrackSelectionParameters.Builder,
+    ) {
+        exo.trackSelectionParameters = choice(exo.trackSelectionParameters.buildUpon()).build()
+        exo.seekTo(0)
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_READY)
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+    }
+
+    private fun ExoPlayer.audioMenu() =
+        currentTracks.playable(trackSelectionParameters).filter { it.kind == PlayerTrackKind.AUDIO }
+
     /**
      * Plays [url] to its end straight from the server, with the track selection [parameters] makes. Besides the
      * fake video and audio renderers it has the app's metadata renderer, as the app's player does.
@@ -334,6 +449,18 @@ class PhoneExoPlayerTest {
 
     private companion object {
         const val VIDEO_ID = "v1"
+
+        const val ATMOS_SEGMENT = "segment-eac3-0-000000.m4s"
+        const val AC3_SEGMENT = "segment-ac3-1-000000.m4s"
+        val DOLBY_FORMATS = setOf(MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC)
+
+        /**
+         * A package the server made of a two-second film, as `master.m3u8?surround=true` lists it, without the smaller
+         * rendition of the picture. Its Atmos track is the sample in `server/internal/media/testdata`, repeated.
+         */
+        val SURROUND_FIXTURE = listOf("main", "audio-0", "audio-1", "eac3-0", "ac3-1")
+            .flatMap { listOf("$it.m3u8", "init-$it.mp4", "segment-$it-000000.m4s") } +
+            listOf("master.m3u8", "segment-audio-0-000001.m4s", "segment-audio-1-000001.m4s")
 
         /**
          * A package as the server makes one, with the sound in its own playlist: two one-second fMP4 segments of
