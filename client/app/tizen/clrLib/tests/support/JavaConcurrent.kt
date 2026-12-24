@@ -46,6 +46,7 @@ class ConcurrentHashMap<K, V> {
         synchronized(this) { items.remove(key) }
     }
     fun clear() = synchronized(this) { items.clear() }
+    fun filterKeys(predicate: (K) -> Boolean): Map<K, V> = synchronized(this) { items.filterKeys(predicate) }
 }
 
 class CopyOnWriteArrayList<T> : AbstractList<T>() {
@@ -53,8 +54,12 @@ class CopyOnWriteArrayList<T> : AbstractList<T>() {
     private var items = listOf<T>()
     override val size: Int get() = items.size
     override fun get(index: Int): T = items[index]
-    operator fun plusAssign(item: T) {
+    fun add(item: T): Boolean {
         synchronized(this) { items = items + listOf(item) }
+        return true
+    }
+    operator fun plusAssign(item: T) {
+        add(item)
     }
 }
 
