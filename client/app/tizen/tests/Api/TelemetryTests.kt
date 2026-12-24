@@ -20,6 +20,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import quay.data.profiles.SavedProfile
+import quay.data.profiles.SavedProfiles
 import quay.telemetry.Telemetry
 import quay.test.places
 import quay.tizen.auth.TizenAuthState
@@ -546,6 +548,27 @@ internal fun telemetryTests() {
                 File.Copy(Path.Combine(next, "profiles.json"), Path.Combine(after, "profiles.json"))
                 reporting(after, NEVER) { until("both arrive") { sentry.Items("event").size == 4 } }
                 expectNoName(sentry, name, "of the next start")
+            }
+        }
+    }
+    test("an error doesn't read the names of the profiles from storage, but knows them") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, NEVER, tv) { untilInUse(dir) }
+            }
+            val next = nextStart(dir)
+            val file = Path.Combine(next, "profiles.json")
+            File.WriteAllText(file, SavedProfiles(listOf(SavedProfile("https://quay.example", "1", "Zora Other", "token"))).encode())
+            reporting(next) { telemetry ->
+                Telemetry.distribution("playback.startup", 250.0, Telemetry.MILLISECONDS)
+                until("the reports are under way") { sentry.Items("trace_metric").size == 1 }
+                File.Delete(file)
+                telemetry.failed(IllegalStateException("kept before Zora Other"), how = "background")
+                until("it arrives") { sentry.Items("event").size == 1 }
+                val all: String = sentry.All
+                if ("Zora" in all || "kept before [profile]" !in all) throw AssertionError("Not as it should be: $all")
             }
         }
     }

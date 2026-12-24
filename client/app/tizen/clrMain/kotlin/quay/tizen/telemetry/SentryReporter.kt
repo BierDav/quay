@@ -29,6 +29,28 @@ private const val MAX_FAILURES = 20
 private const val WAITING = 64
 private val PATIENCE = 30.seconds
 
+/**
+ * The names that no report may have. [read] gets them from the TV's storage, which the thread that draws shouldn't wait for: so they are
+ * learned in the background at the start and with each sign-in, and stay known.
+ */
+private class Names(private val read: () -> List<String>) {
+    @Volatile
+    private var known: List<String>? = null
+
+    fun learn(): List<String> {
+        val found = read()
+        Monitor.Enter(this)
+        try {
+            return (known.orEmpty() + found).distinct().also { known = it }
+        } finally {
+            Monitor.Exit(this)
+        }
+    }
+
+    /** Reads them only for an error in the first moment of a run, which must not have a name either. */
+    fun get(): List<String> = known ?: learn()
+}
+
 /** When reports are sent. */
 class SendTimes(
     /** From the app's start on, which has better things to do. Only what ended the app last time doesn't wait: it may end soon again. */
@@ -49,11 +71,12 @@ internal class SentryReporter(
     folder: String,
     scope: CoroutineScope,
     private val times: SendTimes,
-    names: () -> List<String>,
+    readNames: () -> List<String>,
     private val onClose: (SentryReporter) -> Unit,
 ) : TelemetrySink {
     private val address = SentryAddress(config.dsn)
-    private val envelopes = SentryEnvelopes(config, version, system, names)
+    private val names = Names(readNames)
+    private val envelopes = SentryEnvelopes(config, version, system, names::get)
     private val queue = ReportQueue(folder, config.dsn)
 
     /** Reports to be written, off the caller's thread. */
@@ -70,6 +93,7 @@ internal class SentryReporter(
     }
 
     private val writing = scope.launch {
+        whateverHappens { names.learn() }
         for (report in toWrite) {
             whateverHappens {
                 queue.add(report(), ReportKind.PLAYBACK)
@@ -137,8 +161,10 @@ internal class SentryReporter(
         }
     }
 
+    /** In the background, where [quay.telemetry.TelemetrySetup] follows who is signed in; at the start nobody is. */
     override fun user(account: TelemetryAccount?) {
         this.account = account
+        if (account != null) whateverHappens { names.learn() }
     }
 
     /** What wasn't sent is forgotten: the user moved to another server, or this one doesn't want reports any more. */

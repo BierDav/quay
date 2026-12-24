@@ -54,6 +54,7 @@ internal fun reported(error: Throwable): List<ReportedException> = buildList {
  * Writes reports the way Sentry's own SDKs do: https://develop.sentry.dev/sdk/foundations/transport/envelopes/
  *
  * Whose TV it was is said by the profile's id alone. [names] are those of the profiles signed in here; they are taken out of all texts.
+ * It is asked once for each report, also on the thread that draws.
  */
 internal class SentryEnvelopes(
     private val config: TelemetryConfig,
@@ -91,20 +92,22 @@ internal class SentryEnvelopes(
         return envelope(json("sdk" to sdk), header, json("items" to JsonArray(listOf(item))))
     }
 
-    fun problem(at: DateTimeOffset, kind: String, title: String, attributes: Map<String, Any>, account: TelemetryAccount?): String = event(
-        at,
-        "warning",
-        account,
-        "message" to json("message" to text(clean(title, known(account)).take(MAX_TEXT))),
-        "fingerprint" to JsonArray(listOf(text(kind))),
+    fun problem(at: DateTimeOffset, kind: String, title: String, attributes: Map<String, Any>, account: TelemetryAccount?): String {
+        val known = known(account)
         // Telemetry has taken the secrets of URLs out.
-        "tags" to JsonObject(
-            attributes.mapValues { (key, value) ->
-                val tag = withoutJsonSecrets(plain(value))
-                text((if (key == TITLE) tag else withoutNames(tag, known(account))).take(MAX_TAG))
-            },
-        ),
-    )
+        val tags = attributes.mapValues { (key, value) ->
+            val tag = withoutJsonSecrets(plain(value))
+            text((if (key == TITLE) tag else withoutNames(tag, known)).take(MAX_TAG))
+        }
+        return event(
+            at,
+            "warning",
+            account,
+            "message" to json("message" to text(clean(title, known).take(MAX_TEXT))),
+            "fingerprint" to JsonArray(listOf(text(kind))),
+            "tags" to JsonObject(tags),
+        )
+    }
 
     /**
      * With as many calls as fit in a report.
@@ -113,9 +116,10 @@ internal class SentryEnvelopes(
      * @param level "fatal" if it ended the app
      */
     fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, level: String, account: TelemetryAccount?): String {
+        val known = known(account)
         var calls = MAX_CALLS
         while (true) {
-            val report = failure(at, chain, how, level, account, calls)
+            val report = failure(at, chain, how, level, account, known, calls)
             if (report.length <= MAX_REPORT || calls == 0) return report
             calls /= 2
         }
@@ -127,9 +131,9 @@ internal class SentryEnvelopes(
         how: String?,
         level: String,
         account: TelemetryAccount?,
+        known: List<String>,
         calls: Int,
     ): String {
-        val known = known(account)
         val mechanism = json("type" to text(how ?: "unhandled"), "handled" to JsonPrimitive(how != null))
         // The cause comes first.
         val values = chain.reversed().map {
