@@ -27,6 +27,10 @@ const (
 	maxFallbackSeconds = 60
 	// maxFallbackAttempts ends a rendition that keeps failing.
 	maxFallbackAttempts = 3
+	// maxFallbackTime ends an attempt that hangs, as FFmpeg or a read from S3
+	// may. The longest parts, of 4K at 60 pictures a second, take a laptop over
+	// two minutes, so a slow processor has enough of it left.
+	maxFallbackTime = 20 * time.Minute
 )
 
 // fragmentFallback is what a worker has made of an upload's small rendition.
@@ -90,7 +94,13 @@ func (s *Service) fallbackNext(ctx context.Context, scratch string, logger *slog
 		})
 	}, leaseRenewal, packageLease, claimed, stop, logger)
 
-	err = s.extendFallback(jobCtx, scratch, job, logger)
+	limit := maxFallbackTime
+	if s.fallbackTime > 0 {
+		limit = s.fallbackTime
+	}
+	workCtx, cancel := context.WithTimeout(jobCtx, limit)
+	defer cancel()
+	err = s.extendFallback(workCtx, scratch, job, logger)
 	if err == nil {
 		return true, nil
 	}
@@ -133,8 +143,7 @@ func (s *Service) extendFallback(ctx context.Context, scratch string, job sqlcge
 	checkpoint.Bytes = made.Bytes
 	if job.Attempts > maxFallbackAttempts && checkpoint.Finished != nil {
 		logger.Error("finishing a video without its small rendition, which kept failing", "covered_segments", job.Segments)
-		checkpoint.Master = withoutFallback(checkpoint.Master)
-		delete(checkpoint.Media, "fallback.m3u8")
+		checkpoint.dropFallback()
 		checkpoint.Bytes += others
 		return s.finishDeferred(ctx, job.VideoID, checkpoint)
 	}
@@ -186,9 +195,9 @@ func (s *Service) finishDeferred(ctx context.Context, id uuid.UUID, checkpoint f
 	})
 }
 
-// withoutFallback removes the small rendition from a master playlist.
-func withoutFallback(master string) string {
-	lines := strings.Split(master, "\n")
+// dropFallback leaves the small rendition out of the package.
+func (cp *fragmentCheckpoint) dropFallback() {
+	lines := strings.Split(cp.Master, "\n")
 	var kept []string
 	for i := 0; i < len(lines); i++ {
 		if i+1 < len(lines) && strings.HasPrefix(lines[i], "#EXT-X-STREAM-INF:") && strings.TrimSpace(lines[i+1]) == "fallback.m3u8" {
@@ -197,7 +206,9 @@ func withoutFallback(master string) string {
 		}
 		kept = append(kept, lines[i])
 	}
-	return strings.Join(kept, "\n")
+	cp.Master = strings.Join(kept, "\n")
+	delete(cp.Media, "fallback.m3u8")
+	cp.measureMaster()
 }
 
 // fallbackPart is a run of stored segments of the full picture to encode.

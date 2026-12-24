@@ -205,9 +205,12 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   workers make it from the stored segments of the full picture, at most a minute
   at a time and the oldest upload first (`video_fragment_fallbacks`). They read
   one segment more, because the first pictures of a segment can need the one
-  before it. Until they are done, a complete upload is `packaging` and plays as
-  it did while it arrived. If a part fails three times, the video becomes `ready`
-  without the 720p rendition.
+  before it. Until they are done, a complete upload is `packaging` and plays to
+  its end. If a part fails three times, or hangs for 20 minutes each time, the
+  video becomes `ready` without the 720p rendition. While both slots of every
+  worker package other films, it waits. A player that starts while more than a
+  minute of the 720p rendition is missing gets a master playlist without it,
+  since it would stop where that ends.
   Each batch is placed where its pictures play in the source, not where the
   batch before it ended. An encoder drops the pictures it cannot decode without
   that batch, and everything after them would play too early.

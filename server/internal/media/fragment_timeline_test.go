@@ -10,9 +10,9 @@ import (
 func TestFragmentTimelineWithMissingAACPacketDuration(t *testing.T) {
 	t.Parallel()
 	const probe = `{"streams":[{"index":0,"id":"0x1"}],"packets":[
-		{"stream_index":0,"dts":0},
-		{"stream_index":0,"dts":1024,"duration":1024},
-		{"stream_index":0,"dts":2048,"duration":1024}
+		{"stream_index":0,"pts":0,"dts":0},
+		{"stream_index":0,"pts":1024,"dts":1024,"duration":1024},
+		{"stream_index":0,"pts":2048,"dts":2048,"duration":1024}
 	]}`
 	ranges, err := parseFragmentTrackRanges([]byte(probe))
 	want := fragmentTrackRange{First: 0, End: 3072, Packets: 3}
@@ -21,19 +21,19 @@ func TestFragmentTimelineWithMissingAACPacketDuration(t *testing.T) {
 	}
 
 	const missingEnd = `{"streams":[{"index":0,"id":"0x1"}],"packets":[
-		{"stream_index":0,"dts":0,"duration":1024},
-		{"stream_index":0,"dts":1024}
+		{"stream_index":0,"pts":0,"dts":0,"duration":1024},
+		{"stream_index":0,"pts":1024,"dts":1024}
 	]}`
 	if _, parseErr := parseFragmentTrackRanges([]byte(missingEnd)); !errors.Is(parseErr, errFragmentTimeline) {
 		t.Fatalf("unknown final packet duration returned %v", parseErr)
 	}
 
 	const cropped = `{"streams":[{"index":0,"id":"0x1"}],"packets":[
-		{"stream_index":0,"dts":0},
-		{"stream_index":0,"dts":1008},
-		{"stream_index":0,"dts":2009}
+		{"stream_index":0,"pts":2002,"dts":0},
+		{"stream_index":0,"pts":4004,"dts":1008},
+		{"stream_index":0,"pts":3003,"dts":2009}
 	]}`
-	want = fragmentTrackRange{First: 0, End: 3010, Packets: 3}
+	want = fragmentTrackRange{First: 0, End: 3010, Shown: 2002, Packets: 3}
 	if ranges, err = parseFragmentTrackRanges([]byte(cropped)); err != nil || ranges[1] != want {
 		t.Fatalf("track ranges without a duration = %v, %v, want %v", ranges, err, want)
 	}

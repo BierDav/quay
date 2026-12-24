@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -27,13 +29,18 @@ import (
 // The first pictures of a group refer to the group before.
 func openGOPFilm(t *testing.T, seconds string, filters ...string) string {
 	t.Helper()
+	return makeFilm(t, seconds, "open-gop=1:keyint=48:min-keyint=48:scenecut=0", filters...)
+}
+
+func makeFilm(t *testing.T, seconds, x264 string, filters ...string) string {
+	t.Helper()
 	needTools(t, "initdb")
 	dir := t.TempDir()
 	matroska, film := filepath.Join(dir, "film.mkv"), filepath.Join(dir, "film.mp4")
 	for _, args := range [][]string{
 		{
 			"-f", "lavfi", "-i", strings.Join(append([]string{"testsrc2=size=160x90:rate=24000/1001"}, filters...), ","), "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-			"-t", seconds, "-c:v", "libx264", "-preset", "veryfast", "-x264-params", "open-gop=1:keyint=48:min-keyint=48:scenecut=0",
+			"-t", seconds, "-c:v", "libx264", "-preset", "veryfast", "-x264-params", x264,
 			"-enc_time_base", "1:90000", "-c:a", "ac3", matroska,
 		},
 		{
@@ -159,8 +166,9 @@ func (u *fragmentUpload) checkStored(t *testing.T, playback PlaybackStart) {
 	}
 }
 
-// checkSync compares the finished film with its source, picture by picture.
-func (u *fragmentUpload) checkSync(t *testing.T) {
+// finished returns a directory with the package of the finished film, once its
+// master playlist states what the files have.
+func (u *fragmentUpload) finished(t *testing.T) string {
 	t.Helper()
 	video := u.video(t, u.id)
 	if video.State != model.VideoStateReady {
@@ -181,6 +189,23 @@ func (u *fragmentUpload) checkSync(t *testing.T) {
 	if video.PackageBytes != stored {
 		t.Errorf("the package takes %d bytes, recorded %d", stored, video.PackageBytes)
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	master := readText(t, filepath.Join(dir, "master.m3u8"))
+	described, err := describeMaster(t.Context(), []byte(master), dirOpener(dir), fileSizes(root))
+	if err != nil || string(described) != master || strings.Count(master, "CODECS=") != strings.Count(master, "#EXT-X-STREAM-INF:") {
+		t.Errorf("%v: the master playlist says\n%s\nbut the files have\n%s", err, master, described)
+	}
+	return dir
+}
+
+// checkSync compares the finished film with its source, picture by picture.
+func (u *fragmentUpload) checkSync(t *testing.T) {
+	t.Helper()
+	dir, video := u.finished(t), u.video(t, u.id)
 	source, err := probePictures(t.Context(), sourceInput(u.film, true), nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +231,12 @@ func (u *fragmentUpload) checkSync(t *testing.T) {
 		if off := length(pictures) - length(source); math.Abs(off) > 0.002 {
 			t.Errorf("the last picture of %s is %+.3f s off", name, off)
 		}
-		if _, listed := playlistFiles(text); math.Abs(listed-length(pictures)-1001.0/24000) > 0.005 {
+		// The first picture of a PATCH that encodes can count the sound before it.
+		tolerance := 0.005
+		if video.Crop != nil {
+			tolerance = 0.03
+		}
+		if _, listed := playlistFiles(text); math.Abs(listed-length(pictures)-1001.0/24000) > tolerance {
 			t.Errorf("%s lists %.3f s, its files play %.3f s", name, listed, length(pictures)+1001.0/24000)
 		}
 	}
@@ -248,6 +278,15 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 	if video.State != model.VideoStatePackaging || video.ReceivedBytes != video.SizeBytes {
 		t.Fatalf("a complete upload is %s with %d of %d bytes", video.State, video.ReceivedBytes, video.SizeBytes)
 	}
+	// It ends where the upload does, except in the rendition that still grows.
+	for _, name := range []string{"main.m3u8", "audio-0.m3u8", "fallback.m3u8"} {
+		if ends := strings.Contains(u.streamText(t, playback, name), "#EXT-X-ENDLIST"); ends != (name != "fallback.m3u8") {
+			t.Errorf("%s of a complete upload ends: %v", name, ends)
+		}
+	}
+	if worked, err := u.service.correctNextMaster(u.ctx, u.logger); worked || err != nil {
+		t.Errorf("checked the master playlist of an unfinished film: %v, %v", worked, err)
+	}
 	if start, err := u.service.Playback(u.ctx, u.id, u.profile, u.token); err != nil || !start.Live || start.PackageID != playback.PackageID {
 		t.Fatalf("a complete upload plays as %+v, %v", start, err)
 	}
@@ -258,8 +297,8 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 	u.makeFallback(t)
 	u.checkSync(t)
 	u.checkStored(t, playback)
-	if u.streamText(t, playback, "master.m3u8") != master {
-		t.Error("the master playlist changed")
+	if now := u.streamText(t, playback, "master.m3u8"); !slices.Equal(masterPlaylists(now), masterPlaylists(master)) {
+		t.Errorf("the master playlist names other renditions:\n%s\nthan\n%s", now, master)
 	}
 }
 
@@ -274,6 +313,51 @@ func TestCroppedFragmentUploadStaysInSync(t *testing.T) {
 	if crop := u.video(t, u.id).Crop; crop == nil || crop.Height != 70 {
 		t.Errorf("the crop is %+v", crop)
 	}
+}
+
+// The encoder reorders the pictures of a cropped film, whether the source does or not.
+func TestCroppedFilmWithoutReorderingStaysInSync(t *testing.T) {
+	t.Parallel()
+	film := makeFilm(t, "72", "bframes=0:keyint=48:min-keyint=48:scenecut=0", "drawbox=h=10:color=black:t=fill", "drawbox=y=80:h=10:color=black:t=fill")
+	u := newFragmentUpload(t, film, 2)
+	for i := range len(u.bounds) - 1 {
+		u.batch(t, i)
+		if i%4 == 0 {
+			u.makeFallback(t)
+		}
+	}
+	u.makeFallback(t)
+	u.checkSync(t)
+	if u.video(t, u.id).Crop == nil {
+		t.Error("the film is not cropped")
+	}
+}
+
+// A player that changes to a rendition which ends early stops there.
+func TestLaggingFallbackIsNotOffered(t *testing.T) {
+	t.Parallel()
+	u := newFragmentUpload(t, openGOPFilm(t, "168"), 8)
+	playback, next := u.publish(t)
+	for i := next; i < len(u.bounds)-1; i++ {
+		u.batch(t, i)
+	}
+	for {
+		_, main := playlistFiles(u.streamText(t, playback, "main.m3u8"))
+		_, small := playlistFiles(u.streamText(t, playback, "fallback.m3u8"))
+		master := u.streamText(t, playback, "master.m3u8")
+		if offered := hasBothVideoPlaylists([]byte(master)); offered != (main-small <= maxFallbackSeconds) {
+			t.Errorf("the small rendition has %.0f of %.0f s and is offered: %v", small, main, offered)
+		}
+		u.checkStored(t, playback)
+		if main-small <= maxFallbackSeconds {
+			break
+		}
+		if worked, err := u.service.fallbackNext(u.ctx, u.scratch, u.logger); !worked || err != nil {
+			t.Fatalf("%v, %v", worked, err)
+		}
+	}
+	u.makeFallback(t)
+	u.checkSync(t)
 }
 
 func TestInterruptedFallbackResumes(t *testing.T) {
@@ -354,6 +438,7 @@ func TestFilmGetsReadyWithoutAFailingFallback(t *testing.T) {
 	if video := u.video(t, u.id); video.State != model.VideoStateReady {
 		t.Fatalf("the video is %s", video.State)
 	}
+	u.finished(t)
 	master := u.streamText(t, playback, "master.m3u8")
 	if strings.Contains(master, "fallback") || !slices.Equal(masterPlaylists(master), []string{"audio-0.m3u8", "main.m3u8"}) {
 		t.Errorf("master playlist:\n%s", master)
@@ -478,6 +563,38 @@ func TestDeletedVideoKeepsNoFallback(t *testing.T) {
 	}
 }
 
+func TestStalledFallbackCountsAsFailure(t *testing.T) {
+	t.Parallel()
+	u := newFragmentUpload(t, openGOPFilm(t, "56"), 4)
+	_, next := u.publish(t)
+	for i := next; i < len(u.bounds)-1; i++ {
+		u.batch(t, i)
+	}
+	files := u.service.Storage
+	u.service.Storage, u.service.fallbackTime = stalledStorage{u.storage}, 100*time.Millisecond
+	ctx, stop := context.WithTimeout(u.ctx, 10*time.Second)
+	defer stop()
+	for attempt := range maxFallbackAttempts {
+		if worked, err := u.service.fallbackNext(ctx, u.scratch, u.logger); !worked || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			t.Fatalf("stalled attempt %d: %v, %v", attempt, worked, err)
+		}
+		if _, err := u.db.Pool().Exec(u.ctx, "UPDATE video_fragment_fallbacks SET lease_until = now()"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.service.Storage, u.service.fallbackTime = files, 0
+	u.makeFallback(t)
+	u.finished(t)
+}
+
+// stalledStorage answers no read before the reader gives up.
+type stalledStorage struct{ *memoryStorage }
+
+func (stalledStorage) Get(ctx context.Context, _ string) (io.ReadSeekCloser, int64, time.Time, error) {
+	<-ctx.Done()
+	return nil, 0, time.Time{}, ctx.Err()
+}
+
 // deletingStorage deletes the video, and cleans up after it, as soon as the worker stores something.
 type deletingStorage struct {
 	*memoryStorage
@@ -531,22 +648,23 @@ func TestNextFallbackPart(t *testing.T) {
 func TestPlacePictures(t *testing.T) {
 	t.Parallel()
 	lead := 0.5
-	pictures := pictureTimes{start: 10, shown: []float64{10.1, 10.14, 10.18, 10.22}}
+	pictures := pictureTimes{shown: []float64{10.1, 10.14, 10.18, 10.22}, leading: 2}
 	for name, tc := range map[string]struct {
 		previous fragmentPlaylist
 		packets  int
-		at       int64
+		shift    int64
 		lead     float64
 	}{
-		"the first batch keeps its time":       {fragmentPlaylist{}, 4, 700, -9.3},
-		"an earlier version's batch continues": {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_400}}, 4, 10_400, 0.4},
-		"a guessed length does not count":      {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_501}, Lead: &lead}, 4, 10_500, 0.5},
-		"pictures left out leave a gap":        {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_500}, Lead: &lead}, 2, 10_580, 0.5},
-		"pictures stay in order":               {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_600}, Lead: &lead}, 4, 10_595, 0.5},
+		"the first batch keeps its time":       {fragmentPlaylist{}, 4, 0, -9.32},
+		"an earlier version's batch continues": {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_400}}, 4, 9_700, 0.38},
+		"a guessed length does not count":      {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_521}, Lead: &lead}, 4, 9_820, 0.5},
+		"pictures left out leave a gap":        {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_520}, Lead: &lead}, 2, 9_900, 0.5},
+		"only leading pictures are left out":   {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_520}, Lead: &lead}, 1, 9_900, 0.5},
+		"pictures stay in order":               {fragmentPlaylist{DecodeEnds: map[uint32]int64{1: 10_600}, Lead: &lead}, 4, 9_895, 0.5},
 	} {
-		at, got := pictures.place(tc.previous, fragmentTrackRange{First: 700, Packets: tc.packets}, 1000)
-		if at != tc.at || math.Abs(got-tc.lead) > 1e-9 {
-			t.Errorf("%s: at %d with a lead of %v, want %d and %v", name, at, got, tc.at, tc.lead)
+		shift, got := pictures.place(tc.previous, fragmentTrackRange{First: 700, Shown: 780, Packets: tc.packets}, 1000)
+		if shift != tc.shift || math.Abs(got-tc.lead) > 1e-9 {
+			t.Errorf("%s: moved by %d with a lead of %v, want %d and %v", name, shift, got, tc.shift, tc.lead)
 		}
 	}
 }

@@ -12,8 +12,8 @@ import (
 // A new FFmpeg run can change the initialization section and timestamp base.
 type fragmentPlaylist struct {
 	DecodeEnds map[uint32]int64
-	// Lead is how far the decode time of its pictures is ahead of the source's,
-	// in seconds. It stays the same through all batches (see pictureTimes.place).
+	// Lead is how far the times of its pictures are ahead of the source's, in
+	// seconds. It stays the same through all batches (see pictureTimes.place).
 	Lead     *float64
 	Sequence uint32
 	InitID   string

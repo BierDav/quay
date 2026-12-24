@@ -54,6 +54,15 @@ type fragmentCheckpoint struct {
 	Finished *sqlcgen.FinishPackagedVideoParams
 }
 
+// measureMaster has the master playlist state what the renditions take.
+func (cp *fragmentCheckpoint) measureMaster() {
+	peaks := make(map[string]int64, len(cp.Media))
+	for name, media := range cp.Media {
+		peaks[name] = media.peak()
+	}
+	cp.Master = string(withPeaks([]byte(cp.Master), peaks))
+}
+
 // An existing playlist fixes the dimensions, including checkpoints from
 // before crop detection. A nil crop is a decision too.
 func (cp *fragmentCheckpoint) decideCrop(ctx context.Context, probe probeResult, source func() io.Reader) {
@@ -325,13 +334,8 @@ func (s *Service) packageBatch(
 				shift = end - track.First
 			}
 			if id == pictureTrack && (playlist == "main.m3u8" || playlist == "fallback.m3u8") {
-				pictures := batch.pictures
-				if playlist == "fallback.m3u8" {
-					// It is decoded in the order it is shown.
-					pictures.start = pictures.shown[0]
-				}
-				at, ahead := pictures.place(previous, track, float64(timescales[id]))
-				shift, lead = at-track.First, &ahead
+				placed, ahead := batch.pictures.place(previous, track, float64(timescales[id]))
+				shift, lead = placed, &ahead
 			}
 			shifts[id] = shift
 			ends[id] = track.End + shift
@@ -395,11 +399,7 @@ func (s *Service) packageBatch(
 		next.InitName = names[files[0]]
 		checkpoint.Media[playlist] = next
 	}
-	peaks := make(map[string]int64, len(checkpoint.Media))
-	for name, media := range checkpoint.Media {
-		peaks[name] = media.peak()
-	}
-	checkpoint.Master = string(withPeaks([]byte(checkpoint.Master), peaks))
+	checkpoint.measureMaster()
 	if checkpoint.Media["main.m3u8"].Seconds <= 0 {
 		return out, errors.New("fragment batch produced no playable video")
 	}
