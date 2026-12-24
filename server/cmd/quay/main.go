@@ -244,6 +244,8 @@ func clientTelemetry(cfg config.Server) *api.ClientTelemetry {
 		MacosDSN:    cfg.ClientSentry.MacosDSN,
 		WebDSN:      cfg.ClientSentry.WebDSN,
 		TizenDSN:    cfg.ClientSentry.TizenDSN,
+
+		TizenNoReplays: cfg.ClientSentry.TizenNoReplays,
 	}
 }
 
