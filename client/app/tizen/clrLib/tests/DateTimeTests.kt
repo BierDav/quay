@@ -59,13 +59,15 @@ fun dateTimeTests() {
             Triple("2023-12-24T23:30:00Z", "America/Havana", "2023-12-24 18:30"),
             Triple("2026-07-01T20:15:59.999Z", "Asia/Kolkata", "2026-07-02 1:45"),
             Triple("1969-12-31T23:59:59.500Z", "UTC", "1969-12-31 23:59"),
-            // The hour that the clocks show twice.
+            // The clocks go from 2 to 3, and in autumn show the hour from 2 to 3 twice.
+            Triple("2026-03-29T00:59:00Z", "Europe/Vienna", "2026-03-29 1:59"),
+            Triple("2026-03-29T01:00:00Z", "Europe/Vienna", "2026-03-29 3:00"),
             Triple("2026-10-25T00:30:00Z", "Europe/Vienna", "2026-10-25 2:30"),
             Triple("2026-10-25T01:30:00Z", "Europe/Vienna", "2026-10-25 2:30"),
         )
         for ((moment, zone, expected) in shown) {
             val local = Instant.parse(moment).toLocalDateTime(TimeZone.of(zone))
-            assertEquals(expected, "${local.date} ${local.hour}:${local.minute}", "$moment in $zone")
+            assertEquals(expected, "${local.date} ${local.hour}:${local.minute.toString().padStart(2, '0')}", "$moment in $zone")
         }
     }
 
