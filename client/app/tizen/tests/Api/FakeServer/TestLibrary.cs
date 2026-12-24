@@ -15,7 +15,7 @@ public static class TestLibrary
     public static void Fill(FakeSync.FakeSync sync, bool artwork)
     {
         Title(sync, Series, "show", 1399, "Harbour", "A town by the sea.", artwork);
-        Video(sync, "01950000-0000-7000-8000-000000000201", Film, null);
+        Video(sync, "01950000-0000-7000-8000-000000000201", Film, null, surround: false);
         Put(sync, "library", "seasons", "s1", new() { ["title_id"] = Series, ["number"] = 1, ["name"] = Text("Season 1"), ["overview"] = "{}" });
         string[] episodes = ["High tide", "Low tide", "Ebb"];
         for (var number = 1; number <= episodes.Length; number++)
@@ -25,7 +25,7 @@ public static class TestLibrary
                 ["season_id"] = "s1", ["title_id"] = Series, ["number"] = number, ["name"] = Text(episodes[number - 1]), ["overview"] = "{}",
                 ["runtime_minutes"] = 45,
             });
-            Video(sync, $"v{number}", Series, $"e{number}");
+            Video(sync, $"v{number}", Series, $"e{number}", surround: true);
         }
         Put(sync, "profile:bob", "progress", "p1", new()
         {
@@ -63,9 +63,10 @@ public static class TestLibrary
         ["fetched_at"] = Time, ["added_at"] = Time,
     });
 
-    static void Video(FakeSync.FakeSync sync, string id, string title, string episode) => Put(sync, "library", "videos", id, new()
+    static void Video(FakeSync.FakeSync sync, string id, string title, string episode, bool surround) => Put(sync, "library", "videos", id, new()
     {
-        ["title_id"] = title, ["episode_id"] = episode, ["state"] = "ready", ["size_bytes"] = 1, ["audio"] = "[]", ["subtitles"] = "[]",
+        ["title_id"] = title, ["episode_id"] = episode, ["state"] = "ready", ["size_bytes"] = 1, ["subtitles"] = "[]",
+        ["audio"] = surround ? """[{"language":"eng","codec":"aac","group":"stereo","channels":2},{"language":"eng","codec":"eac3","group":"surround","channels":6}]""" : "[]",
     });
 
     static void Put(FakeSync.FakeSync sync, string bucket, string table, string row, JsonObject data)

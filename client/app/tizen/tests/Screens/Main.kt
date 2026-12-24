@@ -20,6 +20,10 @@ import coil3.intercept.Interceptor
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.ImageResult
 import coil3.svg.SvgDecoder
+import dev.nucleusframework.mediaplayer.VideoPlayerError
+import dotktx.compose.tizen.player.ERROR_CODEC
+import dotktx.compose.tizen.player.ERROR_NETWORK
+import dotktx.compose.tizen.player.ERROR_UNKNOWN
 import dotktx.compose.tizen.player.TvPlayers
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +42,7 @@ import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
 import quay.tizen.ReportFailure
+import quay.tizen.SurroundSound
 import quay.tizen.installImageLoader
 import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
@@ -416,19 +421,26 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     val player = tv.player
     // The credits are the last 20 seconds: nobody marked them.
     val beforeCredits = DURATION_MS - 21_000
-    page(tv, "a TV that fails on surround sound gets stereo, from then on at once", "Home") {
+    fun firstEpisode() {
         tv.goTo("Harbour", listOf(Key.DirectionDown))
         tv.press(Key.Enter)
         tv.waitForText("Low tide")
         tv.goTo("High tide", listOf(Key.DirectionDown))
-        val before = player.opened
+    }
+    page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {
+        firstEpisode()
+        tv.plays("$FILM?surround=only", FILM) { player.fail(ERROR_UNKNOWN, "The TV took the player away (ResourceConflict)") }
+        tv.back()
+    }
+    page(tv, "a film without surround sound that the TV can't play says nothing about the others", null) {
+        openFilmAgain(tv)
+        tv.plays("$FILM?surround=only", FILM, from = 600_000) { player.fail(ERROR_CODEC, "CodecNotSupported") }
+        tv.back()
+    }
+    page(tv, "a TV that fails on surround sound gets stereo, from then on at once", "Home") {
+        firstEpisode()
         player.stereoOnly = true
-        tv.press(Key.Enter)
-        tv.waitFor("episode in stereo") { player.opened == before + 2 && player.playing && player.positionMs > 0 }
-        val streams = player.asked.filter { it.startsWith("open ") }.drop(before)
-        expect(listOf("open $FILM?surround=only", "open $FILM"), streams, "streams")
-        tv.media("XF86AudioStop")
-        tv.waitFor("closed player") { !player.isOpen }
+        tv.plays("$FILM?surround=only", FILM)
         tv.back()
         // The next page counts the streams: one for each episode, in stereo.
     }
@@ -573,32 +585,67 @@ private fun playing(tv: Tv) {
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
     }
-    val opened = { player.asked.filter { it.startsWith("open ") } }
-
-    /** Plays the film again, with [trouble] once it is open, until it went on in stereo. [streams] is what the player gets. */
-    fun again(vararg streams: String, trouble: () -> Unit = {}) {
-        val before = opened().size
+    page(tv, "after a lost connection, a film that stands still goes on in stereo from where it was", null) {
+        val ten = 600_000L
         openFilmAgain(tv)
-        tv.press(Key.Enter)
-        tv.waitFor("film") { opened().size > before }
-        trouble()
-        tv.waitFor("film that plays from the last stream") { opened().size >= before + streams.size && player.playing }
-        expect(streams.map { "open $it" }, opened().drop(before), "streams")
-        tv.media("XF86AudioStop")
-        tv.waitFor("closed player") { !player.isOpen }
-    }
-    page(tv, "a film that stands still with surround sound goes on in stereo", null) {
-        again("$FILM?surround=only", FILM) {
-            tv.waitFor("playing film") { player.playing }
+        tv.plays("$FILM?surround=only", "$FILM?surround=only", FILM, from = ten) {
+            player.playedTo(ten)
+            tv.waitFor("film that goes on") { player.positionMs > ten + 1_000 }
+            player.fail(ERROR_NETWORK, "ConnectionFailed")
             player.starves = true
-            // The session waits for 15 s of the real clock, in which QEMU draws few frames. 15 s after the second stream comes a third.
-            for (look in 1..500) if (opened().last() != "open $FILM") tv.frames(4)
+            // The session waits for 15 s of the real clock, in which QEMU draws few frames.
+            for (look in 1..1_000) if (player.asked.last { it.startsWith("open ") } != "open $FILM") tv.frames(4)
             player.starves = false
         }
-        again(FILM)
+        openFilmAgain(tv)
+        tv.plays(FILM, from = ten)
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }
+}
+
+/**
+ * OK, on the button that plays a video, with [trouble] once it plays, until it goes on from the last of [streams], at [from] or a little
+ * later. Then closes it.
+ */
+private fun Tv.plays(vararg streams: String, from: Long = 0, trouble: () -> Unit = {}) {
+    val before = player.opened
+    press(Key.Enter)
+    waitFor("video") { player.opened > before && (player.playing || player.opened == before + streams.size) }
+    trouble()
+    waitFor("video that plays from the last stream") {
+        player.opened >= before + streams.size && player.playing && player.positionMs > from
+    }
+    expect(streams.map { "open $it" }, player.asked.filter { it.startsWith("open ") }.drop(before), "streams")
+    check(player.positionMs < from + 60_000) { "It goes on at ${player.positionMs}, not $from" }
+    media("XF86AudioStop")
+    waitFor("closed player") { !player.isOpen }
+}
+
+/** Which streams the TV is asked to play after which failure. */
+private fun surround() {
+    val network = VideoPlayerError.NetworkError("ConnectionFailed")
+    val taken = VideoPlayerError.UnknownError("The TV took the player away (ResourceConflict)")
+    val codec = VideoPlayerError.CodecError("AudioCodecNotSupported")
+    val picture = VideoPlayerError.CodecError("VideoCodecNotSupported")
+
+    fun after(what: String, one: Boolean, others: Boolean, vararg errors: VideoPlayerError?, has: Boolean = true) {
+        val sound = SurroundSound()
+        sound.address("one", FILM)
+        sound.address("two", FILM) // as the next episode, which is opened while the first one still plays
+        for (error in errors) sound.failed("one", error, has)
+        expect(if (one) "$FILM?surround=only" else FILM, sound.address("one", FILM), "$what, the video itself")
+        expect(if (others) "$FILM?surround=only" else FILM, sound.address("two", FILM), "$what, another one")
+    }
+    after("nothing", one = true, others = true)
+    after("a lost connection", one = true, others = true, network, network)
+    after("a standstill", one = false, others = true, null)
+    after("a standstill after a lost connection", one = false, others = true, network, null)
+    after("another app that took the player", one = false, others = true, taken)
+    after("a sound the TV can't play", one = false, others = false, codec)
+    after("a codec it can't play, without surround sound", one = false, others = true, codec, has = false)
+    after("a picture it can't play", one = false, others = true, picture)
+    after("a codec it can't play in stereo", one = false, others = true, null, codec)
 }
 
 /** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */
@@ -661,6 +708,7 @@ fun main(args: Array<String>) {
         installImageLoader(Path.Combine(data, "images"))
         expect(1000L, NativeReleaseQueue.minPixelCollectIntervalMillis, "least time between collections for bitmaps")
     }
+    screen("which failures end surround sound, and for which videos") { surround() }
     screen("without an address the app asks for one, and Back leaves it") {
         withTv("", typing, pictures) { tv ->
             tv.waitForText("Server address")
