@@ -724,8 +724,8 @@ func TestCompletePackageRestoresOriginalVariant(t *testing.T) {
 	text := string(master)
 	if strings.Count(text, "\nmain.m3u8\n") != 1 ||
 		strings.Index(text, "\nfallback.m3u8\n") > strings.Index(text, "\nmain.m3u8\n") ||
-		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=4128000,RESOLUTION=1920x1080,AUDIO=\"group_audio\"\nmain.m3u8\n") ||
-		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n") {
+		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=4128000,AVERAGE-BANDWIDTH=4128000,RESOLUTION=1920x1080,AUDIO=\"group_audio\"\nmain.m3u8\n") ||
+		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=2200000,AVERAGE-BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n") {
 		t.Fatalf("unexpected repaired master playlist:\n%s", text)
 	}
 }

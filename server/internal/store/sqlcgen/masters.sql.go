@@ -16,8 +16,8 @@ INSERT INTO video_masters (video_id, package_prefix, retry_at)
 SELECT id, $1, now() + interval '1 hour' FROM videos
 WHERE id = $2 AND s3_prefix = $1
 ON CONFLICT (video_id) DO UPDATE
-SET package_prefix = EXCLUDED.package_prefix, master_playlist = NULL, retry_at = EXCLUDED.retry_at
-WHERE video_masters.master_playlist IS NULL OR video_masters.package_prefix <> EXCLUDED.package_prefix
+SET package_prefix = EXCLUDED.package_prefix, retry_at = EXCLUDED.retry_at,
+    master_playlist = CASE WHEN video_masters.package_prefix = EXCLUDED.package_prefix THEN video_masters.master_playlist END
 `
 
 type DeferMasterParams struct {
@@ -25,28 +25,32 @@ type DeferMasterParams struct {
 	VideoID       uuid.UUID
 }
 
-// Puts a video whose files could not be read aside for an hour.
+// Puts a video whose files could not be read aside for an hour. It keeps the
+// playlist it plays with.
 func (q *Queries) DeferMaster(ctx context.Context, arg DeferMasterParams) error {
 	_, err := q.db.Exec(ctx, deferMaster, arg.PackagePrefix, arg.VideoID)
 	return err
 }
 
 const findMasterJob = `-- name: FindMasterJob :one
-SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, v.storage FROM videos v
+SELECT v.id, v.title_id, v.episode_id, v.state, v.attempts, v.lease_until, v.s3_upload_id, v.file_name, v.size_bytes, v.received_bytes, v.duration_seconds, v.video, v.audio, v.subtitles, v.error, v.uploaded_by, v.created_at, v.updated_at, v.client_key, v.packaging_id, v.s3_prefix, v.package_bytes, v.crop, v.crop_checked_at, v.live_packaging, v.storage, m.master_playlist FROM videos v
 LEFT JOIN video_masters m ON m.video_id = v.id AND m.package_prefix = v.s3_prefix
 LEFT JOIN video_archives a ON a.video_id = v.id
-WHERE v.state = 'ready' AND v.s3_prefix <> '' AND m.master_playlist IS NULL
+WHERE v.state = 'ready' AND v.s3_prefix <> ''
+  AND (m.master_playlist IS NULL OR position('AVERAGE-BANDWIDTH='::bytea IN m.master_playlist) = 0)
   AND (m.retry_at IS NULL OR m.retry_at <= now())
 ORDER BY m.retry_at NULLS FIRST, COALESCE(a.last_played_at, v.created_at) DESC, v.id
 LIMIT 1
 `
 
 type FindMasterJobRow struct {
-	Video Video
+	Video          Video
+	MasterPlaylist []byte
 }
 
 // The ready video whose master playlist to check next, the one played or added
-// last first.
+// last first. One without an average bandwidth was checked by a server that
+// did not state it, as one may still do during a rollout.
 func (q *Queries) FindMasterJob(ctx context.Context) (FindMasterJobRow, error) {
 	row := q.db.QueryRow(ctx, findMasterJob)
 	var i FindMasterJobRow
@@ -77,6 +81,7 @@ func (q *Queries) FindMasterJob(ctx context.Context) (FindMasterJobRow, error) {
 		&i.Video.CropCheckedAt,
 		&i.Video.LivePackaging,
 		&i.Video.Storage,
+		&i.MasterPlaylist,
 	)
 	return i, err
 }
@@ -99,12 +104,14 @@ func (q *Queries) GetMaster(ctx context.Context, arg GetMasterParams) ([]byte, e
 }
 
 const publishMaster = `-- name: PublishMaster :exec
-INSERT INTO video_masters (video_id, package_prefix, master_playlist)
-SELECT id, $1, $2::bytea FROM videos
+INSERT INTO video_masters (video_id, package_prefix, master_playlist, retry_at)
+SELECT id, $1, $2::bytea,
+       CASE WHEN position('AVERAGE-BANDWIDTH='::bytea IN $2::bytea) = 0 THEN 'infinity'::timestamptz END
+FROM videos
 WHERE id = $3 AND s3_prefix = $1
 ON CONFLICT (video_id) DO UPDATE
-SET package_prefix = EXCLUDED.package_prefix, master_playlist = EXCLUDED.master_playlist, retry_at = NULL
-WHERE $4::boolean OR video_masters.master_playlist IS NULL
+SET package_prefix = EXCLUDED.package_prefix, master_playlist = EXCLUDED.master_playlist, retry_at = EXCLUDED.retry_at
+WHERE $4::boolean OR video_masters.master_playlist IS NOT DISTINCT FROM $5::bytea
    OR video_masters.package_prefix <> EXCLUDED.package_prefix
 `
 
@@ -113,16 +120,19 @@ type PublishMasterParams struct {
 	MasterPlaylist []byte
 	VideoID        uuid.UUID
 	Replace        bool
+	Previous       []byte
 }
 
 // Leaves out a package that was replaced meanwhile. Only a rendition added to
-// the package (replace) may change a playlist that is published already.
+// the package (replace) may change another playlist than the previous one the
+// check found. One that still states no average is never checked again.
 func (q *Queries) PublishMaster(ctx context.Context, arg PublishMasterParams) error {
 	_, err := q.db.Exec(ctx, publishMaster,
 		arg.PackagePrefix,
 		arg.MasterPlaylist,
 		arg.VideoID,
 		arg.Replace,
+		arg.Previous,
 	)
 	return err
 }

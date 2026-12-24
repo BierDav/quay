@@ -40,7 +40,8 @@ type Querier interface {
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
-	// Puts a video whose files could not be read aside for an hour.
+	// Puts a video whose files could not be read aside for an hour. It keeps the
+	// playlist it plays with.
 	DeferMaster(ctx context.Context, arg DeferMasterParams) error
 	// Puts a video whose thumbnails could not be made aside for a day, unless it
 	// was deleted meanwhile.
@@ -78,7 +79,8 @@ type Querier interface {
 	// include the separately archived rendition in the original pack as well.
 	FindFallbackWarmRequest(ctx context.Context) (FindFallbackWarmRequestRow, error)
 	// The ready video whose master playlist to check next, the one played or added
-	// last first.
+	// last first. One without an average bandwidth was checked by a server that
+	// did not state it, as one may still do during a rollout.
 	FindMasterJob(ctx context.Context) (FindMasterJobRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
@@ -192,7 +194,8 @@ type Querier interface {
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	PublishCatalogImages(ctx context.Context) error
 	// Leaves out a package that was replaced meanwhile. Only a rendition added to
-	// the package (replace) may change a playlist that is published already.
+	// the package (replace) may change another playlist than the previous one the
+	// check found. One that still states no average is never checked again.
 	PublishMaster(ctx context.Context, arg PublishMasterParams) error
 	PublishThumbnails(ctx context.Context, arg PublishThumbnailsParams) error
 	QueueAvatars(ctx context.Context, origin string) error

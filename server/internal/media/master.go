@@ -19,8 +19,9 @@ import (
 )
 
 // Players choose a variant by the bandwidth and codecs the master playlist
-// states. FFmpeg leaves out the codec of a copied picture, and takes the
-// bandwidth from single segments, so Quay states both from the package's files.
+// states. FFmpeg leaves out the codec of a copied picture, takes the bandwidth
+// from single segments and, in older versions, leaves out the average, so Quay
+// states all of them from the package's files.
 
 const (
 	maxPlaylistBytes = 4 << 20
@@ -33,7 +34,7 @@ var streamCodecs = regexp.MustCompile(`,CODECS="[^"]*"`)
 // describeMaster states the bandwidth and codecs of every variant of a master
 // playlist as the package's files have them. sizeOf returns a file's size.
 func describeMaster(ctx context.Context, master []byte, open packageOpener, sizeOf func(name string) (int64, error)) ([]byte, error) {
-	peaks, codecs := map[string]int64{}, map[string][]string{}
+	rates, codecs := map[string]bitrates{}, map[string][]string{}
 	for _, name := range masterPlaylists(string(master)) {
 		if strings.HasPrefix(name, "subtitles-") {
 			continue
@@ -42,7 +43,7 @@ func describeMaster(ctx context.Context, master []byte, open packageOpener, size
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", name, err)
 		}
-		if peaks[name], err = measureSegmentBitrate(bytes.NewReader(text), name, sizeOf); err != nil {
+		if rates[name], err = measureBitrates(bytes.NewReader(text), name, sizeOf); err != nil {
 			return nil, err
 		}
 		files, _ := playlistFiles(string(text))
@@ -57,17 +58,21 @@ func describeMaster(ctx context.Context, master []byte, open packageOpener, size
 			codecs[name] = tracks.codecs
 		}
 	}
-	return withCodecs(withPeaks(master, peaks), codecs), nil
+	return withCodecs(withBandwidths(master, rates), codecs), nil
 }
 
-// measureSegmentBitrate returns the peak segment bit rate of a media playlist.
-func measureSegmentBitrate(playlist io.Reader, name string, sizeOf func(string) (int64, error)) (int64, error) {
+// bitrates are the peak and average segment bit rates of a media playlist, as
+// RFC 8216 defines them in section 4.1.
+type bitrates struct{ peak, average int64 }
+
+// measureBitrates returns the bit rates of a media playlist.
+func measureBitrates(playlist io.Reader, name string, sizeOf func(string) (int64, error)) (bitrates, error) {
 	text, err := io.ReadAll(io.LimitReader(playlist, maxPlaylistBytes+1))
 	if err != nil {
-		return 0, err
+		return bitrates{}, err
 	}
 	if len(text) > maxPlaylistBytes {
-		return 0, fmt.Errorf("playlist %s exceeds the supported size", name)
+		return bitrates{}, fmt.Errorf("playlist %s exceeds the supported size", name)
 	}
 	var durations []float64
 	var sizes []int64
@@ -76,36 +81,36 @@ func measureSegmentBitrate(playlist io.Reader, name string, sizeOf func(string) 
 		line = strings.TrimSpace(line)
 		if value, ok := strings.CutPrefix(line, "#EXT-X-TARGETDURATION:"); ok {
 			if target, err = strconv.ParseFloat(value, 64); err != nil {
-				return 0, fmt.Errorf("invalid target duration in %s", name)
+				return bitrates{}, fmt.Errorf("invalid target duration in %s", name)
 			}
 		} else if value, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
 			value, _, _ = strings.Cut(value, ",")
 			duration, err = strconv.ParseFloat(value, 64)
 			if err != nil || duration < 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
-				return 0, fmt.Errorf("invalid segment duration in %s", name)
+				return bitrates{}, fmt.Errorf("invalid segment duration in %s", name)
 			}
 		} else if line != "" && !strings.HasPrefix(line, "#") {
 			size, sizeErr := sizeOf(line)
 			if sizeErr != nil {
-				return 0, sizeErr
+				return bitrates{}, sizeErr
 			}
 			durations, sizes = append(durations, duration), append(sizes, size)
 			duration = 0
 		}
 	}
-	peak := peakBitrate(durations, sizes, target)
-	if peak == 0 {
-		return 0, fmt.Errorf("no media segments in %s", name)
+	rates := segmentBitrates(durations, sizes, target)
+	if rates.peak == 0 {
+		return bitrates{}, fmt.Errorf("no media segments in %s", name)
 	}
-	return peak, nil
+	return rates, nil
 }
 
-// peakBitrate is the peak segment bit rate as RFC 8216 defines it in section
-// 4.1: the largest of any segments in a row that last between 0.5 and 1.5
-// target durations together. One segment alone says little: those of a copied
-// picture can be a single frame, at many times the film's bitrate. A playlist
-// too short for that has its average.
-func peakBitrate(durations []float64, sizes []int64, target float64) int64 {
+// segmentBitrates returns the bit rates of segments. The peak is the largest
+// of any segments in a row that last between 0.5 and 1.5 target durations
+// together. One segment alone says little: those of a copied picture can be a
+// single frame, at many times the film's bitrate. A playlist too short for
+// that peaks at its average.
+func segmentBitrates(durations []float64, sizes []int64, target float64) bitrates {
 	var peak, allSeconds, allBytes float64
 	for first := range durations {
 		allSeconds += durations[first]
@@ -119,35 +124,38 @@ func peakBitrate(durations []float64, sizes []int64, target float64) int64 {
 			}
 		}
 	}
-	if peak == 0 && allSeconds > 0 {
-		peak = allBytes * 8 / allSeconds
+	if allSeconds == 0 {
+		return bitrates{}
 	}
-	return int64(math.Ceil(peak))
+	average := allBytes * 8 / allSeconds
+	return bitrates{peak: int64(math.Ceil(max(peak, average))), average: int64(math.Ceil(average))}
 }
 
-// withPeaks sets the bandwidth of every variant from the peaks of the media
-// playlists. Players and downloads take the variant with the highest one for
-// the best, so the full picture always gets more than the small rendition,
-// even when a well compressed one takes less.
-func withPeaks(master []byte, peaks map[string]int64) []byte {
-	small := peaks["fallback.m3u8"]
-	master = withBandwidth(master, "main.m3u8", max(peaks["main.m3u8"], small+1), peaks)
-	return withBandwidth(master, "fallback.m3u8", small, peaks)
+// withBandwidths sets the peak and average bandwidth of every variant from
+// those of the media playlists. Players and downloads take the variant with
+// the highest one for the best, so the full picture always gets more than the
+// small rendition, even when a well compressed one takes less.
+func withBandwidths(master []byte, rates map[string]bitrates) []byte {
+	main, small := rates["main.m3u8"], rates["fallback.m3u8"]
+	main = bitrates{peak: max(main.peak, small.peak+1), average: max(main.average, small.average+1)}
+	master = withBandwidth(master, "main.m3u8", main, rates)
+	return withBandwidth(master, "fallback.m3u8", small, rates)
 }
 
 // withBandwidth sets the bandwidth of every variant of a video playlist to
-// its peak and that of the audio group the variant plays with it.
-func withBandwidth(master []byte, playlist string, peak int64, audioPeaks map[string]int64) []byte {
+// its bit rates and those of the audio group the variant plays with it.
+func withBandwidth(master []byte, playlist string, video bitrates, rates map[string]bitrates) []byte {
 	lines := strings.Split(string(master), "\n")
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) != playlist || !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
 			continue
 		}
-		var audioPeak int64
+		var audio bitrates
 		for _, name := range variantAudio(lines, lines[i-1]) {
-			audioPeak = max(audioPeak, audioPeaks[name])
+			audio.peak = max(audio.peak, rates[name].peak)
+			audio.average = max(audio.average, rates[name].average)
 		}
-		lines[i-1] = setStreamBandwidth(lines[i-1], peak+audioPeak)
+		lines[i-1] = setStreamBandwidth(lines[i-1], bitrates{peak: video.peak + audio.peak, average: video.average + audio.average})
 	}
 	return []byte(strings.Join(lines, "\n"))
 }
@@ -205,7 +213,7 @@ func variantAudio(lines []string, variant string) []string {
 }
 
 // runMasters goes once through the master playlists of all ready videos, for
-// those packaged before Quay stated the variants' bandwidth and codecs itself.
+// those packaged or checked before Quay stated all that describeMaster does.
 // The packages stay as they are, most of them in the archive: the corrected
 // playlist is kept in the database, where playback looks first.
 func (s *Service) runMasters(ctx context.Context, logger *slog.Logger) {
@@ -237,7 +245,7 @@ func (s *Service) correctNextMaster(ctx context.Context, logger *slog.Logger) (b
 		return false, err
 	}
 	video, prefix := job.Video, *job.Video.S3Prefix
-	changed, err := s.correctMaster(ctx, video)
+	changed, err := s.correctMaster(ctx, video, job.MasterPlaylist)
 	if err != nil {
 		if ctx.Err() != nil {
 			return true, ctx.Err()
@@ -249,9 +257,9 @@ func (s *Service) correctNextMaster(ctx context.Context, logger *slog.Logger) (b
 	return true, nil
 }
 
-// correctMaster publishes a video's master playlist as describeMaster has it
-// and reports whether that changed it.
-func (s *Service) correctMaster(ctx context.Context, video sqlcgen.Video) (bool, error) {
+// correctMaster publishes a video's master playlist as describeMaster has it,
+// in place of the previous one, and reports whether it differs from the package's.
+func (s *Service) correctMaster(ctx context.Context, video sqlcgen.Video, previous []byte) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, masterTimeout)
 	defer cancel()
 	open := s.renditionOpener(video)
@@ -268,7 +276,7 @@ func (s *Service) correctMaster(ctx context.Context, video sqlcgen.Video) (bool,
 		return false, err
 	}
 	return !bytes.Equal(described, master), s.DB.Queries().PublishMaster(ctx, sqlcgen.PublishMasterParams{
-		VideoID: video.ID, PackagePrefix: *video.S3Prefix, MasterPlaylist: described,
+		VideoID: video.ID, PackagePrefix: *video.S3Prefix, MasterPlaylist: described, Previous: previous,
 	})
 }
 
