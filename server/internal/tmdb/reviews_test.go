@@ -96,7 +96,11 @@ func TestMentionsSpoilers(t *testing.T) {
 		"My spoiler-free take is above. Below, a spoiler: the dog lives.": true,
 		"This is not a spoiler-free review. He gets home.":                true,
 		"This review isn’t spoiler free: he gets home.":                   true,
+		"I cannot keep this entirely spoiler-free.":                       true,
+		"I did not like it. Spoiler-free review below.":                   false,
 		"Diese Kritik ist nicht spoilerfrei.":                             true,
+		"Diese Kritik ist nicht völlig spoilerfrei.":                      true,
+		"Das ist kein spoilerfreier Text.":                                true,
 		"It can't be discussed without spoilers, so stop here.":           true,
 		"Ohne Spoiler geht es nicht: Am Ende schneit es.":                 true,
 	} {
