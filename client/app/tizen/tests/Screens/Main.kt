@@ -426,7 +426,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         tv.press(Key.Enter)
         tv.waitFor("episode in stereo") { player.opened == before + 2 && player.playing && player.positionMs > 0 }
         val streams = player.asked.filter { it.startsWith("open ") }.drop(before)
-        expect(listOf("open $FILM?surround=only", "open $FILM"), streams, "streams")
+        expect(listOf("open $SURROUND", "open $STEREO"), streams, "streams")
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
         tv.back()
@@ -481,7 +481,8 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     }
 }
 
-private const val FILM = "https://stream.example.test/film.m3u8"
+private const val STEREO = "https://stream.example.test/film.m3u8?video=hevc"
+private const val SURROUND = "https://stream.example.test/film.m3u8?surround=only&video=hevc"
 private val full get() = "0 0 $width $height"
 
 /** The film's page from Home, after the player closed. */
@@ -500,7 +501,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open $FILM?surround=only") { "asked: ${player.asked}" }
+        check(player.asked.first() == "open $SURROUND") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -588,14 +589,14 @@ private fun playing(tv: Tv) {
         tv.waitFor("closed player") { !player.isOpen }
     }
     page(tv, "a film that stands still with surround sound goes on in stereo", null) {
-        again("$FILM?surround=only", FILM) {
+        again(SURROUND, STEREO) {
             tv.waitFor("playing film") { player.playing }
             player.starves = true
             // The session waits for 15 s of the real clock, in which QEMU draws few frames. 15 s after the second stream comes a third.
-            for (look in 1..500) if (opened().last() != "open $FILM") tv.frames(4)
+            for (look in 1..500) if (opened().last() != "open $STEREO") tv.frames(4)
             player.starves = false
         }
-        again(FILM)
+        again(STEREO)
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }
