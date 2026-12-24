@@ -80,8 +80,11 @@ import coil3.request.Options
 import com.materialkolor.hct.Hct
 import com.powersync.DatabaseDriverFactory
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -220,6 +223,8 @@ internal fun mockApi(
     retryHomePage: Boolean = false,
     heroBackdrops: Boolean = false,
     heroOutsideLibrary: Boolean = false,
+    /** What the server says a title's reviews are, asked on each request; null when it can't read them. */
+    reviews: () -> String? = { """{"items":[]}""" },
     onHomeFeed: () -> Unit = {},
 ): QuayApiClient {
     val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
@@ -294,17 +299,13 @@ internal fun mockApi(
                     headers = json,
                 )
 
-                path.endsWith("/trailer") -> respond(
-                    """{"youtubeId":"TcMBFSGVi1c","name":"Official Trailer"}""",
+                path.substringAfterLast('/') in titleReplies -> respond(
+                    titleReplies.getValue(path.substringAfterLast('/')),
                     HttpStatusCode.OK,
                     json,
                 )
 
-                path.endsWith("/ratings") -> respond(
-                    """{"rottenTomatoes":87,"ageRating":"16","minimumAge":16}""",
-                    HttpStatusCode.OK,
-                    json,
-                )
+                path.endsWith("/reviews") -> respondReviews(reviews(), json)
 
                 path.contains("/v1/catalog/") -> respond(catalog, HttpStatusCode.OK, json)
 
@@ -316,6 +317,19 @@ internal fun mockApi(
     }
     return QuayApiClient("https://quay.test", { "token" }, engine)
 }
+
+/** What the server says about any title, by the last part of the path. */
+private val titleReplies = mapOf(
+    "trailer" to """{"youtubeId":"TcMBFSGVi1c","name":"Official Trailer"}""",
+    "ratings" to """{"rottenTomatoes":87,"ageRating":"16","minimumAge":16}""",
+)
+
+private fun MockRequestHandleScope.respondReviews(reviews: String?, headers: Headers): HttpResponseData =
+    if (reviews == null) {
+        respond("""{"title":"Service Unavailable","status":503}""", HttpStatusCode.ServiceUnavailable, headers)
+    } else {
+        respond(reviews, HttpStatusCode.OK, headers)
+    }
 
 /** A featured title that is not in the library: it has nothing to play, so it offers Explore. */
 private val trendingHero = """

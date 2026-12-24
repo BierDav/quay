@@ -1,11 +1,14 @@
 package media
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,12 +74,10 @@ func fallbackVideo(probe probeResult, video *model.VideoInfo) *model.VideoInfo {
 	return nil
 }
 
-func appendFallbackCodec(args []string, stream int, video *model.VideoInfo, crop *model.VideoCrop) []string {
+// appendFallbackCodec encodes the small rendition of what filters leave of the picture.
+func appendFallbackCodec(args []string, stream int, video *model.VideoInfo, filters ...string) []string {
 	spec := ":v:" + strconv.Itoa(stream)
-	filter := fmt.Sprintf("scale=%d:%d", video.Width, video.Height)
-	if crop != nil {
-		filter = fmt.Sprintf("crop=%d:%d:%d:%d,%s", crop.Width, crop.Height, crop.X, crop.Y, filter)
-	}
+	filter := strings.Join(append(filters, fmt.Sprintf("scale=%d:%d", video.Width, video.Height)), ",")
 	return append(args, "-c"+spec, "libx264", "-preset"+spec, "veryfast", "-tune"+spec, "zerolatency",
 		"-threads"+spec, "2", "-crf"+spec, "21", "-maxrate"+spec, strconv.Itoa(fallbackBitrate), "-bufsize"+spec, "1100k",
 		"-pix_fmt"+spec, "yuv420p", "-force_key_frames"+spec, "expr:gte(t,n_forced*2)", "-filter"+spec, filter)
@@ -138,6 +139,81 @@ func MasterFor(object io.ReadSeeker, sound Sound, failover bool) ([]byte, error)
 	return master, nil
 }
 
+var variantCodecs = regexp.MustCompile(`[:,]CODECS="([^"]+)"`)
+
+// withVideoCodec drops the variants of a master playlist whose video is not in
+// codec, unless none would be left or one is not known. HEVC goes without CODECS in some packages;
+// then codecsOf reads those of a playlist from its init segment.
+func withVideoCodec(master []byte, codec string, codecsOf func(playlist string) ([]string, error)) ([]byte, error) {
+	lines := strings.Split(string(master), "\n")
+	playlist := func(i int) string {
+		name, _, _ := strings.Cut(strings.TrimSpace(lines[i+1]), "?")
+		return name
+	}
+	var variants []int
+	names := map[string]string{} // the codec by playlist: surround sound lists each twice
+	for i := range len(lines) - 1 {
+		if strings.HasPrefix(lines[i], "#EXT-X-STREAM-INF:") {
+			variants = append(variants, i)
+			names[playlist(i)] = ""
+		}
+	}
+	if len(names) < 2 {
+		return master, nil
+	}
+	found := false
+	for _, i := range variants {
+		name := playlist(i)
+		if names[name] != "" {
+			continue
+		}
+		var codecs []string
+		if match := variantCodecs.FindStringSubmatch(lines[i]); match != nil {
+			codecs = strings.Split(match[1], ",")
+		}
+		names[name] = videoCodec(codecs)
+		if names[name] == "" {
+			codecs, err := codecsOf(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				return master, nil // still being made
+			}
+			if err != nil {
+				return nil, err
+			}
+			if names[name] = videoCodec(codecs); names[name] == "" {
+				return master, nil
+			}
+		}
+		found = found || names[name] == codec
+	}
+	if !found {
+		return master, nil
+	}
+	var kept []string
+	for i := 0; i < len(lines); i++ {
+		if slices.Contains(variants, i) && names[playlist(i)] != codec {
+			i++ // and the URI after it
+			continue
+		}
+		kept = append(kept, lines[i])
+	}
+	return []byte(strings.Join(kept, "\n")), nil
+}
+
+// videoCodec is the one of RFC 6381 names that is a video's, as FFprobe calls it.
+func videoCodec(names []string) string {
+	for _, name := range names {
+		kind, _, _ := strings.Cut(strings.TrimSpace(name), ".")
+		switch kind {
+		case "avc1", "avc3":
+			return "h264"
+		case "hvc1", "hev1", "dvh1", "dvhe":
+			return "hevc"
+		}
+	}
+	return ""
+}
+
 // failoverMaster lists the smaller rendition a second time, as a redundant
 // stream with an audio group of its own.
 //
@@ -178,115 +254,40 @@ var audioGroupID = regexp.MustCompile(`^#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="([^"]+
 
 var audioGroup = regexp.MustCompile(`,AUDIO="([^"]+)"`)
 
-var streamBandwidth = regexp.MustCompile("(^#EXT-X-STREAM-INF:|,)BANDWIDTH=[0-9]+")
+// The average directly follows the peak, where FFmpeg has it too.
+var streamBandwidth = regexp.MustCompile("(^#EXT-X-STREAM-INF:|,)BANDWIDTH=[0-9]+(?:,AVERAGE-BANDWIDTH=[0-9]+)?")
 
-func setStreamBandwidth(line string, bandwidth int64) string {
-	return streamBandwidth.ReplaceAllString(line, "${1}BANDWIDTH="+strconv.FormatInt(bandwidth, 10))
+func setStreamBandwidth(line string, rates bitrates) string {
+	return streamBandwidth.ReplaceAllString(line, fmt.Sprintf("${1}BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d", rates.peak, rates.average))
 }
 
-// completeAdaptiveMaster measures the finished renditions and restores the
-// original variant if FFmpeg omitted it from the master.
-func completeAdaptiveMaster(dir string, out *sqlcgen.FinishPackagedVideoParams) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
+// withMainVariant restores the original variant if FFmpeg omitted it from the
+// master of a package with a small rendition. Its bandwidth is still to be set.
+func withMainVariant(master []byte, out *sqlcgen.FinishPackagedVideoParams) ([]byte, error) {
+	if hasBothVideoPlaylists(master) {
+		return master, nil
 	}
-	defer func() { _ = root.Close() }()
-	master, err := root.ReadFile("master.m3u8")
-	if err != nil {
-		return fmt.Errorf("read HLS master playlist: %w", err)
+	const fallback = "\nfallback.m3u8"
+	if !strings.Contains(string(master), fallback) {
+		return nil, fmt.Errorf("HLS master playlist is missing the fallback rendition")
 	}
-	var audioPeak int64
-	for track := range out.Audio {
-		peak, peakErr := peakSegmentBitrate(root, fmt.Sprintf("audio-%d.m3u8", track))
-		if peakErr != nil {
-			return peakErr
-		}
-		audioPeak = max(audioPeak, peak)
+	group := ""
+	if len(out.Audio) > 0 {
+		group = ",AUDIO=\"group_audio\""
 	}
-	mainPeak, err := peakSegmentBitrate(root, "main.m3u8")
-	if err != nil {
-		return err
-	}
-	fallbackPeak, err := peakSegmentBitrate(root, "fallback.m3u8")
-	if err != nil {
-		return err
-	}
-	lines := strings.Split(string(master), "\n")
-	main, fallback := -1, -1
-	for i := 1; i < len(lines); i++ {
-		if !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
-			continue
-		}
-		switch strings.TrimSpace(lines[i]) {
-		case "main.m3u8":
-			main = i
-			lines[i-1] = setStreamBandwidth(lines[i-1], mainPeak+audioPeak)
-		case "fallback.m3u8":
-			fallback = i
-			lines[i-1] = setStreamBandwidth(lines[i-1], fallbackPeak+audioPeak)
-		}
-	}
-	if fallback == -1 {
-		return fmt.Errorf("HLS master playlist is missing the fallback rendition")
-	}
-	if main == -1 {
-		group := ""
-		if len(out.Audio) > 0 {
-			group = ",AUDIO=\"group_audio\""
-		}
-		lines[fallback] = fmt.Sprintf("%s\n#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nmain.m3u8",
-			lines[fallback], mainPeak+audioPeak, out.Video.Width, out.Video.Height, group)
-	}
-	return root.WriteFile("master.m3u8", preferFallbackVariant([]byte(strings.Join(lines, "\n"))), 0o600)
+	main := fmt.Sprintf("\n#EXT-X-STREAM-INF:BANDWIDTH=0,RESOLUTION=%dx%d%s\nmain.m3u8", out.Video.Width, out.Video.Height, group)
+	return []byte(strings.Replace(string(master), fallback, fallback+main, 1)), nil
 }
 
-func peakSegmentBitrate(root *os.Root, name string) (int64, error) {
-	file, err := root.Open(name)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = file.Close() }()
-	return measureSegmentBitrate(file, name, func(segment string) (int64, error) {
-		info, statErr := root.Stat(segment)
-		if statErr != nil {
-			return 0, statErr
+// fileSizes returns the sizes of the files in root.
+func fileSizes(root *os.Root) func(name string) (int64, error) {
+	return func(name string) (int64, error) {
+		info, err := root.Stat(name)
+		if err != nil {
+			return 0, err
 		}
 		return info.Size(), nil
-	})
-}
-
-func measureSegmentBitrate(playlist io.Reader, name string, sizeOf func(string) (int64, error)) (int64, error) {
-	const maxPlaylistBytes = 4 << 20
-	text, err := io.ReadAll(io.LimitReader(playlist, maxPlaylistBytes+1))
-	if err != nil {
-		return 0, err
 	}
-	if len(text) > maxPlaylistBytes {
-		return 0, fmt.Errorf("playlist %s exceeds the supported size", name)
-	}
-	var duration, peak float64
-	for line := range strings.SplitSeq(string(text), "\n") {
-		line = strings.TrimSpace(line)
-		if value, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
-			value, _, _ = strings.Cut(value, ",")
-			duration, err = strconv.ParseFloat(value, 64)
-			if err != nil || duration < 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
-				return 0, fmt.Errorf("invalid segment duration in %s", name)
-			}
-		} else if line != "" && !strings.HasPrefix(line, "#") && duration > 0 {
-			size, sizeErr := sizeOf(line)
-			if sizeErr != nil {
-				return 0, sizeErr
-			}
-			peak = max(peak, float64(size)*8/duration)
-			duration = 0
-		}
-	}
-	if peak == 0 {
-		return 0, fmt.Errorf("no media segments in %s", name)
-	}
-	return int64(math.Ceil(peak)), nil
 }
 
 // sourcePixFmt returns the pixel format of the video stream the package takes.
@@ -364,8 +365,9 @@ func isTextSubtitle(codec string) bool {
 
 // appendPlaylists writes HLS playlists: EVENT playlists, rewritten after each
 // segment, for a package published as it is made (event), else VOD playlists
-// written at the end.
-func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fallback bool) []string {
+// written at the end. A package with a fallback that is made apart from the
+// others (deferred) gets the same playlists without it.
+func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fallback, deferred bool) []string {
 	playlistType := "vod"
 	if event {
 		playlistType = "event"
@@ -385,7 +387,7 @@ func appendPlaylists(args []string, audio audioPlan, subtitles []int, event, fal
 			group = ",agroup:audio"
 		}
 		fmt.Fprintf(&variants, "v:0%s,name:main", group)
-		if fallback {
+		if fallback && !deferred {
 			fmt.Fprintf(&variants, " v:1%s,name:fallback", group)
 		}
 		for i, rendition := range audio {

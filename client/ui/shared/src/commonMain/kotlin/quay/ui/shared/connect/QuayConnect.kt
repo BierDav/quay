@@ -287,20 +287,76 @@ class QuayConnect(
         }
         remember(target)
         scope.launch {
-            val sent = attempt {
-                server.send(
-                    target.id,
-                    SendConnectCommandInputBody(
-                        action = SendConnectCommandInputBody.Action.PLAY,
-                        from = identity.id,
-                        media = request.toMedia(),
-                        positionSeconds = request.startPositionSeconds,
-                    ),
-                )
-            }
+            val sent = attempt { sendPlay(target, request) }
             if (!sent) playHere(request)
         }
     }
+
+    /**
+     * Plays [request] on [device], or on [receiverId] through it, which it remembers as [play] does. Returns once the
+     * device was sent it, which is not yet playing ([awaitStart]), and never plays here instead: [ConnectException] or
+     * what the network threw says that it didn't reach the device.
+     */
+    suspend fun playOn(device: ConnectDevice, receiverId: String?, request: PlaybackRequest) {
+        if (receiverId == null) {
+            sendPlay(device, request)
+        } else {
+            sendCast(device, receiverId, request.toMedia(), request.startPositionSeconds)
+        }
+        remember(device)
+    }
+
+    /**
+     * Moves [playing], here or elsewhere, to [device], or to [receiverId] through it, as [activate] and [castVia] do
+     * for the bar. Returns and fails as [playOn].
+     */
+    suspend fun move(playing: RemotePlayback, device: ConnectDevice, receiverId: String?) {
+        if (receiverId == null) {
+            server.transfer(playing.device.id, device.id)
+        } else {
+            // What the device plays itself it only routes there, without restarting it.
+            val sent = playing.takeIf { it.device.id != device.id }
+            sendCast(device, receiverId, sent?.playback?.toMedia(), sent?.positionSeconds)
+        }
+        remember(device)
+        handOff(playing, device)
+    }
+
+    /** Sends [device] the command [action] for what it plays; fails as [playOn]. The controls use [pause] and so on. */
+    suspend fun control(
+        device: ConnectDevice,
+        action: SendConnectCommandInputBody.Action,
+        positionSeconds: Double? = null,
+    ) = server.send(
+        device.id,
+        SendConnectCommandInputBody(action = action, from = identity.id, positionSeconds = positionSeconds),
+    )
+
+    private suspend fun sendPlay(device: ConnectDevice, request: PlaybackRequest) = server.send(
+        device.id,
+        SendConnectCommandInputBody(
+            action = SendConnectCommandInputBody.Action.PLAY,
+            from = identity.id,
+            media = request.toMedia(),
+            positionSeconds = request.startPositionSeconds,
+        ),
+    )
+
+    private suspend fun sendCast(
+        device: ConnectDevice,
+        receiverId: String,
+        media: ConnectMedia?,
+        positionSeconds: Double?,
+    ) = server.send(
+        device.id,
+        SendConnectCommandInputBody(
+            action = SendConnectCommandInputBody.Action.CAST,
+            from = identity.id,
+            receiverId = receiverId,
+            media = media,
+            positionSeconds = positionSeconds,
+        ),
+    )
 
     /** Reports what plays here now; null when nothing does. Cheap to call on every change. */
     fun report(playback: ConnectPlayback?) {
@@ -404,16 +460,7 @@ class QuayConnect(
         handOff(moving, device)
         scope.launch {
             val sent = attempt {
-                server.send(
-                    device.id,
-                    SendConnectCommandInputBody(
-                        action = SendConnectCommandInputBody.Action.CAST,
-                        from = identity.id,
-                        receiverId = receiverId,
-                        media = moving?.playback?.toMedia(),
-                        positionSeconds = moving?.positionSeconds,
-                    ),
-                )
+                sendCast(device, receiverId, moving?.playback?.toMedia(), moving?.positionSeconds)
             }
             if (!sent) handoff = null
         }
@@ -480,7 +527,7 @@ class QuayConnect(
     }
 
     /** What this device's own player plays, as the list names this device; null when nothing does. */
-    private fun playingHere(): RemotePlayback? {
+    fun playingHere(): RemotePlayback? {
         val local = latestLocal ?: return null
         val here = devicesState.value.firstOrNull { it.id == identity.id } ?: return null
         return RemotePlayback(here, local, local.positionSeconds)
@@ -543,12 +590,7 @@ class QuayConnect(
             }
         }
         scope.launch {
-            val sent = attempt {
-                server.send(
-                    device.id,
-                    SendConnectCommandInputBody(action = action, from = identity.id, positionSeconds = position),
-                )
-            }
+            val sent = attempt { control(device, action, position) }
             if (!sent) pending.value -= device.id
         }
     }

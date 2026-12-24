@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BierDav/quay/server/internal/model"
 	"github.com/BierDav/quay/server/internal/store"
@@ -138,7 +139,7 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	source := filepath.Join(dir, "source.mkv")
-	if err = joinPackage(ctx, s.packageOpener(video), video.Audio, video.Subtitles, dir, source); err != nil {
+	if _, err = s.joinPackage(ctx, video, dir, source); err != nil {
 		return err
 	}
 	packageDir := filepath.Join(dir, "package")
@@ -249,43 +250,49 @@ func discardPackage(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, prefi
 // joinPackage turns a video's HLS package back into one Matroska source with
 // every track of the original package: each playlist's fragments are joined
 // into one fragmented MP4, and those and the WebVTT subtitles are muxed
-// together with the tracks' languages and flags.
-func joinPackage(ctx context.Context, open packageOpener, audio, subtitles model.TrackList, dir, target string) error {
+// together with the tracks' languages and flags. It returns how many bytes the
+// picture takes, with the sound if a package keeps its only track in there.
+func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, target string) (int64, error) {
+	open := s.packageOpener(video)
 	master, err := open(ctx, "master.m3u8")
 	if err != nil {
-		return fmt.Errorf("open master playlist: %w", err)
+		return 0, fmt.Errorf("open master playlist: %w", err)
 	}
 	audioPlaylists, err := parseAudioRenditions(master)
 	_ = master.Close()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	audioPlaylists = bestRenditions(audioPlaylists)
 	playlists := append([]string{"main.m3u8"}, audioPlaylists...)
 	var inputs []string
 	for i, playlist := range playlists {
 		joined := filepath.Join(dir, fmt.Sprintf("track-%d.mp4", i))
-		if err := joinPlaylist(ctx, open, playlist, joined); err != nil {
-			return err
+		if err = s.joinStoredPlaylist(ctx, video, open, playlist, joined); err != nil {
+			return 0, err
 		}
 		inputs = append(inputs, joined)
 	}
-	for i := range subtitles {
+	for i := range video.Subtitles {
 		local := filepath.Join(dir, subtitleStem(i)+".vtt")
-		if err := copyPackageFile(ctx, open, subtitleStem(i)+".vtt", local); err != nil {
-			return err
+		if err = copyPackageFile(ctx, open, subtitleStem(i)+".vtt", local); err != nil {
+			return 0, err
 		}
 		inputs = append(inputs, local)
 	}
-	args := joinArgs(inputs, len(audioPlaylists), sourceTracks(audio), subtitles, target)
+	picture, err := os.Stat(inputs[0])
+	if err != nil {
+		return 0, err
+	}
+	args := joinArgs(inputs, len(audioPlaylists), sourceTracks(video.Audio), video.Subtitles, target)
 	//nolint:gosec // Fixed executable and flags, with scratch files only.
 	if output, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("ffmpeg could not join the package: %w: %s", err, strings.TrimSpace(string(output)))
+		return 0, fmt.Errorf("ffmpeg could not join the package: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	for _, input := range inputs {
 		_ = os.Remove(input)
 	}
-	return nil
+	return picture.Size(), nil
 }
 
 // joinArgs muxes the joined playlists (video first, then audioRenditions audio
@@ -360,16 +367,19 @@ func joinPlaylistSections(ctx context.Context, open packageOpener, sections []vi
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	copied := make(map[string]bool)
+	copies, copyCtx := errgroup.WithContext(ctx)
+	copies.SetLimit(joinConcurrency)
 	for _, section := range sections {
 		for _, name := range append([]string{section.init}, section.segments...) {
-			if copied[name] {
+			if copied[name] || copyCtx.Err() != nil {
 				continue
 			}
-			if err := copyPackageFile(ctx, open, name, filepath.Join(dir, name)); err != nil {
-				return err
-			}
 			copied[name] = true
+			copies.Go(func() error { return copyPackageFile(copyCtx, open, name, filepath.Join(dir, name)) })
 		}
+	}
+	if err := copies.Wait(); err != nil {
+		return err
 	}
 	manifest := filepath.Join(dir, "playlist.m3u8")
 	if err := writeFile(manifest, strings.NewReader(string(text))); err != nil {

@@ -83,8 +83,10 @@ class ProfileSyncStorePauseTest {
             assertNull(artwork.watchPlaceholder("/poster.jpg").first())
 
             store.setPaused(false)
-            val actual = withTimeout(10.seconds) { artwork.watchPlaceholder("/poster.jpg").first { it != null } }
-            assertEquals(hash, actual)
+            // Whoever waits for it reads what the stream brought, and doesn't wait again while it is open.
+            store.catchUp(10.seconds)
+            assertEquals(hash, artwork.watchPlaceholder("/poster.jpg").first())
+            withTimeout(1.seconds) { store.catchUp(10.seconds) }
             assertTrue(streams.get() > 0)
 
             // Paused again, the stream closes.
