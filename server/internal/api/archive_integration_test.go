@@ -191,6 +191,10 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	waitFor("the package is evicted", func() bool { s, _ := state(video.ID); return s.evicted })
 	// Its files go once evicted, through the media cleanup queue.
 	waitFor("the evicted files are removed", func() bool { objects, _ := bucket.List(ctx, prefix); return len(objects) == 0 })
+	waitFor("the master playlist is checked", func() bool {
+		_, masterErr := q.GetMaster(ctx, sqlcgen.GetMasterParams{VideoID: video.ID, PackagePrefix: prefix})
+		return masterErr == nil
+	})
 	stop()
 
 	// Evicted, it still plays: every file comes from Drive, ranges included,

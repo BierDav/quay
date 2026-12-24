@@ -37,7 +37,7 @@ LEFT JOIN video_masters m ON m.video_id = v.id AND m.package_prefix = v.s3_prefi
 LEFT JOIN video_archives a ON a.video_id = v.id
 WHERE v.state = 'ready' AND v.s3_prefix <> '' AND m.master_playlist IS NULL
   AND (m.retry_at IS NULL OR m.retry_at <= now())
-ORDER BY COALESCE(a.last_played_at, v.created_at) DESC, v.id
+ORDER BY m.retry_at NULLS FIRST, COALESCE(a.last_played_at, v.created_at) DESC, v.id
 LIMIT 1
 `
 

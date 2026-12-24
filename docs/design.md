@@ -316,8 +316,10 @@ states both itself, from the package's files, whichever way it was made:
 - **`CODECS`** comes from the init segments of the video playlist and of its
   audio group. FFmpeg 5.1 leaves it out for a copied H.264 picture, and hls.js
   never switches between a variant with codecs and one without: it stayed on
-  720p on any connection. Players refuse a variant with a wrong name, so if one
-  can't be read, the playlist keeps what FFmpeg wrote.
+  720p on any connection. Nor does it switch between HEVC and H.264, so an
+  HEVC film stays on its H.264 small rendition until it is converted. Players
+  refuse a variant with a wrong name, so if one can't be read, the playlist
+  keeps what FFmpeg wrote.
 - **`BANDWIDTH`** is the peak segment bit rate of
   [RFC 8216](https://www.rfc-editor.org/rfc/rfc8216#section-4.1): the largest
   of segments in a row that last 0.5 to 1.5 target durations together. A copied

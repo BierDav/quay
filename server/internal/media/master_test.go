@@ -479,6 +479,21 @@ func TestUnreadablePackageKeepsItsMaster(t *testing.T) {
 	if _, err = f.db.Pool().Exec(f.ctx, "UPDATE video_masters SET retry_at = now()"); err != nil {
 		t.Fatal(err)
 	}
+	// It waits for the videos not tried yet, however old they are.
+	var untried uuid.UUID
+	if err = f.db.Pool().QueryRow(f.ctx, `WITH title AS (
+			INSERT INTO titles (kind, tmdb_id, original_title, original_language, genres)
+			VALUES ('movie', 987654, 'Older', 'en', '[]') RETURNING id)
+		INSERT INTO videos (title_id, state, size_bytes, package_bytes, file_name, s3_prefix, created_at)
+		SELECT id, 'ready', 1, 1, 'older.mkv', 'videos/older', now() - interval '1 day' FROM title RETURNING id`).Scan(&untried); err != nil {
+		t.Fatal(err)
+	}
+	if job, jobErr := f.db.Queries().FindMasterJob(f.ctx); jobErr != nil || job.Video.ID != untried {
+		t.Fatalf("the next video is %s, want %s: %v", job.Video.ID, untried, jobErr)
+	}
+	if _, err = f.db.Pool().Exec(f.ctx, "DELETE FROM videos WHERE id = $1", untried); err != nil {
+		t.Fatal(err)
+	}
 	if worked, workErr := f.service.correctNextMaster(f.ctx, f.logger); workErr != nil || !worked {
 		t.Fatalf("correct: %t, %v", worked, workErr)
 	}
@@ -488,5 +503,20 @@ func TestUnreadablePackageKeepsItsMaster(t *testing.T) {
 	}
 	if bandwidth, parseErr := strconv.ParseFloat(got[1][1], 64); parseErr != nil || bandwidth > 10_000_000 {
 		t.Errorf("bandwidth %v, %v", got[1][1], parseErr)
+	}
+}
+
+func TestAACCodec(t *testing.T) {
+	t.Parallel()
+	for want, config := range map[string][]byte{
+		"mp4a.40.2":  {0x12, 0x10},
+		"mp4a.40.5":  {0x2b, 0x92},
+		"mp4a.40.42": {0xf9, 0x46}, // xHE-AAC, in the longer form
+	} {
+		esds := make([]byte, 35, 37)
+		esds[30] = 5
+		if got := aacCodec(append(esds, config...)); got != want {
+			t.Errorf("%x is %s, want %s", config, got, want)
+		}
 	}
 }
