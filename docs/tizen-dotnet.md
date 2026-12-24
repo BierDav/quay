@@ -594,7 +594,9 @@ files of each run.
 
 ## Next steps
 
-1. **The player on a TV:** `TizenPlayer.kt` has only met fake players. One thing to watch for is what the Mac had: on a connection that
+1. **The player on a TV:** H.264 with stereo AAC plays with picture and sound, pauses, seeks and docks. From OK to the picture it took 9
+   to 15 seconds, most of them for opening the stream and seeking to the saved position. HEVC, HDR and changing between the two
+   renditions haven't been tried. One thing to watch for is what the Mac had: on a connection that
    other downloads fill, AVPlayer gave up on the 720p rendition's segments, asked for the original instead and stood still
    ([design.md](design.md), `StreamBandwidth.m`). The TV gets the same two renditions, and its player chooses between them by itself, by
    rules that Samsung doesn't publish. So it may do the same. It says nothing of requests that time out, only that it buffers. After 15
@@ -602,4 +604,4 @@ files of each run.
    can hold the player to 720p with TizenFX's `Player.AdaptiveVariants.SetMaxLimit(bandwidth, width, height)`.
 2. **Quay Connect,** so that a phone can operate the TV.
 3. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
-   the TV reports nothing. It needs a sink on Sentry's .NET SDK, and a project of its own: `TelemetryApp` has no TV.
+   the TV reports nothing. It needs a sink, and a project of its own: `TelemetryApp` has no TV.
