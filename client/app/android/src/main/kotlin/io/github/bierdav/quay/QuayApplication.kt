@@ -77,6 +77,7 @@ class QuayApplication : Application() {
             PhoneDownloads.engine.resumeInterrupted()
         }
         connect.init()
+        if (connect.isTv) withdrawAppFunctions(this)
         syncWhileInUse()
     }
 
