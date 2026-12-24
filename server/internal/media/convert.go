@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,8 @@ const (
 	watchingLimit = 4 * time.Hour
 	// An upload that stalls gives its room back a day after its last chunk.
 	roomLimit = 3 * 24 * time.Hour
+	// How many seconds a converted track may be longer or shorter than before.
+	lengthTolerance = 2
 )
 
 // errNothingToConvert ends the conversion of a video that is best left as it is.
@@ -550,7 +553,11 @@ func (s *Service) checkConversion(
 	if was, is := video.Video.HDRFormat, out.Video.HDRFormat; was != nil && (is == nil || *is != *was) {
 		return fmt.Errorf("the picture is no longer %s", *was)
 	}
-	was, err := packageLengths(ctx, s.packageOpener(video))
+	listed, err := packageLengths(ctx, s.packageOpener(video))
+	if err != nil {
+		return err
+	}
+	was, err := trackLengths(ctx, source)
 	if err != nil {
 		return err
 	}
@@ -560,9 +567,16 @@ func (s *Service) checkConversion(
 	if err != nil {
 		return err
 	}
-	// A package with its only audio track inside the video's playlist has no length for it.
+	// A package with its only audio track inside the video's playlist lists no length for it.
+	for i := range min(len(listed), len(was)) {
+		// The playlists of a fragmented upload add a few milliseconds less than
+		// each batch plays, seconds in a film, so the source may be longer.
+		if was[i] < listed[i]-lengthTolerance {
+			return fmt.Errorf("playlist %d lasts %.1f s, but its files only %.1f s", i, listed[i], was[i])
+		}
+	}
 	for i := range min(len(was), len(is)) {
-		if math.Abs(is[i]-was[i]) > 2 {
+		if math.Abs(is[i]-was[i]) > lengthTolerance {
 			return fmt.Errorf("playlist %d lasts %.1f s instead of %.1f s", i, is[i], was[i])
 		}
 	}
@@ -625,6 +639,40 @@ func packageLengths(ctx context.Context, open packageOpener) ([]float64, error) 
 		}
 		_, seconds := playlistFiles(text)
 		lengths = append(lengths, seconds)
+	}
+	return lengths, nil
+}
+
+// trackLengths returns when the picture of a joined package ends, in seconds,
+// followed by its audio tracks: what the files hold, whatever playlists say.
+func trackLengths(ctx context.Context, source string) ([]float64, error) {
+	// FFmpeg's Matroska muxer notes the end of each track in a tag.
+	//nolint:gosec // Fixed executable and flags, with a scratch file.
+	output, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+		"-show_entries", "stream=codec_type:stream_tags=DURATION", "-of", "json", source).Output()
+	if err != nil {
+		return nil, fmt.Errorf("measure the tracks of %s: %w", filepath.Base(source), err)
+	}
+	var probe struct {
+		Streams []struct {
+			Type string `json:"codec_type"`
+			Tags struct{ Duration string }
+		}
+	}
+	if err = json.Unmarshal(output, &probe); err != nil {
+		return nil, err
+	}
+	var lengths []float64
+	for i, stream := range probe.Streams {
+		if stream.Type != "video" && stream.Type != "audio" {
+			continue
+		}
+		var hours, minutes int
+		var seconds float64
+		if _, err = fmt.Sscanf(stream.Tags.Duration, "%d:%d:%f", &hours, &minutes, &seconds); err != nil {
+			return nil, fmt.Errorf("track %d of %s has the length %q: %w", i, filepath.Base(source), stream.Tags.Duration, err)
+		}
+		lengths = append(lengths, float64(hours*3600+minutes*60)+seconds)
 	}
 	return lengths, nil
 }

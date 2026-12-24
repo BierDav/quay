@@ -496,7 +496,7 @@ func (s *Service) packageVideo(
 		}
 	} else {
 		progress.Stage(ctx, stageAnalyzing, false)
-		out.CropCheckedAt = checkLiveCrop(ctx, dirOpener(dir), out.Video, confident, dolbyVision(probe))
+		out.CropCheckedAt = checkLiveCrop(ctx, publisher.opener(), out.Video, confident, dolbyVision(probe))
 	}
 	packaged := time.Now()
 	out.PackageBytes, err = s.publishFiles(ctx, dir, *out.S3Prefix, progress, published)
