@@ -60,6 +60,9 @@ import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.pagePadding
 import quay.ui.shared.restore.rememberPageListState
+import quay.ui.shared.tv.TvRingFrame
+import quay.ui.shared.tv.tvRingAround
+import quay.ui.shared.tv.tvRingFrame
 import quay.ui.shared.tv.tvSnapScroll
 
 /**
@@ -112,12 +115,14 @@ internal fun PageTopBar(title: String, onBack: () -> Unit, modifier: Modifier = 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val ring = remember { TvRingFrame() }
         Surface(
+            modifier = Modifier.tvRingFrame(ring),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = CircleShape,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.tvRingAround(ring)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = quayString(Res.string.action_back))
             }
         }

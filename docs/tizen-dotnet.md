@@ -98,8 +98,9 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
 
   All `tvs_*` calls come on the GL thread, so they must not wait for the database or the network.
 
-- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`:
-  - `TvHost` scales the window to 960 dp wide (the 10-foot scale), provides a `LocalUriHandler` that opens
+- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`, except for the size:
+  - `TvHost` lays the window out 1280 dp wide (`TV_WIDTH_DP`), so that every page has its desktop layout. The browser app
+    still has Android TV's 960 dp, which leaves its pages a phone's. It also provides a `LocalUriHandler` that opens
     the TV's browser, and wraps the content in `TvRemoteScope`.
   - `TvRemoteScope` provides `LocalTvMode`, `LocalTvRemote` and the focus root, and registers a
     `NavigationEventInput`. Back (`XF86Back`) calls `TvRemote.back()`, which dispatches through that input.
@@ -546,9 +547,8 @@ dotnet artifacts/screens/Screens.dll <folder for the pictures>
 What the pages showed about the shared code. All seven are the same on the JVM, so they are not the port's. All but the first stay as they
 are here:
 
-- **Docking the player ends the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
-  subtitles goes to 0 on a springy animation, which first goes below. `ui/player` `PlayerScreen.kt:138` needs
-  `bottom.coerceAtLeast(0.dp)`. The TV build has that in its copy (`eng/adapt-sources.py`); the browser's TV mode doesn't.
+- **Docking the player ended the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
+  subtitles goes to 0 on a springy animation, which first goes below. The shared `PlayerScaffold` now stops it at 0 (#123).
 - **A key can get lost while a film plays,** if it comes just as the player hides its controls, three seconds after the last key: the
   controls stay away, and only the next key brings them. `ui/player` `PlayerHud.kt:165`: `reveal()` shows them at once, but the old
   countdown stops only with the next frame, and can still hide them before that. So the gap is one frame, longer where drawing is slow.

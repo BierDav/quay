@@ -9,11 +9,13 @@ import System.Threading.Thread
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.Lifecycle
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -86,9 +88,15 @@ private class Work {
     }
 }
 
-/** Knows every window's semantics, to read what is on the screen. */
+/**
+ * Knows every window's semantics, to read what is on the screen. Like the TV's host, it has view models of its own: the ones
+ * [PlatformContext.Empty] has are the same for all, so that a TV would get Home's list from the one before, which is closed.
+ */
 private class Platform : PlatformContext.Empty() {
     val owners = ArrayList<SemanticsOwner>()
+
+    override val architectureComponentsOwner =
+        DefaultArchitectureComponentsOwner(enforceMainThread = false).apply { setLifecycleState(Lifecycle.State.RESUMED) }
 
     override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener =
         object : PlatformContext.SemanticsOwnerListener {
@@ -188,6 +196,13 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         return texts
     }
 
+    /** The names of the icons on the screen. */
+    fun icons(): List<String> {
+        val icons = ArrayList<String>()
+        for (node in nodes()) for (icon in node.config.getOrNull(SemanticsProperties.ContentDescription) ?: emptyList()) icons.add(icon)
+        return icons
+    }
+
     /** The texts of the element the remote is on, and the names of its icons. */
     fun focused(): String {
         val node = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true } ?: return "nothing"
@@ -284,6 +299,7 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
 
     fun close() {
         host.close()
+        platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.DESTROYED)
         TvPlayers.detach()
         scope.cancel()
         // Or its profile's sync goes on, and the next run's waits for it.
@@ -339,6 +355,9 @@ private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen
     }
 }
 
+/** From Home's button to the second card of the row below it: the film watched last is the first. */
+private val TO_SECOND_CARD = listOf(Key.DirectionDown, Key.DirectionRight)
+
 /** Quay's pages, one after the other in the same run. */
 @Suppress("LongMethod") // One page after the other.
 private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
@@ -348,6 +367,8 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Bob", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Start watching")
+        // Only the desktop layout has arrows beside the first picture's dots. A phone's would be far too large on a TV.
+        tv.waitFor("desktop layout") { "Next featured title" in tv.icons() }
         tv.picture("8-home")
     }
     page(tv, "a title opens before it has synced, and Back returns", "Home") {
@@ -362,8 +383,11 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     page(tv, "Home fills from the sync, and shows the feed", "Home") {
         check("Harbour" !in tv.texts()) { "the library is there before its sync: ${tv.texts()}" }
         TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
-        tv.waitForText("2 h 16 min") // the film's length, beside the first picture; all else came before it
+        tv.waitForText("2 h 16 min") // the film's length, beside the first picture
+        tv.waitForText("Low tide") // the row below, which may come later: until then the remote goes on to the next one
         tv.goTo("Harbour", down)
+        // Its rows come through Dispatchers.Main, which is another one for each scene, and this isn't the first.
+        tv.waitForText("Your library")
         tv.picture("9-home-library")
         tv.goTo("Film", down)
         tv.waitForText("Im Trend")
@@ -378,7 +402,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
     playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
-        tv.goTo("Harbour", down)
+        tv.goTo("Harbour", TO_SECOND_CARD)
         tv.press(Key.Enter)
         tv.waitForText("Low tide")
         tv.picture("13-series")
@@ -422,10 +446,10 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     // The credits are the last 20 seconds: nobody marked them.
     val beforeCredits = DURATION_MS - 21_000
     fun firstEpisode() {
-        tv.goTo("Harbour", listOf(Key.DirectionDown))
+        tv.goTo("Harbour", TO_SECOND_CARD)
         tv.press(Key.Enter)
         tv.waitForText("A town by the sea.")
-        // The episodes are below the screen's edge, and come as the remote gets there.
+        // The episodes may be below the screen's edge. Then they come as the remote gets there.
         tv.goTo("High tide", listOf(Key.DirectionDown))
     }
     page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {

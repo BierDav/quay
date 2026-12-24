@@ -25,6 +25,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +65,8 @@ fun SharedTvSignInScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(modifier = modifier.fillMaxSize(), color = colors.surface) {
+        // As large on the screen whatever its width in dp, since a phone scans it from the sofa.
+        val qrSize = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } * QR_SHARE
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 40.dp),
             horizontalArrangement = Arrangement.spacedBy(56.dp, Alignment.CenterHorizontally),
@@ -107,14 +111,14 @@ fun SharedTvSignInScreen(
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = colors.surfaceContainerHigh,
-                modifier = Modifier.width(232.dp),
+                modifier = Modifier.width(qrSize + 32.dp),
             ) {
                 Box(Modifier.padding(16.dp), contentAlignment = Alignment.Center) {
                     val url = state.verificationUrl
                     if (url != null && !state.signingIn) {
-                        QrCodeImage(url, quayString(Res.string.tv_pair_qr), Modifier.size(200.dp))
+                        QrCodeImage(url, quayString(Res.string.tv_pair_qr), Modifier.size(qrSize))
                     } else {
-                        Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(qrSize), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                     }
@@ -123,6 +127,9 @@ fun SharedTvSignInScreen(
         }
     }
 }
+
+/** How much of the screen's width the QR code takes: 200 of Android TV's 960 dp. */
+private const val QR_SHARE = 200f / 960f
 
 /** What the TV may do besides waiting for the code's approval: see [SharedTvSignInScreen]. */
 @Composable
