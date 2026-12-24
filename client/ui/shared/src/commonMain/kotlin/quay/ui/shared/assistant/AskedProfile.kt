@@ -4,7 +4,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import quay.ui.shared.connect.WatchPlace
+import quay.ui.shared.connect.WatchPlaceKind
 import quay.ui.shared.connect.called
+import quay.ui.shared.connect.isNamed
 import quay.ui.shared.connect.plainWords
 import quay.ui.shared.connect.words
 import quay.ui.shared.screens.ProfileChoice
@@ -53,8 +55,8 @@ suspend fun List<ProfileChoice>.askedFor(
 
 /**
  * Whose [device] is meant: the [usual] profile's if it knows one called that, even if it can't reach it, unless that
- * same device now belongs to another; else that of the one that has it. While the usual profile's server doesn't say
- * what it has, it stays with that profile.
+ * same device now belongs to another, or another's has that very name; else that of the one that has it. While the
+ * usual profile's server doesn't say what it has, it stays with that profile.
  */
 private suspend fun List<ProfileChoice>.ownerOf(
     device: String,
@@ -68,7 +70,11 @@ private suspend fun List<ProfileChoice>.ownerOf(
         (this@ownerOf - setOfNotNull(usual)).map { async { it to placesOf(it).places } }.awaitAll()
     }
     val there = others.flatMap { (_, places) -> places }
-    val meant = if (own.isEmpty()) there.called(device) else there.filter { it.reachable && it.isOneOf(own) }
+    val meant = if (own.isEmpty()) {
+        there.called(device)
+    } else {
+        there.filter { it.reachable && (it.isOneOf(own) || it.isNamed(device)) }
+    }
     val owners = others.filter { (_, places) -> places.any { it in meant } }.map { (profile, _) -> profile }
     return when {
         owners.size > 1 -> AskedProfile.SeveralOwners(owners)
@@ -78,9 +84,9 @@ private suspend fun List<ProfileChoice>.ownerOf(
     }
 }
 
-/** Whether this is one of [places], perhaps with Quay installed again since. */
+/** Whether this is one of [places], perhaps with Quay installed again since. Everyone's browser has the same name. */
 private fun WatchPlace.isOneOf(places: List<WatchPlace>) =
-    places.any { it.id == id || (it.kind == kind && it.name == name) }
+    places.any { it.id == id || (kind != WatchPlaceKind.BROWSER && it.kind == kind && it.name == name) }
 
 /** The profile called [text]; a name that fits exactly goes before one that has all its words ("Bea's profile"). */
 private fun List<ProfileChoice>.named(text: String): AskedProfile {

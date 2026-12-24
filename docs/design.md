@@ -647,10 +647,11 @@ older Android and on TVs the service is disabled.
   the device the request names, but exactly one other does, the request is
   for that one, with its history. If it has one but can't reach it, the
   request stays with it, since "the television" doesn't mean someone else's,
-  unless that same device is now signed in as the other profile. If this
-  doesn't settle it, the error lists the profiles, so the assistant can ask
-  and pass the name. Every answer about playback names its profile, and
-  `listDevices` names all profiles and whose each device is.
+  unless that same device is now signed in as the other profile, or the
+  request gives the full name of the other's. If this doesn't settle it, the
+  error lists the profiles, so the assistant can ask and pass the name. Every
+  answer about playback names its profile, and `listDevices` names all
+  profiles and whose each device is.
 - **A profile that isn't open** used to be out of reach: only the open one
   talked to the server, so with several profiles and none open, no request
   got through, and a television signed in as someone else couldn't be used.

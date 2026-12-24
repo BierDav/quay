@@ -114,6 +114,15 @@ fun List<WatchPlace>.called(text: String): List<WatchPlace> {
     return fits.filter { it.reachable }.ifEmpty { fits }
 }
 
+/**
+ * Whether [text] is this place's full name and tells it from any other, as a kind of device ("TV") doesn't, nor the
+ * name of a browser ("Chrome on Mac").
+ */
+internal fun WatchPlace.isNamed(text: String): Boolean {
+    val words = text.words()
+    return kind != WatchPlaceKind.BROWSER && name.words() == words && !KIND_WORDS.containsAll(words)
+}
+
 /** The words of a device's or profile's name, in lower case, an apostrophe being no gap: "davids mac". */
 internal fun String.plainWords(): List<String> = lowercase().filterNot { it == '\'' || it == '’' }
     .map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter { it.isNotEmpty() }
