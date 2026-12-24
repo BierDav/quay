@@ -409,7 +409,8 @@ playback of an evicted package ── each file is a ranged read of the pack
   file. For an evicted package, files that are adjacent in the pack come in
   one request of about 32 MiB, up to eight at once. In a pack a track is one
   run of segments, or one for each batch of a fragmented upload. A request
-  for each segment took 37 minutes for one audio track of a long film.
+  for each segment took 37 minutes for one audio track of a long film. A
+  track with several init segments still comes file by file, eight at once.
 - **Restore order:** the worker copies playlists, init segments and
   subtitles first, then the media segments by their place in the video,
   every rendition side by side. `/stream` serves each file from S3 as soon
