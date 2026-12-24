@@ -19,8 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import quay.telemetry.Telemetry
-import quay.test.anotherEmptyList
-import quay.test.oneEmptyList
+import quay.test.places
 import quay.tizen.auth.TizenAuthState
 import quay.tizen.telemetry.SendTimes
 import quay.tizen.telemetry.TizenTelemetry
@@ -282,7 +281,10 @@ internal fun telemetryTests() {
                         assertEquals(false, Directory.Exists(old), "the first one's folder")
                         assertEquals(0, waiting(next), "reports")
                     }
-                    untilInUse(next)
+                    until("the second is saved") {
+                        val saved: String = File.ReadAllText(Path.Combine(next, "telemetry.json"))
+                        second.Dsn in saved
+                    }
                     // As if the first one's folder couldn't have been deleted.
                     val last = nextStart(next)
                     Directory.CreateDirectory(Path.Combine(folder(last), "first"))
@@ -356,8 +358,7 @@ internal fun telemetryTests() {
                 reporting(dir, NEVER, tv) { telemetry ->
                     untilInUse(dir)
                     repeat(2) {
-                        telemetry.failed(assertFails { oneEmptyList() }, how = "background")
-                        telemetry.failed(assertFails { anotherEmptyList() }, how = "background")
+                        for (place in places) telemetry.failed(assertFails { place.fail() }, how = "background")
                     }
                     assertEquals(2, waiting(dir), "errors")
                 }

@@ -126,8 +126,11 @@ private object BrokenLibrary : LibraryRepository {
     override fun watchTitle(titleId: TitleId) = flow<Nothing> { error("the title") }
 }
 
-/** Home's view model collects in a scope of its own, whose errors nobody would hear of. */
-private fun homesLibrary() = screen("an error while Home reads the library reaches the app") {
+/**
+ * Home's view model collects in a scope of its own, whose errors nobody would hear of. Before any page: Compose takes the main dispatcher,
+ * which that scope uses, and runs it only while a page shows.
+ */
+internal fun homesLibrary() = screen("an error while Home reads the library reaches the app") {
     val heard = MutableStateFlow(emptyList<String>())
     val app = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> heard.update { it + e.message.orEmpty() } })
     val home = HomeViewModel(ReportingLibrary(BrokenLibrary, app))
@@ -139,7 +142,6 @@ private fun homesLibrary() = screen("an error while Home reads the library reach
 
 /** An error in the pages must not leave a TV with a picture that no key does anything to. */
 internal fun failures(pictures: String) {
-    homesLibrary()
     for (how in listOf("an effect", "composing", "drawing")) {
         screen("after an error in $how the app says so, and opens again or leaves") {
             val tv = Breaking(how)
