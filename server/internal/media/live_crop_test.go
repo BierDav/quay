@@ -185,6 +185,7 @@ func TestLiveCropFromFirstSegment(t *testing.T) {
 					send(offsets[i], offsets[i+4])
 				}
 				checkLivePicture(t, f, playback, tc.height)
+				f.makeFallback(t)
 			} else {
 				send(offsets[32], len(data))
 			}

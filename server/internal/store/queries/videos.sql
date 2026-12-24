@@ -244,10 +244,57 @@ UPDATE video_processing
 SET playable_seconds = $2, duration_seconds = $3, updated_at = now()
 WHERE id = $1;
 
+-- name: CompleteFragmentUpload :one
+-- Every byte is in, and a worker still makes the rest of the small rendition. Without a lease, ClaimVideo leaves the
+-- video alone.
+UPDATE videos SET state = 'packaging', received_bytes = size_bytes, updated_at = statement_timestamp()
+WHERE id = $1 AND state = 'uploading' RETURNING *;
+
+-- name: CreateFragmentFallback :exec
+INSERT INTO video_fragment_fallbacks (video_id, progress, segments, available)
+VALUES (sqlc.arg(video_id), sqlc.arg(progress), sqlc.arg(segments), sqlc.arg(segments));
+
+-- name: RaiseFragmentFallback :exec
+-- New segments also give a rendition that failed another chance.
+UPDATE video_fragment_fallbacks SET available = $2, attempts = 0 WHERE video_id = $1;
+
+-- name: GetFragmentFallback :one
+SELECT progress FROM video_fragment_fallbacks WHERE video_id = $1;
+
+-- name: ClaimFragmentFallback :one
+-- Oldest upload first. After three failures, a complete upload is claimed once more to finish without the rendition.
+WITH job AS (
+    SELECT f.video_id FROM video_fragment_fallbacks f JOIN videos v ON v.id = f.video_id
+    WHERE f.segments < f.available AND (f.lease_until IS NULL OR f.lease_until <= now())
+      AND (f.attempts < 3 OR v.state = 'packaging')
+    ORDER BY v.created_at, v.id
+    LIMIT 1 FOR UPDATE OF f SKIP LOCKED
+)
+UPDATE video_fragment_fallbacks f
+SET attempts = f.attempts + 1, lease_id = sqlc.arg(lease_id)::uuid, lease_until = now() + interval '3 minutes'
+FROM job WHERE f.video_id = job.video_id
+RETURNING f.*;
+
+-- name: ExtendFragmentFallbackLease :execrows
+UPDATE video_fragment_fallbacks SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision)
+WHERE video_id = sqlc.arg(video_id) AND lease_id = sqlc.arg(lease_id)::uuid AND lease_until > now();
+
+-- name: SaveFragmentFallback :execrows
+UPDATE video_fragment_fallbacks
+SET progress = sqlc.arg(progress), segments = sqlc.arg(segments), attempts = 0, lease_id = NULL, lease_until = NULL
+WHERE video_id = sqlc.arg(video_id) AND lease_id = sqlc.arg(lease_id)::uuid;
+
+-- name: ReleaseFragmentFallback :exec
+-- An interrupted attempt does not count. The lease that stays after a failure keeps the next attempt away for a while.
+UPDATE video_fragment_fallbacks
+SET attempts = attempts - CASE WHEN sqlc.arg(interrupted)::boolean THEN 1 ELSE 0 END, lease_id = NULL,
+    lease_until = CASE WHEN sqlc.arg(interrupted)::boolean THEN NULL ELSE now() + interval '1 minute' END
+WHERE video_id = sqlc.arg(video_id) AND lease_id = sqlc.arg(lease_id)::uuid;
+
 -- name: FinishFragmentUpload :execrows
 UPDATE videos
 SET state = 'ready', received_bytes = size_bytes, s3_prefix = sqlc.arg(prefix),
     package_bytes = sqlc.arg(package_bytes), duration_seconds = sqlc.arg(duration_seconds),
     video = sqlc.arg(video), audio = sqlc.arg(audio), subtitles = sqlc.arg(subtitles),
     crop = sqlc.arg(crop), crop_checked_at = sqlc.arg(crop_checked_at), updated_at = now()
-WHERE id = sqlc.arg(id) AND state = 'uploading';
+WHERE id = sqlc.arg(id) AND state IN ('uploading', 'packaging');

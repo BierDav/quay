@@ -52,10 +52,11 @@ var errLeaseLost = errors.New("packaging lease lost")
 func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Logger) {
 	var tiers sync.WaitGroup
 	defer tiers.Wait()
-	// Both slots claim from the same queue, regardless of upload state.
-	for range 2 {
-		tiers.Go(telemetry.Guarded(func() { s.runPackaging(ctx, scratch, logger) }))
-	}
+	// Both slots package videos, regardless of upload state, and make the small
+	// renditions of fragmented uploads. Each begins with the other kind, so that
+	// neither has to wait until nothing is left of the other.
+	tiers.Go(telemetry.Guarded(func() { s.runPackaging(ctx, scratch, logger) }))
+	tiers.Go(telemetry.Guarded(func() { runJobs(ctx, scratch, logger, s.fallbackNext, s.packageNext) }))
 	if s.Archive != nil && !s.PackageOnly {
 		tiers.Go(telemetry.Guarded(func() { s.runArchive(ctx, logger) }))
 		tiers.Go(telemetry.Guarded(func() { s.runRestore(ctx, logger) }))
@@ -83,10 +84,22 @@ func (s *Service) RunWorker(ctx context.Context, scratch string, logger *slog.Lo
 }
 
 func (s *Service) runPackaging(ctx context.Context, scratch string, logger *slog.Logger) {
+	runJobs(ctx, scratch, logger, s.packageNext, s.fallbackNext)
+}
+
+// workerJob does one piece of work and reports whether there was any.
+type workerJob func(ctx context.Context, scratch string, logger *slog.Logger) (bool, error)
+
+// runJobs works until ctx ends. It does the second job only while there is
+// nothing to do of the first.
+func runJobs(ctx context.Context, scratch string, logger *slog.Logger, first, second workerJob) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		worked, err := s.packageNext(ctx, scratch, logger)
+		worked, err := first(ctx, scratch, logger)
+		if !worked && err == nil {
+			worked, err = second(ctx, scratch, logger)
+		}
 		if err != nil && ctx.Err() == nil {
 			logger.Error("media worker operation failed", "error", err)
 		}
@@ -387,6 +400,7 @@ type probeStream struct {
 	Height        int
 	PixFmt        string "json:\"pix_fmt\""
 	FrameRate     string `json:"avg_frame_rate"`
+	GuessedRate   string `json:"r_frame_rate"`
 	ColorTransfer string `json:"color_transfer"`
 	SideData      []struct {
 		Type string "json:\"side_data_type\""
@@ -399,6 +413,16 @@ type probeStream struct {
 		Default     int
 		Forced      int
 	}
+}
+
+// guessedFrameRate returns the frame rate FFmpeg takes the video for, or "".
+func (p probeResult) guessedFrameRate() string {
+	for _, stream := range p.Streams {
+		if stream.Type == "video" && stream.Disposition.AttachedPic == 0 && frameRate(stream.GuessedRate) > 0 {
+			return stream.GuessedRate
+		}
+	}
+	return ""
 }
 
 // sourceInput returns ffmpeg's input options for a source: the private S3 URL
@@ -420,7 +444,7 @@ func probeSource(ctx context.Context, input []string) (probeResult, error) {
 }
 
 func probeMedia(ctx context.Context, input []string, source io.Reader) (probeResult, error) {
-	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,color_transfer,channels,bit_rate:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
+	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,r_frame_rate,color_transfer,channels,bit_rate:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
 	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	command := exec.CommandContext(ctx, "ffprobe", args...)
@@ -618,7 +642,7 @@ func remux(
 	ctx context.Context, dir string, input []string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams,
 	crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
 ) error {
-	return remuxSource(ctx, dir, input, nil, probe, planAudio(probe, true), out, crop, progress, live)
+	return remuxSource(ctx, dir, input, nil, probe, planAudio(probe, true), out, crop, progress, live, false)
 }
 
 // fragmentEncoderTimeBase is the clock of the pictures encoded for a batch. By
@@ -630,9 +654,10 @@ const fragmentEncoderTimeBase = "1/24000"
 
 // remuxSource also accepts a non-seekable fragmented MP4 on stdin. Each
 // batch retains its input frame cadence, including when its first PTS is nonzero.
+// With deferred set, the package goes without the small rendition for now.
 func remuxSource(
 	ctx context.Context, dir string, input []string, source io.Reader, probe probeResult, audio audioPlan,
-	out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop, progress *packagingProgress, live *livePublisher,
+	out *sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop, progress *packagingProgress, live *livePublisher, deferred bool,
 ) error {
 	out.Video = nil
 	out.Audio = audio.tracks()
@@ -670,8 +695,14 @@ func remuxSource(
 			}
 			args = append(args, "-b:v:0", strconv.FormatInt(bitrate, 10))
 		}
+	}
+	if fallback != nil && !deferred {
+		var filters []string
+		if crop != nil {
+			filters = append(filters, fmt.Sprintf("crop=%d:%d:%d:%d", crop.Width, crop.Height, crop.X, crop.Y))
+		}
 		args = append(args, "-map", "0:V:0")
-		args = appendFallbackCodec(args, 1, fallback, crop)
+		args = appendFallbackCodec(args, 1, fallback, filters...)
 		if source != nil {
 			// A fresh CFR encoder can fill the initial PTS offset with duplicate frames.
 			args = append(args, "-fps_mode:v:1", "passthrough", "-enc_time_base:v:1", fragmentEncoderTimeBase)
@@ -681,7 +712,10 @@ func remuxSource(
 		live.fallback, live.audio = fallback, audio
 	}
 	args = appendAudioCodecs(args, audio)
-	args = appendPlaylists(args, audio, subtitles, live != nil, fallback != nil)
+	args = appendPlaylists(args, audio, subtitles, live != nil, fallback != nil, deferred)
+	if deferred {
+		fallback = nil
+	}
 	stage := stagePackaging
 	if encoded || fallback != nil {
 		stage = stageEncoding

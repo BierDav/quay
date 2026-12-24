@@ -29,6 +29,22 @@ class HlsTest {
     }
 
     @Test
+    fun keepsCachedMediaWhenAnUploadOffersItsSmallPictureOnceItIsReady() {
+        // The server lists the small picture first, with either group of tracks.
+        val ready = FakeHlsServer.SURROUND_MASTER.lines().joinToString("\n") { line ->
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                "${line.replace("BANDWIDTH=2", "BANDWIDTH=1")}\nfallback.m3u8\n$line"
+            } else {
+                line
+            }
+        }
+
+        val pictures = Hls.parseMaster(ready).variants.map { it.uri }
+        assertEquals(listOf("fallback.m3u8", "main.m3u8", "fallback.m3u8", "main.m3u8"), pictures)
+        assertTrue(Hls.continues(FakeHlsServer.SURROUND_MASTER, ready))
+    }
+
+    @Test
     fun keepsCachedMediaWhenSurroundSoundComesAndGoes() {
         assertTrue(Hls.continues(FakeHlsServer.MASTER, FakeHlsServer.SURROUND_MASTER))
         assertTrue(Hls.continues(FakeHlsServer.SURROUND_MASTER, FakeHlsServer.MASTER))

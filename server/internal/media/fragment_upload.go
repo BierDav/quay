@@ -42,6 +42,25 @@ type fragmentCheckpoint struct {
 	Master      string
 	Media       map[string]fragmentPlaylist
 	Bytes       int64
+	// FallbackDeferred says that a worker goes on with the small rendition
+	// (see deferFallback). What Media has of it is not kept up to date.
+	FallbackDeferred bool
+	// FrameRate is what FFmpeg took the source's for when it began the small
+	// rendition. Its guess can change from batch to batch, and x264 writes it
+	// into the stream's configuration.
+	FrameRate string
+	// Finished is set once the upload is complete and only the small rendition
+	// is missing.
+	Finished *sqlcgen.FinishPackagedVideoParams
+}
+
+// measureMaster has the master playlist state what the renditions take.
+func (cp *fragmentCheckpoint) measureMaster() {
+	peaks := make(map[string]int64, len(cp.Media))
+	for name, media := range cp.Media {
+		peaks[name] = media.peak()
+	}
+	cp.Master = string(withPeaks([]byte(cp.Master), peaks))
 }
 
 // An existing playlist fixes the dimensions, including checkpoints from
@@ -130,12 +149,19 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 		if err != nil {
 			return err
 		}
-		if end == video.SizeBytes {
+		complete := end == video.SizeBytes
+		if complete && !checkpoint.FallbackDeferred {
 			if finishErr := s.finishFragmentPackage(ctx, q, video, out, checkpoint); finishErr != nil {
 				return finishErr
 			}
 			video, err = q.GetVideo(ctx, video.ID)
 			return err
+		}
+		if complete {
+			checkpoint.Finished = &out
+		}
+		if deferErr := deferFallback(ctx, q, video.ID, &checkpoint); deferErr != nil {
+			return deferErr
 		}
 		payload, err := json.Marshal(checkpoint)
 		if err != nil {
@@ -144,7 +170,11 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 		if saveErr := q.SaveFragmentCheckpoint(ctx, sqlcgen.SaveFragmentCheckpointParams{VideoID: video.ID, Checkpoint: payload}); saveErr != nil {
 			return saveErr
 		}
-		video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: video.ID, ReceivedBytes: end})
+		if complete {
+			video, err = q.CompleteFragmentUpload(ctx, video.ID)
+		} else {
+			video, err = q.RaiseUploadOffset(ctx, sqlcgen.RaiseUploadOffsetParams{ID: video.ID, ReceivedBytes: end})
+		}
 		if err != nil || checkpoint.Media == nil {
 			return err
 		}
@@ -154,54 +184,97 @@ func (s *Service) appendFragments(ctx context.Context, video sqlcgen.Video, offs
 	return video, err
 }
 
+// fragmentBatch is what FFmpeg made of a batch, in a directory of its own.
+type fragmentBatch struct {
+	out      sqlcgen.FinishPackagedVideoParams
+	audio    audioPlan
+	pictures pictureTimes
+	// fallback batches hold only the small rendition, made from the main one.
+	// restarts is set where the main playlist has a discontinuity.
+	fallback, restarts bool
+}
+
 func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int64, source func() io.Reader, checkpoint *fragmentCheckpoint) (sqlcgen.FinishPackagedVideoParams, error) {
-	var out sqlcgen.FinishPackagedVideoParams
+	return s.packageBatch(ctx, id, s.FragmentScratch, fmt.Sprintf("part-%d", offset), checkpoint, func(dir string) (fragmentBatch, error) {
+		return remuxFragments(ctx, dir, source, checkpoint)
+	})
+}
+
+// remuxFragments makes a batch of every rendition, except of the small one
+// once that is deferred.
+func remuxFragments(ctx context.Context, dir string, source func() io.Reader, checkpoint *fragmentCheckpoint) (fragmentBatch, error) {
+	var batch fragmentBatch
 	probe, err := probeMedia(ctx, fragmentedInput, source())
 	if err != nil {
-		return out, err
+		return batch, err
 	}
 	for _, stream := range probe.Streams {
 		if stream.Type == "subtitle" {
-			return out, errors.Join(ErrUploadInput, errors.New("fragmented uploads do not support subtitle tracks"))
+			return batch, errors.Join(ErrUploadInput, errors.New("fragmented uploads do not support subtitle tracks"))
 		}
 	}
-	dir, err := os.MkdirTemp(s.FragmentScratch, "quay-fragments-")
-	if err != nil {
-		return out, err
+	if batch.pictures, err = probePictures(ctx, fragmentedInput, source(), 0); err != nil {
+		return batch, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
 	// A partial probe reports the end timestamp of this batch, not the
 	// duration of the entire upload. The final package uses its playlist.
 	probe.Format.Duration = ""
 	checkpoint.decideCrop(ctx, probe, source)
 	// Every batch makes the renditions the published master playlist lists.
-	audio := slices.Clone(checkpoint.Audio)
-	if audio == nil {
-		audio = planAudio(probe, checkpoint.Media == nil)
+	batch.audio = slices.Clone(checkpoint.Audio)
+	if batch.audio == nil {
+		batch.audio = planAudio(probe, checkpoint.Media == nil)
 	}
-	if alignErr := checkpoint.alignAudio(ctx, audio, source); alignErr != nil {
-		return out, alignErr
+	if err = checkpoint.alignAudio(ctx, batch.audio, source); err != nil {
+		return batch, err
 	}
-	if remuxErr := remuxSource(ctx, dir, fragmentedInput, source(), probe, audio, &out, checkpoint.Crop, nil, nil); remuxErr != nil {
-		return out, remuxErr
+	if !checkpoint.FallbackDeferred {
+		checkpoint.FrameRate = probe.guessedFrameRate()
 	}
+	if err = remuxSource(ctx, dir, fragmentedInput, source(), probe, batch.audio, &batch.out, checkpoint.Crop, nil, nil, checkpoint.FallbackDeferred); err != nil {
+		return batch, err
+	}
+	return batch, nil
+}
+
+// packageBatch has encode make a batch in a scratch directory, stores its
+// files under names that begin with part, and adds them to the checkpoint.
+func (s *Service) packageBatch(
+	ctx context.Context, id uuid.UUID, scratch, part string, checkpoint *fragmentCheckpoint, encode func(dir string) (fragmentBatch, error),
+) (sqlcgen.FinishPackagedVideoParams, error) {
+	var out sqlcgen.FinishPackagedVideoParams
+	dir, err := os.MkdirTemp(scratch, "quay-fragments-")
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	batch, err := encode(dir)
+	if err != nil {
+		return out, err
+	}
+	out = batch.out
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return out, err
 	}
 	defer func() { _ = root.Close() }()
-	master, err := root.ReadFile("master.m3u8")
-	if err != nil {
-		return out, err
-	}
 	if checkpoint.Media == nil {
-		checkpoint.Master, checkpoint.Audio = string(master), audio
+		master, readErr := root.ReadFile("master.m3u8")
+		if readErr != nil {
+			return out, readErr
+		}
+		checkpoint.Master, checkpoint.Audio = string(master), batch.audio
 		checkpoint.Media = make(map[string]fragmentPlaylist)
 	}
 	prefix := fragmentPrefix(id)
 	names := make(map[string]string)
 	sizes := make(map[string]int64)
 	playlists := masterPlaylists(checkpoint.Master)
+	if batch.fallback {
+		playlists = []string{"fallback.m3u8"}
+	} else if checkpoint.FallbackDeferred {
+		playlists = slices.DeleteFunc(playlists, func(name string) bool { return name == "fallback.m3u8" })
+	}
 	// All renditions must agree on discontinuity boundaries. An older checkpoint
 	// has no init identity, so it starts a new sequence once on upgrade.
 	reuseInit := len(checkpoint.Media) != 0
@@ -231,10 +304,24 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 			reuseInit = false
 		}
 	}
+	discontinuity := !reuseInit
+	if batch.fallback {
+		// The main playlist is already published.
+		reuseInit, discontinuity = reuseInit && !batch.restarts, batch.restarts
+	}
 	for _, playlist := range playlists {
 		current := batches[playlist]
 		files, tracks := current.files, current.ranges
 		previous := checkpoint.Media[playlist]
+		init, readErr := root.ReadFile(files[0])
+		if readErr != nil {
+			return out, readErr
+		}
+		timescales, scaleErr := trackTimescales(init)
+		if scaleErr != nil {
+			return out, scaleErr
+		}
+		lead := previous.Lead
 		shifts := make(map[uint32]int64, len(tracks))
 		ends := make(map[uint32]int64, len(tracks))
 		for id, track := range tracks {
@@ -245,6 +332,10 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 					return out, errFragmentTimeline
 				}
 				shift = end - track.First
+			}
+			if id == pictureTrack && (playlist == "main.m3u8" || playlist == "fallback.m3u8") {
+				placed, ahead := batch.pictures.place(previous, track, float64(timescales[id]))
+				shift, lead = placed, &ahead
 			}
 			shifts[id] = shift
 			ends[id] = track.End + shift
@@ -262,7 +353,7 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 				names[name] = previous.InitName
 				continue
 			}
-			stored := fmt.Sprintf("part-%d-%s", offset, name)
+			stored := part + "-" + name
 			content, readErr := root.ReadFile(name)
 			if readErr != nil {
 				return out, readErr
@@ -280,22 +371,17 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 			sizes[stored] = size
 			checkpoint.Bytes += size
 		}
-		// Measured in the batch's own timeline, like tracks: the files as FFmpeg wrote them.
-		measure := func(name string) (float64, error) {
-			if name != files[len(files)-1] {
-				return 0, errors.New("only a batch's last segment can lack a length")
-			}
-			init, readErr := root.ReadFile(files[0])
-			if readErr != nil {
-				return 0, readErr
-			}
-			segment, readErr := root.ReadFile(name)
-			if readErr != nil {
-				return 0, readErr
-			}
-			return trailingFragmentSeconds(init, segment, tracks)
+		// Until where the next batch begins, from where the one before ended.
+		// Every rendition's first track is the one it is for.
+		begin, continued := previous.DecodeEnds[1]
+		if !continued {
+			begin = tracks[1].First
 		}
-		next, err := previous.appendBatch(current.text, names, reuseInit, measure)
+		text, err := lasting(current.text, float64(ends[1]-begin)/float64(timescales[1]))
+		if err != nil {
+			return out, fmt.Errorf("%s: %w", playlist, err)
+		}
+		next, err := previous.appendBatch(text, names, reuseInit, discontinuity)
 		if err != nil {
 			return out, err
 		}
@@ -308,15 +394,12 @@ func (s *Service) packageFragments(ctx context.Context, id uuid.UUID, offset int
 		}
 		next.Sequence = sequence
 		next.DecodeEnds = ends
+		next.Lead = lead
 		next.InitID = current.identity
 		next.InitName = names[files[0]]
 		checkpoint.Media[playlist] = next
 	}
-	peaks := make(map[string]int64, len(checkpoint.Media))
-	for name, media := range checkpoint.Media {
-		peaks[name] = media.peak()
-	}
-	checkpoint.Master = string(withPeaks([]byte(checkpoint.Master), peaks))
+	checkpoint.measureMaster()
 	if checkpoint.Media["main.m3u8"].Seconds <= 0 {
 		return out, errors.New("fragment batch produced no playable video")
 	}
