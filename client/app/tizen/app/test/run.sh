@@ -14,6 +14,8 @@ if [ "$rid" = linux-armel ]; then
   chmod +x qemu-arm; QEMU=$(realpath qemu-arm); export QEMU
   run() { timeout 2400 "$host" "${TIZEN_ROOT:-/tmp/tizen9}" "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 else
+  # Without a GPU, the pictures for replays take longer than the app has patience for. Under QEMU it gives up on them, as it should.
+  export QUAY_PICTURE_LIMIT_MS=2000
   # The TV's .NET, if it is there.
   run() { DOTNET_ROLL_FORWARD=${QUAY_ROLL_FORWARD:-LatestPatch} timeout 300 dotnet "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 fi
