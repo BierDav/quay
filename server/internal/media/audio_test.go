@@ -562,7 +562,7 @@ func TestTrimmingKeepsSurroundSound(t *testing.T) {
 	scratch := t.TempDir()
 	joined := filepath.Join(scratch, "joined.mkv")
 	video := sqlcgen.Video{S3Prefix: &prefix, Audio: out.Audio, Subtitles: out.Subtitles}
-	if err := service.joinPackage(ctx, video, scratch, joined); err != nil {
+	if _, err := service.joinPackage(ctx, video, scratch, joined); err != nil {
 		t.Fatal(err)
 	}
 	again, repackaged, _, _ := packageLocal(ctx, t, joined)

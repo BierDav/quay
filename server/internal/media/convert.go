@@ -141,7 +141,8 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 	encodeCtx, cancel := context.WithTimeout(ctx, encodingTimeout)
 	defer cancel()
 	source := filepath.Join(dir, "source.mkv")
-	if err = s.joinPackage(encodeCtx, video, dir, source); err != nil {
+	pictureBytes, err := s.joinPackage(encodeCtx, video, dir, source)
+	if err != nil {
 		return err
 	}
 	probe, err := probeSource(encodeCtx, sourceInput(source, true))
@@ -150,7 +151,7 @@ func (s *Service) convertVideo(ctx context.Context, scratch string, id, lease uu
 	}
 	packageDir := filepath.Join(dir, "package")
 	out := sqlcgen.FinishPackagedVideoParams{ID: id}
-	plan, err := s.encodeHEVC(encodeCtx, packageDir, source, probe, &out, logger)
+	plan, err := s.encodeHEVC(encodeCtx, packageDir, source, probe, pictureBytes, &out, logger)
 	if err != nil {
 		return err
 	}
@@ -310,7 +311,7 @@ type hevcRendition struct {
 // hevcPlan says how a source becomes HEVC. Its picture has ten bits when the
 // source has more than eight, which keeps HDR what it is.
 type hevcPlan struct {
-	// main is the full picture, or nil to copy a source that is HEVC already.
+	// main is the full picture, or nil to copy the source's.
 	main *hevcRendition
 	// fallback is the small rendition for weak connections. Players do not
 	// switch between codecs, nor between HDR and SDR, so it has those of main.
@@ -323,10 +324,14 @@ const (
 	fullHDBitrate = 3_500_000
 	// HEVC looks as good as H.264 with about this share of its bitrate.
 	hevcShare = 0.65
+	// HEVC is copied unless it takes more than this many times what it would be
+	// encoded with: below that, encoding it again costs quality and saves little.
+	hevcExcess = 1.5
 )
 
-// planHEVC decides what to encode of a source with this picture.
-func planHEVC(probe probeResult, video *model.VideoInfo) hevcPlan {
+// planHEVC decides what to encode of a source with this picture, which takes
+// pictureBytes.
+func planHEVC(probe probeResult, video *model.VideoInfo, pictureBytes int64) hevcPlan {
 	plan := hevcPlan{tenBit: highBitDepth(sourcePixFmt(probe))}
 	var stream probeStream
 	for _, candidate := range probe.Streams {
@@ -342,12 +347,22 @@ func planHEVC(probe probeResult, video *model.VideoInfo) hevcPlan {
 		}
 		return int64(rate)
 	}
-	if video.Codec != "hevc" {
-		rate := bitrate(video, fullHDBitrate)
+	rate := bitrate(video, fullHDBitrate)
+	encode := video.Codec != "hevc"
+	if encode {
 		// More than the source's quality is not to be had.
 		if source, err := strconv.ParseFloat(probe.Format.BitRate, 64); err == nil && source > 0 {
 			rate = min(rate, int64(source*hevcShare))
 		}
+	} else if seconds, err := strconv.ParseFloat(probe.Format.Duration, 64); err == nil && seconds > 0 {
+		encode = float64(pictureBytes)*8/seconds > hevcExcess*float64(rate)
+		// Packages lose the mark of Dolby Vision. Its profile 5 names no transfer
+		// function, and would have wrong colours for good once encoded again.
+		if plan.tenBit && (stream.ColorTransfer == "" || stream.ColorTransfer == "unknown") {
+			encode = false
+		}
+	}
+	if encode {
 		plan.main = &hevcRendition{bitrate: max(rate, 300_000), video: &model.VideoInfo{Codec: "hevc", Width: video.Width, Height: video.Height}}
 	}
 	// Dolby Vision without a picture that plays as HDR10 (profile 5) has wrong
@@ -363,7 +378,7 @@ func planHEVC(probe probeResult, video *model.VideoInfo) hevcPlan {
 		Codec: "hevc", Width: max(2, int(float64(video.Width)*scale)&^1), Height: max(2, int(float64(video.Height)*scale)&^1),
 	}
 	// 1 Mbit/s for 1280×720.
-	rate := bitrate(small, 1_840_000)
+	rate = bitrate(small, 1_840_000)
 	if plan.main != nil {
 		rate = min(rate, plan.main.bitrate)
 	}
@@ -384,7 +399,7 @@ func frameRate(fraction string) float64 {
 
 // encodeHEVC packages source into dir as HLS with its picture in HEVC.
 func (s *Service) encodeHEVC(
-	ctx context.Context, dir, source string, probe probeResult, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger,
+	ctx context.Context, dir, source string, probe probeResult, pictureBytes int64, out *sqlcgen.FinishPackagedVideoParams, logger *slog.Logger,
 ) (hevcPlan, error) {
 	audio := planAudio(probe, true)
 	out.Audio = audio.tracks()
@@ -392,7 +407,7 @@ func (s *Service) encodeHEVC(
 	if out.Video == nil {
 		return hevcPlan{}, errors.New("source has no video stream")
 	}
-	plan := planHEVC(probe, out.Video)
+	plan := planHEVC(probe, out.Video, pictureBytes)
 	if plan.main == nil && plan.fallback == nil {
 		return plan, fmt.Errorf("%w: it is HEVC and cannot get a small rendition", errNothingToConvert)
 	}
