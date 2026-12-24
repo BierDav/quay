@@ -45,6 +45,7 @@ import quay.data.model.progressSlotId
 import quay.data.repository.ArtworkRepository
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -491,7 +492,7 @@ class ProfileSyncStoreIntegrationTest {
                     null
                 },
             )
-            val uploadedOps = mutableListOf<JsonObject>()
+            val uploadedOpIds = CopyOnWriteArrayList<String>()
             val syncStreamClient = newCheckpointSyncClient(
                 profileId,
                 expectedSlotId = progressSlotId(profileId, titleId, null),
@@ -500,7 +501,7 @@ class ProfileSyncStoreIntegrationTest {
             val mockEngine = MockEngine { request ->
                 val ops = Json.parseToJsonElement((request.body as TextContent).text)
                     .jsonObject.getValue("operations").jsonArray
-                ops.forEach { uploadedOps.add(it.jsonObject) }
+                ops.forEach { uploadedOpIds += it.jsonObject.getValue("opId").jsonPrimitive.content }
                 respond("", HttpStatusCode.NoContent, headersOf(HttpHeaders.ContentType, "application/json"))
             }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -549,7 +550,8 @@ class ProfileSyncStoreIntegrationTest {
                 val now = Instant.parse("2026-12-13T04:30:00Z")
                 host.progressRepository.saveProgress(profileId, titleId, null, 42.0, 600.0, false, now)
                 activeStore.uploadPending()
-                assertEquals(1, uploadedOps.size)
+                // The sync uploads what is queued too, and may send this operation at the same time.
+                assertEquals(1, uploadedOpIds.distinct().size)
             } finally {
                 host.close()
                 syncStreamClient.close()
