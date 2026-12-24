@@ -635,5 +635,6 @@ files of each run.
    seconds without progress Quay opens the stream anew, which doesn't make it choose the smaller one. If it happens on a TV, the host
    can hold the player to 720p with TizenFX's `Player.AdaptiveVariants.SetMaxLimit(bandwidth, width, height)`.
 2. **Quay Connect,** so that a phone can operate the TV.
-3. **Reports to Sentry** ([telemetry.md](telemetry.md#samsung-tv-app)) have only met a fake Sentry. Missing are crashes outside .NET and null
-   dereferences on a TV, which end the app before any of its code runs.
+3. **Reports to Sentry** ([telemetry.md](telemetry.md#samsung-tv-app)): one from the same code on a Mac arrived in a real Sentry, without
+   the secrets and the name in it. Still to try is one from a TV: its own library has only met a fake Sentry, under QEMU. Missing are crashes
+   outside .NET and null dereferences on a TV, which end the app before any of its code runs.
