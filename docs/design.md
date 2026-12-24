@@ -349,13 +349,19 @@ it was made:
   a film of 5. The full picture always states more than the small rendition,
   since downloads and some players take the highest for the best.
 - **`AVERAGE-BANDWIDTH`** is the average segment bit rate, under the same rule.
-  Once hls.js has two segments buffered, it goes by this one. Without it, a
-  film of 6 Mbit/s with scenes at 17 stayed on 720p even at 25 Mbit/s. On a
-  connection between the two rates, hls.js can now ask for a segment of 8 to
-  10 s with a few seconds buffered, and stall. ExoPlayer goes by the peak
-  alone, as does AVPlayer's limit (`preferredPeakBitRate`). While a worker
-  still makes a package, it states only `BANDWIDTH`, an estimate from the size
-  of the source.
+  Without it, hls.js goes by the peak, and a film of 6 Mbit/s with scenes at 17
+  stayed on 720p even at 25 Mbit/s. ExoPlayer goes by the peak alone, as does
+  AVPlayer's limit (`preferredPeakBitRate`). While a worker still makes a
+  package, it states only `BANDWIDTH`, an estimate from the size of the source.
+
+hls.js goes by the average once twice the last segment is buffered. After one of
+720p that is 4 s, but one of the full picture can last 10 s and take longer than
+that to load, so films stalled at 10 to 12 Mbit/s. In the browser app
+(`surround.mjs`), it goes by the peak until 20 of the 30 s it loads ahead are
+there. Buffer and bandwidth count in seconds of the film there, as hls.js leaves
+out that double speed takes twice the bandwidth. A browser whose buffer can't
+hold 20 s of a demanding scene keeps to the peak after it. A resolution chosen
+by hand isn't affected.
 
 The `all` worker goes once through every ready video, the one played last
 first, and keeps the playlist it measured in `video_masters`, where playback

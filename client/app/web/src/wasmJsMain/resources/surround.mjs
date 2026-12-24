@@ -10,6 +10,8 @@ const BANDWIDTH = 'quay.stream-bandwidth';
 const TYPES = ['audio/mp4; codecs="ec-3"', 'audio/mp4; codecs="ac-3"'];
 /** Seconds without a picture that hls.js skips by itself. */
 const GAP = 0.5;
+/** Seconds of the film that must be buffered before hls.js goes by average bandwidths. It loads 30 ahead in 1080p. */
+const AMPLE = 20;
 
 let following = null;
 /** The browser said it plays surround sound, and then did not. */
@@ -81,6 +83,24 @@ export function follow() {
                     const surround = hls.url?.includes('surround=');
                     if (data.fatal && data.type === Hls.ErrorTypes.MEDIA_ERROR && surround) failed = true;
                 });
+            }
+
+            /**
+             * Picks a level by its peak bandwidth until AMPLE seconds are buffered, and only then by its average.
+             * hls.js does so once twice the last segment is buffered, unless it may stall for a moment (`stall`, in
+             * seconds). That is 4 seconds after a 720p segment, but one of the full picture can last 10 and take longer
+             * to load.
+             *
+             * Buffer and bandwidth count in seconds of the film here, as hls.js leaves out that a film played faster
+             * takes more bandwidth: double speed is like normal speed on half the connection.
+             *
+             * This is not part of hls.js's API: compare it with the source of a new version before changing to that.
+             */
+            findBestLevel(bandwidth, lowest, highest, buffered, stall, ...factors) {
+                const speed = this.hls?.media?.playbackRate || 1;
+                const ahead = buffered * speed;
+                const wait = stall * speed || (ahead < AMPLE ? 0.001 : 0);
+                return super.findBestLevel(bandwidth / speed, lowest, highest, ahead, wait, ...factors);
             }
         };
     }, () => {
