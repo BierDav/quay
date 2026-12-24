@@ -21,6 +21,7 @@ internal sealed class Program : NUIApplication
     {
         base.OnCreate();
         var window = Window.Default;
+        Crashes.Watch(Current.DirectoryInfo.Data);
         try
         {
             NativeLibraries.Install();
@@ -40,6 +41,7 @@ internal sealed class Program : NUIApplication
         catch (Exception e)
         {
             Log.Error(e.ToString());
+            Crashes.Keep(e);
             Say($"{e.GetType().Name}: {e.Message}");
             string? down = null;
             window.KeyEvent += (_, k) =>

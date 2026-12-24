@@ -18,12 +18,14 @@ private const val LOGGED_CALLS = 12
  * @param pages gets the function to call with an error that no call of the host sees, from any thread
  * @param sorry gets the error, and the function that shows [pages] again
  * @param heard gets every event of the app, whatever shows
+ * @param report gets every error, on the thread it happened on
  */
 class GuardedContent(
     private val host: SceneHost,
     private val pages: (failed: (Throwable) -> Unit) -> SkiaContent,
     private val sorry: (error: Throwable, again: () -> Unit) -> SkiaContent,
     private val heard: (event: Int) -> Unit = {},
+    private val report: (Throwable) -> Unit = {},
 ) : SkiaContent {
     private var width = 0
     private var height = 0
@@ -52,6 +54,7 @@ class GuardedContent(
     }
 
     private fun fail(error: Throwable) {
+        report(error)
         if (failure != null) return
         failure = error
         // Without the message, which may have an address in it.
@@ -67,6 +70,7 @@ class GuardedContent(
     ) {
         if (apologized) {
             gaveUp = true
+            report(e)
             throw e
         }
         fail(e)
@@ -80,6 +84,7 @@ class GuardedContent(
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Throwable,
         ) {
+            report(e)
             host.log(LOG_ERROR, "quay: ${e::class.simpleName} while closing what failed")
         }
         shown = null

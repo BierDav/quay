@@ -8,6 +8,8 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The TV host's, which can only be compiled for a TV. -->
+    <Compile Include="../../../app/host/Crashes.cs" LinkBase="Host" />
     <ProjectReference Include="../../../clrLib/tests/FakeSync/FakeSync.csproj" />
   </ItemGroup>
 </Project>

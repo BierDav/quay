@@ -14,7 +14,7 @@ to another server stops reporting to the first one's Sentry at once.
 | Variable | Reports |
 | --- | --- |
 | `QUAY_SENTRY_DSN` | errors of the server and workers (set it on both) |
-| `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN` | the apps (set them on the server). `TIZEN` is the app for Samsung TVs, which does not report yet |
+| `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN` | the apps (set them on the server). `TIZEN` is the app for Samsung TVs |
 | `QUAY_SENTRY_ENVIRONMENT` | the environment they all report as; `production` by default. Development builds of the apps say `development` |
 
 Each is a project's public DSN. The Sentry needs session replay and application
@@ -54,6 +54,29 @@ that stopped the stream; the player then retries on its own.
 
 Android times playback on a Cast device too. The browser and the Mac don't: there
 the receiver plays on its own.
+
+## Samsung TV app
+
+Sentry has no SDK that runs in it, so it has a small one of its own
+(`client/app/tizen/clrMain/kotlin/quay/tizen/telemetry`). It sends the playback
+metrics and issues above, and errors:
+
+- **An error in a page or in the background**, after which the app goes on
+  (level `error`; the mechanism says what caught it).
+- **One that ends the app** (level `fatal`): it is written down first and sent
+  by the next start. That also holds for the TV host, which has a .NET of its
+  own. A crash outside .NET, and on a TV a null dereference in the library,
+  leaves nothing yet.
+
+Reports go through files in the app's data folder: at most 40 of up to 32 KB,
+the oldest go first and errors last. The first is sent 20 seconds after the
+start, and after a failure the next try comes 10 minutes later. An error is
+reported once per run, by its type and place, and at most 20 are. The folder
+exists only while the server names a Sentry project for the TV; without it
+nothing is kept.
+
+The release is `quay-tv@` and the app's version. There are no replays, and the
+TV's name and model are left out.
 
 ## Server
 

@@ -1,0 +1,57 @@
+package quay.tizen.telemetry
+
+import System.IO.File
+import System.IO.Path
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import quay.telemetry.TelemetryAccount
+import quay.telemetry.TelemetryApp
+import quay.telemetry.TelemetrySetup
+import quay.telemetry.TelemetryStore
+import quay.tizen.auth.TizenAuthState
+import quay.tizen.auth.replacePrivately
+
+/**
+ * The TV app's reports: what the shared code tells `Telemetry`, and errors. As in the other apps the Quay server names the Sentry
+ * project; without one, nothing is collected. docs/telemetry.md
+ */
+class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times: SendTimes = SendTimes()) {
+    @Volatile
+    private var reporter: SentryReporter? = null
+    private val setup = TelemetrySetup(TelemetryApp.TIZEN, FileTelemetryStore(data)) { config ->
+        SentryReporter(config, version, tizenVersion(), Path.Combine(data, "reports"), scope, times).also { reporter = it }
+    }
+
+    /** Reports as the server last said, from the app's first moment on. Needs no network. */
+    fun startSaved() = setup.startSaved()
+
+    /** Asks the server of whoever is signed in, for as long as the app runs. */
+    suspend fun follow(states: Flow<TizenAuthState>) = setup.follow(
+        states.map { state -> (state as? TizenAuthState.SignedIn)?.let { TelemetryAccount(it.server, it.store.profileId.value, it.name) } },
+    )
+
+    /** Something caught [error], and the app goes on. [how] names what did. */
+    fun failed(error: Throwable, how: String) = reporter?.failed(error, how) ?: Unit
+
+    /** Nothing caught [error], and the app ends when this returns. */
+    fun crashed(error: Throwable) = reporter?.failed(error, how = null) ?: Unit
+}
+
+private class FileTelemetryStore(data: String) : TelemetryStore {
+    private val file = Path.Combine(data, "telemetry.json")
+
+    override var saved: String?
+        get() = runCatching { if (File.Exists(file)) File.ReadAllText(file) else null }.getOrNull()
+        set(value) {
+            runCatching { if (value == null) File.Delete(file) else replacePrivately(file, value) }
+        }
+}
+
+/** Such as "9.0"; null if the TV doesn't say. */
+private fun tizenVersion(): String? = runCatching {
+    // In a variable: DotKt can't use a string right from .NET as a CharSequence.
+    val text: String = File.ReadAllText("/etc/tizen-release")
+    Regex("""\d+(\.\d+)+""").find(text)?.value
+}.getOrNull()

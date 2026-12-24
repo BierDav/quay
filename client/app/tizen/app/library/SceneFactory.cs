@@ -18,6 +18,8 @@ static class SceneFactory
         if (first)
         {
             AppDomain.CurrentDomain.FirstChanceException += Tell;
+            // Not a null dereference on a TV, which ends the app without another call.
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) QuaySceneKt.reportCrash(x); };
             UseLanguage(environment.locale);
             Tls.Prepare(environment.dataDir, m => environment.host.log(1, m));
         }

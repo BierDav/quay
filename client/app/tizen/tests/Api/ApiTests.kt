@@ -68,6 +68,7 @@ fun main() {
     connectTests()
     tizenAuthTests()
     syncTests()
+    telemetryTests()
     finish()
 }
 
