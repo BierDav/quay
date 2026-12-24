@@ -31,7 +31,7 @@ private val PATIENCE = 30.seconds
 
 /** When reports are sent. */
 class SendTimes(
-    /** From the app's start on, which has better things to do. */
+    /** From the app's start on, which has better things to do. Only what ended the app last time doesn't wait: it may end soon again. */
     val first: Duration = 20.seconds,
     /** After Sentry didn't take one. */
     val again: Duration = 10.minutes,
@@ -39,21 +39,23 @@ class SendTimes(
 
 /**
  * Reports to the Sentry project of [config]: Sentry has no SDK that runs here. All of it goes through files in [folder] and is sent
- * later, one after the other, so that no caller waits for the network, and what Sentry didn't get is sent another time.
+ * later, one after the other, so that no caller waits for the network, and what Sentry didn't get is sent another time. Whatever goes
+ * wrong with a report, no caller hears of it and the next one is sent.
  */
 internal class SentryReporter(
     config: TelemetryConfig,
     private val version: String,
     system: String?,
     folder: String,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val times: SendTimes,
+    private val onClose: (SentryReporter) -> Unit,
 ) : TelemetrySink {
     private val address = SentryAddress(config.dsn)
     private val envelopes = SentryEnvelopes(config, version, system)
-    private val queue = ReportQueue(folder)
+    private val queue = ReportQueue(folder, config.dsn)
 
-    /** Reports to be written, by the thread that sends them. */
+    /** Reports to be written, off the caller's thread. */
     private val toWrite = Channel<() -> String>(WAITING, BufferOverflow.DROP_OLDEST)
     private val toSend = Channel<Unit>(Channel.CONFLATED)
     private val told = HashSet<String>()
@@ -67,23 +69,29 @@ internal class SentryReporter(
     }
 
     private val writing = scope.launch {
-        queue.takeHostCrash()?.let { lines ->
-            val at = DateTimeOffset.FromUnixTimeMilliseconds(lines[0].toLongOrNull() ?: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
-            val calls = lines.drop(ReportQueue.HOST_LINES).map { it.trim() }.filter { it.startsWith("at ") }
-            queue.add(envelopes.failure(at, listOf(ReportedException(lines[1], lines[2], calls)), how = null, account = null), error = true)
-            toSend.trySend(Unit)
-        }
         for (report in toWrite) {
-            queue.add(report(), error = false)
-            toSend.trySend(Unit)
+            whateverHappens {
+                queue.add(report(), ReportKind.PLAYBACK)
+                toSend.trySend(Unit)
+            }
         }
     }
 
     private val sending = scope.launch {
+        whateverHappens { queue.takeHostCrash()?.let(::keepHostCrash) }
+        send(queue.all(ReportKind.FATAL))
         delay(times.first)
         for (go in toSend) {
-            while (!sendAll()) delay(times.again)
+            while (!send(queue.all())) delay(times.again)
         }
+    }
+
+    private fun keepHostCrash(lines: List<String>) {
+        val now = DateTimeOffset.UtcNow
+        val written = lines[0].toLongOrNull()?.takeIf { it in 0..now.ToUnixTimeMilliseconds() } ?: now.ToUnixTimeMilliseconds()
+        val calls = lines.drop(HOST_LINES).map { it.trim() }.filter { it.startsWith("at ") }
+        val error = ReportedException(lines[1], lines.getOrNull(2).orEmpty(), calls)
+        queue.add(envelopes.failure(DateTimeOffset.FromUnixTimeMilliseconds(written), listOf(error), how = null, account = null), ReportKind.FATAL)
     }
 
     override fun distribution(name: String, value: Double, unit: String, attributes: Map<String, Any>) {
@@ -99,19 +107,24 @@ internal class SentryReporter(
     }
 
     /**
-     * Keeps [error] before it returns, because the app may end next. Each once, by its type and place.
+     * Keeps [error] before it returns, because the app may end next. One that something caught is kept once, by its type and place, and
+     * only so many are; one that ends the app always is.
      *
      * @param how what caught it, or null if nothing did and it ends the app
      */
-    fun failed(error: Throwable, how: String?) {
+    fun failed(error: Throwable, how: String?) = whateverHappens {
         val chain = reported(error)
-        val place = chain.joinToString("\n") { it.type + it.calls.firstOrNull() }
-        if (!isNew(place)) return
-        queue.add(envelopes.failure(DateTimeOffset.UtcNow, chain, how, account), error = true)
-        toSend.trySend(Unit)
+        if (how == null || isNew(chain)) {
+            queue.add(envelopes.failure(DateTimeOffset.UtcNow, chain, how, account), if (how == null) ReportKind.FATAL else ReportKind.ERROR)
+            toSend.trySend(Unit)
+        }
     }
 
-    private fun isNew(place: String): Boolean {
+    /** The place is the last call, and the last one of Quay's: many errors come from the same few functions of a library. */
+    private fun isNew(chain: List<ReportedException>): Boolean {
+        val place = chain.joinToString("\n") { error ->
+            listOf(error.type, error.calls.firstOrNull(), error.calls.firstOrNull { it.startsWith("at quay.") }).joinToString(" ")
+        }
         Monitor.Enter(told)
         try {
             return told.size < MAX_FAILURES && told.add(place)
@@ -126,20 +139,22 @@ internal class SentryReporter(
 
     /** What wasn't sent is forgotten: the user moved to another server, or this one doesn't want reports any more. */
     override fun close() {
+        onClose(this)
         writing.cancel()
         sending.cancel()
         queue.close()
     }
 
-    /** Whether Sentry can be asked again at once; not when it can't be reached or has enough for now. */
-    private suspend fun sendAll(): Boolean {
-        val files = queue.all()
+    /** Sends [files]. Whether Sentry can be asked again at once; not when it can't be reached or has enough for now. */
+    private suspend fun send(files: List<String>): Boolean {
         if (files.isEmpty()) return true
-        val client = HttpClient { expectSuccess = false }
+        var client: HttpClient? = null
         try {
+            val sentry = HttpClient { expectSuccess = false }
+            client = sentry
             for (file in files) {
                 val report = queue.read(file) ?: continue
-                val status = withTimeout(PATIENCE) { client.send(report) }
+                val status = withTimeout(PATIENCE) { sentry.send(report) }
                 if (status == TOO_MANY || status >= SERVER_ERROR) return false
                 // Also what it refuses: it would every time.
                 queue.remove(file)
@@ -152,17 +167,31 @@ internal class SentryReporter(
             currentCoroutineContext().ensureActive()
             return false
         } finally {
-            client.close()
+            client?.close()
         }
     }
 
     private suspend fun HttpClient.send(report: String): Int = post(address.url) {
         header("X-Sentry-Auth", "Sentry sentry_version=7, sentry_client=quay.tizen/$version, sentry_key=${address.key}")
-        setBody(TextContent(report, ContentType("application", "x-sentry-envelope")))
+        setBody(TextContent(envelopes.sentNow(report), ContentType("application", "x-sentry-envelope")))
     }.status.value
+
+    /** An error in the reports themselves must not end the app, nor the reports to come. */
+    private inline fun whateverHappens(action: () -> Unit) {
+        try {
+            action()
+        } catch (
+            @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Throwable,
+        ) {
+            // Nobody to tell.
+        }
+    }
 
     private companion object {
         const val TOO_MANY = 429
         const val SERVER_ERROR = 500
+
+        /** The time, the type and the message. */
+        const val HOST_LINES = 3
     }
 }

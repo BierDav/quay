@@ -22,14 +22,15 @@ class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times
     private var reporter: SentryReporter? = null
     private val folder = Path.Combine(data, "reports")
     private val setup = TelemetrySetup(TelemetryApp.TIZEN, FileTelemetryStore(data)) { config ->
-        SentryReporter(config, version, tizenVersion(), folder, scope, times).also { reporter = it }
+        SentryReporter(config, version, tizenVersion(), folder, scope, times, onClose = { if (reporter === it) reporter = null })
+            .also { reporter = it }
     }
 
     /** Reports as the server last said, from the app's first moment on. Needs no network. */
     fun startSaved() {
         setup.startSaved()
         // The app may have ended between making the folder and saving what for.
-        if (reporter == null) ReportQueue(folder).close()
+        if (reporter == null) runCatching { ReportQueue.forget(folder) }
     }
 
     /** Asks the server of whoever is signed in, for as long as the app runs. */

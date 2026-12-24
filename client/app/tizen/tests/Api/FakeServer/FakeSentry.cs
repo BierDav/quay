@@ -16,6 +16,8 @@ public sealed class FakeSentry : IDisposable
     /// <summary>What a request for envelopes gets; one with another status than 200 isn't kept.</summary>
     public int Status { get; set; } = 200;
 
+    public int Port { get; }
+
     public string Dsn { get; }
 
     /// <summary>All requests, also refused ones.</summary>
@@ -24,12 +26,17 @@ public sealed class FakeSentry : IDisposable
     /// <summary>What was wrong with a request, or null.</summary>
     public string Problem { get; private set; }
 
-    public FakeSentry()
+    /// <param name="port">Where it is; 0 for any free one.</param>
+    public FakeSentry(int port)
     {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
+        if (port == 0)
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+        }
+        Port = port;
         Dsn = $"http://key@127.0.0.1:{port}/7";
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
@@ -48,6 +55,35 @@ public sealed class FakeSentry : IDisposable
         Host.Crashes.Watch(data);
         try { throw new InvalidOperationException("no window\nhere"); }
         catch (InvalidOperationException e) { Host.Crashes.Keep(e); }
+    }
+
+    /// <summary>
+    /// Runs this program again with <paramref name="arguments"/> until it ends, and returns whether it ended by itself with 0. What
+    /// it prints is kept back: an unhandled error looks like a failed test.
+    /// </summary>
+    public static bool RunAgain(params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardError = true, RedirectStandardOutput = true };
+        // On the .NET runtime the process is "dotnet", with the program as its first argument.
+        if (Path.GetFileNameWithoutExtension(start.FileName) == "dotnet") start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.OutputDataReceived += (_, _) => { };
+        process.ErrorDataReceived += (_, _) => { };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
+    /// <summary>Hears of what nothing catches as the TV's library does (UnhandledErrors.cs), then ends this process by such an error.</summary>
+    public static void EndByError(Action<Exception> report)
+    {
+        Library.UnhandledErrors.To(report);
+        var thread = new Thread(() => throw new InvalidOperationException("nobody catches this"));
+        thread.Start();
+        thread.Join();
+        Thread.Sleep(Timeout.Infinite); // The process ends meanwhile.
     }
 
     async Task Accept()
@@ -82,6 +118,7 @@ public sealed class FakeSentry : IDisposable
             var lines = body.Split('\n');
             if (lines.Length != 4 || lines[3] != "") return $"{lines.Length} lines";
             foreach (var line in lines[..3]) JsonNode.Parse(line)!.AsObject();
+            if (!DateTimeOffset.TryParse((string)JsonNode.Parse(lines[0])!["sent_at"], out _)) return "no sent_at: " + lines[0];
             return null;
         }
         catch (Exception e) { return e.Message; }

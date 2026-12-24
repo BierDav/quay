@@ -54,9 +54,11 @@ class GuardedContent(
     }
 
     private fun fail(error: Throwable) {
+        val first = failure == null
+        // Before the report: whatever becomes of that, the error page has to show.
+        if (first) failure = error
         report(error)
-        if (failure != null) return
-        failure = error
+        if (!first) return
         // Without the message, which may have an address in it.
         val calls = error.stackTraceToString().lines().map { it.trim() }.filter { it.startsWith("at ") }.take(LOGGED_CALLS)
         host.log(LOG_ERROR, "quay: stopped by ${error::class.simpleName}\n" + calls.joinToString("\n"))

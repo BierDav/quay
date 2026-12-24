@@ -79,13 +79,11 @@ private fun describe(error: Throwable): String {
 
 /** What lives as long as the process, whatever becomes of the window. */
 private class QuayApplication(env: SceneEnvironment) {
-    val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Default +
-            CoroutineExceptionHandler { _, e ->
-                host.log(LOG_ERROR, "quay: in the background: ${describe(e)}")
-                reports?.failed(e, how = "background")
-            },
-    )
+    private val failures = CoroutineExceptionHandler { _, e ->
+        host.log(LOG_ERROR, "quay: in the background: ${describe(e)}")
+        reports?.failed(e, how = "background")
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + failures)
     val telemetry: TizenTelemetry
 
     /** The scene that shows now; a closed one's ignores what it is told. */
@@ -104,7 +102,7 @@ private class QuayApplication(env: SceneEnvironment) {
         telemetry.startSaved()
         reports = telemetry
         TimeZone.useAsDefault(env.timeZone, env.utcOffsetMinutes)
-        val profiles = ActiveProfileHost()
+        val profiles = ActiveProfileHost(CoroutineScope(SupervisorJob() + Dispatchers.Default + failures))
         auth = TizenAuth(profiles, QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
         uiStates = FileUiStateStorage(data)
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))

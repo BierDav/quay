@@ -62,21 +62,37 @@ Sentry has no SDK that runs in it, so it has a small one of its own
 metrics and issues above, and errors:
 
 - **An error in a page or in the background**, after which the app goes on
-  (level `error`; the mechanism says what caught it).
-- **One that ends the app** (level `fatal`): it is written down first and sent
-  by the next start. That also holds for the TV host, which has a .NET of its
-  own. A crash outside .NET, and on a TV a null dereference in the library,
-  leaves nothing yet.
+  (level `error`; the mechanism says what caught it). It is reported once per
+  run, by its type and place, and at most 20 are.
+- **One that ends the app** (level `fatal`), always: it is written down first
+  and sent by the next start. That also holds for the TV host, which has a .NET
+  of its own.
 
-Reports go through files in the app's data folder: at most 40 of up to 32 KB,
-the oldest go first and errors last. The first is sent 20 seconds after the
-start, and after a failure the next try comes 10 minutes later. An error is
-reported once per run, by its type and place, and at most 20 are. The folder
-exists only while the server names a Sentry project for the TV; without it
-nothing is kept.
+Reports wait as files in the app's data folder, in a folder for the Sentry
+project they go to: at most 40 of up to 32 KB. When there are too many, playback
+goes first and what ended the app last. An error with a longer way to it has
+fewer calls. Sending starts 20 seconds after the start, except for what ended
+the app the last time, which goes at once: the app may end soon again. After a
+failure the next try comes 10 minutes later. The folder exists only while the
+server names a Sentry project for the TV; without it nothing is kept, and what
+waits for another project is deleted.
 
 The release is `quay-tv@` and the app's version. There are no replays, and the
 TV's name and model are left out.
+
+What it does not report:
+
+- a crash outside .NET, and on a TV a null dereference in the library: both end
+  the app before any of its code runs
+- errors that a library keeps to itself, such as those PowerSync only logs, and
+  those of a view model's own scope. Home's is the only one, and
+  `ReportingLibrary` reports what it reads; a new one needs the same
+- the last metric when the app ends in that moment, such as a stall of the film
+  that was playing: it is written down off the caller's thread
+
+An error is written to the TV's storage before the app goes on, on the thread it
+happened on, which can be the one that draws. A page with an error has stopped
+by then.
 
 ## Server
 
@@ -107,3 +123,7 @@ A stream's URL contains the token that opens it, and errors like to quote URLs.
 `redacted` takes these tokens and sign-in codes out of everything reported
 (`Redact.kt`, `telemetry.mjs`, `server/internal/telemetry`); change all three
 together.
+
+The TV app also takes the values of JSON keys such as `token`, `code`,
+`password` and `secret` out of an error's message, since exceptions may quote an
+answer (`SentryEnvelope.kt`).

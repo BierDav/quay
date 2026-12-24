@@ -4,13 +4,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Surface
+import quay.data.model.TitleId
+import quay.data.repository.LibraryRepository
 import quay.tizen.FailurePage
 import quay.tizen.QuayTizenRemote
 import quay.tizen.ReportFailure
+import quay.tizen.ReportingLibrary
 import quay.tizen.scene.GuardedContent
+import quay.ui.shared.home.HomeViewModel
 import tvscene.SceneEnvironment
 import tvscene.SceneGl
 import tvscene.SceneKey
@@ -40,6 +55,7 @@ private class Breaking(private val how: String) {
     val host = FakePlayer()
     var opened = 0
         private set
+    val reported = ArrayList<String>()
     private val environment = SceneEnvironment(host, NoGl, NoResources, 0L, 1920, 1080, 2f, null, null, "de-AT")
     private val surface = Surface.makeRasterN32Premul(1920, 1080)
     private val remote = QuayTizenRemote({ host.exit() }, { })
@@ -55,6 +71,7 @@ private class Breaking(private val how: String) {
             }
         },
         sorry = { error, again -> ComposeContent(environment) { FailurePage(remote, error.toString(), again) } },
+        report = { reported.add(it.message.orEmpty()) },
     )
 
     init {
@@ -86,25 +103,49 @@ private class Breaking(private val how: String) {
     fun close() = content.dispose()
 }
 
+private fun message(how: String) = "broken: $how"
+
 @Composable
 private fun Broken(how: String) {
     when (how) {
         "an effect" -> LaunchedEffect(Unit) {
             delay(50)
-            error("in an effect")
+            error(message(how))
         }
-        "composing" -> error("while composing")
-        "drawing" -> Box(Modifier.drawBehind { error("while drawing") })
+        "composing" -> error(message(how))
+        "drawing" -> Box(Modifier.drawBehind { error(message(how)) })
     }
+}
+
+/** A library that fails when it is read. */
+private object BrokenLibrary : LibraryRepository {
+    override fun watchLibrary() = flow<Nothing> { error("the library") }
+
+    override fun watchNewest(limit: Int) = flow<Nothing> { error("the newest") }
+
+    override fun watchTitle(titleId: TitleId) = flow<Nothing> { error("the title") }
+}
+
+/** Home's view model collects in a scope of its own, whose errors nobody would hear of. */
+private fun homesLibrary() = screen("an error while Home reads the library reaches the app") {
+    val heard = MutableStateFlow(emptyList<String>())
+    val app = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> heard.update { it + e.message.orEmpty() } })
+    val home = HomeViewModel(ReportingLibrary(BrokenLibrary, app))
+    val page = CoroutineScope(Dispatchers.Default).launch { home.newest.collect {} }
+    runBlocking { withTimeout(10_000) { heard.first { it.isNotEmpty() } } }
+    page.cancel()
+    expect(listOf("the newest"), heard.value, "errors")
 }
 
 /** An error in the pages must not leave a TV with a picture that no key does anything to. */
 internal fun failures(pictures: String) {
+    homesLibrary()
     for (how in listOf("an effect", "composing", "drawing")) {
         screen("after an error in $how the app says so, and opens again or leaves") {
             val tv = Breaking(how)
             try {
                 expect(true, tv.apologizes(), "the error page shows")
+                expect(listOf(message(how)), tv.reported.distinct(), "what is reported")
                 tv.save("$pictures/21-error.png")
                 tv.press(OK)
                 expect(2, tv.opened, "opened again")

@@ -21,14 +21,14 @@ internal sealed class Program : NUIApplication
     {
         base.OnCreate();
         var window = Window.Default;
-        Crashes.Watch(Current.DirectoryInfo.Data);
         try
         {
+            var directories = Current.DirectoryInfo;
+            Crashes.Watch(directories.Data);
             NativeLibraries.Install();
             _player = new AwakePlayer(new PlayerBridge(() => TizenMediaBackend.ForWindow(window), Log.Warn), new ScreenSaver().HoldOff);
             var textInput = new TextInput(() => new TizenTextField(window));
             var services = new SceneServices(_player, Exit, textInput);
-            var directories = Current.DirectoryInfo;
             var scene = _scene = new NativeScene(new Watched(services, Say), directories.Data.TrimEnd('/'), directories.Cache.TrimEnd('/'), Locale(), TizenDevice.Read());
             services.PlayerStateChanged += scene.SetPlayerState;
             services.TextInputStateChanged += scene.SetTextInputState;
