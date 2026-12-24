@@ -28,7 +28,9 @@ DOWNLOADS = HERE / "artifacts" / "feed-downloads"
 REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coil", "MaterialKolor", "haze"]
 # Repositories whose packages come from these releases only, and of them from the build that a name ends in. The rolling release of
 # dotktx.compose is published even when its tests fail, and keeps only the newest build.
-PINNED = {"dotktx.compose": {"ci-clr-compose-ui-94": "", "ci-clr-room": "-bierdav.2"}}
+# Trial of unmodified upstream DotKt: only packages of these releases.
+PINNED = {}
+TRIAL = "trial-4b9d5b8e0"
 # BierDav/dotktx.compose.tizen, branch clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
 TIZEN_HOST = "e1f9635540a10f739dcb68289aec5011bab1009e"
 # The same, branch clr/aotroots-constructors: the tool that lists what NativeAOT must keep. Used until the branch above has it.
@@ -77,7 +79,7 @@ def assets(repo):
     found = []
     for release in json.loads(gh("api", f"repos/BierDav/{repo}/releases?per_page=100")):
         build = PINNED[repo].get(release["tag_name"]) if repo in PINNED else ""
-        if build is not None and release["tag_name"].startswith("ci-"):
+        if build is not None and release["tag_name"] == TRIAL:
             found += [(a["browser_download_url"], a["name"], a["updated_at"]) for a in release["assets"]
                       if a["name"].endswith(f"{build}.nupkg")]
     return sorted(found, key=lambda a: a[2], reverse=True)

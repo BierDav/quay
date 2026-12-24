@@ -15,13 +15,13 @@
          Versions float to the newest -bierdav.<run> prerelease in the local feed. -->
     <QuayCiVersion Condition="'$(QuayCiVersion)' == ''">*-*</QuayCiVersion>
     <!-- DotKt has no stable binary interface: these are the builds made with the SDK in global.json. -->
-    <DotKtXCoroutinesVersion>[0.9.20-bierdav.6]</DotKtXCoroutinesVersion>
-    <DotKtXSerializationVersion>[0.1.1-bierdav.6]</DotKtXSerializationVersion>
-    <DotKtXAnnotationVersion>[0.1.7-bierdav.6]</DotKtXAnnotationVersion>
+    <DotKtXCoroutinesVersion>[0.9.20-main.4b9d5b8e0.1]</DotKtXCoroutinesVersion>
+    <DotKtXSerializationVersion>[0.1.1-main.4b9d5b8e0.1]</DotKtXSerializationVersion>
+    <DotKtXAnnotationVersion>[0.1.7-main.4b9d5b8e0.1]</DotKtXAnnotationVersion>
     <!-- From one build of BierDav/dotktx.compose's clr/room (eng/fetch-ports.py), against the Compose packages below. -->
-    <DotKtXRoomVersion>[3.0.3-dotkt.0.2.0-bierdav.2]</DotKtXRoomVersion>
-    <DotKtXSqliteVersion>[2.7.1-dotkt.0.2.0-bierdav.2]</DotKtXSqliteVersion>
-    <DotKtXPagingVersion>[3.5.3-dotkt.0.2.0-bierdav.2]</DotKtXPagingVersion>
+    <DotKtXRoomVersion>[3.0.3-dotkt.0.2.0-main.4b9d5b8e0.6]</DotKtXRoomVersion>
+    <DotKtXSqliteVersion>[2.7.1-dotkt.0.2.0-main.4b9d5b8e0.6]</DotKtXSqliteVersion>
+    <DotKtXPagingVersion>[3.5.3-dotkt.0.2.0-main.4b9d5b8e0.6]</DotKtXPagingVersion>
     <DotKtXComposeCompilerVersion>[2.4.21]</DotKtXComposeCompilerVersion>
     <QuaySqliteVersion>2.1.14</QuaySqliteVersion>
   </PropertyGroup>
