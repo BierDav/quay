@@ -15,7 +15,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusEnterExitScope
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -96,7 +98,8 @@ internal fun Modifier.tvRailFocus(): Modifier {
  * One page of the page stack on a TV. When it arrives on top it takes focus: the item its screen marked with
  * [tvInitialFocus], or else its first item, trying again while its content loads until the remote moves focus.
  * When it comes back to the top (the page above it closed) it gives focus back to the item that last had it, the
- * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). [settled] says whether
+ * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). Up and Down stay in the page:
+ * past its last item they would lead to the rail's lowest one, which is no way to go on. [settled] says whether
  * the page is on top and at rest, [holdsFocus] whether something in it has focus.
  */
 @Composable
@@ -134,7 +137,13 @@ internal fun TvPageFocus(
         onDispose { if (host?.restorePage === restore) host.restorePage = null }
     }
     CompositionLocalProvider(LocalTvInitialFocus provides initial, LocalTvFocusMemory provides memory) {
-        Box(modifier.focusRequester(group).focusGroup()) { content() }
+        Box(modifier.focusRequester(group).focusProperties { onExit = StayOnUpAndDown }.focusGroup()) { content() }
+    }
+}
+
+private val StayOnUpAndDown: FocusEnterExitScope.() -> Unit = {
+    if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) {
+        cancelFocusChange()
     }
 }
 

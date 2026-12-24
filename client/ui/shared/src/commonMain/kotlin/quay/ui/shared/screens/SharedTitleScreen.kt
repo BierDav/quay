@@ -70,6 +70,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -829,11 +832,13 @@ private fun TitleSummaryHeader(
                 }
             }
         }
-        TitlePlaybackActions(watchNow, watchNowLabel)
+        val firstAction = remember { FocusRequester() }
+        TitlePlaybackActions(watchNow, watchNowLabel, firstAction)
         processing?.let {
             TitleProcessingPanel(it, Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp))
         }
         ActionIconRow(
+            first = firstAction,
             watchlisted = watchlisted,
             watched = watched,
             rating = rating,
@@ -849,15 +854,18 @@ private fun TitleSummaryHeader(
 }
 
 @Composable
-private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String) {
+private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String, below: FocusRequester) {
     val (subtitle, onClick) = watchNow ?: return
+    val tv = LocalTvMode.current
     WatchNowPill(
         label,
         subtitle,
         onClick,
         Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).testTag(TITLE_WATCH_TAG)
-            // A TV remote lands here when the page opens.
-            .tvInitialFocus(),
+            // A TV remote lands here when the page opens. Down leads to the first of the actions below, not to the one
+            // that happens to be under the button's middle.
+            .tvInitialFocus()
+            .focusProperties { if (tv) down = below },
     )
 }
 
@@ -875,6 +883,7 @@ private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress:
 
 @Composable
 private fun ActionIconRow(
+    first: FocusRequester,
     watchlisted: Boolean,
     watched: Boolean,
     rating: Int?,
@@ -901,6 +910,7 @@ private fun ActionIconRow(
                 localWatchlisted = !localWatchlisted
                 onUpdate(localWatchlisted, watched, localRating)
             },
+            modifier = Modifier.focusRequester(first),
         )
         if (downloadAvailable) DownloadActionButton(downloadEnabled, downloadProgress, keepNext, onToggleDownload)
         ActionIconButton(
@@ -950,13 +960,18 @@ private fun ActionIconButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     active: Boolean = false,
     progress: Float? = null,
 ) {
     val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     // On a TV the remote's ring goes between the button and its label.
     val gap = if (LocalTvMode.current) 10.dp else 4.dp
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
