@@ -136,6 +136,7 @@ func New(deps Dependencies) (http.Handler, huma.API) {
 	registerTitleRoutes(api, deps)
 	registerCatalogRoutes(api, deps)
 	registerTrailerRoutes(api, deps)
+	registerReviewRoutes(api, deps)
 	registerHomeRoutes(api, deps)
 	registerEpisodeRoutes(api, deps)
 	registerMediaRoutes(api, deps.Media)

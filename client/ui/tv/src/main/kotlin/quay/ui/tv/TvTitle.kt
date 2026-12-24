@@ -60,6 +60,7 @@ import quay.ui.shared.screens.episodeReleaseLabel
 import quay.ui.shared.screens.importCatalogItem
 import quay.ui.shared.screens.launchTrailer
 import quay.ui.shared.screens.processingText
+import quay.ui.shared.screens.rememberTitleReviews
 import quay.ui.shared.screens.rememberTitleScreenData
 import quay.ui.shared.screens.rememberTitleTrailer
 import quay.ui.shared.screens.resolveNextEpisode
@@ -86,7 +87,7 @@ private fun WatchProgress.fraction(): Float? = durationSeconds?.takeIf { it > 0.
 private fun WatchProgress?.inProgress() = this != null && positionSeconds > 0.0 && !watched
 
 /**
- * A title's 10-foot detail page: artwork, overview and Play/Resume, then seasons and episodes for shows and
+ * A title's 10-foot detail page: artwork, overview and Play/Resume, then seasons and episodes for shows, reviews and
  * recommendations.
  */
 @Composable
@@ -111,6 +112,7 @@ internal fun TvTitleScreen(
         resolveNextEpisode(data.episodes, episodeProgress)
     }
     var recommendations by remember(titleId) { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    val reviews = rememberTitleReviews(titleId, platform)
     LaunchedEffect(titleId, show) {
         if (show) runCatching { platform.withApi { it.catalog.syncShowSeasons(titleId) } }
     }
@@ -174,6 +176,7 @@ internal fun TvTitleScreen(
                     TvSeasonEpisodes(titleId, data, nextEpisode, episodeProgress, language, focus, play)
                 }
             }
+            item(key = "reviews") { TvReviews(reviews, focus) }
             if (recommendations.isNotEmpty()) {
                 item(key = "more") {
                     TvShelf(
