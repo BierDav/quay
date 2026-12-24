@@ -67,6 +67,44 @@ class TvRowsTest : TvAppTest() {
     }
 
     @Test
+    fun `a row shows newer titles once the remote has left it for its name`() {
+        addTitles("Film", 30, year = 2028)
+        tvTest(WIDTH) {
+            toLibrary()
+            val left = focusedBounds()?.left
+            press(Key.DirectionUp)
+            assertEquals("Your library", focusedLabel())
+            addNewer()
+            assertEquals(left, boundsOf("Newer 12")?.left, "the newest title is the row's first")
+            assertEquals("Your library", focusedLabel())
+        }
+    }
+
+    @Test
+    fun `the remote returns to a row's name, also when newer titles have come in`() {
+        addTitles("Film", 30, year = 2028)
+        tvTest(WIDTH) {
+            toLibrary()
+            press(Key.DirectionUp)
+            press(Key.Enter)
+            waitUntil("the row's own page is open", TIMEOUT_MS) { focusedLabel() != "Your library" }
+            waitForIdle()
+            back()
+            waitUntil("Back leads to the name", TIMEOUT_MS) { focusedLabel() == "Your library" }
+            addNewer()
+            press(Key.DirectionLeft)
+            assertTrue(focusedLabel() in Rail, focusedLabel())
+            press(Key.DirectionRight)
+            assertEquals("Your library", focusedLabel(), "Right from the rail")
+            press(Key.Enter)
+            waitUntil("the row's own page is open again", TIMEOUT_MS) { focusedLabel() != "Your library" }
+            waitForIdle()
+            back()
+            waitUntil("Back leads to the name again", TIMEOUT_MS) { focusedLabel() == "Your library" }
+        }
+    }
+
+    @Test
     fun `Right from the rail returns to the card when newer titles have come in`() {
         addTitles("Film", 30, year = 2028)
         tvTest(WIDTH) {
