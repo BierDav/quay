@@ -23,7 +23,7 @@ import quay.ui.i18n.LanguageMapping
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.assistant.TitleChoice
 import quay.ui.shared.assistant.chooseTitle
-import quay.ui.shared.assistant.continueWatching
+import quay.ui.shared.assistant.goOnAfter
 import quay.ui.shared.assistant.searchLibrary
 import quay.ui.shared.connect.ConnectException
 import quay.ui.shared.connect.PlayingNow
@@ -81,26 +81,35 @@ internal class Assistant(private val app: QuayApplication) {
             null -> goOnWithLast(store, place)
 
             is Current.Here -> when {
-                current.finished -> goOnWithLast(store, place)
+                current.finished -> goOnWithLast(store, place, current.playback.asRequest())
                 place == null -> resumeHere(store, current.playback)
                 else -> move(place, store, hereAsPlayback(store))
             }
 
             is Current.There -> when {
-                current.finished -> goOnWithLast(store, if (device == null) placeOf(current.playing, store) else place)
+                current.finished -> goOnWithLast(
+                    store,
+                    if (device == null) placeOf(current.playing, store) else place,
+                    current.playing.asRequest(),
+                )
+
                 device == null -> resumeThere(store, current.playing)
+
                 place == null -> playHere(store, current.playing.asRequest())
+
                 else -> move(place, store, current.playing)
             }
         }
     }
 
-    private suspend fun goOnWithLast(store: ProfileSyncStore, place: WatchPlace?): PlaybackStart {
+    private suspend fun goOnWithLast(
+        store: ProfileSyncStore,
+        place: WatchPlace?,
+        finished: PlaybackRequest? = null,
+    ): PlaybackStart {
         store.catchUp(CATCH_UP)
-        val last = store.continueWatching(language).firstOrNull()
+        val request = store.goOnAfter(finished, language)
             ?: throw AssistantError.NOTHING_TO_CONTINUE.because("Nothing was started that isn't finished.")
-        val id = last.title.id.value
-        val request = store.chooseTitle(id, language = language).orThrow(id, language).request
         return if (place == null) playHere(store, request) else playOn(place, store, request)
     }
 
@@ -306,16 +315,8 @@ internal class Assistant(private val app: QuayApplication) {
 
     private suspend fun resumeHere(store: ProfileSyncStore, playback: PhonePlayback): PlaybackStart {
         val told = playback.playOn()
-        val request = PlaybackRequest(
-            playback.slot.titleId,
-            playback.slot.episodeId,
-            playback.slot.videoId,
-            playback.title,
-            playback.episode,
-            startPositionSeconds = playback.status.positionMs.toDouble() / MILLIS,
-        )
         val status = if (told) playback.status.asStart() else START_READY_TO_OPEN
-        return started(store, request, status, place = null, openPlayer = reopenPlayer())
+        return started(store, playback.asRequest(), status, place = null, openPlayer = reopenPlayer())
     }
 
     /**
@@ -496,6 +497,15 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     private suspend fun hereName(store: ProfileSyncStore) = app.connect.connectOf(store).identity.name
+
+    private fun PhonePlayback.asRequest() = PlaybackRequest(
+        slot.titleId,
+        slot.episodeId,
+        slot.videoId,
+        title,
+        episode,
+        startPositionSeconds = status.positionMs.toDouble() / MILLIS,
+    )
 
     private fun RemotePlayback.asRequest() = PlaybackRequest(
         playback.titleId,

@@ -8,6 +8,7 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.resolveFollowingEpisode
 import quay.ui.shared.screens.ContinueWatchingItem
 import quay.ui.shared.screens.continueWatching
 import quay.ui.shared.screens.resolveShowPlayback
@@ -114,6 +115,16 @@ suspend fun ProfileSyncStore.searchLibrary(text: String, wait: Duration = Durati
 /** What the profile can go on watching, the last watched first: the app's Continue watching. */
 suspend fun ProfileSyncStore.continueWatching(language: String): List<ContinueWatchingItem> =
     session.database.read { titles().started(profileId).first() }.continueWatching(profileId, language)
+
+/**
+ * What "continue" starts when nothing is left to play on: the episode after [finished], which just played to its end
+ * on some device, or else what the profile watched last and didn't finish. This device may not have heard yet that
+ * [finished] was watched, so that never plays again. Null if there is nothing.
+ */
+suspend fun ProfileSyncStore.goOnAfter(finished: PlaybackRequest?, language: String): PlaybackRequest? =
+    finished?.let { resolveFollowingEpisode(this, it, language) }
+        ?: continueWatching(language).map { it.title.id.value }.filter { it != finished?.titleId }
+            .firstNotNullOfOrNull { (chooseTitle(it, language = language) as? TitleChoice.Ready)?.request }
 
 private fun List<TitleSummary>.calledExactly(name: String): List<TitleSummary> {
     val asked = name.plain()
