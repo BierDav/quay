@@ -581,6 +581,7 @@ private fun ContinueWatchingRow(
         ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            newestFirst = true,
         ) {
             items(items, key = { it.title.id.value }) { entry ->
                 ContinueWatchingCard(
