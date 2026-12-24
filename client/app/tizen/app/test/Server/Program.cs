@@ -14,6 +14,7 @@ using Quay.FakeSync;
 //   uploads.txt        what the app's sync uploaded
 //   refused.txt        how many uploads it refused
 //   streams.txt        how many sync streams are open
+//   sentry.txt         what the app reported to the server's Sentry
 // and it takes from answers.txt, line by line as they come, what the next such question gets (FakeQuay.AnswerNextPoll), or
 // "library": from then on the sync service has a film and a series; "overview": the film has another text; "refuse" and "accept": what it does with uploads.
 var folder = Path.GetFullPath(args[0]);
@@ -21,6 +22,8 @@ Directory.CreateDirectory(Path.Combine(folder, "certificates"));
 using var quay = new FakeQuay(Path.Combine(AppContext.BaseDirectory, "responses"), Path.Combine(folder, "requests.jsonl")) { OtherPolls = "pending" };
 using var sync = new FakeSync();
 quay.Sync = sync;
+using var sentry = new FakeSentry();
+quay.SentryDsn = sentry.Dsn;
 
 using var authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 var authorityRequest = new CertificateRequest("CN=Quay test authority", authorityKey, HashAlgorithmName.SHA256);
@@ -39,7 +42,7 @@ File.WriteAllText(Path.Combine(folder, "certificates", "authority.pem"), authori
 quay.SyncAddress = WithTls(sync.Url);
 File.WriteAllText(Path.Combine(folder, "address.txt"), WithTls(quay.Url));
 
-int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1;
+int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, reports = -1;
 var answers = Path.Combine(folder, "answers.txt");
 while (!File.Exists(Path.Combine(folder, "stop")))
 {
@@ -66,6 +69,11 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     }
     if (refused != quay.RequestCount("refusedUpload")) Write("refused.txt", $"{refused = quay.RequestCount("refusedUpload")}");
     if (streams != sync.OpenStreams) Write("streams.txt", $"{streams = sync.OpenStreams}");
+    if (reports != sentry.Requests)
+    {
+        reports = sentry.Requests;
+        Write("sentry.txt", $"{sentry.Problem}\n{sentry.All}");
+    }
     await Task.Delay(50);
 }
 
