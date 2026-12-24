@@ -188,7 +188,7 @@ class TvSizeTest {
                                 QuaySession("Ada", "https://quay.test", store, library),
                                 platform,
                                 applyTheme = false,
-                                windowInsets = WindowInsets(left = 24.dp, top = 16.dp, right = 24.dp, bottom = 16.dp),
+                                windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
                             )
                         }
                     }
