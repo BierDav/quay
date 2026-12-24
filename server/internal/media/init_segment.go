@@ -14,7 +14,8 @@ import (
 // initTracks is what the init segment of a rendition says about its tracks,
 // which is all a player learns of them.
 type initTracks struct {
-	// codecs are their RFC 6381 names, for CODECS in a master playlist.
+	// codecs are their RFC 6381 names, for CODECS in a master playlist; none
+	// when a track has a codec without one here.
 	codecs []string
 	// hdr is the kind of HDR the picture has, if any.
 	hdr *string
@@ -44,9 +45,12 @@ func readInitTracks(init []byte) (initTracks, error) {
 	var tracks initTracks
 	var transfer byte
 	var dolbyVision bool
+	unnamed := 0
 	_, err := mapMP4Boxes(init, func(kind string, box []byte) ([]byte, error) {
 		codec := ""
 		switch kind {
+		case "tkhd":
+			unnamed++
 		case "avcC":
 			if len(box) < 4 {
 				return nil, errFragmentTimeline
@@ -75,13 +79,19 @@ func readInitTracks(init []byte) (initTracks, error) {
 		case "dvcC", "dvvC":
 			dolbyVision = true
 		}
-		if codec != "" && !slices.Contains(tracks.codecs, codec) {
-			tracks.codecs = append(tracks.codecs, codec)
+		if codec != "" {
+			unnamed--
+			if !slices.Contains(tracks.codecs, codec) {
+				tracks.codecs = append(tracks.codecs, codec)
+			}
 		}
 		return box, nil
 	})
 	if err != nil {
 		return initTracks{}, err
+	}
+	if unnamed > 0 {
+		tracks.codecs = nil
 	}
 	// Transfer characteristics as numbered in ITU-T H.273.
 	hdr := ""

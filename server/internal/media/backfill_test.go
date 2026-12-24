@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -203,9 +204,12 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 	if strings.Index(master, "\nfallback.m3u8\n") > strings.Index(master, "\nmain.m3u8\n") {
 		t.Fatal("the backfilled master should list the smaller variant first")
 	}
-	for _, line := range strings.Split(legacyMaster, "\n") {
+	// All but the bandwidth, which must exceed the new rendition's.
+	bandwidth := regexp.MustCompile("INF:BANDWIDTH=[0-9]+")
+	declarations := bandwidth.ReplaceAllString(master, "INF:")
+	for _, line := range strings.Split(bandwidth.ReplaceAllString(legacyMaster, "INF:"), "\n") {
 		if (strings.HasPrefix(line, "#EXT-X-MEDIA:") || strings.HasPrefix(line, "#EXT-X-STREAM-INF:")) &&
-			!strings.Contains(master, line+"\n") {
+			!strings.Contains(declarations, line+"\n") {
 			t.Fatalf("master lost original declaration %q", line)
 		}
 	}
@@ -213,21 +217,16 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 		f.streamText(t, playback, originalSegments[0]) != originalSegment {
 		t.Fatal("backfill changed the original media")
 	}
-	q := f.db.Queries()
-	video, err := q.GetVideo(f.ctx, id)
-	if err != nil {
+	// A film whose small rendition was added before the worker corrected masters.
+	staleMaster := oldMaster(master)
+	if strings.Count(master, `,CODECS="avc1.`) != 2 || strings.Count(staleMaster, `,CODECS="avc1.`) != 1 {
+		t.Fatalf("the backfill did not name the codecs of both renditions:\n%s", master)
+	}
+	if _, err = f.db.Pool().Exec(f.ctx, `WITH forgotten AS (DELETE FROM video_masters)
+		UPDATE video_fallbacks SET master_playlist = $1`, []byte(staleMaster)); err != nil {
 		t.Fatal(err)
 	}
-	staleMaster := withBandwidth([]byte(master), "main.m3u8", 176000, nil)
-	if string(staleMaster) == master {
-		t.Fatal("the backfill did not measure the main rendition bandwidth")
-	}
-	if changed, updateErr := q.UpdateFallbackMaster(f.ctx, sqlcgen.UpdateFallbackMasterParams{
-		VideoID: id, PackagePrefix: *video.S3Prefix, PreviousMaster: []byte(master), UpdatedMaster: staleMaster,
-	}); updateErr != nil || changed != 1 {
-		t.Fatalf("install stale bitrate: %d rows, %v", changed, updateErr)
-	}
-	if got := f.streamText(t, playback, "master.m3u8"); got != string(staleMaster) {
+	if got := f.streamText(t, playback, "master.m3u8"); got != staleMaster {
 		t.Fatal("the issued URL did not serve the stale master")
 	}
 	token, _, _ := strings.Cut(strings.TrimPrefix(playback.StreamURL, f.service.PublicURL+"/stream/"), "/")
@@ -235,8 +234,11 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 	if published, err := f.service.BackfillFallback(f.ctx, f.scratch, id); err != nil || published || len(archive.files) != 2 {
 		t.Fatalf("repeat backfill: %t, %v, %d archive files", published, err, len(archive.files))
 	}
+	if worked, err := f.service.correctNextMaster(f.ctx, f.logger); err != nil || !worked {
+		t.Fatalf("correct the stale master: %t, %v", worked, err)
+	}
 	if got := f.streamText(t, playback, "master.m3u8"); got != master {
-		t.Fatal("repeating backfill did not repair the bitrate on the issued URL")
+		t.Fatalf("the issued URL serves\n%s\nwant\n%s", got, master)
 	}
 	if warmed, err := f.service.warmFallbackNext(f.ctx); err != nil || !warmed {
 		t.Fatalf("warm fallback for cached package: %t, %v", warmed, err)
