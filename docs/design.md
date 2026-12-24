@@ -201,16 +201,18 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
 - **Fragmented uploads:** the server packages an `fmp4-fragments-v1` upload
   itself, batch by batch. A PATCH is answered once its segments of the full
   picture and the sound are stored. The first one that publishes also makes the
-  720p rendition, so the master playlist names it from the start. After that the
-  workers make it from the stored segments of the full picture, at most a minute
-  at a time and the oldest upload first (`video_fragment_fallbacks`). They read
-  one segment more, because the first pictures of a segment can need the one
-  before it. Until they are done, a complete upload is `packaging` and plays to
-  its end. If a part fails three times, or hangs for 20 minutes each time, the
-  video becomes `ready` without the 720p rendition. While both slots of every
-  worker package other films, it waits. A player that starts while more than a
-  minute of the 720p rendition is missing gets a master playlist without it,
-  since it would stop where that ends.
+  beginning of the 720p rendition. After that the workers make it from the
+  stored segments of the full picture, at most a minute at a time and the oldest
+  upload first (`video_fragment_fallbacks`). They read one segment more, because
+  the first pictures of a segment can need the one before it. Until they are
+  done, a complete upload is `packaging` and plays to its end. If a part fails
+  three times, or hangs for 20 minutes each time, the video becomes `ready`
+  without the 720p rendition. While both slots of every worker package other
+  films, it waits. Until the video is `ready`, its master playlist lists only
+  the full picture: a player would stop where the 720p rendition ends so far,
+  and the Android app drops what it has loaded when a master playlist loses a
+  rendition. A player that started before then gets the 720p rendition when it
+  opens the video again.
   Each batch is placed where its pictures play in the source, not where the
   batch before it ended. An encoder drops the pictures it cannot decode without
   that batch, and everything after them would play too early.

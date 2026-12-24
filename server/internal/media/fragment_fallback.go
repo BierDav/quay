@@ -143,7 +143,9 @@ func (s *Service) extendFallback(ctx context.Context, scratch string, job sqlcge
 	checkpoint.Bytes = made.Bytes
 	if job.Attempts > maxFallbackAttempts && checkpoint.Finished != nil {
 		logger.Error("finishing a video without its small rendition, which kept failing", "covered_segments", job.Segments)
-		checkpoint.dropFallback()
+		checkpoint.Master = withoutFallback(checkpoint.Master)
+		delete(checkpoint.Media, "fallback.m3u8")
+		checkpoint.measureMaster()
 		checkpoint.Bytes += others
 		return s.finishDeferred(ctx, job.VideoID, checkpoint)
 	}
@@ -195,9 +197,9 @@ func (s *Service) finishDeferred(ctx context.Context, id uuid.UUID, checkpoint f
 	})
 }
 
-// dropFallback leaves the small rendition out of the package.
-func (cp *fragmentCheckpoint) dropFallback() {
-	lines := strings.Split(cp.Master, "\n")
+// withoutFallback removes the small rendition from a master playlist.
+func withoutFallback(master string) string {
+	lines := strings.Split(master, "\n")
 	var kept []string
 	for i := 0; i < len(lines); i++ {
 		if i+1 < len(lines) && strings.HasPrefix(lines[i], "#EXT-X-STREAM-INF:") && strings.TrimSpace(lines[i+1]) == "fallback.m3u8" {
@@ -206,9 +208,7 @@ func (cp *fragmentCheckpoint) dropFallback() {
 		}
 		kept = append(kept, lines[i])
 	}
-	cp.Master = strings.Join(kept, "\n")
-	delete(cp.Media, "fallback.m3u8")
-	cp.measureMaster()
+	return strings.Join(kept, "\n")
 }
 
 // fallbackPart is a run of stored segments of the full picture to encode.
