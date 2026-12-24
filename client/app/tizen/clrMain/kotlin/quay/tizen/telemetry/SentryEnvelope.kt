@@ -198,7 +198,8 @@ internal class SentryEnvelopes(
             "platform" to text("javascript"),
             "release" to text(release),
             "environment" to text(config.environment),
-            "sdk" to sdk,
+            // Else Sentry adds the address that a web page's report comes from, which the TV's other reports don't have.
+            "sdk" to JsonObject(sdk + ("settings" to json("infer_ip" to text("never")))),
             "contexts" to JsonObject(tv()),
             "user" to json("id" to text(account.profileId)),
         ).toString()

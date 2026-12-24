@@ -59,6 +59,7 @@ internal fun replayTests() {
                     assertEquals("Wohnzimmer Ä", replay.at("contexts", "device", "name"))
                     assertEquals("QE55S90D", replay.at("contexts", "device", "model"))
                     assertEquals("0", replay.at("segment_id"))
+                    assertEquals("never", replay.at("sdk", "settings", "infer_ip"), "whether Sentry adds the sender's address")
                     until("the error arrives") { sentry.Items("event").size == 1 }
                     assertEquals(replay.at("replay_id"), sentry.item("event").at("contexts", "replay", "replay_id"))
 
