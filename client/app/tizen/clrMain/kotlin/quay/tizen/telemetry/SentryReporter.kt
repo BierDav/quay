@@ -201,7 +201,7 @@ internal class SentryReporter(
     /** In the background, where [quay.telemetry.TelemetrySetup] follows who is signed in; at the start nobody is. */
     override fun user(account: TelemetryAccount?) {
         // First, so that what is there goes to the one it shows.
-        if (account?.profileId != this.account?.profileId) whateverHappens { screen?.startOver() }
+        if (account?.profileId != this.account?.profileId) whateverHappens { screen?.startOver(account?.profileId) }
         this.account = account
         if (account != null) whateverHappens { names.learn() }
     }
