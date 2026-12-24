@@ -273,6 +273,9 @@ internal class PhonePlayback(
     val canSavePlayer: Boolean get() = loaded || recovery.resumeMs != null
 
     init {
+        // Asked to play from the start, not only once the stream is open: a media control's pause meanwhile changes it
+        // and so isn't lost.
+        if (handedOver == null) localPlayer.playWhenReady = wantsPlay
         app.appScope.launch {
             val repository = OfflineFirstProgressRepository(store.session.database)
             for (position in sends) {
