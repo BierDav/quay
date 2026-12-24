@@ -6,6 +6,8 @@
 
 surround   HEVC 8 bit with E-AC-3 5.1 or AC-3 5.1: one speaker after the other says its name
 hdr10      HEVC Main 10 with HDR10's metadata, 1080p and 4K: fields that say their colour, brighter and brighter white, a ramp of grey
+try        three short ones with a large number, for which of them can be seen at all: 1 is HDR10, 2 the same without HDR but in 10 bits too,
+           3 is HDR10 and the playlist says so (package.go.in)
 mixed      the same minute as HEVC 1080p and as H.264 720p. Each says which one it is
 """
 import subprocess
@@ -159,12 +161,27 @@ def hdr_picture(width, height):
     return coded * (1 - text) + dark * text
 
 
-def yuv420p10(rgb):
-    """BT.2020 non-constant luminance, limited range."""
-    y = rgb @ [0.2627, 0.6780, 0.0593]
+def yuv420p10(rgb, red=0.2627, blue=0.0593):
+    """Limited range; BT.2020 non-constant luminance, unless told otherwise."""
+    y = rgb @ [red, 1 - red - blue, blue]
     small = lambda c: (c[::2, ::2] + c[1::2, ::2] + c[::2, 1::2] + c[1::2, 1::2]) / 4
-    u, v = small((rgb[..., 2] - y) / 1.8814), small((rgb[..., 0] - y) / 1.4746)
+    u, v = small((rgb[..., 2] - y) / (2 - 2 * blue)), small((rgb[..., 0] - y) / (2 - 2 * red))
     return [np.clip(np.round(p), 0, 1023).astype("<u2") for p in (64 + 876 * y, 512 + 896 * u, 512 + 896 * v)]
+
+
+def numbered_frames(number, hdr, seconds):
+    """A large number, white on blue, and a bar that moves."""
+    width, height = 1920, 1080
+    label = Image.new("L", (width, height), 0)
+    centred(ImageDraw.Draw(label), (width // 2, height // 2), number, height * 3 // 4, 255)
+    text = np.asarray(label)[..., None] / 255
+    white, blue = (pq(np.array(200.0)), pq(np.array([2.0, 8.0, 40.0]))) if hdr else (0.9, np.array([0.1, 0.25, 0.6]))
+    y, u, v = yuv420p10(white * text + blue * (1 - text), *(() if hdr else (0.2126, 0.0722)))
+    for frame in range(seconds * FPS):
+        bar = y.copy()
+        left = int((width - width // 40) * frame / (seconds * FPS))
+        bar[height - height // 25:, left:left + width // 40] = 720
+        yield bar.tobytes() + u.tobytes() + v.tobytes()
 
 
 def hdr_frames(width, height, seconds):
@@ -179,6 +196,10 @@ def hdr_frames(width, height, seconds):
 
 
 KEYS = ["-force_key_frames", "expr:gte(t,n_forced*2)"]
+# The mastering screen: P3, 1000 nits at the most.
+LIGHT = ":hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:max-cll=1000,120" \
+        ":master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)"
+HDR = ["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-color_range", "tv"]
 SDR = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 
 
@@ -208,12 +229,15 @@ def make(folder):
         if not want(name):
             continue
         seconds = 26
-        # The mastering screen: P3, 1000 nits at the most.
-        light = ":hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:max-cll=1000,120" \
-                ":master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)"
-        ffmpeg(*raw(size, "yuv420p10le"), *pcm(beeps(seconds), folder / "sound.raw"), "-map", "0:v", "-map", "1:a", *hevc(light, crf=16, form="yuv420p10le"),
-               "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-color_range", "tv",
-               "-c:a", "aac", "-b:a", "160k", folder / f"{name}.mp4", feed=hdr_frames(*size, seconds))
+        ffmpeg(*raw(size, "yuv420p10le"), *pcm(beeps(seconds), folder / "sound.raw"), "-map", "0:v", "-map", "1:a", *hevc(LIGHT, crf=16, form="yuv420p10le"),
+               *HDR, "-c:a", "aac", "-b:a", "160k", folder / f"{name}.mp4", feed=hdr_frames(*size, seconds))
+    for name, hdr in (("try-1-hdr", True), ("try-2-sdr", False), ("try-3-hdr-listed", True)):
+        if not want(name):
+            continue
+        seconds = 30
+        ffmpeg(*raw((1920, 1080), "yuv420p10le"), *pcm(beeps(seconds), folder / "sound.raw"), "-map", "0:v", "-map", "1:a",
+               *hevc(LIGHT if hdr else "", crf=16, form="yuv420p10le"), *(HDR if hdr else SDR),
+               "-c:a", "aac", "-b:a", "160k", folder / f"{name}.mp4", feed=numbered_frames(name[4], hdr, seconds))
     # The second is only there for its small rendition, which package.go.in puts beside the first one's large one.
     for name, text, colour in (("mixed", "HEVC 1080p", (20, 60, 150)), ("mixed-small", "H.264 720p", (170, 80, 10))):
         if not want(name):

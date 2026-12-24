@@ -40,6 +40,7 @@ internal sealed partial class Program
     private TestNetwork? _network;
     private bool _shown = true;
     private Clips? _clips;
+    private volatile string? _instead;
     private VideoRect? _rectBefore;
 
     partial void OnStarting()
@@ -154,7 +155,8 @@ internal sealed partial class Program
     [DllImport("libdl.so.2")] private static extern IntPtr dlsym(IntPtr library, string name);
     [DllImport("libc.so.6")] private static extern unsafe int sigaction(int signal, void* to, uint* old);
 
-    partial void Observe(ref IScenePlayer player) => player = _testPlayer = new TestPlayer(player, url => _network?.Through(url) ?? url);
+    partial void Observe(ref IScenePlayer player) => player = _testPlayer = new TestPlayer(player,
+        url => _instead is { } clip ? _clips!.Open(clip) : _network?.Through(url) ?? url);
     partial void Observe(IMediaBackend backend) => _testPlayer?.Watch(backend);
     partial void Observe(TextInput input) => _testInput = input;
     partial void Observe(ITextField field) => _testField = field;
@@ -204,7 +206,7 @@ internal sealed partial class Program
         ("POST", "/text") => TypeText(request),
         ("POST", "/network") => Network(request),
         ("POST", "/opening") => TimeOpening(request),
-        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1], /clip?name=eac3[&slow=1] or ?stop=1", 404),
+        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1], /clip?name=eac3[&slow=1 or &instead=1] or ?stop=1", 404),
     };
 
     private string Report(bool reset)
@@ -333,7 +335,8 @@ internal sealed partial class Program
 
     /// <summary>
     /// One of the clips in the TPK (app/clips), on the whole screen. The scene is out of sight meanwhile and knows nothing of it. With slow=1
-    /// the line to it is slow from the 15th to the 35th second, too slow for the larger picture of the clip "mixed".
+    /// the line to it is slow from the 15th to the 35th second, too slow for the larger picture of the clip "mixed". With instead=1 it opens
+    /// only when Quay opens a film, in place of that film and of every later one until stop=1: on Quay's own page, under its window.
     /// </summary>
     private Answer Clip(Request request)
     {
@@ -342,6 +345,8 @@ internal sealed partial class Program
         if (request["stop"] == "1")
             return OnUiThread(() =>
             {
+                _instead = null;
+                if (_rectBefore == null) return Answer.Text("films are films again");
                 player.Execute(new PlayerCommand(PlayerCommandType.Close, null, 0, TestPlayer.Ours, 0, 0, false));
                 if (_rectBefore is { } rect) player.SetVideoRect(rect);
                 _rectBefore = null;
@@ -350,6 +355,12 @@ internal sealed partial class Program
             });
         if (_rectBefore == null && player.Report() != null) throw new CannotException("a video is open: Stop closes it");
         _clips ??= new Clips(System.IO.Path.Combine(Current.DirectoryInfo.Resource, "clips"));
+        if (request["instead"] == "1")
+        {
+            _clips.Open(request["name"] ?? ""); // says so if there is none
+            _instead = request["name"];
+            return Answer.Text("the next film is this clip");
+        }
         var url = request["slow"] == "1" ? _clips.Open(request["name"] ?? "", (15_000, 12_000), (35_000, 3_000), (long.MaxValue, 12_000)) : _clips.Open(request["name"] ?? "");
         return OnUiThread(() =>
         {
