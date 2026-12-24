@@ -49,6 +49,11 @@ class ScreenRecording internal constructor(private val recorder: () -> ScreenRec
         return recorder.isOn() && pages != null && pages == recorder.profile
     }
 
+    /** Another app comes in front, and the TV may end this one: what there is goes to Sentry now. From any thread. */
+    fun hidden() {
+        recorder()?.flush()
+    }
+
     /** What the screen shows now is on its way. */
     fun begin() {
         asked = recorder()
@@ -140,6 +145,8 @@ internal class ScreenRecorder(
         }
     }
 
+    fun flush() = locked { recorder.flush(now()) }
+
     fun buffer(size: Int): ByteArray? {
         if (encoding) return null
         if (pixels.size != size) pixels = ByteArray(size)
@@ -174,6 +181,8 @@ internal class ScreenRecorder(
             if (round == this.round) {
                 recorder.frame(frame, at)
                 currentId = recorder.currentId
+                // The recording may have ended before the picture was ready. Then this sends it: until the next key nobody else would.
+                awake = recorder.wantsFrame(now())
             }
         }
     }
