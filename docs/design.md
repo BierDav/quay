@@ -206,7 +206,8 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   `ffprobe` and `ffmpeg` read the upload with range requests from S3 (the
   chunks served on the loopback interface, or a short-lived internal S3 URL
   for an upload from before chunks), so the worker's scratch only holds the
-  output.
+  output. A segment's space there is given back as soon as it is stored, so a
+  film may be larger than the scratch volume.
 - **Video:** H.264 or HEVC is copied (HEVC tagged `hvc1` for Apple, HDR10
   metadata kept). FFmpeg 5.1 does not signal Dolby Vision in HLS segments, so
   such a film plays its HDR10 or HLG base layer. Anything else is encoded to
@@ -352,8 +353,9 @@ libx265 on the processor.
   brings 4K down to 1080p and the processor does the rest. In a test with one
   clip that raised the VMAF score of the 720p picture from 74 to 88.
 - **Check:** both renditions must have as many pictures as the source and decode
-  without an error, picture and sound must last as long as in the old package,
-  and no track or kind of HDR may be missing.
+  without an error, picture and sound must last as long as in the old package's
+  files, and no track or kind of HDR may be missing. The old playlists are no
+  measure: those of a fragmented upload can list seconds less than a film lasts.
   Only then does the new package replace the old one, like after `trim-bars`,
   and not while a profile is watching the video (for at most four hours). A
   player that still holds the old link asks for a new one and resumes. A
