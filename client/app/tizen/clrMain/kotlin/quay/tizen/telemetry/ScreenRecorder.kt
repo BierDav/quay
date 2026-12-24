@@ -19,8 +19,8 @@ class ScreenPicture(val pixels: ByteArray, val width: Int, val height: Int)
 /**
  * What draws the app tells the replays, and asks them. All on the thread that draws.
  *
- * Only Quay's pages for a profile that is signed in are ever recorded: before that the screen shows the code that signs the TV in, the
- * server's address and who has a profile here.
+ * Only Quay's pages for a profile that is signed in are ever recorded: before that the screen shows the code that signs the TV in and the
+ * server's address.
  */
 class ScreenRecording internal constructor(private val recorder: () -> ScreenRecorder?) {
     /** The profile whose pages show. */
