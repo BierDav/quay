@@ -12,6 +12,7 @@ private const val HEIGHT = 2
 
 /** What draws takes a picture with nothing but [color] in it, and it is made small. */
 private suspend fun ScreenRecording.show(color: Int, heldUpMs: Double = 1.0) {
+    begin()
     val pixels = checkNotNull(buffer(WIDTH * HEIGHT * 4)) { "The last picture is still in use" }
     pixels.fill(color.toByte())
     taken(WIDTH, HEIGHT, agoMs = 0, heldUpMs)
@@ -39,7 +40,7 @@ internal fun replayTests() {
                     untilInUse(dir)
                     val screen = telemetry.screen
                     val before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                    screen.pagesShown(true)
+                    screen.pagesShown(ALICE)
                     assertEquals(true, screen.isOn(), "recording")
                     screen.show(1)
                     // The same again, which needs no picture.
@@ -85,10 +86,10 @@ internal fun replayTests() {
                     val screen = telemetry.screen
                     screen.used()
                     assertEquals(false, screen.isOn(), "recording before the pages show")
-                    screen.pagesShown(true)
+                    screen.pagesShown(ALICE)
                     assertEquals(true, screen.isOn(), "recording the pages")
                     screen.show(1)
-                    screen.pagesShown(false)
+                    screen.pagesShown(null)
                     screen.used()
                     assertEquals(false, screen.isOn(), "recording after they are gone")
                     until("what was recorded arrives all the same") { !screen.isOn() && sentry.Pictures().size == 1 }
@@ -103,15 +104,28 @@ internal fun replayTests() {
                 tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
-                    telemetry.screen.pagesShown(true)
-                    telemetry.screen.show(1)
+                    val screen = telemetry.screen
+                    screen.pagesShown(ALICE)
+                    screen.show(1)
+                    // One is on its way when Alice's pages go.
+                    screen.begin()
+                    assertEquals(true, screen.isExpected(), "the picture on its way")
                     tv.auth.addProfile()
                     server.AnswerNextPoll("approved-bob")
                     tv.signInByPhone()
                     until("the first one's replay arrives") { sentry.Pictures().size == 1 }
-                    assertEquals(true, telemetry.screen.isOn(), "recording the next one")
-                    telemetry.screen.show(2)
-                    until("the second one's replay arrives") { !telemetry.screen.isOn() && sentry.Pictures().size == 2 }
+                    until("it isn't wanted any more") { !screen.isExpected() }
+                    checkNotNull(screen.buffer(WIDTH * HEIGHT * 4)).fill(3)
+                    screen.taken(WIDTH, HEIGHT, agoMs = 0, heldUpMs = 1.0)
+                    // The screen still shows Alice's.
+                    screen.used()
+                    delay(200.milliseconds)
+                    assertEquals(false, screen.isOn(), "recording Alice's pages for Bob")
+                    screen.pagesShown(BOB)
+                    until("Bob is signed in") { screen.isOn() }
+                    screen.show(2)
+                    until("the second one's replay arrives") { !screen.isOn() && sentry.Pictures().size == 2 }
+                    assertEquals(listOf(1, 2), sentry.colors())
                     val replays = listOf(sentry.item("replay_event", 0), sentry.item("replay_event", 1))
                     assertEquals(listOf<String?>(ALICE, BOB), replays.map { it.at("user", "id") })
                     assertEquals(2, replays.map { it.at("replay_id") }.distinct().size, "replays")
@@ -128,7 +142,7 @@ internal fun replayTests() {
                 tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
-                    telemetry.screen.pagesShown(true)
+                    telemetry.screen.pagesShown(ALICE)
                     assertEquals(false, telemetry.screen.isOn(), "recording")
                     assertEquals(null, telemetry.screen.buffer(4), "room for a picture")
                     telemetry.failed(lost(), how = "background")
@@ -146,7 +160,7 @@ internal fun replayTests() {
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
                     val screen = telemetry.screen
-                    screen.pagesShown(true)
+                    screen.pagesShown(ALICE)
                     // Not in a row, and then so.
                     for ((color, ms) in listOf(40.0, 16.0, 2.0, 16.0, 17.0).withIndex()) screen.show(color, ms)
                     assertEquals(true, screen.isOn(), "recording")
@@ -170,7 +184,7 @@ internal fun replayTests() {
                 tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
-                    telemetry.screen.pagesShown(true)
+                    telemetry.screen.pagesShown(ALICE)
                     for (color in 1..25) telemetry.screen.show(color, if (color == 7) 6.0 else 3.0)
                     until("it says so") { sentry.Items("trace_metric").size == 1 }
                     delay(200.milliseconds)
@@ -191,7 +205,7 @@ internal fun replayTests() {
                 tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
                     untilInUse(dir)
-                    telemetry.screen.pagesShown(true)
+                    telemetry.screen.pagesShown(ALICE)
                     telemetry.screen.show(1)
                     until("Sentry is asked") { !telemetry.screen.isOn() && sentry.Requests >= 1 }
                     assertEquals(0, waiting(dir), "files")
