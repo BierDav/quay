@@ -116,9 +116,10 @@ var (
 	// spoilerFree matches how reviewers promise there are none, in English and German. "Without spoilers" isn't one:
 	// as often it says that a film can't be discussed that way.
 	spoilerFree = regexp.MustCompile(`(?i)\b(?:no|non|zero|keine)[ -]spoilers?\b|\bspoiler[ -]?(?:free|frei\w*)\b`)
-	// notSpoilerFree matches the opposite, a warning in the same words, with up to three between ("not a completely").
-	notSpoilerFree = regexp.MustCompile(
-		`(?i)(?:\b(?:can)?not|n['’]t|\bnicht|\bkeine?)(?:\s+[\pL\d]+){0,3}\s+spoiler[ -]?(?:free|frei)`)
+	// notSpoilerFree matches the opposite, a warning in the same words, with up to three between ("not a completely")
+	// and Markdown's emphasis around them.
+	notSpoilerFree = regexp.MustCompile(`(?i)(?:\b(?:can)?not|n['’]t|\bnicht|\bkeine?[nrms]?)[*_]*` +
+		`(?:\s+[^\s.,;:!?]+){0,3}\s+[*_]*spoiler[ -]?(?:free|frei)`)
 )
 
 // MentionsSpoilers says whether a review speaks of spoilers other than to promise there are none.
