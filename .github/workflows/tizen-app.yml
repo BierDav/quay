@@ -7,13 +7,7 @@ name: Tizen TV app
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet]
-    paths:
-      - "client/app/tizen/**"
-      - "client/core/*/src/commonMain/**"
-      - "client/core/*/src/nonWebMain/**"
-      - "client/ui/*/src/commonMain/**"
-      - ".github/workflows/tizen-app.yml"
+    branches: ["clr/trial-4b9d5b8e0*"]
 
 concurrency:
   group: tizen-app-${{ github.ref }}

@@ -13,13 +13,7 @@ name: Tizen .NET (DotKt)
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet]
-    paths:
-      - "client/app/tizen/**"
-      - "client/core/api/**"
-      - "client/core/data/**"
-      - "client/ui/shared/src/commonMain/kotlin/quay/ui/shared/pairing/TvPairing.kt"
-      - ".github/workflows/tizen-dotnet.yml"
+    branches: ["clr/trial-4b9d5b8e0*"]
 
 concurrency:
   group: tizen-dotnet-${{ github.ref }}
