@@ -51,6 +51,7 @@ import quay.ui.resources.sign_in_open_failed
 import quay.ui.resources.sign_in_server
 import quay.ui.resources.sign_in_title
 import quay.ui.resources.sign_in_waiting
+import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 
 /**
@@ -161,7 +162,7 @@ private fun ServerAddressField(value: String, enabled: Boolean, onValueChange: (
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().tvRingShape(FieldCorner),
         label = { Text(quayString(Res.string.sign_in_server)) },
         placeholder = { Text("https://") },
         singleLine = true,
@@ -170,3 +171,6 @@ private fun ServerAddressField(value: String, enabled: Boolean, onValueChange: (
         keyboardActions = KeyboardActions(onGo = { onGo() }),
     )
 }
+
+/** The corners of Material's outlined text field, which its label sits on: a TV remote's ring goes around both. */
+internal val FieldCorner = 4.dp

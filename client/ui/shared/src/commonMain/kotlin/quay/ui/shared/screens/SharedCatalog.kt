@@ -1,5 +1,6 @@
 package quay.ui.shared.screens
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,10 @@ import quay.ui.shared.ArtworkImage
 import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvRingFrame
+import quay.ui.shared.tv.tvRingAround
+import quay.ui.shared.tv.tvRingFrame
 
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
 internal const val LOCAL_WATCHLIST_SOURCE = "local:watchlist"
@@ -108,13 +113,28 @@ internal fun CategoryRowHeader(
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
 ) {
+    // The whole row takes the click and a TV remote's focus, but the remote's ring goes around what there is to see.
+    val ring = remember { TvRingFrame() }
     val rowModifier = if (onSeeAll != null) {
-        modifier.fillMaxWidth().clickable(onClick = onSeeAll)
+        // Nor does it light up on a TV: that would run under the rail, from one edge of the screen to the other.
+        val indication = LocalIndication.current.takeUnless { LocalTvMode.current }
+        modifier.fillMaxWidth().tvRingAround(ring)
+            .clickable(interactionSource = null, indication = indication, onClick = onSeeAll)
     } else {
         modifier.fillMaxWidth()
     }
+    Box(rowModifier.padding(gutters(horizontalPadding - HeaderInset))) {
+        CategoryRowTitle(title, seeAll = onSeeAll != null, Modifier.tvRingFrame(ring))
+    }
+}
+
+/** Between the title of a row and the ends of the pill that a TV remote's ring makes around it. */
+private val HeaderInset = 10.dp
+
+@Composable
+private fun CategoryRowTitle(title: String, seeAll: Boolean, modifier: Modifier = Modifier) {
     Row(
-        modifier = rowModifier.padding(gutters(horizontalPadding)).padding(vertical = 2.dp),
+        modifier = modifier.padding(horizontal = HeaderInset, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -125,7 +145,7 @@ internal fun CategoryRowHeader(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        if (onSeeAll != null) {
+        if (seeAll) {
             Box(
                 modifier = Modifier.size(28.dp)
                     .clip(CircleShape)
