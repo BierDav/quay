@@ -7,6 +7,8 @@ package quay.ui.player
 
 import dev.nucleusframework.mediaplayer.DefaultVideoPlayerState
 import dev.nucleusframework.mediaplayer.MediaPlaybackState
+import dev.nucleusframework.mediaplayer.MediaTrack
+import dev.nucleusframework.mediaplayer.TrackType
 import dev.nucleusframework.mediaplayer.VideoPlayerState
 import dev.nucleusframework.mediaplayer.engine.MediaInfo
 import dev.nucleusframework.mediaplayer.engine.PlaybackEngine
@@ -89,6 +91,20 @@ internal class FakePlaybackSession(val uri: String, private val listener: Sessio
     }
 
     fun end() = listener.onEnded()
+
+    /** What the stream has to choose from. */
+    fun tracks(tracks: List<MediaTrack>) = listener.onTracks(tracks)
+
+    /** The tracks Nucleus chose, by their ids, and the kinds it left to the engine again, in order. */
+    val choices = mutableListOf<String>()
+
+    override fun selectTrack(id: String) {
+        choices += id
+    }
+
+    override fun clearTrackSelection(type: TrackType) {
+        choices += "any ${type.name.lowercase()}"
+    }
 
     override fun play() {
         playing = true
