@@ -283,7 +283,9 @@ internal fun telemetryTests() {
                     }
                     until("the second is saved") {
                         val saved: String = File.ReadAllText(Path.Combine(next, "telemetry.json"))
-                        second.Dsn in saved
+                        // In a variable too: DotKt can't use a string right from .NET as a CharSequence.
+                        val address: String = second.Dsn
+                        address in saved
                     }
                     // As if the first one's folder couldn't have been deleted.
                     val last = nextStart(next)
