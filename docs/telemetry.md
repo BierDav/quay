@@ -15,6 +15,7 @@ to another server stops reporting to the first one's Sentry at once.
 | --- | --- |
 | `QUAY_SENTRY_DSN` | errors of the server and workers (set it on both) |
 | `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN` | the apps (set them on the server). `TIZEN` is the app for Samsung TVs |
+| `QUAY_SENTRY_TIZEN_NO_REPLAYS` | `true` has the app for Samsung TVs send no session replays, but all else. An app hears of it when it starts or somebody signs in |
 | `QUAY_SENTRY_ENVIRONMENT` | the environment they all report as; `production` by default. Development builds of the apps say `development` |
 
 Each is a project's public DSN. The Sentry needs session replay and application
