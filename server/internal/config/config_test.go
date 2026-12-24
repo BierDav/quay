@@ -183,7 +183,7 @@ func TestLoadServerSentry(t *testing.T) {
 	if err != nil || cfg.ClientSentry != (config.ClientSentry{TizenNoReplays: true}) {
 		t.Errorf("clients %+v (%v), want no replays from TVs", cfg.ClientSentry, err)
 	}
-	if _, err := load("QUAY_SENTRY_TIZEN_NO_REPLAYS", "never"); err == nil || !strings.Contains(err.Error(), "QUAY_SENTRY_TIZEN_NO_REPLAYS") {
+	if _, err = load("QUAY_SENTRY_TIZEN_NO_REPLAYS", "never"); err == nil || !strings.Contains(err.Error(), "QUAY_SENTRY_TIZEN_NO_REPLAYS") {
 		t.Errorf("err = %v, want what is neither true nor false refused", err)
 	}
 	cfg, err = load("QUAY_SENTRY_WEB_DSN", "https://key@sentry.example.test/6")
