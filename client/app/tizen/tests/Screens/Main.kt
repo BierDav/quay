@@ -545,6 +545,7 @@ private fun playing(tv: Tv) {
         for (look in 1..500) if (player.opened == opened) tv.frames(4)
         player.starves = false
         expect(opened + 1, player.opened, "streams")
+        expect("open https://stream.example.test/film.m3u8?video=hevc", player.asked.last { it.startsWith("open ") }, "the stream again")
         tv.waitFor("film that goes on") { player.playing && player.positionMs > stopped }
         check(player.positionMs < stopped + 60_000) { "It stood at $stopped, and goes on at ${player.positionMs}" }
     }
