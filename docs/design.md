@@ -812,6 +812,21 @@ rule as the rest.
   that episode or film: photo, name, character. A person opens what of
   theirs is in the library, plus their TMDB filmography to add more.
 
+## Reviews
+
+What TMDB's members wrote about a film or a show, on its page in every app: a
+row of cards with the author, the date, their rating if they gave one and how
+the review starts. A card opens the whole review, with the way to the original
+(on a TV, a QR code for the phone). Profiles don't write reviews in Quay.
+
+- **Strangers' text:** it is drawn as plain text, so Markdown, HTML and links
+  in it do nothing.
+- **Spoilers:** TMDB doesn't mark them. The row says that reviews may contain
+  some, and a review whose author mentions spoilers (other than to promise
+  there are none) shows none of its text until it is opened.
+- **On their own:** the page doesn't wait for reviews. One line says when there
+  are none, or that they didn't load, with a Retry.
+
 ## Metadata
 
 TMDB, fetched on demand and refreshed daily: [metadata.md](metadata.md).
