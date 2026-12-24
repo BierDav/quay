@@ -180,6 +180,8 @@ class TvWaysTest : TvAppTest() {
         assertEquals(first, focusedLabel())
         back()
         assertEquals(card, focusedBounds())
+        press(Key.Enter)
+        waitUntil("the next OK opens the title", TIMEOUT_MS) { atTitle() }
     }
 
     @Test
