@@ -62,7 +62,7 @@ class Formats:
                 stood += at <= last
                 last = max(last, at)
                 native = player["tv"] or {}
-                if (what := f"{native.get('codec')} {native.get('stream')}") not in seen:
+                if (what := f"{native.get('codec')} {native.get('stream')}, sound: {native.get('audio')}") not in seen:
                     seen.append(what)
         state = self.state()
         stalls = state["films"]["count"] - before["films"]["count"]
