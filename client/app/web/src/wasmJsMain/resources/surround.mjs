@@ -1,12 +1,15 @@
 /*
- * Whether the browser player asks the server for surround sound; WebPlayer.kt calls it. hls.js keeps to the codecs it
- * starts a stream with, so that is settled when a stream opens, from what hls.js measured of the streams before it.
+ * Whether the browser player asks the server for surround sound, and how hls.js is set up; WebPlayer.kt calls it.
+ * hls.js keeps to the codecs it starts a stream with, so the sound is settled when a stream opens, from what hls.js
+ * measured of the streams before it.
  */
 
 /** The bandwidth hls.js last measured, in bits a second. A TV on a slow connection remembers it over a restart. */
 const BANDWIDTH = 'quay.stream-bandwidth';
 /** What the server keeps surround sound in. A film may have a track in each. */
 const TYPES = ['audio/mp4; codecs="ec-3"', 'audio/mp4; codecs="ac-3"'];
+/** Seconds without a picture that hls.js skips by itself. */
+const GAP = 0.5;
 
 let following = null;
 /** The browser said it plays surround sound, and then did not. */
@@ -43,13 +46,32 @@ export function sound(bandwidth) {
     return ac3 ? 'ac3' : '';
 }
 
+/**
+ * Waits for the picture where only sound is loaded, as after a change of resolution or over a slow connection. The
+ * player draws its video from an element that isn't on the page, and of such a one Chrome plays the sound on over a
+ * still picture. A seek to where it is has it wait for both.
+ */
+function waitForPicture(video) {
+    const { buffered, currentTime, duration, readyState } = video;
+    if (video.seeking || readyState < video.HAVE_FUTURE_DATA || duration - currentTime < GAP) return;
+    for (let i = 0; i < buffered.length; i++) {
+        if (buffered.start(i) - GAP <= currentTime && currentTime < buffered.end(i)) return;
+    }
+    video.currentTime = currentTime;
+}
+
 /** Notes what every hls.js player in the page measures from now on, and whether surround sound fails in it. */
 export function follow() {
     following ??= import('hls.js').then(({ default: Hls }) => {
+        // A resolution picked by hand stays after a request that failed; hls.js would go back to picking it itself.
+        Hls.DefaultConfig.preserveManualLevelOnError = true;
         const Abr = Hls.DefaultConfig.abrController;
         Hls.DefaultConfig.abrController = class extends Abr {
             constructor(hls) {
                 super(hls);
+                hls.on(Hls.Events.MEDIA_ATTACHED, (event, { media }) => {
+                    media.ontimeupdate = () => waitForPicture(media);
+                });
                 hls.on(Hls.Events.FRAG_BUFFERED, () => {
                     const bandwidth = hls.bandwidthEstimate;
                     // Until it has measured enough, it is what hls.js assumes of any connection.
