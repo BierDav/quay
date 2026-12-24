@@ -44,3 +44,6 @@ fun episodeReleaseLabel(airDate: String?, playable: Boolean): String? {
 
 /** Formats the month and day in the order used by the selected UI language. */
 internal expect fun formatEpisodeDate(date: LocalDate, tag: String): String
+
+/** Formats a day with its year, such as "24 Dec 2023", as the selected UI language writes it. */
+internal expect fun formatFullDate(date: LocalDate, tag: String): String
