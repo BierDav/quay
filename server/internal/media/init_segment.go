@@ -117,6 +117,10 @@ func aacCodec(esds []byte) string {
 	const config = 4 + (5 + 3) + (5 + 13) + 5
 	if len(esds) > config && esds[config-5] == 5 {
 		object = esds[config] >> 3
+		if object == 31 && len(esds) > config+1 {
+			// The escape value: the type follows in six more bits.
+			object = 32 + (esds[config]&7)<<3 + esds[config+1]>>5
+		}
 	}
 	return fmt.Sprintf("mp4a.40.%d", object)
 }
