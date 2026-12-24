@@ -58,13 +58,14 @@ public sealed class FakeSentry : IDisposable
             try { context = await listener.GetContextAsync(); }
             catch (Exception) when (!listener.IsListening) { return; }
             var body = await new StreamReader(context.Request.InputStream, Encoding.UTF8).ReadToEndAsync();
-            Interlocked.Increment(ref requests);
             var status = Status;
             if (status == 200)
             {
                 Problem ??= Check(context.Request, body);
                 envelopes.Enqueue(body);
             }
+            // Last: whoever sees a new number finds the envelope too.
+            Interlocked.Increment(ref requests);
             context.Response.StatusCode = status;
             context.Response.Close();
         }

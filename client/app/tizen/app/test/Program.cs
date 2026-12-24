@@ -17,7 +17,7 @@ using static Screen;
 ///              and shows the app; loses the GL context
 ///   library    afterwards: opens a profile; its library comes through the sync while Home shows; opens the film and plays it. Another app
 ///              comes in front: the server still gets how far it was watched, a minute later the sync pauses, and once Quay shows again
-///              it catches up
+///              it catches up. The server's Sentry gets how long the film took to start
 ///   restart    afterwards, without the server: shows the profiles, and opens one
 ///   leave      after sign-in, by an older version: its library comes, and it plays the film while the server refuses what it uploads
 ///   updated    after leave and restart, by this version: uploads that, and goes on with the film where the older version stopped
@@ -216,6 +216,9 @@ internal static class Program
         Check("Stop closes the player", Wait(() => Host.Playing == null));
         Check("the server gets how far it was watched", Wait(() => Uploaded(800)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
+        // Twenty seconds after the start at the earliest.
+        Check("the server's Sentry gets how long the film took to start", Wait(() => Reports().Contains("\"name\":\"playback.startup\"")));
+        Check("... and by whom it was watched, in a report as Sentry wants it", Reports().StartsWith('\n') && Reports().Contains("\"user.id\""));
         Rest(100);
         See("library-5-stopped");
         Check("the film's page has the text that came meanwhile", Ink(250, 440, 200, 25) > 1);
@@ -493,6 +496,9 @@ internal static class Program
         "\"position_seconds\":\\s*([0-9]+)").Select(m => m.Groups[1].Value));
 
     private static bool Uploaded(int second) => Uploads().Split(' ').Contains($"{second}");
+
+    /// <summary>What was wrong with one, if anything, and on the next lines all that came.</summary>
+    private static string Reports() => File.ReadAllText(Path.Combine(_server, "sentry.txt"));
 
     private static int Refused() => int.Parse(File.ReadAllText(Path.Combine(_server, "refused.txt")));
 
