@@ -17,17 +17,24 @@ import androidx.compose.ui.unit.dp
 class TvRingFrame {
     internal var coordinates: LayoutCoordinates? = null
     internal var corner: Dp = Dp.Infinity
-    internal var padding: Dp = 0.dp
+    internal var horizontalPadding: Dp = 0.dp
+    internal var verticalPadding: Dp = 0.dp
 }
 
 /**
  * Marks what the ring goes around while the item of [frame] has focus. Its corners have the radius [corner]; bare text,
- * which has no edge of its own, gets some [padding] to the ring.
+ * which has no edge of its own, gets some [padding] to the ring, or [horizontalPadding] at its ends.
  */
-fun Modifier.tvRingFrame(frame: TvRingFrame, corner: Dp = Dp.Infinity, padding: Dp = 0.dp): Modifier = onPlaced {
+fun Modifier.tvRingFrame(
+    frame: TvRingFrame,
+    corner: Dp = Dp.Infinity,
+    padding: Dp = 0.dp,
+    horizontalPadding: Dp = padding,
+): Modifier = onPlaced {
     frame.coordinates = it
     frame.corner = corner
-    frame.padding = padding
+    frame.horizontalPadding = horizontalPadding
+    frame.verticalPadding = padding
 }
 
 /**
@@ -52,8 +59,8 @@ fun Modifier.tvRingAround(frame: TvRingFrame): Modifier {
  * those of a card, and bare text some [padding] to it. Put it before the item's focus target. Nothing off a TV.
  */
 @Composable
-fun Modifier.tvRingShape(corner: Dp, padding: Dp = 0.dp): Modifier {
+fun Modifier.tvRingShape(corner: Dp, padding: Dp = 0.dp, horizontalPadding: Dp = padding): Modifier {
     if (LocalTvFocusHost.current == null) return this
     val frame = remember { TvRingFrame() }
-    return tvRingAround(frame).tvRingFrame(frame, corner, padding)
+    return tvRingAround(frame).tvRingFrame(frame, corner, padding, horizontalPadding)
 }

@@ -113,6 +113,20 @@ class TvSizeTest {
         assertRingAroundWatch("tv-size-title-narrow")
     }
 
+    @Test
+    fun `Down from a row's first card goes to the next row's name, and from there to its first card`() =
+        tvTest(TV_WIDTH_DP.toInt()) {
+            press(Key.DirectionDown)
+            val card = checkNotNull(focusedBounds())
+            press(Key.DirectionDown)
+            assertEquals("Your watchlist", focusedLabel())
+            press(Key.DirectionDown)
+            assertEquals(card.left, focusedBounds()?.left, "the first card, below the one before")
+            press(Key.DirectionLeft)
+            val rail = setOf("Home", "Search", "Downloads", "Account")
+            assertTrue(focusedLabel() in rail, "Left leads to the rail, not to ${focusedLabel()} above")
+        }
+
     private fun ComposeUiTest.openTitle() {
         press(Key.DirectionRight)
         assertEquals("More", focusedLabel())
