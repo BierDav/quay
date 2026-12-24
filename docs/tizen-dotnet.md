@@ -642,3 +642,6 @@ files of each run.
 3. **Reports to Sentry** ([telemetry.md](telemetry.md#samsung-tv-app)): one from the same code on a Mac arrived in a real Sentry, without
    the secrets and the name in it. Still to try is one from a TV: its own library has only met a fake Sentry, under QEMU. Missing are crashes
    outside .NET and null dereferences on a TV, which end the app before any of its code runs.
+4. **What a replay's pictures cost on a TV:** scroll with them and without (`QUAY_SENTRY_TIZEN_NO_REPLAYS` on the server; the app hears of
+   it at its next start), and read the metric `replay.capture` afterwards. The app gives up on them by itself, but measures only the CPU's
+   time for that, not the GPU's for the extra copy.
