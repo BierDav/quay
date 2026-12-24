@@ -209,11 +209,12 @@ class LocalTablesTest {
             store.powerSync.execute("DROP TRIGGER quay_titles_follows_update")
             store.powerSync.execute("UPDATE titles SET year = 1901 WHERE id = 'film-2'")
         }
-        withSyncedStore(dir, server) { store ->
+        server.close()
+        // Without syncing: that drops a change to a title, which the app never makes, and brings the server's year back.
+        withStore(dir) { store ->
             store.assertInStep()
             assertEquals(1901, store.title("film-2")?.summary?.year)
         }
-        server.close()
     }
 
     @Test
