@@ -643,12 +643,14 @@ older Android and on TVs the service is disabled.
   watched or added elsewhere counts; up to 10 s for a profile that isn't open,
   which may not have synced for weeks.
 - **Whose request it is:** the profile it names, else the one open in Quay,
-  else the default, else the only one signed in. If that profile can't reach
-  the device the request names, but exactly one other has it, the request is
-  for that one, with its history. If this doesn't settle it, the error lists
-  the profiles, so the assistant can ask and pass the name. Every answer
-  about playback names its profile, and `listDevices` names all profiles and
-  whose each device is.
+  else the default, else the only one signed in. If that profile doesn't have
+  the device the request names, but exactly one other does, the request is
+  for that one, with its history. If it has one but can't reach it, the
+  request stays with it, since "the television" doesn't mean someone else's,
+  unless that same device is now signed in as the other profile. If this
+  doesn't settle it, the error lists the profiles, so the assistant can ask
+  and pass the name. Every answer about playback names its profile, and
+  `listDevices` names all profiles and whose each device is.
 - **A profile that isn't open** used to be out of reach: only the open one
   talked to the server, so with several profiles and none open, no request
   got through, and a television signed in as someone else couldn't be used.
@@ -678,8 +680,7 @@ older Android and on TVs the service is disabled.
   library, without a request to TMDB. An answer holds a title's Quay ID, name,
   year and kind, season and episode numbers, whether it can be played, the
   profile's own progress, devices, and the names of profiles. It holds no
-  plots, people, ratings, artwork, names of episodes, TMDB IDs or e-mail
-  addresses.
+  plots, people, ratings, artwork, names of episodes or TMDB IDs.
 - **On the phone** a background app may not open a window. So a play request
   answers `ready_to_open` with a `PendingIntent` that opens the player, and
   the assistant, which is in front, launches it. If the player already has

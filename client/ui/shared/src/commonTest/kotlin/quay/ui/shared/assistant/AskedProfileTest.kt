@@ -49,11 +49,12 @@ class AskedProfileTest {
         device: String? = null,
         open: ProfileChoice? = null,
         places: Map<ProfileChoice, List<WatchPlace>> = emptyMap(),
+        failed: Set<ProfileChoice> = emptySet(),
     ): AskedProfile {
         lookedAt.clear()
         return askedFor(name, device, open?.id) {
             lookedAt += it.id
-            places[it].orEmpty()
+            ProfilePlaces(places[it].orEmpty(), asOfNow = it !in failed)
         }
     }
 
@@ -112,6 +113,39 @@ class AskedProfileTest {
         val places = mapOf(ada to listOf(tv("Bedroom TV", reachable = false)), bea to listOf(tv("Bedroom TV")))
 
         assertEquals(AskedProfile.One(bea), listOf(ada, bea).asked(device = "TV", open = ada, places = places))
+    }
+
+    @Test
+    fun `another profile's television is not taken for the usual profile's own, which is off`() = runTest {
+        val places = mapOf(ada to listOf(tv("Bedroom TV", reachable = false)), bea to listOf(tv("Kitchen TV")))
+        val all = listOf(ada, bea)
+
+        assertEquals(AskedProfile.One(ada), all.asked(device = "television", open = ada, places = places))
+        assertEquals(AskedProfile.One(bea), all.asked(device = "kitchen", open = ada, places = places), "by its name")
+    }
+
+    @Test
+    fun `a television set up again as another profile is that one's`() = runTest {
+        val again = tv("Bedroom TV").copy(id = "new")
+        val places = mapOf(ada to listOf(tv("Bedroom TV", reachable = false)), bea to listOf(tv("Kitchen TV"), again))
+
+        assertEquals(AskedProfile.One(bea), listOf(ada, bea).asked(device = "TV", open = ada, places = places))
+    }
+
+    @Test
+    fun `a request stays with the usual profile while its devices are unknown`() = runTest {
+        val places = mapOf(bea to listOf(tv("Kitchen TV")))
+        val all = listOf(ada, bea)
+
+        assertEquals(
+            AskedProfile.One(ada),
+            all.asked(device = "kitchen", open = ada, places = places, failed = setOf(ada)),
+        )
+        assertEquals(
+            AskedProfile.One(bea),
+            all.asked(device = "kitchen", open = ada, places = places, failed = setOf(bea)),
+            "another's, as it was known before",
+        )
     }
 
     @Test

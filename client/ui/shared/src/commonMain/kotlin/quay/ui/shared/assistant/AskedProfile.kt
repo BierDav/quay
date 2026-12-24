@@ -29,19 +29,21 @@ sealed interface AskedProfile {
     data object NotChosen : AskedProfile
 }
 
+/** The [places] a profile can reach now and those it could before; its server did not say if not [asOfNow]. */
+data class ProfilePlaces(val places: List<WatchPlace>, val asOfNow: Boolean = true)
+
 /**
  * Whom a request is for that names the profile [name], the [device] to play on, both or neither. A profile that is
  * named counts. Otherwise it is the [open] one, by its ID, else the default, else the only one signed in. If that one
- * can't reach the [device] named, but one other profile has it, the request is for that one.
+ * doesn't have the [device] named, but one other profile does, the request is for that one.
  *
- * [placesOf] a profile are those it can reach now and those it could before; the other profiles are only asked for
- * theirs if it takes them to tell.
+ * The other profiles are only asked for theirs ([placesOf]) if it takes them to tell.
  */
 suspend fun List<ProfileChoice>.askedFor(
     name: String?,
     device: String?,
     open: String?,
-    placesOf: suspend (ProfileChoice) -> List<WatchPlace>,
+    placesOf: suspend (ProfileChoice) -> ProfilePlaces,
 ): AskedProfile {
     if (name != null) return named(name)
     val usual = firstOrNull { it.id == open } ?: firstOrNull { it.default } ?: singleOrNull()
@@ -49,25 +51,36 @@ suspend fun List<ProfileChoice>.askedFor(
     return usual?.let(AskedProfile::One) ?: AskedProfile.NotChosen
 }
 
-/** Whose [device] is meant: the [usual] profile's if it can reach one called that, else that of the one that has it. */
+/**
+ * Whose [device] is meant: the [usual] profile's if it knows one called that, even if it can't reach it, unless that
+ * same device now belongs to another; else that of the one that has it. While the usual profile's server doesn't say
+ * what it has, it stays with that profile.
+ */
 private suspend fun List<ProfileChoice>.ownerOf(
     device: String,
     usual: ProfileChoice?,
-    placesOf: suspend (ProfileChoice) -> List<WatchPlace>,
+    placesOf: suspend (ProfileChoice) -> ProfilePlaces,
 ): AskedProfile {
-    val own = usual?.let { placesOf(it) }.orEmpty()
-    if (usual != null && own.called(device).any { it.reachable }) return AskedProfile.One(usual)
-    val others = coroutineScope { (this@ownerOf - setOfNotNull(usual)).map { async { it to placesOf(it) } }.awaitAll() }
-    val all = own + others.flatMap { (_, places) -> places }
-    val meant = all.called(device)
-    if (usual != null && own.any { it in meant }) return AskedProfile.One(usual)
+    val known = usual?.let { placesOf(it) }
+    val own = known?.places.orEmpty().called(device)
+    if (usual != null && (known?.asOfNow == false || own.any { it.reachable })) return AskedProfile.One(usual)
+    val others = coroutineScope {
+        (this@ownerOf - setOfNotNull(usual)).map { async { it to placesOf(it).places } }.awaitAll()
+    }
+    val there = others.flatMap { (_, places) -> places }
+    val meant = if (own.isEmpty()) there.called(device) else there.filter { it.reachable && it.isOneOf(own) }
     val owners = others.filter { (_, places) -> places.any { it in meant } }.map { (profile, _) -> profile }
-    return when (owners.size) {
-        0 -> AskedProfile.NoSuchDevice(all)
-        1 -> AskedProfile.One(owners.single())
-        else -> AskedProfile.SeveralOwners(owners)
+    return when {
+        owners.size > 1 -> AskedProfile.SeveralOwners(owners)
+        owners.size == 1 -> AskedProfile.One(owners.single())
+        usual != null && own.isNotEmpty() -> AskedProfile.One(usual)
+        else -> AskedProfile.NoSuchDevice(known?.places.orEmpty() + there)
     }
 }
+
+/** Whether this is one of [places], perhaps with Quay installed again since. */
+private fun WatchPlace.isOneOf(places: List<WatchPlace>) =
+    places.any { it.id == id || (it.kind == kind && it.name == name) }
 
 /** The profile called [text]; a name that fits exactly goes before one that has all its words ("Bea's profile"). */
 private fun List<ProfileChoice>.named(text: String): AskedProfile {
