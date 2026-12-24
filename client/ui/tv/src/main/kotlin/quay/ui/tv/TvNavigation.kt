@@ -66,7 +66,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import quay.ui.shared.ArtworkImage
-import quay.ui.shared.home.HomeUiState
+import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.navigation.QuayRoute
 import quay.ui.shared.rememberAccountAvatar
 import quay.ui.shared.restore.KeepPagesSaved
@@ -143,7 +143,7 @@ private const val RESTORED_FOCUS_TIMEOUT_MS = 5_000L
 @Composable
 internal fun TvSignedInApp(
     session: TvSession,
-    homeState: HomeUiState,
+    library: HomeLibrary,
     modifier: Modifier = Modifier,
     dock: TvPlayerDock? = null,
 ) {
@@ -215,7 +215,7 @@ internal fun TvSignedInApp(
             val focus = tabFocus.getValue(tab)
             TvPage(keeper, tab.route, focus) {
                 when (tab) {
-                    TvTab.HOME -> TvHomeScreen(homeState, session, focus, open)
+                    TvTab.HOME -> TvHomeScreen(library, session, focus, open)
 
                     TvTab.SEARCH -> TvSearchScreen(session, focus, searchFocusRequest, open)
 

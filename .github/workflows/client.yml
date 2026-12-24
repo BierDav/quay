@@ -60,6 +60,17 @@ jobs:
           read -ra tasks <<< "$TASKS"
           ./gradlew "${tasks[@]}"
 
+      # The build exports Room's schema again. A version that is on main is on devices too, where changing its tables
+      # without raising QUAY_DATABASE_VERSION would keep the app from opening its database.
+      - name: Verify Room's exported schema
+        if: matrix.name == 'checks'
+        run: |
+          set -euo pipefail
+          git status --short -- client/core/data/schemas
+          test -z "$(git status --porcelain -- client/core/data/schemas)"
+          git fetch --quiet --depth=1 origin main
+          git diff --exit-code --diff-filter=M FETCH_HEAD -- client/core/data/schemas
+
       # Schmäh serves translations for the exact catalog an app was built with, so each build from main imports
       # its strings.xml catalog for translators. An import never publishes anything; the step is skipped until
       # the repository has the SCHMAEH_ADMIN_TOKEN secret.

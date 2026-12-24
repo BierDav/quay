@@ -17,7 +17,12 @@ haze = "2.2.0"
 # Material You colour science (HCT, tonal palettes, dynamic schemes) in pure Kotlin, for every client target.
 materialkolor = "6.0.0"
 powersync = "1.16.3"
-sqldelight = "2.4.1"
+# PowerSync's Room integration (powersync above) is built against this Room; raise both together.
+room = "3.0.3"
+# The SQLite that Room's driver bundles, and the version PowerSync's core asks for.
+sqlite = "2.7.1"
+paging = "3.5.3"
+ksp = "2.3.16"
 media3 = "1.11.1"
 mediarouter = "1.8.1"
 appcompat = "1.7.1"
@@ -100,12 +105,16 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-js = { module = "io.ktor:ktor-client-js", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 
-# Local DB & Sync (PowerSync + SQLDelight)
+# Local DB & sync (PowerSync + Room)
 powersync-core = { module = "com.powersync:core", version.ref = "powersync" }
-powersync-sqldelight = { module = "com.powersync:integration-sqldelight", version.ref = "powersync" }
-sqldelight-runtime = { module = "app.cash.sqldelight:runtime", version.ref = "sqldelight" }
-sqldelight-coroutines = { module = "app.cash.sqldelight:coroutines-extensions", version.ref = "sqldelight" }
-sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
+powersync-room = { module = "com.powersync:integration-room", version.ref = "powersync" }
+room-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room" }
+room-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room" }
+room-paging = { module = "androidx.room3:room3-paging", version.ref = "room" }
+sqlite-async = { module = "androidx.sqlite:sqlite-async", version.ref = "sqlite" }
+paging-common = { module = "androidx.paging:paging-common", version.ref = "paging" }
+paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
+paging-testing = { module = "androidx.paging:paging-testing", version.ref = "paging" }
 
 # DI & Images
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
@@ -159,7 +168,8 @@ kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref 
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose" }
-sqldelight = { id = "app.cash.sqldelight", version.ref = "sqldelight" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+room = { id = "androidx.room3", version.ref = "room" }
 openapi-generator = { id = "org.openapi.generator", version.ref = "openapi-generator" }
 nucleus = { id = "dev.nucleusframework", version.ref = "nucleus" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }

@@ -16,6 +16,10 @@ Besides that:
   lost focus. kotlinx.coroutines only prints it. The composition's job tells the app about it (`ReportFailure` in `TizenFailure.kt`), and
   `GuardedContent.kt` in `app/scene` then shows a page to open Quay again or leave.
   A page that still asks its profile's closed database does not get that far: core/data's `ClosableSqlDriver` cancels the query.
+- **`delay` may end up to a millisecond early.** .NET's timers do: 3% of 12,000 with 300 ms, on Linux and macOS, by at most 0.92 ms. Java's never do.
+  So code that notes "again at now + 5 s", waits five seconds and then compares with the clock can find that it isn't time yet. In Quay only the
+  stream cache does, which no TV has: it then fetches a segment that had failed ten seconds later than it would.
+- **`"%04d".format(n)` compiles and leaves the text as it is,** because it calls .NET's `String.Format`. Common code can't call it.
 - **`ImageLoader.newBuilder().components { … }` replaces the components,** as in Coil itself. To add one: `components(loader.components.newBuilder()…)`.
 - **A second `NuGet.config` in a subfolder hides the feeds of the first** if it starts with `<clear />`.
 
@@ -34,11 +38,9 @@ Besides that:
   operations) mark code that NativeAOT can break by trimming.
 - **NativeAOT needs .NET 11 and rooted assemblies.** The ahead-of-time compiler of .NET 10.0.x crashes on `DotKtX.Coroutines`.
   Without rooting, `runBlocking` waits forever, because a helper that DotKt reaches through reflection is missing.
-  - The compiler still warns that `Query.execute` in SQLDelight "will always throw" (invalid metadata). The tests, which run
-    many queries, never reach that method.
 - **x64 with a JIT: "Could not load TypeSpec from assembly …"** (`TypeLoadException`) when calling a generic interface method
   that has function-typed parameters and more arguments than x64 passes in registers (six, counting `this` and one for
-  the type argument). SQLDelight's `SqlDriver.executeQuery` is one.
+  the type argument). SQLDelight's `SqlDriver.executeQuery` was one; nothing that Quay uses now is.
   - DotKt marks function types with a custom modifier made of a generic type (`modopt` with a TypeSpec). .NET seems
     to fail on it in the stub it generates for such a call.
   - Removing those modifiers from a small example's own methods fixes it. The same call without function types, with one

@@ -39,9 +39,11 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
-import quay.data.db.SelectForTitle
-import quay.data.db.SelectPlayableVideos
-import quay.data.db.SelectShowEpisodes
+import quay.data.db.WatchProgress
+import quay.data.model.EpisodeId
+import quay.data.model.MediaQuality
+import quay.data.model.PlayableVideo
+import quay.data.model.ShowEpisode
 import quay.data.model.TitleKind
 import quay.data.model.VideoProcessing
 import quay.ui.i18n.quayString
@@ -50,6 +52,7 @@ import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.restore.rememberPageSeason
+import quay.ui.shared.screens.MediaBadges
 import quay.ui.shared.screens.TitleScreenData
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.episodeCode
@@ -77,10 +80,10 @@ private data class TitleAction(
     val note: String? = null,
 )
 
-private fun SelectForTitle.fraction(): Float? = duration_seconds?.takeIf { it > 0.0 }
-    ?.let { (position_seconds / it).toFloat().coerceIn(0f, 1f) }
+private fun WatchProgress.fraction(): Float? = durationSeconds?.takeIf { it > 0.0 }
+    ?.let { (positionSeconds / it).toFloat().coerceIn(0f, 1f) }
 
-private fun SelectForTitle?.inProgress() = this != null && position_seconds > 0.0 && !watched
+private fun WatchProgress?.inProgress() = this != null && positionSeconds > 0.0 && !watched
 
 /**
  * A title's 10-foot detail page: artwork, overview and Play/Resume, then seasons and episodes for shows and
@@ -102,7 +105,7 @@ internal fun TvTitleScreen(
     val name = summary?.let { it.name.resolve(language, it.originalTitle) }.orEmpty()
     val show = summary?.kind == TitleKind.SHOW
     val episodeProgress = remember(data.progress) {
-        data.progress.mapNotNull { row -> row.episode_id?.let { it to row } }.toMap()
+        data.progress.mapNotNull { row -> row.episodeId?.let { it to row } }.toMap()
     }
     val nextEpisode = remember(data.episodes, episodeProgress) {
         resolveNextEpisode(data.episodes, episodeProgress)
@@ -159,6 +162,7 @@ internal fun TvTitleScreen(
                         summary?.year?.toString(),
                         data.title?.runtimeMinutes?.takeIf { !show && it > 0 }?.let { "$it min" },
                     ) + data.title?.genres.orEmpty().map { it.resolve(language) }.filter { it.isNotBlank() }.take(3),
+                    quality = data.quality,
                     overview = data.title?.overview?.resolve(language).orEmpty(),
                     action = action,
                     onOpenTrailer = openTrailer,
@@ -197,28 +201,28 @@ internal fun TvTitleScreen(
 
 @Suppress("LongParameterList")
 private fun titleAction(
-    videos: List<SelectPlayableVideos>?,
+    videos: List<PlayableVideo>?,
     show: Boolean,
-    episodes: List<SelectShowEpisodes>,
-    nextEpisode: SelectShowEpisodes?,
-    episodeProgress: Map<String, SelectForTitle>,
-    progress: List<SelectForTitle>,
+    episodes: List<ShowEpisode>,
+    nextEpisode: ShowEpisode?,
+    episodeProgress: Map<EpisodeId, WatchProgress>,
+    progress: List<WatchProgress>,
     play: (String, String?, String?) -> Unit,
 ): TitleAction {
-    val nextVideoId = nextEpisode?.video_id
+    val nextVideoId = nextEpisode?.videoId?.value
     if (show && nextEpisode != null && nextVideoId != null) {
-        val code = episodeCode(nextEpisode.season_number, nextEpisode.episode_number)
+        val code = episodeCode(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
         val row = episodeProgress[nextEpisode.id]
         val verb = if (row.inProgress()) "Resume" else "Play"
         return TitleAction(
             label = listOfNotNull(verb, code).joinToString(" "),
             progress = row?.takeIf { it.inProgress() }?.fraction(),
-            play = { play(nextVideoId, nextEpisode.id, code) },
+            play = { play(nextVideoId, nextEpisode.id.value, code) },
         )
     }
-    val movieVideoId = videos?.firstOrNull { it.episode_id == null }?.id
+    val movieVideoId = videos?.firstOrNull { it.episodeId == null }?.id?.value
     if (!show && movieVideoId != null) {
-        val row = progress.firstOrNull { it.episode_id == null }
+        val row = progress.firstOrNull { it.episodeId == null }
         return TitleAction(
             label = if (row.inProgress()) "Resume" else "Play",
             progress = row?.takeIf { it.inProgress() }?.fraction(),
@@ -243,6 +247,7 @@ private fun TvTitleHeader(
     name: String,
     logoPath: String?,
     metadata: List<String>,
+    quality: MediaQuality,
     overview: String,
     action: TitleAction,
     onOpenTrailer: (() -> Unit)?,
@@ -265,6 +270,11 @@ private fun TvTitleHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        MediaBadges(
+            quality = quality,
+            textColor = MaterialTheme.colorScheme.onSurface,
+            textStyle = MaterialTheme.typography.labelMedium,
+        )
         if (overview.isNotBlank()) {
             Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
@@ -301,8 +311,8 @@ private fun TvTitleHeader(
 private fun TvSeasonEpisodes(
     titleId: String,
     data: TitleScreenData,
-    nextEpisode: SelectShowEpisodes?,
-    episodeProgress: Map<String, SelectForTitle>,
+    nextEpisode: ShowEpisode?,
+    episodeProgress: Map<EpisodeId, WatchProgress>,
     language: String,
     focus: TvFocusMemory,
     play: (String, String?, String?) -> Unit,
@@ -310,11 +320,11 @@ private fun TvSeasonEpisodes(
 ) {
     val episodes = data.episodes
     val showArtwork = data.title?.summary?.let(::titleArtworkUrl)
-    val seasons = remember(episodes) { episodes.groupBy { it.season_number } }
+    val seasons = remember(episodes) { episodes.groupBy { it.seasonNumber } }
     // The season picked comes back with the page after a restart.
     var selected by rememberPageSeason(titleId)
     val season = selected?.takeIf { it in seasons }
-        ?: nextEpisode?.season_number?.takeIf { it in seasons }
+        ?: nextEpisode?.seasonNumber?.takeIf { it in seasons }
         ?: seasons.keys.first()
     val seasonEpisodes = seasons.getValue(season)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -349,7 +359,7 @@ private fun TvSeasonEpisodes(
         }
         key(season) {
             val rowState = rememberLazyListState()
-            val focusKeys = seasonEpisodes.map { "episode:${it.id}" }
+            val focusKeys = seasonEpisodes.map { "episode:${it.id.value}" }
             LaunchedEffect(Unit) {
                 // An episode that is to take focus again, after a restart, is scrolled to instead ([TvShelf]).
                 if (focus.restoreKey in focusKeys) return@LaunchedEffect
@@ -357,8 +367,8 @@ private fun TvSeasonEpisodes(
                 if (index > 0) rowState.scrollToItem(index)
             }
             TvShelf(title = null, state = rowState, focus = focus, focusKeys = focusKeys) {
-                items(seasonEpisodes, key = { it.id }) { episode ->
-                    val processing = data.processing[episode.id]
+                items(seasonEpisodes, key = { it.id.value }) { episode ->
+                    val processing = data.processing[episode.id.value]
                     TvEpisodeCard(
                         episode,
                         episodeProgress[episode.id],
@@ -376,8 +386,8 @@ private fun TvSeasonEpisodes(
 
 @Composable
 private fun TvEpisodeCard(
-    episode: SelectShowEpisodes,
-    progress: SelectForTitle?,
+    episode: ShowEpisode,
+    progress: WatchProgress?,
     processing: VideoProcessing?,
     language: String,
     focus: TvFocusMemory,
@@ -385,27 +395,29 @@ private fun TvEpisodeCard(
     showArtwork: String?,
     modifier: Modifier = Modifier,
 ) {
-    val videoId = episode.video_id
+    val videoId = episode.videoId?.value
     val still = tmdbArtworkUrl(episode.still, "w300")
-    val episodeName = episode.name.resolve(language).ifBlank { "Episode ${episode.episode_number}" }
+    val episodeName = episode.name.resolve(language).ifBlank { "Episode ${episode.episodeNumber}" }
     val processingLine = processing?.let { processingText(it).line }
     val subtitle = when {
         processingLine != null -> processingLine
-        videoId == null -> episodeReleaseLabel(episode.air_date, playable = false) ?: "Not available"
+        videoId == null -> episodeReleaseLabel(episode.airDate, playable = false) ?: "Not available"
         progress?.watched == true -> "Watched"
-        else -> episode.runtime_minutes?.let { "$it min" }
+        else -> episode.runtimeMinutes?.let { "$it min" }
     }
     TvArtworkCard(
         imageUrl = still ?: showArtwork,
-        title = "${episode.episode_number}. $episodeName",
+        title = "${episode.episodeNumber}. $episodeName",
         subtitle = subtitle,
         progress = processing?.progress?.takeIf { videoId == null } ?: progress?.takeIf { it.inProgress() }?.fraction(),
         dimmed = videoId == null || (still == null && showArtwork != null),
         width = 236.dp,
         aspectRatio = 16f / 9f,
         onClick = {
-            if (videoId != null) play(videoId, episode.id, episodeCode(episode.season_number, episode.episode_number))
+            if (videoId != null) {
+                play(videoId, episode.id.value, episodeCode(episode.seasonNumber, episode.episodeNumber))
+            }
         },
-        modifier = modifier.restorableFocus(focus, "episode:${episode.id}"),
+        modifier = modifier.restorableFocus(focus, "episode:${episode.id.value}"),
     )
 }

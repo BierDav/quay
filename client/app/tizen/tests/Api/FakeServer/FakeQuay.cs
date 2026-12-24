@@ -47,6 +47,7 @@ public sealed class FakeQuay : IDisposable
     readonly CancellationTokenSource stop = new();
     readonly ConcurrentQueue<JsonObject> requests = new();
     readonly ConcurrentDictionary<string, string> sessions = new(); // The user of each token.
+    readonly ConcurrentDictionary<string, (bool Autoplay, bool SkipTools)> settingsOf = new();
     readonly ConcurrentQueue<(string Operation, int Status)> failures = new();
     readonly ConcurrentQueue<string> pollAnswers = new();
     readonly ConcurrentDictionary<WebSocket, bool> sockets = new();
@@ -72,6 +73,9 @@ public sealed class FakeQuay : IDisposable
 
     /// <summary>The next request for <paramref name="operation"/> gets <paramref name="status"/>. Several calls line up.</summary>
     public void FailNext(string operation, int status) => failures.Enqueue((operation, status));
+
+    /// <summary>Whether uploads get a 503, so that they stay in the app's queue. They count as "refusedUpload".</summary>
+    public bool RefusesUploads { get; set; }
 
     /// <summary>
     /// What the next poll of a pairing says: "pending", "denied", "expired", "approved" or "approved-bob". Several calls line
@@ -144,7 +148,8 @@ public sealed class FakeQuay : IDisposable
 
         var route = Routes.FirstOrDefault(r => r.Method == context.Request.HttpMethod && Matches(r.Path, path));
         var token = context.Request.Headers["Authorization"];
-        await Record(context, route.Operation ?? "unknown");
+        var refused = RefusesUploads && route.Operation == "uploadSyncTransaction";
+        await Record(context, refused ? "refusedUpload" : route.Operation ?? "unknown");
         if (route.Operation == null) { await Problem(context, 404); return; }
         if (!route.Public && !(token?.StartsWith("Bearer ") == true && sessions.ContainsKey(token[7..]))) { await Problem(context, 401); return; }
 
@@ -177,6 +182,9 @@ public sealed class FakeQuay : IDisposable
                 sessions.TryRemove(token![7..], out _);
                 await Reply(context, 204, null);
                 break;
+            case "uploadSyncTransaction" when refused:
+                await Problem(context, 503);
+                break;
             case "uploadSyncTransaction":
                 var uploaded = JsonNode.Parse((string)requests.Last(r => (string)r["operation"] == "uploadSyncTransaction")["body"])!;
                 foreach (var row in uploaded["operations"]!.AsArray())
@@ -185,7 +193,12 @@ public sealed class FakeQuay : IDisposable
                 break;
             case "putProfileSettings":
                 var settings = JsonNode.Parse((string)requests.Last(r => (string)r["operation"] == "putProfileSettings")["body"])!;
-                if (Sync != null) TestLibrary.Profile(Sync, sessions[token![7..]], (bool)settings["autoplayNext"]);
+                // Only what changes is in it.
+                var user = sessions[token![7..]];
+                var kept = settingsOf.AddOrUpdate(user, _ => Merge((true, false)), (_, old) => Merge(old));
+                (bool Autoplay, bool SkipTools) Merge((bool Autoplay, bool SkipTools) old) =>
+                    ((bool?)settings["autoplayNext"] ?? old.Autoplay, (bool?)settings["skipTools"] ?? old.SkipTools);
+                if (Sync != null) TestLibrary.Profile(Sync, user, kept.Autoplay, kept.SkipTools);
                 await Reply(context, 204, null);
                 break;
             case "putProgress":

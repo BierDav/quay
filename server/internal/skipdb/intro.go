@@ -44,9 +44,11 @@ type segment struct {
 	Match  string  `json:"match"`
 }
 
-type segments struct {
-	Intro *segment `json:"intro"`
-	Outro *segment `json:"outro"`
+// segments holds SkipDB's best match for each kind of skip; nil for none.
+type segments map[model.MarkerKind]*segment
+
+var kinds = []model.MarkerKind{
+	model.MarkerKindIntro, model.MarkerKindRecap, model.MarkerKindOutro, model.MarkerKindPreview,
 }
 
 type cachedSegments struct {
@@ -55,7 +57,7 @@ type cachedSegments struct {
 	failed    bool
 }
 
-// Run refreshes intro and outro timings for ready videos through the live SkipDB API.
+// Run refreshes skip times for ready videos through the live SkipDB API.
 func Run(ctx context.Context, db *store.Store, logger *slog.Logger) {
 	scan := time.NewTicker(scanInterval)
 	defer scan.Stop()
@@ -88,34 +90,34 @@ func fetch(ctx context.Context, client *http.Client, endpoint string, key lookup
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+params.Encode(), nil)
 	if err != nil {
-		return segments{}, err
+		return nil, err
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return segments{}, err
+		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return segments{}, fmt.Errorf("SkipDB API returned HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("SkipDB API returned HTTP %d", response.StatusCode)
 	}
 	var payload struct {
-		Segments map[string]*segment `json:"segments"`
+		Segments segments `json:"segments"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&payload); err != nil {
-		return segments{}, err
+		return nil, err
 	}
-	intro, hasIntro := payload.Segments["intro"]
-	outro, hasOutro := payload.Segments["outro"]
+	_, hasIntro := payload.Segments[model.MarkerKindIntro]
+	_, hasOutro := payload.Segments[model.MarkerKindOutro]
 	if !hasIntro || !hasOutro {
-		return segments{}, errors.New("SkipDB response is missing intro or outro data")
+		return nil, errors.New("SkipDB response is missing intro or outro data")
 	}
-	return segments{Intro: intro, Outro: outro}, nil
+	return payload.Segments, nil
 }
 
 func syncMarkers(ctx context.Context, q *sqlcgen.Queries, client *http.Client, pace <-chan time.Time,
 	cache map[lookup]cachedSegments,
 ) error {
-	slots, err := q.ListIntroSlots(ctx)
+	slots, err := q.ListSkipSlots(ctx)
 	if err != nil {
 		return err
 	}
@@ -129,7 +131,7 @@ func syncMarkers(ctx context.Context, q *sqlcgen.Queries, client *http.Client, p
 		}
 	}
 	// Refresh the oldest lookups first, including newly discovered videos.
-	slices.SortStableFunc(slots, func(a, b sqlcgen.ListIntroSlotsRow) int {
+	slices.SortStableFunc(slots, func(a, b sqlcgen.ListSkipSlotsRow) int {
 		return cache[slotLookup(a)].refreshAt.Compare(cache[slotLookup(b)].refreshAt)
 	})
 	remaining := maxLookupsPerScan
@@ -168,7 +170,7 @@ func syncMarkers(ctx context.Context, q *sqlcgen.Queries, client *http.Client, p
 	return nil
 }
 
-func slotLookup(slot sqlcgen.ListIntroSlotsRow) lookup {
+func slotLookup(slot sqlcgen.ListSkipSlotsRow) lookup {
 	return lookup{
 		imdb:      *slot.ImdbID,
 		season:    slot.Season,
@@ -178,35 +180,30 @@ func slotLookup(slot sqlcgen.ListIntroSlotsRow) lookup {
 	}
 }
 
-func syncSlot(ctx context.Context, q *sqlcgen.Queries, slot sqlcgen.ListIntroSlotsRow, data segments,
+func syncSlot(ctx context.Context, q *sqlcgen.Queries, slot sqlcgen.ListSkipSlotsRow, data segments,
 	duration int64,
 ) error {
 	length := *slot.DurationSeconds * 1_000
-	start, end, ok := match(data.Intro, length, duration, false)
-	var err error
-	if ok {
-		err = q.UpsertCommunityIntro(ctx, sqlcgen.UpsertCommunityIntroParams{
-			VideoID: slot.ID, StartSeconds: start / 1_000, EndSeconds: end / 1_000,
-		})
-	} else if slot.HasCommunityIntro {
-		err = q.RemoveIntroBySource(ctx, sqlcgen.RemoveIntroBySourceParams{VideoID: slot.ID, Source: model.MarkerSourceSkipDB})
-	}
-	if err != nil {
-		return err
-	}
-	start, end, ok = match(data.Outro, length, duration, true)
-	if ok {
-		return q.UpsertCommunityOutro(ctx, sqlcgen.UpsertCommunityOutroParams{
-			VideoID: slot.ID, StartSeconds: start / 1_000, EndSeconds: end / 1_000,
-		})
-	}
-	if slot.HasCommunityOutro {
-		return q.RemoveCommunityOutro(ctx, slot.ID)
+	for _, kind := range kinds {
+		start, end, ok := match(data[kind], length, duration, kind.RunsToEnd())
+		var err error
+		if ok {
+			err = q.UpsertCommunityMarker(ctx, sqlcgen.UpsertCommunityMarkerParams{
+				VideoID: slot.ID, Kind: kind, StartSeconds: start / 1_000, EndSeconds: end / 1_000,
+			})
+		} else if slices.Contains(slot.CommunityKinds, string(kind)) {
+			err = q.RemoveMarkerBySource(ctx, sqlcgen.RemoveMarkerBySourceParams{
+				VideoID: slot.ID, Kind: kind, Source: model.MarkerSourceSkipDB,
+			})
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func match(s *segment, length float64, duration int64, outro bool) (start, end float64, ok bool) {
+func match(s *segment, length float64, duration int64, toEnd bool) (start, end float64, ok bool) {
 	if s == nil {
 		return 0, 0, false
 	}
@@ -231,10 +228,10 @@ func match(s *segment, length float64, duration int64, outro bool) (start, end f
 		return 0, 0, false
 	}
 	start = max(0, start)
-	if outro {
+	if toEnd {
 		end = min(end, length)
 	}
-	if start >= end || (!outro && end >= length) {
+	if start >= end || (!toEnd && end >= length) {
 		return 0, 0, false
 	}
 	return start, end, true

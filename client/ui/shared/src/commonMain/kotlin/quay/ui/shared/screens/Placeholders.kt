@@ -47,7 +47,7 @@ private const val SHIMMER_PERIOD_MS = 1_400
 
 /** One shared shimmer sweep per placeholder group, read only while drawing so it never recomposes. */
 @Composable
-private fun rememberShimmer(): () -> Float {
+internal fun rememberShimmer(): () -> Float {
     val sweep = rememberInfiniteTransition(label = "shimmer").animateFloat(
         initialValue = -0.4f,
         targetValue = 1.4f,
@@ -57,7 +57,7 @@ private fun rememberShimmer(): () -> Float {
     return remember(sweep) { { sweep.value } }
 }
 
-private fun Modifier.shimmerBlock(sweep: () -> Float, base: Color, highlight: Color, radius: Dp): Modifier =
+internal fun Modifier.shimmerBlock(sweep: () -> Float, base: Color, highlight: Color, radius: Dp): Modifier =
     drawBehind {
         val corner = CornerRadius(radius.toPx())
         drawRoundRect(base, cornerRadius = corner)

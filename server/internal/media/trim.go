@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BierDav/quay/server/internal/model"
+	"github.com/BierDav/quay/server/internal/store"
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
 
@@ -137,7 +138,7 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	source := filepath.Join(dir, "source.mkv")
-	if err = s.joinPackage(ctx, video, dir, source); err != nil {
+	if err = joinPackage(ctx, s.packageOpener(video), video.Audio, video.Subtitles, dir, source); err != nil {
 		return err
 	}
 	packageDir := filepath.Join(dir, "package")
@@ -167,13 +168,22 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 	prefix := videoPrefix(video.ID) + "/" + uuid.NewString()
 	bytes, err := s.publishFiles(ctx, packageDir, prefix, nil, nil)
 	if err == nil {
-		err = s.swapPackage(ctx, video, prefix, bytes, out, &stored)
+		checked := time.Now()
+		err = s.swapPackage(ctx, video, prefix, bytes, out, &stored, &checked, nil)
 	}
 	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if cleanupErr := s.DB.Queries().ScheduleMediaCleanup(cleanupCtx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true}); cleanupErr != nil {
+		var live bool
+		cleanupErr := s.DB.InTx(cleanupCtx, func(ctx context.Context, q *sqlcgen.Queries) error {
+			var discardErr error
+			live, discardErr = discardPackage(ctx, q, video.ID, prefix)
+			return discardErr
+		})
+		if cleanupErr != nil {
 			logger.Warn("could not schedule cleanup of an unused package", "video_id", video.ID, "error", cleanupErr)
+		} else if live {
+			return nil
 		}
 	}
 	return err
@@ -181,21 +191,29 @@ func (s *Service) repackage(ctx context.Context, scratch string, video sqlcgen.V
 
 // swapPackage replaces a video's package with one made again from it, and
 // schedules the old package and its archived pack for deletion. The archive
-// worker then archives the new package.
-func (s *Service) swapPackage(ctx context.Context, video sqlcgen.Video, prefix string, bytes int64, out sqlcgen.FinishPackagedVideoParams, crop *model.VideoCrop) error {
+// worker then archives the new package. also, when set, runs in the same transaction.
+func (s *Service) swapPackage(
+	ctx context.Context, video sqlcgen.Video, prefix string, bytes int64, out sqlcgen.FinishPackagedVideoParams,
+	crop *model.VideoCrop, cropChecked *time.Time, also func(context.Context, *sqlcgen.Queries) error,
+) error {
 	return s.DB.InTx(ctx, func(ctx context.Context, q *sqlcgen.Queries) error {
 		if _, err := q.LockVideo(ctx, video.ID); err != nil {
 			return err
 		}
 		count, err := q.ReplaceVideoPackage(ctx, sqlcgen.ReplaceVideoPackageParams{
 			ID: video.ID, NewPrefix: &prefix, OldPrefix: video.S3Prefix, PackageBytes: bytes,
-			DurationSeconds: out.DurationSeconds, Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles, Crop: crop,
+			DurationSeconds: out.DurationSeconds, Video: out.Video, Audio: out.Audio, Subtitles: out.Subtitles, Crop: crop, CropCheckedAt: cropChecked,
 		})
 		if err != nil {
 			return err
 		}
 		if count != 1 {
 			return ErrPackageChanged
+		}
+		if also != nil {
+			if err := also(ctx, q); err != nil {
+				return err
+			}
 		}
 		if err := q.RemoveFallback(ctx, video.ID); err != nil {
 			return err
@@ -206,16 +224,33 @@ func (s *Service) swapPackage(ctx context.Context, video sqlcgen.Video, prefix s
 		if err := q.DeleteVideoArchive(ctx, video.ID); err != nil {
 			return err
 		}
+		// The new package gets thumbnails of its own.
+		if err := q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: thumbnailPrefix(*video.S3Prefix), Prefix: true}); err != nil {
+			return err
+		}
 		return q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: *video.S3Prefix, Prefix: true})
 	})
+}
+
+// discardPackage schedules a package that was not swapped in for deletion. It
+// reports true and keeps the package when it is the video's current one: the
+// swap's COMMIT succeeded and only its answer was lost.
+func discardPackage(ctx context.Context, q *sqlcgen.Queries, id uuid.UUID, prefix string) (live bool, err error) {
+	current, err := q.LockVideo(ctx, id)
+	if err != nil && !store.IsNotFound(err) {
+		return false, err
+	}
+	if current.S3Prefix != nil && *current.S3Prefix == prefix {
+		return true, nil
+	}
+	return false, q.ScheduleMediaCleanup(ctx, sqlcgen.ScheduleMediaCleanupParams{ObjectKey: prefix, Prefix: true})
 }
 
 // joinPackage turns a video's HLS package back into one Matroska source with
 // every track of the original package: each playlist's fragments are joined
 // into one fragmented MP4, and those and the WebVTT subtitles are muxed
 // together with the tracks' languages and flags.
-func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, target string) error {
-	open := s.packageOpener(video)
+func joinPackage(ctx context.Context, open packageOpener, audio, subtitles model.TrackList, dir, target string) error {
 	master, err := open(ctx, "master.m3u8")
 	if err != nil {
 		return fmt.Errorf("open master playlist: %w", err)
@@ -225,6 +260,7 @@ func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, tar
 	if err != nil {
 		return err
 	}
+	audioPlaylists = bestRenditions(audioPlaylists)
 	playlists := append([]string{"main.m3u8"}, audioPlaylists...)
 	var inputs []string
 	for i, playlist := range playlists {
@@ -234,14 +270,14 @@ func (s *Service) joinPackage(ctx context.Context, video sqlcgen.Video, dir, tar
 		}
 		inputs = append(inputs, joined)
 	}
-	for i := range video.Subtitles {
+	for i := range subtitles {
 		local := filepath.Join(dir, subtitleStem(i)+".vtt")
 		if err := copyPackageFile(ctx, open, subtitleStem(i)+".vtt", local); err != nil {
 			return err
 		}
 		inputs = append(inputs, local)
 	}
-	args := joinArgs(inputs, len(audioPlaylists), video.Audio, video.Subtitles, target)
+	args := joinArgs(inputs, len(audioPlaylists), sourceTracks(audio), subtitles, target)
 	//nolint:gosec // Fixed executable and flags, with scratch files only.
 	if output, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("ffmpeg could not join the package: %w: %s", err, strings.TrimSpace(string(output)))

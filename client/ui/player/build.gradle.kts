@@ -22,7 +22,6 @@ kotlin {
             implementation(libs.haze.blur)
             implementation(libs.navigationevent.compose)
             implementation(libs.lifecycle.runtime.compose)
-            implementation(libs.sqldelight.coroutines)
             implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
@@ -40,6 +39,7 @@ kotlin {
             implementation(libs.compose.ui.test)
             implementation(libs.compose.desktop.jvm)
             implementation(libs.powersync.core)
+            implementation(libs.ktor.client.mock)
         }
         wasmJsMain.dependencies {
             // Registers hls.js with the browser engine; Quay's streams are HLS.

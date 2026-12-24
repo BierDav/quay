@@ -1,36 +1,46 @@
-<Project Sdk="DotKt.Sdk">
+<Project Sdk="DotKt.Sdk.Mpp">
   <!--
-    The SQLDelight port and PowerSync's SDK, run against a fake sync service (FakeSync/) and Quay's own generated QuayDatabase and
-    repositories. A plain program instead of a test framework, so that the same tests also run compiled ahead of time:
+    PowerSync's SDK on .NET against a fake sync service (FakeSync/), and core/data with its own tests, copied from its src/jvmTest
+    by eng/adapt-tests.py. A plain program instead of a test framework, so that the same tests also run compiled ahead of time:
       dotnet run      -c Release
-      dotnet publish  -c Release -r <rid> -p:PublishAot=true, then run the binary
-    Gradle generates the database first: gradlew :core:data:generateCommonMainQuayDatabaseInterface
+      dotnet publish  Aot -c Release -r <rid>, then run the binary
+    First: eng/generate-sources.sh data
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>DataTests</AssemblyName>
-    <DotKtKotcOptions>-opt-in=kotlin.uuid.ExperimentalUuidApi</DotKtKotcOptions>
+    <DotKtKotcOptions>-Xallow-kotlin-package -Xexpect-actual-classes -opt-in=kotlin.ExperimentalMultiplatform -opt-in=kotlin.time.ExperimentalTime -opt-in=kotlin.uuid.ExperimentalUuidApi -opt-in=com.powersync.PowerSyncInternal</DotKtKotcOptions>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <_CoreData>$(QuayClientDir)core/data/</_CoreData>
+    <_DataTests>../../artifacts/data-tests/</_DataTests>
   </PropertyGroup>
   <ItemGroup>
-    <KotlinCompile Remove="Aot/**;FakeSync/**" />
-    <KotlinCompile Include="$(_CoreData)build/generated/sqldelight/code/QuayDatabase/commonMain/**/*.kt" />
-    <!-- What of core/data needs neither ktor, koin nor core/api. -->
-    <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/db/*.kt" />
-    <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/model/*.kt"
-                   Exclude="$(_CoreData)src/commonMain/kotlin/quay/data/model/VideoProcessing.kt" />
-    <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/repository/*.kt" />
-    <KotlinCompile Include="$(_CoreData)src/commonMain/kotlin/quay/data/sync/TransactionlessSqlDriver.kt" />
+    <!-- The server that core/data's tests put into the API client. -->
+    <QuayMavenSources Include="ktor-client-mock" Version="3.6.2" Patch="$(MSBuildProjectDirectory)/ktor-client-mock.patch"
+                      Url="https://repo1.maven.org/maven2/io/ktor/ktor-client-mock/3.6.2/ktor-client-mock-3.6.2-sources.jar"
+                      Sha256="76C53F762CC51B0F33B7FD7A0F7B069718D8082AB079815E7D97E74DB291B3E0" />
   </ItemGroup>
+  <Import Project="../../eng/MavenSources.targets" />
   <ItemGroup>
+    <KotlinCompile Remove="Aot/**;FakeSync/**" />
+    <KotlinCompile Include="$(_DataTests)*.kt" />
+    <None Include="$(_DataTests)*.zip" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="../../eng/QuayData.targets" />
+  <ItemGroup>
+    <!-- Not the app's libraries for the screens. -->
+    <QuayClrPackage Remove="@(QuayClrPackage->WithMetadataValue('Data', ''))" />
     <ProjectReference Include="../DateTime/DateTime.ktproj" />
-    <ProjectReference Include="../SqlDelight/SqlDelight.ktproj" />
     <ProjectReference Include="../Sqlite/Sqlite.ktproj" />
     <ProjectReference Include="../PowerSync/PowerSync.ktproj" />
     <ProjectReference Include="FakeSync/FakeSync.csproj" />
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />
     <PackageReference Include="DotKtX.Serialization.Json" Version="$(DotKtXSerializationVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Paging.Testing" Version="$(DotKtXPagingVersion)" />
+    <PackageReference Include="@(QuayClrPackage)" />
   </ItemGroup>
+  <Target Name="CheckDataTests" BeforeTargets="DotKtComputeCompileOptions">
+    <Error Condition="!Exists('$(_DataTests)QuayTests.kt')" Text="Run eng/generate-sources.sh data first." />
+  </Target>
   <Import Project="../../eng/PowerSyncCore.targets" />
 </Project>

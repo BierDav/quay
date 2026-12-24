@@ -1,43 +1,22 @@
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PowerSyncDatabase
 import com.powersync.db.crud.UpdateType
 import com.powersync.db.schema.Column
 import com.powersync.db.schema.Schema
 import com.powersync.db.schema.Table
-import com.powersync.integrations.sqldelight.PowerSyncDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonPrimitive
-import quay.data.db.QuayDatabase
 import quay.data.db.QuayPowerSyncSchema
-import quay.data.db.createQuayDatabase
-import quay.data.model.ProfileId
-import quay.data.model.TitleId
-import quay.data.model.progressSlotId
-import quay.data.repository.OfflineFirstLibraryRepository
-import quay.data.repository.OfflineFirstProgressRepository
-import quay.data.sync.rejectTransactions
 import quay.sqlite.NativeSqliteConnection
-import kotlin.time.Instant
 
 private val META = Table.localOnly(name = "quay_local_meta", columns = listOf(Column.text("value")))
-private val PROFILE = ProfileId("01950000-0000-7000-8000-000000000002")
-private val TITLE = TitleId("01950000-0000-7000-8000-000000000001")
 
 internal val QUAY_SCHEMA = Schema(QuayPowerSyncSchema.tables + META)
 
@@ -59,16 +38,6 @@ internal suspend fun withPowerSync(
     }
 }
 
-/** What the app's screens and repositories use. */
-internal suspend fun withQuay(db: PowerSyncDatabase, body: suspend (QuayDatabase) -> Unit) {
-    val listeners = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    try {
-        body(createQuayDatabase(PowerSyncDriver(db, listeners).rejectTransactions()))
-    } finally {
-        listeners.cancel()
-    }
-}
-
 internal suspend fun PowerSyncDatabase.count(table: String): Long? =
     getOptional("SELECT count(*) FROM $table") { it.getLong(0) ?: 0L }
 
@@ -84,55 +53,6 @@ internal fun powerSyncTests() {
         withPowerSync(dir) { db ->
             assertEquals("v", db.getOptional("SELECT value FROM quay_local_meta WHERE id = ?", listOf("k")) { it.getString(0).orEmpty() })
             assertEquals(null, db.getNextCrudTransaction())
-        }
-    }
-
-    test("progress saves queue whole-row PUTs that keep the known duration", DotKtBugs.X64_TYPESPEC) { dir ->
-        val first = Instant.parse("2026-12-13T04:00:00Z")
-        val second = Instant.parse("2026-12-13T04:05:00Z")
-        val slot = progressSlotId(PROFILE, TITLE, null)
-        withPowerSync(dir) { db ->
-            withQuay(db) { quay ->
-                val progress = OfflineFirstProgressRepository(quay)
-                assertEquals(slot, progress.saveProgress(PROFILE, TITLE, null, 305.5, 2700.0, false, first))
-                assertEquals(slot, progress.saveProgress(PROFILE, TITLE, null, 0.0, null, false, second))
-                val saved = progress.watchProfileProgress(PROFILE).first().single()
-                assertEquals(0.0, saved.positionSeconds)
-                assertEquals(2700.0, saved.durationSeconds)
-                assertEquals(second, saved.updatedAt)
-            }
-        }
-        // The queue outlives the app.
-        withPowerSync(dir) { db ->
-            val put = checkNotNull(db.getNextCrudTransaction())
-            val entry = put.crud.single()
-            assertEquals(UpdateType.PUT, entry.op)
-            assertEquals("PUT", entry.op.name)
-            assertEquals("progress", entry.table)
-            assertEquals(slot, entry.id)
-            assertEquals(put.transactionId, entry.transactionId)
-            val data = checkNotNull(entry.opData).jsonValues
-            assertEquals("305.5", data.getValue("position_seconds").jsonPrimitive.content)
-            assertEquals("2700.0", data.getValue("duration_seconds").jsonPrimitive.content)
-            assertEquals("0", data.getValue("watched").jsonPrimitive.content)
-            assertEquals(first.toString(), data.getValue("duration_updated_at").jsonPrimitive.content)
-            assertEquals(null, data["episode_id"], "null columns are left out")
-            assertEquals(null, data["id"])
-            put.complete(null)
-
-            val reset = checkNotNull(db.getNextCrudTransaction())
-            val resetData = checkNotNull(reset.crud.single().opData).jsonValues
-            assertEquals("0.0", resetData.getValue("position_seconds").jsonPrimitive.content)
-            assertEquals("2700.0", resetData.getValue("duration_seconds").jsonPrimitive.content)
-            assertEquals(first.toString(), resetData.getValue("created_at").jsonPrimitive.content)
-            reset.complete(null)
-            assertEquals(null, db.getNextCrudTransaction())
-
-            // Numbers are never used again, or a retried upload could be taken for another write.
-            db.execute("INSERT INTO people(id, name) VALUES ('p', 'x')")
-            val next = checkNotNull(db.getNextCrudTransaction())
-            assertEquals(true, next.crud.single().clientId > reset.crud.single().clientId)
-            assertEquals(true, checkNotNull(next.transactionId) > checkNotNull(reset.transactionId))
         }
     }
 
@@ -192,6 +112,23 @@ internal fun powerSyncTests() {
         }
     }
 
+    test("the queue outlives the app, and its numbers are never used again") { dir ->
+        withPowerSync(dir) { db -> db.execute("INSERT INTO people(id, name) VALUES ('a', 'Ann')") }
+        withPowerSync(dir) { db ->
+            val first = checkNotNull(db.getNextCrudTransaction())
+            assertEquals("a", first.crud.single().id)
+            assertEquals(first.transactionId, first.crud.single().transactionId)
+            first.complete(null)
+            assertEquals(null, db.getNextCrudTransaction())
+
+            // Or a retried upload could be taken for another write.
+            db.execute("INSERT INTO people(id, name) VALUES ('b', 'Bob')")
+            val second = checkNotNull(db.getNextCrudTransaction())
+            assertEquals(true, second.crud.single().clientId > first.crud.single().clientId)
+            assertEquals(true, checkNotNull(second.transactionId) > checkNotNull(first.transactionId))
+        }
+    }
+
     test("a failed transaction leaves neither rows nor queue entries") { dir ->
         withPowerSync(dir) { db ->
             val failure = assertFails {
@@ -206,37 +143,6 @@ internal fun powerSyncTests() {
         }
     }
 
-    test("SQLDelight flows see writes made through PowerSync", DotKtBugs.X64_TYPESPEC) { dir ->
-        withPowerSync(dir) { db ->
-            withQuay(db) { quay ->
-                val library = OfflineFirstLibraryRepository(quay)
-                coroutineScope {
-                    val seen = Channel<List<String>>(Channel.UNLIMITED)
-                    val collector = launch(Dispatchers.Default) {
-                        library.watchLibrary().collect { titles -> seen.send(titles.map { it.originalTitle }) }
-                    }
-                    assertEquals(emptyList(), seen.receive())
-                    insertTitle("t1") { db.execute(it) }
-                    assertEquals(listOf("Grüße 🎬"), seen.receive())
-                    collector.cancelAndJoin()
-                }
-            }
-        }
-    }
-
-    test("refuses SQLDelight transactions, as Quay's stores do everywhere") { dir ->
-        withPowerSync(dir) { db ->
-            withQuay(db) { quay -> assertEquals(true, assertFails { quay.transaction { } } is UnsupportedOperationException) }
-        }
-    }
-
-    test("progress saves alongside screen queries", DotKtBugs.X64_TYPESPEC) { dir ->
-        withPowerSync(dir) { db ->
-            withQuay(db) { database -> saveAlongsideQueries(database) }
-            assertEquals(160L, db.count("ps_crud"))
-        }
-    }
-
     test("adds the columns of a newer schema to an existing database") { dir ->
         fun schema(vararg columns: Column) = Schema(Table(name = "people", columns = columns.toList()))
         withPowerSync(dir, schema(Column.text("name"))) { it.execute("INSERT INTO people(id, name) VALUES ('a', 'Ann')") }
@@ -246,27 +152,4 @@ internal fun powerSyncTests() {
             assertEquals(2L, db.count("ps_crud"))
         }
     }
-}
-
-private suspend fun saveAlongsideQueries(database: QuayDatabase) {
-    val now = Instant.parse("2026-12-17T08:00:00Z")
-    coroutineScope {
-        (0 until 8).map { worker ->
-            async(Dispatchers.Default) {
-                repeat(40) { step ->
-                    if (worker % 2 == 0) {
-                        val duration = if (worker == 0) 5_400.0 else null
-                        OfflineFirstProgressRepository(database)
-                            .saveProgress(PROFILE, TITLE, null, step.toDouble(), duration, false, now)
-                    } else {
-                        database.titlesQueries.selectPlayableVideos(TITLE.value).awaitAsList()
-                        database.titlesQueries.selectShowEpisodes(TITLE.value).awaitAsList()
-                    }
-                }
-            }
-        }.awaitAll()
-    }
-    val slot = database.progressQueries.selectSlot(PROFILE.value, TITLE.value, null).awaitAsOneOrNull()
-    assertEquals(39.0, slot?.position_seconds)
-    assertEquals(5_400.0, slot?.duration_seconds)
 }

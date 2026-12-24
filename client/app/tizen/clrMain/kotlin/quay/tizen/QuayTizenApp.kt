@@ -19,7 +19,7 @@ import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
-import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.UiStateStorage
@@ -73,7 +73,7 @@ private fun Pages(
     val platform = remember(state.store) {
         TizenPlatformBridge(auth, state.store.profileId.value) { tizen.uriHandler.openUri(it) }
     }
-    val home = remember(auth) { HomeViewModel(auth.library) }
+    val home = homeViewModel(auth.library)
     val uiState = remember(state.store) { UiStateKeeper(uiStates, uiStateKey(state.server, state.store.profileId.value)) }
     TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState) }) {
         QuayApp(

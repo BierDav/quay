@@ -5,15 +5,18 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -877,6 +880,71 @@ func TestLivePublisherStoresSlicesBeforePublishingTheOpenPlaylist(t *testing.T) 
 	}
 	if !f.storage.has(prefix+"/main0.m4s") || !f.storage.has(prefix+"/main1.m4s") || !f.storage.has(prefix+"/master.m3u8") {
 		t.Fatal("the segment and master playlist were not published")
+	}
+}
+
+func TestLivePublisherFreesStoredSegments(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	dir := t.TempDir()
+	segments := map[string][]byte{}
+	playlist := "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+	for i := range 3 {
+		name := fmt.Sprintf("main%d.m4s", i)
+		segments[name] = bytes.Repeat([]byte{byte('a' + i)}, 256<<10)
+		playlist += "#EXTINF:4.000000,\n" + name + "\n"
+	}
+	files := maps.Clone(segments)
+	files["init.mp4"], files["main.m3u8"] = []byte("init"), []byte(playlist)
+	files["master.m3u8"] = []byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmain.m3u8\n")
+	var want int64
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want += int64(len(data))
+	}
+	id, attempt := uuid.New(), uuid.New()
+	prefix := videoPrefix(id) + "/" + attempt.String()
+	out := &sqlcgen.FinishPackagedVideoParams{ID: id, PackagingID: &attempt, S3Prefix: &prefix, Video: &model.VideoInfo{Width: 320, Height: 180}}
+	publisher := f.service.newLivePublisher(dir, out, 1<<20, f.logger)
+	// The video has no row, so only recording what can play fails.
+	if err := publisher.publish(f.ctx); err != nil && !errors.Is(err, errLeaseLost) {
+		t.Fatal(err)
+	}
+
+	for name, data := range segments {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() != int64(len(data)) {
+			t.Fatalf("%s now has %d bytes, want %d", name, info.Size(), len(data))
+		}
+		used := info.Sys().(*syscall.Stat_t).Blocks * 512
+		// finishAudio may read the first segment again.
+		if kept := name == "main0.m4s"; kept != (used > 0) {
+			t.Fatalf("%s takes %d bytes of disk", name, used)
+		}
+		file, err := publisher.opener()(f.ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(file)
+		if closeErr := file.Close(); err != nil || closeErr != nil || !bytes.Equal(got, data) {
+			t.Fatalf("reading %s back: %v, %v", name, err, closeErr)
+		}
+	}
+
+	// Finishing the package stores no segment again, and counts them all.
+	total, err := f.service.publishFiles(f.ctx, dir, prefix, nil, publisher.published())
+	if err != nil || total != want {
+		t.Fatalf("the package has %d bytes, want %d: %v", total, want, err)
+	}
+	for name, data := range segments {
+		if f.storage.text(prefix+"/"+name) != string(data) {
+			t.Fatalf("%s was stored without its content", name)
+		}
 	}
 }
 
