@@ -75,18 +75,24 @@ private val DialogMinWindowWidth = 600.dp
 private const val KEY_SCROLL_SHARE = 0.5f
 
 /**
+ * Shows the one of [reviews] that was opened, if any, in full. Goes beside the page's list, not in it: a list drops the
+ * items that leave the screen, as the reviews can when a phone is turned, and the open review with them.
+ */
+@Composable
+fun OpenReview(reviews: TitleReviews, onOpenOriginal: (String) -> Unit, tv: Boolean = LocalTvMode.current) {
+    val loaded = (reviews.state as? ReviewsState.Loaded)?.reviews ?: return
+    val open = loaded.firstOrNull { it.id == reviews.openId } ?: return
+    ReviewReader(open, onOpenOriginal, onClose = { reviews.openId = null }, tv)
+}
+
+/**
  * One review in full: a sheet in a narrow window, a dialog in a wide one. A stranger wrote it, so its text is drawn as
  * plain text: Markdown and HTML show as they were written, and nothing in it can be opened. The review on TMDB opens
  * with [onOpenOriginal]. On a [tv] the remote's Up and Down scroll the text and Back closes it, and as a TV has no
  * browser to read it in, a QR code takes the original to a phone.
  */
 @Composable
-fun ReviewReader(
-    review: TitleReviewDTO,
-    onOpenOriginal: (String) -> Unit,
-    onClose: () -> Unit,
-    tv: Boolean = LocalTvMode.current,
-) {
+private fun ReviewReader(review: TitleReviewDTO, onOpenOriginal: (String) -> Unit, onClose: () -> Unit, tv: Boolean) {
     // A TV remote's Back can arrive as a back event that only the page under the dialog hears.
     val back = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(back, isBackEnabled = true, onBackCompleted = onClose)

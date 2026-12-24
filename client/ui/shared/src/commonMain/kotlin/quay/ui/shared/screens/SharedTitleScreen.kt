@@ -547,13 +547,7 @@ fun SharedTitleScreen(
                             )
                         }
                     }
-                    item {
-                        TitleReviewsSection(
-                            reviews,
-                            onOpenOriginal = platform::openExternalUrl,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
-                    }
+                    item { TitleReviewsSection(reviews, Modifier.padding(vertical = 8.dp)) }
                     if (recommendationsLoading) {
                         item {
                             SkeletonShelf(
@@ -594,6 +588,7 @@ fun SharedTitleScreen(
                     }
                     item { Spacer(Modifier.height(24.dp)) }
                 }
+                OpenReview(reviews, onOpenOriginal = platform::openExternalUrl)
                 TitleStickyHeader(
                     name = name,
                     logoPath = logoPath,

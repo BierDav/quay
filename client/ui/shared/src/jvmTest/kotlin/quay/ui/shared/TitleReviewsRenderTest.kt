@@ -1,7 +1,13 @@
 package quay.ui.shared
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,6 +33,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import kotlinx.coroutines.runBlocking
@@ -94,6 +101,23 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
     }
 
     @Test
+    fun `an open review stays open when the window gets narrower and lower`() {
+        platform = FakePlatform(mockApi(reviews = { REVIEWS }))
+        // Past the width where the page puts its summary in a row of the list, which moves the reviews' own row.
+        var size by mutableStateOf(DpSize(1280.dp, 820.dp))
+        render("reviews-resized-page", 1280, 820, waitFor = "87%", content = {
+            Box { Box(Modifier.size(size)) { TitlePage(MOVIE) } }
+        }) {
+            waitUntil(timeoutMillis = 5_000) { cardCount() > 0 }
+            onNodeWithText("Noel Winter").performClick()
+            waitForIdle()
+            size = DpSize(700.dp, 400.dp)
+            waitForIdle()
+            onNodeWithTag(REVIEW_TEXT_TAG).assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun `a review that mentions spoilers stays hidden until it is opened`() {
         platform = FakePlatform(mockApi(reviews = { "[$SPOILER]".asItems() }))
         renderReviews("reviews-spoiler", 412, 915, MOVIE, showing = "By TMDB members") {
@@ -110,7 +134,7 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
     fun `a title without reviews says so`() {
         for ((name, width, height) in sizes) {
             for ((kind, title) in listOf("film" to MOVIE, "series" to SHOW)) {
-                val line = "Nobody has reviewed this on TMDB yet."
+                val line = "No reviews to show yet."
                 renderReviews("reviews-none-$kind-$name", width, height, title, showing = line) {
                     capture("reviews-none-$kind-$name")
                     onNodeWithText("Reviews").assertIsDisplayed()
@@ -186,6 +210,27 @@ internal class TitleReviewsRenderTest : SharedScreenFixture() {
             waitForIdle()
             assertEquals(0, onAllNodesWithTag(REVIEW_TEXT_TAG).fetchSemanticsNodes().size, "Back closes the review")
             assertTrue("Noel Winter" in focusedText(), "and leaves focus on its card: ${focusedText()}")
+        }
+    }
+
+    @Test
+    fun `a TV remote's Retry leads to the first review`() {
+        var answer: String? = null
+        platform = FakePlatform(mockApi(reviews = { answer }))
+        render("reviews-tv-retry-page", 960, 540, waitFor = "87%", content = {
+            TvRemoteScope(TvRemote(), onExit = {}) {
+                TvPageFocus(settled = true, holdsFocus = false) { TitlePage(MOVIE) }
+            }
+        }) {
+            waitUntil(timeoutMillis = 5_000) { "Continue watching" in focusedText() }
+            repeat(4) { if ("Retry" !in focusedText()) press(Key.DirectionDown) }
+            press(Key.Enter)
+            assertTrue("Retry" in focusedText(), "Retry keeps focus when it fails again: ${focusedText()}")
+            answer = REVIEWS
+            press(Key.Enter)
+            waitUntil(timeoutMillis = 5_000) { cardCount() > 0 }
+            waitForIdle()
+            assertTrue("Noel Winter" in focusedText(), "focus went to: ${focusedText()}")
         }
     }
 

@@ -112,10 +112,16 @@ func (c *Client) reviewsIn(ctx context.Context, mediaType string, id int32, lang
 	return reviews, nil
 }
 
-// spoilerFree matches how reviewers promise there are none, in English and German.
-var spoilerFree = regexp.MustCompile(`(?i)\b(?:no|non|zero|without(?: any)?|ohne|keine)[ -]spoilers?\b|\bspoiler[ -]?(?:free|frei\w*)\b`)
+var (
+	// spoilerFree matches how reviewers promise there are none, in English and German. "Without spoilers" isn't one:
+	// as often it says that a film can't be discussed that way.
+	spoilerFree = regexp.MustCompile(`(?i)\b(?:no|non|zero|keine)[ -]spoilers?\b|\bspoiler[ -]?(?:free|frei\w*)\b`)
+	// notSpoilerFree matches the opposite, a warning in the same words.
+	notSpoilerFree = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnicht|\bkeine)\s+(?:an?\s+)?spoiler[ -]?(?:free|frei)`)
+)
 
 // MentionsSpoilers says whether a review speaks of spoilers other than to promise there are none.
 func MentionsSpoilers(text string) bool {
-	return strings.Contains(strings.ToLower(spoilerFree.ReplaceAllString(text, "")), "spoiler")
+	return notSpoilerFree.MatchString(text) ||
+		strings.Contains(strings.ToLower(spoilerFree.ReplaceAllString(text, "")), "spoiler")
 }

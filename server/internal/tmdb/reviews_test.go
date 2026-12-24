@@ -92,8 +92,13 @@ func TestMentionsSpoilers(t *testing.T) {
 		"Achtung, Spoiler! Am Ende schneit es.":                           true,
 		"If you enjoy reading my Spoiler-Free reviews, follow my blog.":   false,
 		"No spoilers here, just go and see it.":                           false,
-		"Spoilerfreie Kritik ohne Spoiler.":                               false,
+		"Eine spoilerfreie Kritik.":                                       false,
 		"My spoiler-free take is above. Below, a spoiler: the dog lives.": true,
+		"This is not a spoiler-free review. He gets home.":                true,
+		"This review isn’t spoiler free: he gets home.":                   true,
+		"Diese Kritik ist nicht spoilerfrei.":                             true,
+		"It can't be discussed without spoilers, so stop here.":           true,
+		"Ohne Spoiler geht es nicht: Am Ende schneit es.":                 true,
 	} {
 		if got := tmdb.MentionsSpoilers(text); got != want {
 			t.Errorf("MentionsSpoilers(%q) = %v, want %v", text, got, want)
