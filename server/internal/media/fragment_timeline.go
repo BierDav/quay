@@ -257,6 +257,7 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 	}
 	ranges := make(map[uint32]fragmentTrackRange, len(ids))
 	latest := make(map[uint32]int64, len(ids))
+	steps := make(map[uint32]int64, len(ids))
 	for _, packet := range result.Packets {
 		id := ids[packet.StreamIndex]
 		if id == 0 || packet.DTS == nil {
@@ -269,7 +270,9 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 			latest[id] = dts
 		} else {
 			track.First = min(track.First, dts)
-			latest[id] = max(latest[id], dts)
+			if dts > latest[id] {
+				steps[id], latest[id] = dts-latest[id], dts
+			}
 		}
 		// FFprobe 5 can omit the first AAC packet's duration. Its DTS
 		// still establishes the start, and a later packet establishes the end.
@@ -286,6 +289,13 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 		return nil, errFragmentTimeline
 	}
 	for id, track := range ranges {
+		// FFprobe 5 gives no packet of a cropped picture a duration, because x264
+		// writes the time base as its frame rate. The last one then lasts as long
+		// as the one before.
+		if track.End == math.MinInt64 && steps[id] > 0 {
+			track.End = latest[id] + steps[id]
+			ranges[id] = track
+		}
 		if track.End <= latest[id] {
 			return nil, fmt.Errorf("track %d has no duration for its final packet: %w", id, errFragmentTimeline)
 		}
