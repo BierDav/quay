@@ -114,6 +114,8 @@ import quay.ui.shared.pagePadding
 import quay.ui.shared.pairing.SignInTvSection
 import quay.ui.shared.restore.rememberPageScrollState
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvLayer
+import quay.ui.shared.tv.tvLayerStart
 import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 
@@ -234,23 +236,28 @@ private fun ProfilesGroup(profiles: DeviceProfiles, session: QuaySession?, error
         }
     }
     leaving?.let { profile ->
-        AlertDialog(
-            onDismissRequest = { leaving = null },
-            title = { Text(quayString(Res.string.account_sign_out_title, profile.name)) },
-            text = { Text(quayString(Res.string.account_sign_out_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        leaving = null
-                        profiles.actions.signOut(profile)
-                    },
-                    modifier = Modifier.testTag(CONFIRM_SIGN_OUT_TAG),
-                ) { Text(quayString(Res.string.account_sign_out)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { leaving = null }) { Text(quayString(Res.string.action_cancel)) }
-            },
-        )
+        TvLayer { layer ->
+            AlertDialog(
+                onDismissRequest = { leaving = null },
+                modifier = layer,
+                title = { Text(quayString(Res.string.account_sign_out_title, profile.name)) },
+                text = { Text(quayString(Res.string.account_sign_out_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            leaving = null
+                            profiles.actions.signOut(profile)
+                        },
+                        modifier = Modifier.testTag(CONFIRM_SIGN_OUT_TAG),
+                    ) { Text(quayString(Res.string.account_sign_out)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { leaving = null }, modifier = Modifier.tvLayerStart()) {
+                        Text(quayString(Res.string.action_cancel))
+                    }
+                },
+            )
+        }
     }
 }
 

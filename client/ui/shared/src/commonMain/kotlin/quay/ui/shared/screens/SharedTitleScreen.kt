@@ -173,9 +173,11 @@ import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvLayer
 import quay.ui.shared.tv.TvRingFrame
 import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvMenuItem
 import quay.ui.shared.tv.tvRingAround
 import quay.ui.shared.tv.tvRingFrame
 import quay.ui.shared.tv.tvRingShape
@@ -1035,15 +1037,19 @@ private fun SeasonEpisodes(
                         )
                     }
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    for (number in seasons.keys) {
-                        DropdownMenuItem(
-                            text = { Text(quayString(Res.string.title_season, number)) },
-                            onClick = {
-                                selected = number
-                                menuOpen = false
-                            },
-                        )
+                TvLayer { layer ->
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, modifier = layer) {
+                        val shown = remember { season }
+                        for (number in seasons.keys) {
+                            DropdownMenuItem(
+                                text = { Text(quayString(Res.string.title_season, number)) },
+                                onClick = {
+                                    selected = number
+                                    menuOpen = false
+                                },
+                                modifier = Modifier.tvMenuItem(start = number == shown),
+                            )
+                        }
                     }
                 }
             }

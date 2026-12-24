@@ -71,6 +71,8 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.launch
 import quay.ui.shared.ArtworkImage
+import quay.ui.shared.tv.TvLayer
+import quay.ui.shared.tv.tvMenuItem
 import quay.ui.shared.tv.tvRememberFocus
 import quay.ui.shared.tv.tvRingAround
 import kotlin.math.roundToInt
@@ -252,30 +254,33 @@ private fun CardDropdownMenu(state: CardMenuState, menu: CardMenuContent) {
             IntOffset(if (rtl) state.size.width - x else x, lastAnchor.y.roundToInt())
         },
     ) {
-        DropdownMenu(
-            expanded = state.anchor != null,
-            onDismissRequest = state::close,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.widthIn(min = 220.dp).testTag("card-menu"),
-        ) {
-            Text(
-                text = menu.header.title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 280.dp),
-            )
-            for (action in menu.actions) {
-                if (action.startsGroup) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                DropdownMenuItem(
-                    text = { Text(action.label) },
-                    leadingIcon = { Icon(action.icon, contentDescription = null) },
-                    onClick = {
-                        state.close()
-                        action.onClick()
-                    },
+        TvLayer { layer ->
+            DropdownMenu(
+                expanded = state.anchor != null,
+                onDismissRequest = state::close,
+                shape = RoundedCornerShape(16.dp),
+                modifier = layer.widthIn(min = 220.dp).testTag("card-menu"),
+            ) {
+                Text(
+                    text = menu.header.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 280.dp),
                 )
+                menu.actions.forEachIndexed { index, action ->
+                    if (action.startsGroup) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = { Text(action.label) },
+                        leadingIcon = { Icon(action.icon, contentDescription = null) },
+                        onClick = {
+                            state.close()
+                            action.onClick()
+                        },
+                        modifier = Modifier.tvMenuItem(start = index == 0),
+                    )
+                }
             }
         }
     }
