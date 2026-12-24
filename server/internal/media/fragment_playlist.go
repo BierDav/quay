@@ -53,8 +53,8 @@ func lasting(text string, seconds float64) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// peak is the peak segment bit rate over every batch so far.
-func (p fragmentPlaylist) peak() int64 {
+// bitrates returns the bit rates over every batch so far.
+func (p fragmentPlaylist) bitrates() bitrates {
 	var durations []float64
 	for line := range strings.SplitSeq(p.Entries, "\n") {
 		if value, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
@@ -63,7 +63,7 @@ func (p fragmentPlaylist) peak() int64 {
 			durations = append(durations, duration)
 		}
 	}
-	return peakBitrate(durations[len(durations)-len(p.Sizes):], p.Sizes, float64(p.Target))
+	return segmentBitrates(durations[len(durations)-len(p.Sizes):], p.Sizes, float64(p.Target))
 }
 
 // appendBatch adds the entries of one batch's playlist text, naming files by

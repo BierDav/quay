@@ -400,7 +400,7 @@ func (s *Service) newLivePublisher(dir string, out *sqlcgen.FinishPackagedVideoP
 const provisionalFallbackBandwidth = fallbackBitrate + 400_000
 
 // sourceBandwidth estimates what the original rendition takes from its source,
-// more than a fallback (see withPeaks).
+// more than a fallback (see withBandwidths).
 func sourceBandwidth(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo) int64 {
 	bandwidth := int64(8_000_000)
 	if out.DurationSeconds != nil && *out.DurationSeconds > 0 {

@@ -56,11 +56,11 @@ type fragmentCheckpoint struct {
 
 // measureMaster has the master playlist state what the renditions take.
 func (cp *fragmentCheckpoint) measureMaster() {
-	peaks := make(map[string]int64, len(cp.Media))
+	rates := make(map[string]bitrates, len(cp.Media))
 	for name, media := range cp.Media {
-		peaks[name] = media.peak()
+		rates[name] = media.bitrates()
 	}
-	cp.Master = string(withPeaks([]byte(cp.Master), peaks))
+	cp.Master = string(withBandwidths([]byte(cp.Master), rates))
 }
 
 // An existing playlist fixes the dimensions, including checkpoints from
