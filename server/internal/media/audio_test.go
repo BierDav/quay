@@ -557,11 +557,8 @@ func TestTrimmingKeepsSurroundSound(t *testing.T) {
 	service := &Service{Storage: dirStorage{root: root}}
 	scratch := t.TempDir()
 	joined := filepath.Join(scratch, "joined.mkv")
-	open := func(ctx context.Context, name string) (io.ReadCloser, error) {
-		file, _, _, err := service.Storage.Get(ctx, prefix+"/"+name)
-		return file, err
-	}
-	if err := joinPackage(ctx, open, out.Audio, out.Subtitles, scratch, joined); err != nil {
+	video := sqlcgen.Video{S3Prefix: &prefix, Audio: out.Audio, Subtitles: out.Subtitles}
+	if err := service.joinPackage(ctx, video, scratch, joined); err != nil {
 		t.Fatal(err)
 	}
 	again, repackaged, _, _ := packageLocal(ctx, t, joined)

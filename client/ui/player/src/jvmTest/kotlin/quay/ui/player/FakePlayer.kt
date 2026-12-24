@@ -80,6 +80,9 @@ internal class FakePlaybackSession(val uri: String, private val listener: Sessio
     fun fail(kind: SessionErrorKind = SessionErrorKind.Network, message: String = "HTTP 404") =
         listener.onError(kind, message)
 
+    /** The device has no decoder for the picture or the sound. */
+    fun failToDecode() = fail(SessionErrorKind.Codec, "no decoder")
+
     /** Plays on by [ms]; Nucleus sees the new playhead on its next tick. */
     fun advance(ms: Long) {
         positionMs += ms
