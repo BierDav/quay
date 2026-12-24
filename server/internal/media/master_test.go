@@ -266,7 +266,7 @@ func TestConversionOfAnHEVCSourceNamesCodecsAndPeaks(t *testing.T) {
 	f := &Service{}
 	dir := filepath.Join(t.TempDir(), "package")
 	var out sqlcgen.FinishPackagedVideoParams
-	plan, err := f.encodeHEVC(t.Context(), dir, source, probe, &out, nil)
+	plan, err := f.encodeHEVC(t.Context(), dir, source, probe, 0, &out, nil)
 	if err != nil || plan.main != nil {
 		t.Fatalf("the picture was not copied: %+v, %v", plan.main, err)
 	}

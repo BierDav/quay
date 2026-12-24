@@ -342,7 +342,7 @@ func TestJoinEvictedPackage(t *testing.T) {
 		t.Logf("%s, two init segments: %d requests, up to %d at once", how, reads, most)
 		scratch := t.TempDir()
 		joined := filepath.Join(scratch, "joined.mkv")
-		if joinErr := f.service.joinPackage(f.ctx, video, scratch, joined); joinErr != nil {
+		if _, joinErr := f.service.joinPackage(f.ctx, video, scratch, joined); joinErr != nil {
 			t.Fatal(joinErr)
 		}
 		return hashStream(t, joined, "0:v:0"), hashStream(t, joined, "0:a"), readText(t, filepath.Join(out, how+".mp4"))
