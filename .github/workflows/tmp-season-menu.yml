@@ -41,11 +41,11 @@ jobs:
   run:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3, 4, 5, 6, 7, 8]
+        machine: [cost-1, cost-2, class-1, class-2, class-3]
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: season-menu-classes
-      - run: tar -xf out.tar && bash run.sh 270
+      - run: tar -xf out.tar && m=${{ matrix.machine }} && bash run.sh "${m%-*}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

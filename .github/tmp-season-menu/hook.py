@@ -9,6 +9,9 @@ r("            val library = OfflineFirstLibraryRepository(store.session.databas
   "            System.getProperties()[\"quay.test\"] = this\n            System.getProperties()[\"quay.step\"] = \"\"\n"
   "            val library = OfflineFirstLibraryRepository(store.session.database)\n")
 step = '        System.getProperties()["quay.step"] = "${System.getProperties()["quay.step"]} | %s"\n'
-r("    internal fun ComposeUiTest.press(key: Key) {\n", "    internal fun ComposeUiTest.press(key: Key) {\n" + step % "${focusedLabel()} @${mainClock.currentTime} $key")
-r("    internal fun ComposeUiTest.back() {\n", "    internal fun ComposeUiTest.back() {\n" + step % "back @${mainClock.currentTime}")
+r("    internal fun ComposeUiTest.press(key: Key) {\n", "    internal fun ComposeUiTest.press(key: Key) {\n" + step % "${focusedLabel()} @${mainClock.currentTime}/${System.currentTimeMillis() % 1000000} $key")
+r("    internal fun ComposeUiTest.back() {\n", "    internal fun ComposeUiTest.back() {\n" + step % "back @${mainClock.currentTime}/${System.currentTimeMillis() % 1000000}")
 open(p, "w").write(s)
+
+import shutil
+shutil.copy(".github/tmp-season-menu/TvCostProbe.kt", "client/ui/shared/src/jvmTest/kotlin/quay/ui/shared/TvCostProbe.kt")
