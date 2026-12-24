@@ -20,7 +20,7 @@ internal enum class ReportKind(val ending: String) {
     PLAYBACK(".report"),
     ERROR(".error"),
 
-    /** An error that ended the app. */
+    /** An error that ended the app, or its start. */
     FATAL(".fatal"),
 }
 
@@ -43,13 +43,13 @@ internal class ReportQueue(private val parent: String, dsn: String) {
         for (other in Directory.GetDirectories(parent)) if (Path.GetFileName(other) != Path.GetFileName(folder)) Directory.Delete(other, true)
     }
 
-    /** Keeps [report]. When there are too many, the oldest of the least important ones goes. */
-    fun add(report: String, kind: ReportKind) = locked(Unit) {
-        if (closed || report.length > MAX_REPORT || !Directory.Exists(folder)) return@locked
+    /** Keeps [report], and returns whether it did. When there are too many, the oldest of the least important ones goes. */
+    fun add(report: String, kind: ReportKind): Boolean = locked(false) {
+        if (closed || report.length > MAX_REPORT || !Directory.Exists(folder)) return@locked false
         val kept = files()
         if (kept.size >= MAX_REPORTS) {
             val least = ReportKind.entries.first { of -> kept.any { it.endsWith(of.ending) } }
-            if (least > kind) return@locked
+            if (least > kind) return@locked false
             File.Delete(kept.first { it.endsWith(least.ending) })
         }
         val name = System.DateTime.UtcNow.Ticks.toString().padStart(20, '0') + "-" + (++count).toString().padStart(6, '0') + kind.ending
@@ -60,6 +60,7 @@ internal class ReportQueue(private val parent: String, dsn: String) {
             // Only there if that failed, such as on a full disk.
             File.Delete(file + PARTIAL)
         }
+        true
     }
 
     /** The files of all reports, or of one [kind], the oldest first. */
@@ -76,16 +77,17 @@ internal class ReportQueue(private val parent: String, dsn: String) {
     }
 
     /**
-     * What the TV host, which has a .NET of its own, wrote when an error ended it: the time, the type, the message and the calls
-     * (Crashes.cs), a line each. The last ones may be missing.
+     * Gives [keep] what the TV host, which has a .NET of its own, wrote when an error ended it: the time, the type, the message and the
+     * calls (Crashes.cs), a line each. The last ones may be missing. It stays for the next start if [keep] returns false.
      */
-    fun takeHostCrash(): List<String>? = locked(null) {
+    fun takeHostCrash(keep: (List<String>) -> Boolean) = locked(Unit) {
         val file = Path.Combine(folder, "host.crash")
-        if (closed || !File.Exists(file)) return@locked null
+        if (closed || !File.Exists(file)) return@locked
         // In a variable: DotKt can't use a string right from a call as the CharSequence that lines() takes.
         val text: String = File.ReadAllText(file).take(MAX_REPORT)
-        File.Delete(file)
-        text.lines().takeIf { it.size > 1 && it[1].isNotBlank() }
+        val lines = text.lines()
+        val usable = lines.size > 1 && lines[1].isNotBlank()
+        if (!usable || keep(lines)) File.Delete(file)
     }
 
     private fun files(): List<String> =

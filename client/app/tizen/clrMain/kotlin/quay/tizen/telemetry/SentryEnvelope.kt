@@ -93,18 +93,26 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
     /**
      * With as many calls as fit in a report.
      *
-     * @param how what caught it, or null if nothing did and it ended the app
+     * @param how what caught it, or null if nothing did
+     * @param level "fatal" if it ended the app
      */
-    fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, account: TelemetryAccount?): String {
+    fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, level: String, account: TelemetryAccount?): String {
         var calls = MAX_CALLS
         while (true) {
-            val report = failure(at, chain, how, account, calls)
+            val report = failure(at, chain, how, level, account, calls)
             if (report.length <= MAX_REPORT || calls == 0) return report
             calls /= 2
         }
     }
 
-    private fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, account: TelemetryAccount?, calls: Int): String {
+    private fun failure(
+        at: DateTimeOffset,
+        chain: List<ReportedException>,
+        how: String?,
+        level: String,
+        account: TelemetryAccount?,
+        calls: Int,
+    ): String {
         val mechanism = json("type" to text(how ?: "unhandled"), "handled" to JsonPrimitive(how != null))
         // The cause comes first.
         val values = chain.reversed().map {
@@ -115,7 +123,7 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
                 "stacktrace" to json("frames" to JsonArray(it.calls.take(calls).reversed().map(::frame))),
             )
         }
-        return event(at, if (how == null) "fatal" else "error", account, "exception" to json("values" to JsonArray(values)))
+        return event(at, level, account, "exception" to json("values" to JsonArray(values)))
     }
 
     private fun event(at: DateTimeOffset, level: String, account: TelemetryAccount?, vararg what: Pair<String, JsonElement>): String {
@@ -147,7 +155,9 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
     private val sdk get() = json("name" to text(SDK_NAME), "version" to text(version))
 
     private fun frame(call: String): JsonObject {
-        val parts = CALL.matchEntire(call)?.groupValues ?: return json("function" to text(clean(call).take(MAX_TEXT)))
+        // A line of the message can look like a call, and have an address in it.
+        val line = clean(call)
+        val parts = CALL.matchEntire(line)?.groupValues ?: return json("function" to text(line.take(MAX_TEXT)))
         val module = parts[1].substringBeforeLast('.', "").trimEnd('.')
         val frame = linkedMapOf(
             "function" to text(parts[1].substringAfterLast('.')),
@@ -165,14 +175,19 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         /** `at quay.Some.method(String text) + 0x1c in /a/file.kt:line 12`; what comes after the arguments may be missing. */
         val CALL = Regex("""at ([^(]+?)(?:\(.*?\))?(?: \+ 0x[0-9a-fA-F]+)?(?: in (.*):line (\d+))?""")
 
-        /** A secret in JSON, such as an answer that an exception quotes; also in JSON that is a string itself. It may be cut off. */
-        val JSON_SECRET = Regex("""("[^"\\]*(?:token|code|password|secret)[^"\\]*"\s*:\s*")(?:[^"\\]|\\.)*""", RegexOption.IGNORE_CASE)
-        val QUOTED_JSON_SECRET =
-            Regex("""(\\"[^"\\]*(?:token|code|password|secret)[^"\\]*\\"\s*:\s*\\")[^"\\]*""", RegexOption.IGNORE_CASE)
+        /**
+         * A secret of Quay's API in JSON that an error quotes, also when that is cut off in front of the name or behind the value, or is
+         * a string in JSON itself. PowerSync's own codes are none.
+         */
+        val JSON_SECRET =
+            Regex("""(?<![A-Za-z0-9_])((?:token|pollToken|code|codeVerifier|password)\\*"\s*:\s*\\*")(?!PSYNC_)(?:[^"\\\r\n]|\\.)*""")
+
+        /** kotlinx.serialization ends its errors with some characters around the place: maybe the end of a secret without its name. */
+        val JSON_INPUT = Regex("""(JSON input: )[\s\S]*""")
 
         fun clean(text: String): String = withoutJsonSecrets(redacted(text))
 
-        fun withoutJsonSecrets(text: String): String = text.replace(JSON_SECRET, "$1[redacted]").replace(QUOTED_JSON_SECRET, "$1[redacted]")
+        fun withoutJsonSecrets(text: String): String = text.replace(JSON_INPUT, "$1[redacted]").replace(JSON_SECRET, "$1[redacted]")
 
         fun time(at: DateTimeOffset): String = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
 

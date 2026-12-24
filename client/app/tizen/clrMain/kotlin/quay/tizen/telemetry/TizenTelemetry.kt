@@ -39,10 +39,13 @@ class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times
     )
 
     /** Something caught [error], and the app goes on. [how] names what did. */
-    fun failed(error: Throwable, how: String) = reporter?.failed(error, how) ?: Unit
+    fun failed(error: Throwable, how: String) = reporter?.failed(error, how, ends = false) ?: Unit
+
+    /** The app couldn't start because of [error]. As it may at every start, the next one sends this at once. */
+    fun failedToStart(error: Throwable) = reporter?.failed(error, how = "start", ends = true) ?: Unit
 
     /** Nothing caught [error], and the app ends when this returns. */
-    fun crashed(error: Throwable) = reporter?.failed(error, how = null) ?: Unit
+    fun crashed(error: Throwable) = reporter?.failed(error, how = null, ends = true) ?: Unit
 }
 
 private class FileTelemetryStore(data: String) : TelemetryStore {

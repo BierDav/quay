@@ -51,7 +51,7 @@ internal object NoResources : SceneResources {
 }
 
 /** The app's window with pages that break in the way [how] says, the first time they show. */
-private class Breaking(private val how: String) {
+private class Breaking(private val how: String, private val reportBreaks: Boolean = false) {
     val host = FakePlayer()
     var opened = 0
         private set
@@ -71,7 +71,10 @@ private class Breaking(private val how: String) {
             }
         },
         sorry = { error, again -> ComposeContent(environment) { FailurePage(remote, error.toString(), again) } },
-        report = { reported.add(it.message.orEmpty()) },
+        report = {
+            reported.add(it.message.orEmpty())
+            if (reportBreaks) error("the report")
+        },
     )
 
     init {
@@ -156,8 +159,9 @@ internal fun failures(pictures: String) {
             } finally {
                 tv.close()
             }
-            val other = Breaking(how)
+            val other = Breaking(how, reportBreaks = true)
             try {
+                expect(true, other.apologizes(), "the error page shows although the report failed")
                 other.press(RIGHT)
                 other.press(OK)
                 expect(true, other.host.left, "\"Leave\" leaves the app")
