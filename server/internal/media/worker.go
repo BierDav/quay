@@ -445,7 +445,7 @@ func probeSource(ctx context.Context, input []string) (probeResult, error) {
 }
 
 func probeMedia(ctx context.Context, input []string, source io.Reader) (probeResult, error) {
-	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,r_frame_rate,color_transfer,channels,bit_rate:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
+	args := append([]string{"-v", "error", "-show_entries", "format=duration,bit_rate:stream=index,codec_name,codec_type,width,height,pix_fmt,avg_frame_rate,r_frame_rate,color_transfer,channels,bit_rate:stream_disposition=attached_pic,default,forced:stream_tags=language:stream_side_data=side_data_type", "-of", "json"}, input...)
 	// The presigned URL can appear in diagnostics. Return an error without subprocess output.
 	//nolint:gosec // Fixed executable and flags, with a URL issued by private S3 or a scratch file.
 	command := exec.CommandContext(ctx, "ffprobe", args...)

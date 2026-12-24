@@ -544,6 +544,31 @@ func TestPlanHEVC(t *testing.T) {
 	}
 }
 
+// 60 pictures a second take more than 24, for the limit as for the encode.
+func TestPlanHEVCSeesTheFrameRate(t *testing.T) {
+	t.Parallel()
+	needTools(t)
+	source := filepath.Join(t.TempDir(), "sport.mkv")
+	//nolint:gosec // Fixed synthetic fixture and a test-owned path.
+	command := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=60:duration=1",
+		"-c:v", "libx264", source)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("synthesize clip: %v: %s", err, output)
+	}
+	probe, err := probeSource(t.Context(), sourceInput(source, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Format.Duration = "1000"
+	hd := &model.VideoInfo{Codec: "hevc", Width: 1920, Height: 1080}
+	if plan := planHEVC(probe, hd, 7_000_000/8*1000); plan.main != nil {
+		t.Errorf("7 Mbit/s are encoded again with %d", plan.main.bitrate)
+	}
+	if plan := planHEVC(probe, hd, 20_000_000/8*1000); plan.main == nil || plan.main.bitrate/100_000 != 54 {
+		t.Errorf("20 Mbit/s become %+v, want 5.4 Mbit/s", plan.main)
+	}
+}
+
 func TestHEVCArgumentsOnAGraphicsChip(t *testing.T) {
 	t.Parallel()
 	var probe probeResult
