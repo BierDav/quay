@@ -31,6 +31,7 @@ type ClientSentry struct {
 	AndroidDSN string
 	MacosDSN   string
 	WebDSN     string
+	TizenDSN   string
 }
 
 // Server holds configuration for the `quay server` HTTP role.
@@ -175,11 +176,13 @@ func loadClientSentry(lookup LookupFunc) (ClientSentry, error) {
 		AndroidDSN: getString(lookup, "QUAY_SENTRY_ANDROID_DSN", ""),
 		MacosDSN:   getString(lookup, "QUAY_SENTRY_MACOS_DSN", ""),
 		WebDSN:     getString(lookup, "QUAY_SENTRY_WEB_DSN", ""),
+		TizenDSN:   getString(lookup, "QUAY_SENTRY_TIZEN_DSN", ""),
 	}
 	return c, errors.Join(
 		checkDSN("QUAY_SENTRY_ANDROID_DSN", c.AndroidDSN),
 		checkDSN("QUAY_SENTRY_MACOS_DSN", c.MacosDSN),
 		checkDSN("QUAY_SENTRY_WEB_DSN", c.WebDSN),
+		checkDSN("QUAY_SENTRY_TIZEN_DSN", c.TizenDSN),
 	)
 }
 

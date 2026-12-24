@@ -175,14 +175,18 @@ func TestLoadServerSentry(t *testing.T) {
 	load := func(key, value string) (config.Server, error) {
 		return config.LoadServer(envMap(map[string]string{"QUAY_DATABASE_URL": "postgres://localhost/quay", key: value}))
 	}
-	cfg, err := load("QUAY_SENTRY_WEB_DSN", "https://key@sentry.example.test/6")
+	cfg, err := load("QUAY_SENTRY_TIZEN_DSN", "https://key@sentry.example.test/7")
+	if err != nil || cfg.ClientSentry != (config.ClientSentry{TizenDSN: "https://key@sentry.example.test/7"}) {
+		t.Errorf("clients %+v (%v)", cfg.ClientSentry, err)
+	}
+	cfg, err = load("QUAY_SENTRY_WEB_DSN", "https://key@sentry.example.test/6")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.ClientSentry.WebDSN != "https://key@sentry.example.test/6" || cfg.Sentry.DSN != "" || cfg.Sentry.Environment != "production" {
 		t.Errorf("Sentry = %+v, clients %+v", cfg.Sentry, cfg.ClientSentry)
 	}
-	for _, key := range []string{"QUAY_SENTRY_DSN", "QUAY_SENTRY_ANDROID_DSN", "QUAY_SENTRY_MACOS_DSN", "QUAY_SENTRY_WEB_DSN"} {
+	for _, key := range []string{"QUAY_SENTRY_DSN", "QUAY_SENTRY_ANDROID_DSN", "QUAY_SENTRY_MACOS_DSN", "QUAY_SENTRY_WEB_DSN", "QUAY_SENTRY_TIZEN_DSN"} {
 		for _, bad := range []string{"sentry.example.test", "https://sentry.example.test/6", "https://key:secret@sentry.example.test/6"} {
 			if _, err := load(key, bad); err == nil || !strings.Contains(err.Error(), key) {
 				t.Errorf("%s=%s: err = %v, want it refused", key, bad, err)
