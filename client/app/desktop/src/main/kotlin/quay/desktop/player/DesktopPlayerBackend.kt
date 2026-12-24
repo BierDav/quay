@@ -61,17 +61,25 @@ internal class DesktopPlayerBackend(
         if (directUrl != null) {
             val bandwidth = session.directFallbackBandwidth
             session.close()
+            // With somewhere to go but the larger rendition when a request times out (StreamBandwidth.m).
+            val url = masterAddress(directUrl, session.directSurround, failover = bandwidth != null)
             return PlayerStream(
-                // With somewhere to go but the larger rendition when a request times out (StreamBandwidth.m).
-                url = masterAddress(directUrl, session.directSurround, failover = bandwidth != null),
+                url = url,
                 positionSeconds = remote.positionSeconds,
-                release = hold::release,
+                release = {
+                    LocalHlsServer.releaseAlone(videoId, url)
+                    hold.release()
+                },
                 shareUrl = directUrl,
                 liveDurationSeconds = live,
                 beforeSeek = { player, target ->
                     if (bandwidth != null && MacNative.loaded) {
                         player.nativeSessionId()?.let { MacPip.prepareSeek(it, bandwidth.toDouble(), target) }
                     }
+                },
+                // AVPlayer only takes a limit: it plays less than that as it sees fit, and what it has loaded first.
+                resolutions = session.directResolutions.associateWith { resolution ->
+                    { startMs -> LocalHlsServer.aloneUrl(videoId, url, resolution, startMs) }
                 },
             )
         }

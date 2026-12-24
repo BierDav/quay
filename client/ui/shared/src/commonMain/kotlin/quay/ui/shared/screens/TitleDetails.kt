@@ -44,7 +44,6 @@ import quay.data.model.soundByLanguage
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_about
-import quay.ui.resources.title_full_hd
 import quay.ui.resources.title_genres
 import quay.ui.resources.title_original_title
 import quay.ui.resources.title_release_year
@@ -306,7 +305,7 @@ private class MediaInfo(stored: List<StoredVideo>) {
 @Composable
 private fun VideoDetails(media: MediaInfo, use: StorageUse?, modifier: Modifier = Modifier) {
     val resolution = media.resolutions.maxOrNull()?.let {
-        val name = if (it == Resolution.FULL_HD) quayString(Res.string.title_full_hd) else it.shortName
+        val name = it.displayName()
         if (media.resolutions.size > 1) quayString(Res.string.title_up_to, name) else name
     }
     val languages = shortList(media.audio.keys.map(::languageName))

@@ -49,6 +49,9 @@ data class WatchPlace(
 ) {
     /** Whether it could start playing now, as far as the server knows. */
     val reachable: Boolean get() = device?.canPlay == true
+
+    /** What it plays or has paused: what a computer casts shows on the television, not on itself. */
+    val playback: ConnectPlayback? get() = device?.takeIf { it.casting == receiverId }?.playback
 }
 
 /** The places [devices] offer the device [self], each once: those devices, then the TVs they cast to. */
@@ -111,12 +114,21 @@ fun List<WatchPlace>.called(text: String): List<WatchPlace> {
     return fits.filter { it.reachable }.ifEmpty { fits }
 }
 
-/** The words of a device's name, in lower case, an apostrophe being no gap: "David's Mac" is "davids mac". */
-private fun String.plainWords(): List<String> = lowercase().filterNot { it == '\'' || it == '’' }
+/**
+ * Whether [text] is this place's full name and tells it from any other, as a kind of device ("TV") doesn't, nor the
+ * name of a browser ("Chrome on Mac").
+ */
+internal fun WatchPlace.isNamed(text: String): Boolean {
+    val words = text.words()
+    return kind != WatchPlaceKind.BROWSER && name.words() == words && !KIND_WORDS.containsAll(words)
+}
+
+/** The words of a device's or profile's name, in lower case, an apostrophe being no gap: "davids mac". */
+internal fun String.plainWords(): List<String> = lowercase().filterNot { it == '\'' || it == '’' }
     .map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter { it.isNotEmpty() }
 
 /** [plainWords] without those that only lead up to the name ("on my"). */
-private fun String.words(): List<String> = plainWords().filterNot { it in FILLERS }
+internal fun String.words(): List<String> = plainWords().filterNot { it in FILLERS }
 
 private val FILLERS = setOf(
     "the", "my", "our", "a", "on", "in", "at", "auf", "im", "am", "der", "die", "das", "dem", "den", "mein", "meinem",
