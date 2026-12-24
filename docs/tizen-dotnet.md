@@ -338,7 +338,7 @@ apps, and lists Main 10 for some TVs only. Only H.264 with stereo AAC has played
 
 - **Surround sound has to be asked for** (`TizenPlayer.kt`): with `?surround=only` the server lists each language once, in surround
   sound where the film has it. The player can't be asked whether it plays that. A stream that fails with it opens again in
-  stereo, and so does every later one until the app starts anew. One that only stands still for 15 seconds is more often a slow
+  stereo, and so does every later one while the profile is open. One that only stands still for 15 seconds is more often a slow
   network, so just that video goes on in stereo. A lost connection doesn't count.
 - **Two kinds of picture in one stream:** a film uploaded in HEVC has an H.264 version for slow connections, unless the server's
   converter made that HEVC too. Samsung promises switching without a gap for size and bitrate only. Not tried on a TV.
