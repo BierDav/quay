@@ -1,6 +1,7 @@
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -49,6 +50,23 @@ fun dateTimeTests() {
         assertEquals(LocalDate(2027, 1, 1), clock.todayIn(TimeZone.of("Europe/Vienna")))
         assertEquals(LocalDate(2026, 12, 31), clock.todayIn(TimeZone.of("America/Havana")))
         assertEquals(true, TimeZone.currentSystemDefault().id.isNotEmpty())
+    }
+
+    // The expected values are java.time's.
+    test("a moment has another day and hour in each time zone") { _ ->
+        val shown = listOf(
+            Triple("2023-12-24T23:30:00Z", "Europe/Vienna", "2023-12-25 0:30"),
+            Triple("2023-12-24T23:30:00Z", "America/Havana", "2023-12-24 18:30"),
+            Triple("2026-07-01T20:15:59.999Z", "Asia/Kolkata", "2026-07-02 1:45"),
+            Triple("1969-12-31T23:59:59.500Z", "UTC", "1969-12-31 23:59"),
+            // The hour that the clocks show twice.
+            Triple("2026-10-25T00:30:00Z", "Europe/Vienna", "2026-10-25 2:30"),
+            Triple("2026-10-25T01:30:00Z", "Europe/Vienna", "2026-10-25 2:30"),
+        )
+        for ((moment, zone, expected) in shown) {
+            val local = Instant.parse(moment).toLocalDateTime(TimeZone.of(zone))
+            assertEquals(expected, "${local.date} ${local.hour}:${local.minute}", "$moment in $zone")
+        }
     }
 
     test("takes the time zone from the host") { _ ->
