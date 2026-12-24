@@ -8,6 +8,8 @@ on:
   workflow_dispatch:
   push:
     branches: ["clr/trial-4b9d5b8e0*"]
+    # Not for a change to tests: the run takes an hour.
+    paths: ["client/app/tizen/**", "client/core/*/src/commonMain/**", "client/core/*/src/nonWebMain/**", "client/ui/*/src/commonMain/**"]
 
 concurrency:
   group: tizen-app-${{ github.ref }}
