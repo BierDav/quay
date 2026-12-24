@@ -49,6 +49,11 @@ private suspend fun until(what: String, condition: () -> Boolean) {
 
 private fun folder(dir: String) = Path.Combine(dir, "reports")
 
+/** Until the server's Sentry is in use, and kept for the next start. */
+private suspend fun untilInUse(dir: String) = until("the server's Sentry is in use") {
+    Directory.Exists(folder(dir)) && File.Exists(Path.Combine(dir, "telemetry.json"))
+}
+
 private fun waiting(dir: String): Int = if (Directory.Exists(folder(dir))) Directory.GetFiles(folder(dir)).size else 0
 
 private fun FakeSentry.item(type: String, number: Int = 0): JsonObject = Json.parseToJsonElement(Items(type)[number]).jsonObject
@@ -101,7 +106,7 @@ internal fun telemetryTests() {
                 tv.auth.start()
                 val name = tv.signInByPhone().name
                 reporting(dir, tv = tv) { telemetry ->
-                    until("the server's Sentry is in use") { Directory.Exists(folder(dir)) }
+                    untilInUse(dir)
                     Telemetry.distribution("playback.stall", 250.0, Telemetry.MILLISECONDS, mapOf("slow" to true, "position_s" to 12L))
                     Telemetry.problem("playback.stall", "Playback stalled", mapOf("slow" to true, "detail" to "/stream/SECRET/x"))
                     telemetry.failed(lost(), how = "background")
@@ -152,7 +157,7 @@ internal fun telemetryTests() {
                 tv.auth.start()
                 tv.signInByPhone()
                 reporting(dir, NEVER, tv) { telemetry ->
-                    until("the server's Sentry is in use") { Directory.Exists(folder(dir)) }
+                    untilInUse(dir)
                     telemetry.crashed(lost())
                     assertEquals(1, waiting(dir), "reports when the app ends")
                 }
@@ -184,7 +189,7 @@ internal fun telemetryTests() {
                 tv.auth.start()
                 tv.signInByPhone()
                 reporting(dir, tv = tv) { telemetry ->
-                    until("the server's Sentry is in use") { Directory.Exists(folder(dir)) }
+                    untilInUse(dir)
                     telemetry.crashed(lost())
                     val start = TimeSource.Monotonic.markNow()
                     repeat(3) {
@@ -205,13 +210,18 @@ internal fun telemetryTests() {
             }
         }
     }
+    test("a folder for reports that no saved Sentry wants is gone after the start") { dir ->
+        Directory.CreateDirectory(folder(dir))
+        FakeSentry.CrashHost(dir)
+        reporting(dir) { assertEquals(false, Directory.Exists(folder(dir)), "the folder for reports") }
+    }
     test("reports end with the server's Sentry") { dir ->
         withSentry { server, sentry ->
             withTv(server, dir) { tv ->
                 tv.auth.start()
                 tv.signInByPhone()
                 reporting(dir, NEVER, tv) { telemetry ->
-                    until("the server's Sentry is in use") { Directory.Exists(folder(dir)) }
+                    untilInUse(dir)
                     telemetry.failed(lost(), how = "background")
                 }
                 server.SentryDsn = null
