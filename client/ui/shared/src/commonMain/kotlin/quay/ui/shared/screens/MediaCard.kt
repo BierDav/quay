@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.launch
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvRingFrame
+import quay.ui.shared.tv.tvRingFrame
 
 /** How much a press squeezes the artwork. */
 private const val PRESS_SQUISH = 0.035f
@@ -68,6 +70,9 @@ internal class CardMotion {
     val lift = Animatable(0f)
     val press = Animatable(0f)
     val focus = Animatable(0f)
+
+    /** A TV remote's ring goes around the card's artwork, as the keyboard's does. */
+    val ring = TvRingFrame()
 }
 
 @Composable
@@ -163,6 +168,7 @@ internal fun CardArtwork(
     val ownRing = !LocalTvMode.current
     Box(
         modifier = modifier
+            .then(if (ownRing) Modifier else Modifier.tvRingFrame(motion.ring, cornerRadius))
             .graphicsLayer {
                 val scale = 1f - PRESS_SQUISH * motion.press.value
                 scaleX = scale
