@@ -1,8 +1,8 @@
 # Quay for Samsung TVs
 
 A TPK for Tizen 9.0 TVs. It is **an early version**: it signs in, syncs each profile's library and watch progress, and has Quay's pages
-and its player. Builds between 0.3.0 and 0.4.0 have run on one Samsung TV of 2024, where a film played with picture and sound; 0.3.0
-itself ended there at random. 0.4.0 has only run in Tizen 9.0's own .NET under QEMU so far, with a fake player and a fake sync service.
+and its player. 0.4.0 has run on one Samsung TV of 2024: a person saw Home and a film with picture and sound, and the same library with a
+test port passed the checks in [tizen-dotnet.md](../../../../docs/tizen-dotnet.md#the-player-on-a-tv). 0.3.0 ended there at random.
 
 | Folder | |
 |---|---|
