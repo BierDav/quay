@@ -1,26 +1,23 @@
 package quay.ui.shared
 
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.skia.EncodedImageFormat
-import org.jetbrains.skia.Image
+import quay.api.QuayApiClient
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileChoice
-import quay.ui.shared.tv.TV_WIDTH_DP
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -40,6 +37,68 @@ class TvWaysTest : TvAppTest() {
 
     @Test
     fun `Down from Home's last row stays there`() = tvTest(WIDTH) { assertStaysInPage() }
+
+    @Test
+    fun `Up and Down leave the search field when there is nothing else on the page`() {
+        val online = platform
+        var answer: suspend () -> Unit = {}
+        platform = object : QuayPlatformBridge by online {
+            override suspend fun <T> withApi(block: suspend (QuayApiClient) -> T): T {
+                answer()
+                return online.withApi(block)
+            }
+        }
+        tvTest(WIDTH) {
+            val answers = mapOf<String, suspend () -> Unit>(
+                "nothing found" to { error("offline") },
+                "still loading" to { awaitCancellation() },
+            )
+            for ((what, then) in answers) {
+                answer = then
+                for (key in listOf(Key.DirectionUp, Key.DirectionDown)) {
+                    openFromRail("Home")
+                    openFromRail("Search")
+                    waitUntil("the field has focus", TIMEOUT_MS) { inField() }
+                    onNode(hasSetTextAction()).performTextInput("zzzz")
+                    mainClock.advanceTimeBy(1_000)
+                    waitForIdle()
+                    press(Key.DirectionRight)
+                    press(Key.DirectionLeft)
+                    assertTrue(inField(), "$what: Left and Right move the cursor")
+                    press(key)
+                    assertTrue(focusedLabel() in Rail, "$what: $key leads to '${focusedLabel()}'")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Down from Back leads into the page`() = tvTest(WIDTH) {
+        openTitle()
+        pressUntil(Key.DirectionUp, "Back")
+        press(Key.DirectionDown)
+        assertEquals("Trailer", focusedLabel())
+        press(Key.DirectionDown)
+        assertEquals(watchBounds(), focusedBounds())
+    }
+
+    @Test
+    fun `Down from Back reaches the actions of a title without a video`() {
+        addTitles("Film", 3, year = 2028)
+        tvTest(WIDTH) {
+            pressUntil(Key.DirectionDown, "Your library")
+            press(Key.DirectionDown)
+            press(Key.Enter)
+            waitUntil("the title is open", TIMEOUT_MS) { focusedLabel() == "Back" }
+            waitForIdle()
+            press(Key.DirectionDown)
+            assertEquals("Trailer", focusedLabel())
+            press(Key.DirectionDown)
+            assertEquals("Watchlist", focusedLabel())
+            press(Key.DirectionRight)
+            assertEquals("Like", focusedLabel())
+        }
+    }
 
     @Test
     fun `the season menu shows where the remote is, and Back closes it`() {
@@ -163,13 +222,18 @@ class TvWaysTest : TvAppTest() {
     }
 
     @Test
-    fun `holding OK opens a card's menu, and letting go picks nothing`() = tvTest(WIDTH) {
+    fun `holding OK opens a card's menu, and letting go picks nothing`() = holdOpensMenu(Key.Enter)
+
+    @Test
+    fun `so does holding Space, on a keyboard`() = holdOpensMenu(Key.Spacebar)
+
+    private fun holdOpensMenu(ok: Key) = tvTest(WIDTH) {
         press(Key.DirectionDown)
         val card = focusedBounds()
         onAllNodes(isRoot()).onFirst().performKeyInput {
-            keyDown(Key.Enter)
+            keyDown(ok)
             advanceEventTime(1_500)
-            keyUp(Key.Enter)
+            keyUp(ok)
         }
         waitForIdle()
         assertTrue(focusedBounds() != card, "the menu is still open")
@@ -180,49 +244,19 @@ class TvWaysTest : TvAppTest() {
         assertEquals(first, focusedLabel())
         back()
         assertEquals(card, focusedBounds())
-        press(Key.Enter)
+        press(ok)
         waitUntil("the next OK opens the title", TIMEOUT_MS) { atTitle() }
     }
 
-    @Test
-    fun `a row at its start stays there when newer titles come in`() = tvTest(WIDTH) {
-        val left = checkNotNull(
-            run {
-                press(Key.DirectionDown)
-                focusedBounds()
-            },
-        ).left
-        pressUntil(Key.DirectionDown, "Your library")
-        press(Key.DirectionUp)
-        addTitles("New", 12)
-        waitUntil("the newest title is there", TIMEOUT_MS) { shows("New 12") || shows("New 1") }
-        waitForIdle()
-        capture("tv-row-newer")
-        assertEquals(left, boundsOf("New 12")?.left, "the newest title is the row's first")
-        // With the remote in the row, the card it is on is what has to stay in sight.
-        pressUntil(Key.DirectionDown, "New 12, 2025")
-        addTitles("Newer", 12)
-        waitUntil("they are there", TIMEOUT_MS) { boundsOf("New 12")?.left?.let { it >= left } == true }
-        waitForIdle()
-        assertEquals("New 12, 2025", focusedLabel())
-        val card = checkNotNull(focusedBounds())
-        assertTrue(card.left >= left && card.right <= WIDTH, "it is in sight: $card")
-        assertTrue(boundsOf("Newer 12")?.isEmpty != false, "the newer ones are before it, out of sight")
+    private fun ComposeUiTest.openFromRail(page: String) {
+        pressUntil(Key.DirectionLeft) { it in Rail }
+        pressUntil(Key.DirectionUp, "Home")
+        pressUntil(Key.DirectionDown, page)
+        press(Key.Enter)
     }
 
-    private fun addTitles(name: String, count: Int) = runBlocking {
-        for (number in 1..count) {
-            store.powerSync.execute(
-                """
-                INSERT INTO titles (id, kind, tmdb_id, original_title, original_language, name, overview, tagline,
-                    genres, year, runtime_minutes, poster, logo, status, fetched_at, added_at, updated_at)
-                VALUES ('$name-${number.toString().padStart(2, '0')}', 'movie', ${1000 + number}, '$name $number', 'en',
-                    '{"en":"$name $number"}', '{}', '{}', '[]', 2025, 90, '{}', '{}', 'Released', '$TS',
-                    '${if (name == "New") 2030 else 2031}-01-01 00:00:${number.toString().padStart(2, '0')}+00', '$TS')
-                """.trimIndent(),
-            )
-        }
-    }
+    private fun ComposeUiTest.inField() =
+        onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty()
 
     /** Down to the end of the page: the last item keeps the focus. */
     private fun ComposeUiTest.assertStaysInPage() {
@@ -236,21 +270,6 @@ class TvWaysTest : TvAppTest() {
         // Not all of the screen, which has the focus where nothing else can.
         assertTrue(checkNotNull(focusedBounds()).height < WIDTH * 9 / 32, "an item has focus: ${focusedBounds()}")
     }
-
-    private fun ComposeUiTest.pressUntil(key: Key, label: String) {
-        val way = mutableListOf(focusedLabel())
-        repeat(MAX_KEYS) {
-            if (way.last() == label) return
-            press(key)
-            way += focusedLabel()
-        }
-        assertEquals(label, way.last(), "$way")
-    }
-
-    private fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-
-    private fun ComposeUiTest.boundsOf(text: String): Rect? =
-        onAllNodes(hasText(text)).fetchSemanticsNodes().firstOrNull()?.boundsInWindow
 
     /** The white ring is at the focused item on all four sides, around it or, where that has no room, just inside. */
     private fun ComposeUiTest.assertRing() {
@@ -272,14 +291,7 @@ class TvWaysTest : TvAppTest() {
         assertEquals(List(4) { true }, ring(), "the ring left, above, right and below ${focusedLabel()}, $item")
     }
 
-    private fun ComposeUiTest.capture(name: String) {
-        val image = Image.makeFromBitmap((this as SkikoComposeUiTest).captureToImage().asSkiaBitmap())
-        File(screenshots, "$name.png").writeBytes(checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes)
-    }
-
     private companion object {
-        val WIDTH = TV_WIDTH_DP.toInt()
-        const val MAX_KEYS = 24
         const val SEASONS = 20
         const val REACH = 9
         const val RING_MS = 3_000L
