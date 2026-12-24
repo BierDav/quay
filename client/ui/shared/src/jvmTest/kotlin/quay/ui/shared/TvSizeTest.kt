@@ -120,7 +120,11 @@ class TvSizeTest {
             val card = checkNotNull(focusedBounds())
             press(Key.DirectionDown)
             assertEquals("Your watchlist", focusedLabel())
+            press(Key.DirectionRight)
+            assertEquals("Your watchlist", focusedLabel(), "beside the name is nothing to go to")
             press(Key.DirectionDown)
+            // The name starts where the cards do, so the place alone doesn't tell them apart.
+            assertEquals("Test Movie, 2023", focusedLabel())
             assertEquals(card.left, focusedBounds()?.left, "the first card, below the one before")
             press(Key.DirectionLeft)
             val rail = setOf("Home", "Search", "Downloads", "Account")

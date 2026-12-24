@@ -27,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +118,9 @@ internal fun CategoryRowHeader(
     val seeAll = if (onSeeAll != null) {
         // On a TV the ring is enough: the highlight would end right at the letters.
         val indication = LocalIndication.current.takeUnless { tv }
+        // Beside the name is nothing to go to, and the remote would end up on a card of the row above or below.
         Modifier.tvRingShape(Dp.Infinity, padding = 0.dp, horizontalPadding = 10.dp)
+            .focusProperties { if (tv) end = FocusRequester.Cancel }
             .clickable(interactionSource = null, indication = indication, onClick = onSeeAll)
     } else {
         Modifier
