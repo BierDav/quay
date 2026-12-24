@@ -20,12 +20,17 @@ import quay.tizen.auth.replacePrivately
 class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times: SendTimes = SendTimes()) {
     @Volatile
     private var reporter: SentryReporter? = null
+    private val folder = Path.Combine(data, "reports")
     private val setup = TelemetrySetup(TelemetryApp.TIZEN, FileTelemetryStore(data)) { config ->
-        SentryReporter(config, version, tizenVersion(), Path.Combine(data, "reports"), scope, times).also { reporter = it }
+        SentryReporter(config, version, tizenVersion(), folder, scope, times).also { reporter = it }
     }
 
     /** Reports as the server last said, from the app's first moment on. Needs no network. */
-    fun startSaved() = setup.startSaved()
+    fun startSaved() {
+        setup.startSaved()
+        // The app may have ended between making the folder and saving what for.
+        if (reporter == null) ReportQueue(folder).close()
+    }
 
     /** Asks the server of whoever is signed in, for as long as the app runs. */
     suspend fun follow(states: Flow<TizenAuthState>) = setup.follow(
