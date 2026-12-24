@@ -559,6 +559,11 @@ older Android and on TVs the service is disabled.
 - **Same logic as the app:** the search is the app's offline one, and a
   series goes on with the episode that Watch now plays. Before choosing, Quay
   waits up to 3 s for sync, so what was watched on another device counts.
+- **Small answers:** titles are looked up in the phone's own copy of the
+  library, without a request to TMDB. An answer holds a title's Quay ID, name,
+  year and kind, season and episode numbers, whether it can be played, the
+  profile's own progress, and devices. It holds no plots, people, ratings,
+  artwork, names of episodes or TMDB IDs.
 - **On the phone** a background app may not open a window. So a play request
   answers `ready_to_open` with a `PendingIntent` that opens the player, and
   the assistant, which is in front, launches it. If the player already has

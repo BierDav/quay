@@ -187,7 +187,9 @@ class TitleChoiceTest {
 
     @Test
     fun `what to go on with is what was watched last, without what is finished`() = runBlocking {
-        assertEquals(listOf(SHOW, MOVIE), store.continueWatching("en").map { it.title.id.value })
+        val started = store.continueWatching("en")
+        assertEquals(listOf(SHOW, MOVIE), started.map { it.title.id.value })
+        assertEquals(listOf<Int?>(2, null), started.map { it.nextEpisode?.episodeNumber })
 
         store.powerSync.execute("UPDATE progress SET updated_at = '2026-12-13 09:00:00+00' WHERE id = 'p3'")
         assertEquals(listOf(MOVIE, SHOW), store.continueWatching("en").map { it.title.id.value })
