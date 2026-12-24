@@ -64,6 +64,9 @@ internal class TvFocusMemory {
     /** Which registered item last had focus; see [tvRememberFocus]. */
     var last by mutableStateOf<FocusRequester?>(null)
 
+    /** Whether something on the page has focus. While nothing has, focus is to come back to [last]. */
+    var holdsFocus by mutableStateOf(false)
+
     /** Whether a text field has focus; see [tvTextField]. */
     var inTextField = false
 }
@@ -161,7 +164,10 @@ internal fun TvPageFocus(
                 if (vertical && !memory.inTextField) cancelFocusChange()
             }
         }
-        Box(modifier.focusRequester(group).focusProperties { onExit = exit }.focusGroup()) { content() }
+        Box(
+            modifier.focusRequester(group).onFocusChanged { memory.holdsFocus = it.hasFocus }
+                .focusProperties { onExit = exit }.focusGroup(),
+        ) { content() }
     }
 }
 

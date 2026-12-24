@@ -72,8 +72,8 @@ internal fun ShelfRow(
 /**
  * On a TV, keeps a row that is at its start there when cards join it before the first one, such as titles that have
  * just synced. Compose keeps the card that was the first in its place, with the new ones out of sight, and a remote has
- * no reason to look for them there. While the remote is in the row, or comes back to one of its cards from the rail or
- * from another page ([tvRememberFocus]), that card stays where it is. Nothing off a TV.
+ * no reason to look for them there. The card the remote is on stays where it is, though, also while the remote is in
+ * the rail or on another page, from where it comes back to that card ([tvRememberFocus]). Nothing off a TV.
  */
 @Composable
 private fun Modifier.tvStaysAtStart(state: LazyListState): Modifier {
@@ -86,7 +86,7 @@ private fun Modifier.tvStaysAtStart(state: LazyListState): Modifier {
         var card: FocusRequester? = null
         snapshotFlow {
             if (focused) card = memory?.last
-            val returns = card != null && memory?.last === card
+            val returns = memory != null && !memory.holdsFocus && card != null && memory.last === card
             state.isAtStart() to (focused || returns || state.isScrollInProgress)
         }.collect { (atStart, moved) ->
             if (atStart || moved) {
