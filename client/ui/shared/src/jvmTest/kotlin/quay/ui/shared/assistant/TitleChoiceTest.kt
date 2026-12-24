@@ -11,6 +11,7 @@ import quay.data.sync.ProfileSyncStore
 import quay.data.sync.ProfileSyncStoreOptions
 import quay.ui.shared.MOVIE
 import quay.ui.shared.PROFILE
+import quay.ui.shared.PlaybackRequest
 import quay.ui.shared.SHOW
 import quay.ui.shared.TS
 import quay.ui.shared.episodeId
@@ -211,6 +212,18 @@ class TitleChoiceTest {
 
         store.powerSync.execute("UPDATE progress SET watched = 1 WHERE id = 'p3'")
         assertEquals(listOf(SHOW), store.continueWatching("en").map { it.title.id.value })
+    }
+
+    @Test
+    fun `after what just ended elsewhere comes the next, though this device has not heard of the end`() = runBlocking {
+        fun ended(title: String, episode: Int?) =
+            PlaybackRequest(title, episode?.let(::episodeId), episode?.let(::episodeVideo) ?: "v", "", null)
+
+        // Here the second episode and the film are still half watched.
+        assertEquals(episodeId(4), store.goOnAfter(ended(SHOW, 3), "en")?.episodeId)
+        assertEquals(episodeId(2), store.goOnAfter(ended(MOVIE, null), "en")?.episodeId, "a film leads to the rest")
+        assertEquals(MOVIE, store.goOnAfter(ended(SHOW, 7), "en")?.titleId, "nothing follows the last episode")
+        assertEquals(episodeId(2), store.goOnAfter(null, "en")?.episodeId)
     }
 
     private companion object {

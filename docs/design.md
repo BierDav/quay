@@ -563,7 +563,8 @@ older Android and on TVs the service is disabled.
 - **"Continue"** means what plays or is paused on any device. A player that
   stands still on the phone gives way to another device that plays: the phone
   may have been offline when it was told to stop. After an episode that
-  played to its end, the next one plays, on the same device.
+  played to its end, the next one plays, on the same device; that follows from
+  what the device reports, since its history may not have synced yet.
 - **Small answers:** titles are looked up in the phone's own copy of the
   library, without a request to TMDB. An answer holds a title's Quay ID, name,
   year and kind, season and episode numbers, whether it can be played, the
