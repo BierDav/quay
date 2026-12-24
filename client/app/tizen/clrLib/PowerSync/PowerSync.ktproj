@@ -12,10 +12,10 @@
     <_Maven>https://repo1.maven.org/maven2/</_Maven>
   </PropertyGroup>
   <ItemGroup>
-    <QuayMavenSources Include="powersync-common" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb" Patch="$(MSBuildProjectDirectory)/powersync.patch"
+    <QuayMavenSources Include="powersync-common" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb"
                       Url="$(_Maven)com/powersync/common/$(PowerSyncKtVersion)/common-$(PowerSyncKtVersion)-sources.jar"
                       Sha256="E742D4A73D5DB114AFA1CA456B8B96FCBBB957133C4F973F84D9266642FD79E6" />
-    <QuayMavenSources Include="powersync-room" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb" Patch="$(MSBuildProjectDirectory)/integration-room.patch"
+    <QuayMavenSources Include="powersync-room" Version="$(PowerSyncKtVersion)" Actuals="commonNonWeb"
                       Url="$(_Maven)com/powersync/integration-room/$(PowerSyncKtVersion)/integration-room-$(PowerSyncKtVersion)-sources.jar"
                       Sha256="3CBE5464506E59E476A2F4238D6067656307C13E734F790D9D460B82C6E80129" />
     <QuayMavenSources Include="kermit-core" Version="$(KermitVersion)"
