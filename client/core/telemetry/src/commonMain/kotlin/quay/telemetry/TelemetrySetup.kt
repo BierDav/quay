@@ -14,6 +14,9 @@ enum class TelemetryApp {
     ANDROID,
     MACOS,
     WEB,
+
+    /** The app for Samsung TVs. */
+    TIZEN,
 }
 
 /** The Sentry project [server] has for this app. */
@@ -102,6 +105,7 @@ private fun ClientTelemetry.dsn(app: TelemetryApp): String? = when (app) {
     TelemetryApp.ANDROID -> androidDsn
     TelemetryApp.MACOS -> macosDsn
     TelemetryApp.WEB -> webDsn
+    TelemetryApp.TIZEN -> tizenDsn
 }
 
 @Suppress("TooGenericExceptionCaught") // Whatever keeps the server from answering, the next start asks again.

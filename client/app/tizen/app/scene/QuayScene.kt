@@ -25,6 +25,7 @@ import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
 import quay.tizen.emptyImageCache
 import quay.tizen.installImageLoader
+import quay.tizen.telemetry.TizenTelemetry
 import tvscene.SceneEnvironment
 import tvscene.SceneHost
 import tvscene.SceneKey
@@ -61,9 +62,13 @@ fun createQuayScene(env: SceneEnvironment): TvScene {
                 QuayContent(scene) { remote -> FailurePage(remote, describe(error), again) }
             },
             heard = { app.appEvent(it) },
+            report = { app.telemetry.failed(it, how = "page") },
         )
     }
 }
+
+/** Nothing in the library caught [error], which ends the app. On any thread. */
+fun reportCrash(error: Throwable) = QuayApplication.reports?.crashed(error) ?: Unit
 
 /** Its kind and where in Quay it happened: enough to find it from a photo of the screen. */
 private fun describe(error: Throwable): String {
@@ -76,8 +81,12 @@ private fun describe(error: Throwable): String {
 private class QuayApplication(env: SceneEnvironment) {
     val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
-            CoroutineExceptionHandler { _, e -> host.log(LOG_ERROR, "quay: in the background: ${describe(e)}") },
+            CoroutineExceptionHandler { _, e ->
+                host.log(LOG_ERROR, "quay: in the background: ${describe(e)}")
+                reports?.failed(e, how = "background")
+            },
     )
+    val telemetry: TizenTelemetry
 
     /** The scene that shows now; a closed one's ignores what it is told. */
     @Volatile
@@ -90,12 +99,17 @@ private class QuayApplication(env: SceneEnvironment) {
 
     init {
         val data = checkNotNull(env.dataDir) { "The host gave no data folder" }
+        telemetry = TizenTelemetry(data, APP_VERSION, scope)
+        // First, so that it hears what goes wrong from here on.
+        telemetry.startSaved()
+        reports = telemetry
         TimeZone.useAsDefault(env.timeZone, env.utcOffsetMinutes)
         val profiles = ActiveProfileHost()
         auth = TizenAuth(profiles, QuayConnectionFactory(data), ProfileStore(data), ServerAddress(data), env.deviceName.orEmpty())
         uiStates = FileUiStateStorage(data)
         installImageLoader(Path.Combine(env.cacheDir ?: data, "images"))
         scope.launch { profiles.syncWhileInUse(shown) { host.log(LOG_WARN, "quay: could not pause or resume the sync: ${describe(it)}") } }
+        scope.launch { telemetry.follow(auth.state) }
         scope.launch { auth.state.collect { host.log(LOG_INFO, "quay: ${describe(it)}") } }
     }
 
@@ -116,13 +130,26 @@ private class QuayApplication(env: SceneEnvironment) {
     companion object {
         private var running: QuayApplication? = null
 
+        /** Those of [running], or of one that couldn't be made. */
+        @Volatile
+        var reports: TizenTelemetry? = null
+
         /** On the thread that draws, like every call of the host. */
         fun of(env: SceneEnvironment): QuayApplication {
-            val app = running ?: QuayApplication(env).also { running = it }
+            val app = running ?: made(env).also { running = it }
             app.host = env.host
             // Between two scenes nobody hears that the app is shown again. If it isn't, the host says so next.
             app.shown.value = true
             return app
+        }
+
+        private fun made(env: SceneEnvironment): QuayApplication = try {
+            QuayApplication(env)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Throwable,
+        ) {
+            reports?.failed(e, how = "start")
+            throw e
         }
     }
 }

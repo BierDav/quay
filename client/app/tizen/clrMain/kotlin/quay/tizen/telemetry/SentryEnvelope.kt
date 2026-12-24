@@ -1,0 +1,172 @@
+package quay.tizen.telemetry
+
+import System.DateTimeOffset
+import System.Globalization.CultureInfo
+import System.Guid
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import quay.telemetry.TelemetryAccount
+import quay.telemetry.TelemetryConfig
+import quay.telemetry.redacted
+
+private const val SDK_NAME = "quay.tizen"
+private const val MAX_TEXT = 1_000
+private const val MAX_CALLS = 60
+private const val MAX_CAUSES = 5
+
+/** Sentry cuts a tag off there. */
+private const val MAX_TAG = 200
+
+/** Where a Sentry project takes reports; [dsn] is `https://key@host/project`. */
+internal class SentryAddress(dsn: String) {
+    val url: String
+    val key: String
+
+    init {
+        val parts = requireNotNull(DSN.matchEntire(dsn)) { "Not a Sentry DSN" }.groupValues
+        key = parts[2]
+        url = "${parts[1]}://${parts[3]}${parts[4]}/api/${parts[5]}/envelope/"
+    }
+
+    private companion object {
+        val DSN = Regex("""(https?)://([^:@/]+)(?::[^@/]*)?@([^/@]+)(/.*)?/(\d+)/?""")
+    }
+}
+
+/** An exception as a report shows it. [calls] are the lines of its stack trace that start with "at", the last call first. */
+internal class ReportedException(val type: String, val message: String, val calls: List<String>)
+
+/** [error] and what caused it. */
+internal fun reported(error: Throwable): List<ReportedException> = buildList {
+    var next: Throwable? = error
+    while (next != null && size < MAX_CAUSES) {
+        val own: String = next.stackTraceToString().substringBefore("\nCaused by").substringAfterLast("--- End of inner exception stack trace ---")
+        val calls = own.lines().map { it.trim() }.filter { it.startsWith("at ") }
+        add(ReportedException(next::class.simpleName ?: "Throwable", next.message.orEmpty(), calls))
+        next = next.cause
+    }
+}
+
+/** Writes reports the way Sentry's own SDKs do: https://develop.sentry.dev/sdk/foundations/transport/envelopes/ */
+internal class SentryEnvelopes(private val config: TelemetryConfig, private val version: String, private val system: String?) {
+    private val release = "quay-tv@$version"
+    private val trace = id()
+
+    fun metric(at: DateTimeOffset, name: String, value: Double, unit: String, attributes: Map<String, Any>, account: TelemetryAccount?): String {
+        val all = attributes + listOfNotNull(
+            "sentry.release" to release,
+            "sentry.environment" to config.environment,
+            "sentry.sdk.name" to SDK_NAME,
+            "sentry.sdk.version" to version,
+            account?.let { "user.id" to it.profileId },
+            account?.let { "user.name" to it.name },
+        )
+        val item = json(
+            "timestamp" to JsonPrimitive(at.ToUnixTimeMilliseconds() / 1000.0),
+            "type" to text("distribution"),
+            "name" to text(name),
+            "value" to JsonPrimitive(value),
+            "unit" to text(unit),
+            "trace_id" to text(trace),
+            "attributes" to JsonObject(all.mapValues { (_, value) -> attribute(value) }),
+        )
+        val header = json(
+            "type" to text("trace_metric"),
+            "item_count" to JsonPrimitive(1),
+            "content_type" to text("application/vnd.sentry.items.trace-metric+json"),
+        )
+        return envelope(json("sdk" to sdk), header, json("items" to JsonArray(listOf(item))))
+    }
+
+    fun problem(at: DateTimeOffset, kind: String, title: String, attributes: Map<String, Any>, account: TelemetryAccount?): String = event(
+        at,
+        "warning",
+        account,
+        "message" to json("message" to text(redacted(title))),
+        "fingerprint" to JsonArray(listOf(text(kind))),
+        "tags" to JsonObject(attributes.mapValues { (_, value) -> text(plain(value).take(MAX_TAG)) }),
+    )
+
+    /** @param how what caught it, or null if nothing did and it ended the app */
+    fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, account: TelemetryAccount?): String {
+        val mechanism = json("type" to text(how ?: "unhandled"), "handled" to JsonPrimitive(how != null))
+        // The cause comes first.
+        val values = chain.reversed().map {
+            json(
+                "type" to text(it.type),
+                "value" to text(redacted(it.message).take(MAX_TEXT)),
+                "mechanism" to mechanism,
+                "stacktrace" to json("frames" to JsonArray(it.calls.take(MAX_CALLS).reversed().map(::frame))),
+            )
+        }
+        return event(at, if (how == null) "fatal" else "error", account, "exception" to json("values" to JsonArray(values)))
+    }
+
+    private fun event(at: DateTimeOffset, level: String, account: TelemetryAccount?, vararg what: Pair<String, JsonElement>): String {
+        val id = id()
+        val fields = linkedMapOf(
+            "event_id" to text(id),
+            "timestamp" to text(at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)),
+            "platform" to text("other"),
+            "level" to text(level),
+            "release" to text(release),
+            "environment" to text(config.environment),
+            "sdk" to sdk,
+            "contexts" to json(
+                "trace" to json("trace_id" to text(trace), "span_id" to text(id().take(16))),
+                "os" to json("name" to text("Tizen"), "version" to text(system.orEmpty())),
+            ),
+        )
+        if (account != null) fields["user"] = json("id" to text(account.profileId), "username" to text(account.name))
+        what.forEach { (name, value) -> fields[name] = value }
+        return envelope(json("event_id" to text(id), "sdk" to sdk), json("type" to text("event")), JsonObject(fields))
+    }
+
+    /** A line each: JSON has no line breaks of its own. */
+    private fun envelope(header: JsonObject, item: JsonObject, content: JsonObject) = "$header\n$item\n$content\n"
+
+    private val sdk get() = json("name" to text(SDK_NAME), "version" to text(version))
+
+    private fun frame(call: String): JsonObject {
+        val parts = CALL.matchEntire(call)?.groupValues ?: return json("function" to text(call))
+        val module = parts[1].substringBeforeLast('.', "").trimEnd('.')
+        val frame = linkedMapOf(
+            "function" to text(parts[1].substringAfterLast('.')),
+            "module" to text(module),
+            "in_app" to JsonPrimitive(module.startsWith("quay.") || module.startsWith("Quay.")),
+        )
+        if (parts[3] != "") {
+            frame["filename"] = text(parts[2].substringAfterLast('/'))
+            frame["lineno"] = JsonPrimitive(parts[3].toInt())
+        }
+        return JsonObject(frame)
+    }
+
+    private companion object {
+        /** `at quay.Some.method(String text) + 0x1c in /a/file.kt:line 12`; what comes after the arguments may be missing. */
+        val CALL = Regex("""at ([^(]+?)(?:\(.*?\))?(?: \+ 0x[0-9a-fA-F]+)?(?: in (.*):line (\d+))?""")
+
+        fun id(): String = Guid.NewGuid().ToString("N")
+
+        fun text(value: String) = JsonPrimitive(value)
+
+        fun json(vararg fields: Pair<String, JsonElement>) = JsonObject(linkedMapOf(*fields))
+
+        /** DotKt prints a Boolean as "True". */
+        fun plain(value: Any): String = when (value) {
+            true -> "true"
+            false -> "false"
+            else -> value.toString()
+        }
+
+        fun attribute(value: Any): JsonObject = when (value) {
+            is Boolean -> json("type" to text("boolean"), "value" to JsonPrimitive(value))
+            is Int -> json("type" to text("integer"), "value" to JsonPrimitive(value))
+            is Long -> json("type" to text("integer"), "value" to JsonPrimitive(value))
+            is Double -> json("type" to text("double"), "value" to JsonPrimitive(value))
+            else -> json("type" to text("string"), "value" to text(value.toString().take(MAX_TEXT)))
+        }
+    }
+}
