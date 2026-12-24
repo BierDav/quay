@@ -368,7 +368,8 @@ had the test port and surround sound. A person in front of it said what it showe
   two minutes, without standing still.
 - **Down in the credits puts the focus on "Next episode".** The player's buttons show focus by their fill, without the ring.
 - **After a restart the app opens where it was,** at the page and the scroll position. Going back up to the big picture's button with the
-  arrow keys leaves Home scrolled: the picture's upper half stays off the screen.
+  arrow keys left Home scrolled: the picture's upper half stayed off the screen. Since then Up leads to the very top, on the pages of
+  titles as well, and also when the button has the focus from the start (`tvPageTop` in `TvSnapScroll.kt`).
 
 **The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
 player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
