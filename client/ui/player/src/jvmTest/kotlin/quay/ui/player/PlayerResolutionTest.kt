@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import dev.nucleusframework.mediaplayer.MediaTrack
 import dev.nucleusframework.mediaplayer.TrackType
+import kotlinx.coroutines.CompletableDeferred
 import quay.data.model.Resolution
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -74,19 +75,23 @@ class PlayerResolutionTest {
     }
 
     @Test
-    fun `a slow connection gets the time it takes to load the chosen resolution`() = player {
-        val fake = open(this)
-        choose(fake, "Full HD")
-        fake.shown.buffering(true)
-        mainClock.advanceTimeBy(40_000)
-        assertEquals(1, fake.engine.sessions.size, "it still waits for the picture")
-        mainClock.advanceTimeBy(25_000)
-        bed.await(this, "another try") { fake.engine.sessions.size == 2 }
-    }
+    fun `a slow connection gets the time it takes to load the chosen resolution`() =
+        // A minute is thousands of frames, so there is little to draw in each.
+        runDesktopComposeUiTest(width = 160, height = 90, testTimeout = 6.minutes) {
+            val fake = bed.show(this, START_MS)
+            fake.shown.tracks(TRACKS)
+            bed.play(this, fake, 300)
+            runOnIdle { bed.playback.selectResolution(Resolution.FULL_HD) }
+            fake.shown.buffering(true)
+            mainClock.advanceTimeBy(40_000)
+            assertEquals(1, fake.engine.sessions.size, "it still waits for the picture")
+            mainClock.advanceTimeBy(25_000)
+            bed.await(this, "another try") { fake.engine.sessions.size == 2 }
+        }
 
     @Test
     fun `a player that can't be held to one opens the video again in it, where it was`() = player {
-        val fake = open(this, SeparateBackend)
+        val fake = open(this, SeparateBackend())
         choose(fake, "Full HD")
         bed.await(this, "the stream in Full HD") { fake.engine.sessions.size == 2 }
         val full = fake.session
@@ -106,7 +111,7 @@ class PlayerResolutionTest {
         full.fail()
         bed.play(this, fake, RETRY_MS)
         bed.await(this, "another try") { fake.engine.sessions.size == 3 }
-        assertEquals("fake://full.m3u8", fake.session.uri?.substringBefore('?'))
+        assertEquals("fake://full.m3u8", fake.session.uri.substringBefore('?'))
         fake.session.ready(PlayerTestBed.DURATION_MS)
         bed.play(this, fake, 1_000)
         choose(fake, "Auto")
@@ -116,7 +121,7 @@ class PlayerResolutionTest {
 
     @Test
     fun `a seek while the video opens in another resolution goes there`() = player {
-        val fake = open(this, SeparateBackend)
+        val fake = open(this, SeparateBackend())
         choose(fake, "HD")
         press(Key.Escape)
         bed.await(this, "the stream in HD") { fake.engine.sessions.size == 2 }
@@ -125,6 +130,59 @@ class PlayerResolutionTest {
         fake.session.ready(PlayerTestBed.DURATION_MS)
         bed.play(this, fake, 1_000)
         assertTrue(fake.session.seeks.last() >= START_MS + 10_000, "it stands at ${fake.session.seeks}")
+    }
+
+    @Test
+    fun `a stream that becomes ready while the next one opens doesn't undo the choice`() = player {
+        val backend = SeparateBackend()
+        val fake = open(this, backend)
+        choose(fake, "Full HD")
+        bed.await(this, "the stream in Full HD") { fake.engine.sessions.size == 2 }
+        val full = fake.session
+        val held = CompletableDeferred<Unit>().also { backend.held = it }
+        choose(fake, "HD")
+        full.ready(PlayerTestBed.DURATION_MS)
+        full.tracks(TRACKS.filter { it.height != 536 })
+        bed.play(this, fake, 300)
+        assertEquals(listOf("Auto", "Full HD", "HD"), offered())
+        onNodeWithText("HD").assertIsSelected()
+
+        held.complete(Unit)
+        bed.await(this, "the stream in HD") { fake.engine.sessions.size == 3 }
+        assertEquals("fake://hd.m3u8", fake.session.uri.substringBefore('?'))
+    }
+
+    @Test
+    fun `sound chosen while the video opens in another resolution plays in that one`() = player {
+        val backend = SeparateBackend()
+        val fake = open(this, backend)
+        val held = CompletableDeferred<Unit>().also { backend.held = it }
+        choose(fake, "HD")
+        runOnIdle { bed.playback.selectTrack(bed.playback.tracks.first { it.language == "de" }) }
+        fake.shown.tracks(TRACKS.map { if (it.type == TrackType.AUDIO) it.copy(selected = it.id == "a:1") else it })
+        bed.play(this, fake, 300)
+
+        held.complete(Unit)
+        bed.await(this, "the stream in HD") { fake.engine.sessions.size == 2 }
+        fake.session.ready(PlayerTestBed.DURATION_MS)
+        fake.session.tracks(TRACKS.filter { it.height != 804 })
+        bed.play(this, fake, 300)
+        assertEquals(listOf("a:1"), fake.session.choices)
+    }
+
+    @Test
+    fun `a choice before the video reached where it resumes opens it there`() = player {
+        // Until a video still being made says what exists of it, it plays from its start, muted.
+        bed.durationMs = 0
+        val backend = SeparateBackend(liveDurationSeconds = PlayerTestBed.DURATION_MS / 1_000.0)
+        val fake = bed.show(this, START_MS, backend = backend)
+        fake.shown.tracks(TRACKS)
+        bed.play(this, fake, 500)
+        assertEquals(emptyList(), fake.shown.seeks)
+        // Not in the settings: the player waits 10 real seconds for that, whatever the test's clock says.
+        runOnIdle { bed.playback.selectResolution(Resolution.FULL_HD) }
+        bed.await(this, "the stream in Full HD") { fake.engine.sessions.size == 2 }
+        assertEquals("fake://full.m3u8?start=$START_MS", fake.session.uri)
     }
 
     @Test
@@ -200,14 +258,21 @@ class PlayerResolutionTest {
         runDesktopComposeUiTest(if (tv) 960 else 1280, if (tv) 540 else 720, testTimeout = 6.minutes, block = test)
 
     /** As the Mac's: a master playlist for each resolution, beside the one with all. */
-    private object SeparateBackend : PlayerBackend {
-        override suspend fun open(videoId: String) = PlayerStream(
-            "fake://all.m3u8",
-            resolutions = mapOf(
-                Resolution.HD to { startMs -> "fake://hd.m3u8?start=$startMs" },
-                Resolution.FULL_HD to { startMs -> "fake://full.m3u8?start=$startMs" },
-            ),
-        )
+    private class SeparateBackend(private val liveDurationSeconds: Double? = null) : PlayerBackend {
+        /** While set, the server only hands out the next stream once this completes. */
+        var held: CompletableDeferred<Unit>? = null
+
+        override suspend fun open(videoId: String): PlayerStream {
+            held?.await()
+            return PlayerStream(
+                "fake://all.m3u8",
+                liveDurationSeconds = liveDurationSeconds,
+                resolutions = mapOf(
+                    Resolution.HD to { startMs -> "fake://hd.m3u8?start=$startMs" },
+                    Resolution.FULL_HD to { startMs -> "fake://full.m3u8?start=$startMs" },
+                ),
+            )
+        }
     }
 
     private companion object {
