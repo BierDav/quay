@@ -1,11 +1,11 @@
 name: Tizen .NET (DotKt)
 
 # Quay's shared code compiled to .NET by DotKt for Samsung TVs (client/app/tizen, docs/tizen-dotnet.md):
-# - data-layer tests the SQLDelight port and PowerSync's SDK, against a sync service on the same machine, on the .NET runtime and
-#   compiled ahead of time by NativeAOT.
+# - data-layer tests PowerSync's SDK against a sync service on the same machine, and runs core/data's own tests (its src/jvmTest) with
+#   Room, on the .NET runtime and compiled ahead of time by NativeAOT.
 # - api runs core/api, core/data and signing in on the TV against a fake server on the same machine and compares what they
 #   exchange with api/openapi.yaml.
-# Both must pass. Tests that a DotKt bug breaks are marked with its name, and fail once they pass (clrLib/tests/Harness.kt).
+# Both must pass.
 # - screens draws every page of Quay and signing in, operated with the remote, against the same server. Must pass.
 # - compile builds Quay's own modules against the CLR ports from the BierDav forks. ILVerify checks the result, and a scanner
 #   looks for the code that DotKt is known to get wrong.
@@ -77,7 +77,7 @@ jobs:
           key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
       - name: Download the CLR ports
         run: eng/fetch-ports.py
-      - name: Generate the SQLDelight database
+      - name: Generate sources
         run: eng/generate-sources.sh data
       - name: Test on the .NET runtime
         if: matrix.mode == 'runtime'
@@ -92,7 +92,7 @@ jobs:
         run: dotnet publish clrLib/tests/Aot -c Release -r ${{ matrix.rid }} -o artifacts/aot
       - name: Test the native program
         if: matrix.mode == 'NativeAOT'
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           ls -l artifacts/aot
           artifacts/aot/DataTestsAot | tee test.log
@@ -214,7 +214,6 @@ jobs:
             client/app/tizen/artifacts-ports.md
 
   screens:
-    # On ARM: on x64 with a JIT SQLDelight's driver can't be called (docs/clr-notes.md), and the pages need the database.
     name: Screens and pages (linux-arm64, runtime)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40

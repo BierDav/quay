@@ -25,6 +25,9 @@ internal class FakeHlsServer(
 ) {
     val requests = ConcurrentHashMap<String, AtomicInteger>()
 
+    /** The master playlist for a device that asks for surround sound; null while the package has none. */
+    @Volatile var surroundMaster: String? = null
+
     /** Files that answer with this status instead of their content. */
     val failing = ConcurrentHashMap<String, Int>()
 
@@ -42,13 +45,21 @@ internal class FakeHlsServer(
         publish(published ?: segments, ended = published == null)
     }
 
+    /** Gives the first track surround sound, with Dolby Atmos. */
+    fun addSurround() {
+        publishRendition("eac3-0", segments, ended = true)
+        surroundMaster = SURROUND_MASTER
+    }
+
+    private fun publishRendition(rendition: String, count: Int, ended: Boolean) {
+        files["init-$rendition.mp4"] = ByteArray(10) { 1 }
+        for (i in 0 until count) files[segmentName(rendition, i)] = ByteArray(segmentBytes) { i.toByte() }
+        files["$rendition.m3u8"] = mediaPlaylist(rendition, count, ended).encodeToByteArray()
+    }
+
     /** Publishes the first [count] segments of every rendition, and ends the playlists when [ended]. */
     fun publish(count: Int, ended: Boolean) {
-        for (rendition in RENDITIONS) {
-            files["init-$rendition.mp4"] = ByteArray(10) { 1 }
-            for (i in 0 until count) files[segmentName(rendition, i)] = ByteArray(segmentBytes) { i.toByte() }
-            files["$rendition.m3u8"] = mediaPlaylist(rendition, count, ended).encodeToByteArray()
-        }
+        for (rendition in RENDITIONS) publishRendition(rendition, count, ended)
         // A package still being made gets its subtitles once it is done.
         files["master.m3u8"] = (if (ended) MASTER else LIVE_MASTER).encodeToByteArray()
         if (ended) {
@@ -74,9 +85,13 @@ internal class FakeHlsServer(
             requests.getOrPut(name) { AtomicInteger() }.incrementAndGet()
             stalled[name]?.await()
             val status = failing[name]
+            val surround = surroundMaster?.takeIf {
+                name == "master.m3u8" && request.url.parameters["surround"] == "true"
+            }
             when {
                 segments.getOrNull(segments.size - 2) != token -> respond("", HttpStatusCode.Forbidden)
                 status != null -> respond("", HttpStatusCode.fromValue(status))
+                surround != null -> respond(surround, HttpStatusCode.OK)
                 else -> files[name]?.let { respond(it, HttpStatusCode.OK) } ?: respond("", HttpStatusCode.NotFound)
             }
         },
@@ -94,6 +109,24 @@ internal class FakeHlsServer(
             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="audio-1",LANGUAGE="de",DEFAULT=NO,URI="audio-1.m3u8"
             #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subtitles",NAME="Track 1",LANGUAGE="en",AUTOSELECT=YES,DEFAULT=NO,FORCED=NO,URI="subtitles-0.m3u8"
             #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028,mp4a.40.2",AUDIO="audio",SUBTITLES="subtitles"
+            main.m3u8
+        """.trimIndent() + "\n"
+
+        /**
+         * [MASTER] of a package whose first track has surround sound too, as the server writes it for a device that
+         * asks for it: the video with either group of tracks.
+         */
+        val SURROUND_MASTER = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="audio_1",LANGUAGE="en",DEFAULT=YES,CHANNELS="2",URI="audio-0.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="audio_2",LANGUAGE="de",DEFAULT=NO,CHANNELS="2",URI="audio-1.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_1",LANGUAGE="en",DEFAULT=YES,CHANNELS="16/JOC",URI="eac3-0.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_2",LANGUAGE="de",DEFAULT=NO,CHANNELS="2",URI="audio-1.m3u8"
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subtitles",NAME="Track 1",LANGUAGE="en",AUTOSELECT=YES,DEFAULT=NO,FORCED=NO,URI="subtitles-0.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028,mp4a.40.2",AUDIO="audio",SUBTITLES="subtitles"
+            main.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS="avc1.640028,ec-3,mp4a.40.2",AUDIO="group_surround",SUBTITLES="subtitles"
             main.m3u8
         """.trimIndent() + "\n"
 

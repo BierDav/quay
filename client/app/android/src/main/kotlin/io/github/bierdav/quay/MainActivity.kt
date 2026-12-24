@@ -16,12 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import quay.ui.i18n.LocalizedQuayTheme
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
-import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.homeViewModel
 import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.ProfileGate
@@ -76,7 +75,7 @@ class MainActivity : ComponentActivity() {
 
                     is PhoneAuthState.SignedIn -> {
                         val library = quayApp.profileHost.libraryRepository
-                        val home: HomeViewModel = viewModel { HomeViewModel(library) }
+                        val home = homeViewModel(library)
                         val session = QuaySession(
                             auth.name,
                             auth.server,

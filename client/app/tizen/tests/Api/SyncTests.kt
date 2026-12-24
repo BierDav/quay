@@ -1,28 +1,20 @@
 import Quay.FakeServer.TestLibrary
 import Quay.FakeSync.FakeSync
-import app.cash.sqldelight.async.coroutines.awaitAsList
-import com.powersync.PowerSyncException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import quay.data.db.WatchProgress
 import quay.data.di.ActiveProfileHost
 import quay.data.model.ProfileId
 import quay.data.model.TitleId
-import quay.data.model.WatchProgress
 import quay.data.model.progressSlotId
-import quay.data.sync.ProfileSyncStore
-import quay.data.sync.ProfileSyncStoreOptions
-import quay.data.sync.QuayConnectionFactory
 import quay.data.sync.syncWhileInUse
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 /** Quay's server with the sync service that belongs to it. */
 private suspend fun withSyncedQuay(body: suspend (Quay, FakeSync) -> Unit) = withQuay { quay ->
@@ -47,7 +39,7 @@ private suspend fun ActiveProfileHost.progress(profile: String = ALICE): List<Wa
     progressRepository.watchProfileProgress(ProfileId(profile)).first()
 
 private suspend fun ActiveProfileHost.names(): String =
-    libraryRepository.watchLibrary().first().map { it.originalTitle }.sorted().joinToString(",")
+    libraryRepository.watchNewest(100).first().map { it.originalTitle }.sorted().joinToString(",")
 
 private suspend fun ActiveProfileHost.waiting(): Boolean = checkNotNull(activeStore).powerSync.getNextCrudTransaction() != null
 
@@ -71,7 +63,7 @@ private fun FakeSync.progress(position: Double) = Put(
 
 @Suppress("LongMethod") // One test after the other.
 internal fun syncTests() {
-    test("saved progress uploads by itself, again after failures, and only once", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("saved progress uploads by itself, again after failures, and only once") { dir ->
         withSyncedQuay { quay, sync ->
             quay.signIn()
             // Refused for now (503) and too early (429): the same operation has to come again.
@@ -95,7 +87,7 @@ internal fun syncTests() {
         }
     }
 
-    test("progress saved with an ended session waits for the next one", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("progress saved with an ended session waits for the next one") { dir ->
         withSyncedQuay { quay, _ ->
             quay.signIn()
             withProfile(quay, dir) { host ->
@@ -111,7 +103,7 @@ internal fun syncTests() {
         }
     }
 
-    test("drops progress the server refuses for good, and goes on", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("drops progress the server refuses for good, and goes on") { dir ->
         withSyncedQuay { quay, _ ->
             quay.signIn()
             val rejected = mutableListOf<Int>()
@@ -128,7 +120,7 @@ internal fun syncTests() {
         }
     }
 
-    test("a paused profile has no stream, and catches up when it goes on", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("a paused profile has no stream, and catches up when it goes on") { dir ->
         withSyncedQuay { quay, sync ->
             quay.signIn()
             sync.title("a", "one")
@@ -147,7 +139,7 @@ internal fun syncTests() {
         }
     }
 
-    test("out of sight, a profile uploads what was saved last, then pauses, and catches up once in sight", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("out of sight, a profile uploads what was saved last, then pauses, and catches up once in sight") { dir ->
         withSyncedQuay { quay, sync ->
             quay.signIn()
             sync.title("a", "one")
@@ -174,7 +166,7 @@ internal fun syncTests() {
         }
     }
 
-    test("a short look at another app doesn't interrupt the stream", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("a short look at another app doesn't interrupt the stream") { dir ->
         withSyncedQuay { quay, sync ->
             quay.signIn()
             sync.title("a", "one")
@@ -193,7 +185,7 @@ internal fun syncTests() {
         }
     }
 
-    test("autoplay is on until it is turned off, which reaches the profile's other devices and comes back from them", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("autoplay is on until it is turned off, which reaches the profile's other devices and comes back from them") { dir ->
         withSyncedQuay { quay, sync ->
             quay.signIn()
             withProfile(quay, dir) { host ->
@@ -214,34 +206,7 @@ internal fun syncTests() {
         }
     }
 
-    // As core/data's ClosedProfileQueriesTest: signing out closes the database while its pages are still on screen.
-    test("a query on a closed profile is cancelled, a write still fails", DotKtBugs.X64_TYPESPEC) { dir ->
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val store = ProfileSyncStore.openLocal(ProfileId("p"), QuayConnectionFactory(dir), scope, ProfileSyncStoreOptions(dbDirectory = dir))
-            val database = store.session.database
-            store.close()
-            val query = assertFails { database.titlesQueries.selectShowEpisodes("t").awaitAsList() }
-            assertEquals(true, query is CancellationException, "the query is cancelled: $query")
-            val write = assertFails {
-                database.progressQueries.saveSlot(
-                    id = "s",
-                    profileId = "p",
-                    titleId = "t",
-                    episodeId = null,
-                    positionSeconds = 1.0,
-                    durationSeconds = null,
-                    now = Instant.parse("2026-12-17T08:00:00Z"),
-                    watched = false,
-                )
-            }
-            assertEquals(true, write is PowerSyncException, "the write fails: $write")
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    test("TV: each profile syncs its own data, and signing out ends that", DotKtBugs.X64_TYPESPEC) { dir ->
+    test("TV: each profile syncs its own data, and signing out ends that") { dir ->
         withSyncedQuay { quay, sync ->
             sync.title("s", "shared")
             sync.title("a", "Alice's", "profile:alice")

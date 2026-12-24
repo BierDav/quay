@@ -14,7 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.navigation3.runtime.NavKey
-import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -23,6 +22,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import quay.data.model.TitleId
+import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.ui.shared.ForwardHistory
 import quay.ui.shared.IoDispatcher
@@ -406,9 +407,7 @@ suspend fun missingTitles(store: ProfileSyncStore, titleIds: Collection<String>)
 
 @Suppress("TooGenericExceptionCaught") // A database that can't answer keeps the page; it shows its own error.
 private suspend fun titleExists(store: ProfileSyncStore, titleId: String): Boolean = try {
-    withContext(IoDispatcher) {
-        store.session.database.titlesQueries.selectById(titleId).awaitAsOneOrNull() != null
-    }
+    store.session.database.read { titles().has(TitleId(titleId)) }
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (_: Exception) {
@@ -417,9 +416,7 @@ private suspend fun titleExists(store: ProfileSyncStore, titleId: String): Boole
 
 @Suppress("TooGenericExceptionCaught") // A database that can't answer can't vouch for the video either.
 private suspend fun videoExists(store: ProfileSyncStore, videoId: String): Boolean = try {
-    withContext(IoDispatcher) {
-        store.session.database.titlesQueries.selectVideoById(videoId).awaitAsOneOrNull() != null
-    }
+    store.session.database.read { titles().video(VideoId(videoId)) } != null
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (_: Exception) {

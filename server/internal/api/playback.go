@@ -34,11 +34,12 @@ type playbackOutput struct {
 type streamInput struct {
 	Token string `path:"token" doc:"Playback token from the authenticated playback operation."`
 	File  string `path:"file" doc:"Relative HLS package filename."`
-	// serveStreamFile reads it, as it answers before Huma parses the input.
-	Failover bool `query:"failover" doc:"For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."`
+	// serveStreamFile reads these, as it answers before Huma parses the input.
+	Surround string `query:"surround" enum:"true,only,ac3,eac3" doc:"For the master playlist: true also lists the surround sound of the package, for players that can decode it or pass it on, over a connection that carries it. With only, no audio track that has surround sound is listed in stereo too, for players that would pick that. With ac3 or eac3, that goes for packages whose surround sound is all in this codec, and others are listed in stereo. Without it, only stereo."`
+	Failover bool   `query:"failover" doc:"For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."`
 }
 
-var streamFilePattern = regexp.MustCompile("^[a-zA-Z0-9_-]+[.](m3u8|mp4|m4s|vtt)$")
+var streamFilePattern = regexp.MustCompile("^[a-zA-Z0-9_-]+[.](m3u8|mp4|m4s|vtt|jpg)$")
 
 const slowSliceThreshold = 3 * time.Second
 
@@ -66,13 +67,15 @@ func registerPlaybackRoutes(api huma.API, service *media.Service) {
 	})
 
 	content := map[string]*huma.MediaType{}
-	for _, mediaType := range []string{"application/vnd.apple.mpegurl", "video/mp4", "video/iso.segment", "text/vtt"} {
+	for _, mediaType := range []string{"application/vnd.apple.mpegurl", "video/mp4", "video/iso.segment", "text/vtt", "image/jpeg"} {
 		content[mediaType] = &huma.MediaType{Schema: &huma.Schema{Type: "string", Format: "binary"}}
 	}
 	huma.Register(api, huma.Operation{
 		OperationID: "getStreamFile", Method: http.MethodGet, Path: "/stream/{token}/{file}",
 		Summary: "Read a private HLS playlist or segment", Tags: []string{"videos"},
-		Description:   "Requires the expiring playback token issued by startPlayback. Supports byte ranges.",
+		Description: "Requires the expiring playback token issued by startPlayback. Supports byte ranges. " +
+			"thumbnails.vtt, once there is one, lists the pictures for a seek bar as WebVTT cues with spatial fragments " +
+			"(thumbnails-000.jpg#xywh=0,0,320,180).",
 		DefaultStatus: http.StatusOK, Errors: []int{401, 404, 416, 503},
 		Responses: map[string]*huma.Response{
 			"200": {Description: "Entire HLS object", Content: content},
@@ -158,12 +161,17 @@ func serveStreamFile(api huma.API, service *media.Service) func(huma.Context, fu
 		defer func() { _ = object.Close() }()
 		contentType := map[string]string{
 			".m3u8": "application/vnd.apple.mpegurl", ".mp4": "video/mp4", ".m4s": "video/iso.segment", ".vtt": "text/vtt",
+			".jpg": "image/jpeg",
 		}[path.Ext(file)]
+		if contentType == "image/jpeg" {
+			// Never another picture under this URL, which is as private as its token.
+			w.Header().Set("Cache-Control", "private, max-age=43200")
+		}
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Server-Timing", "quay-open;dur="+strconv.FormatInt(opened.Milliseconds(), 10))
-		if file == "master.m3u8" && ctx.Query("failover") == "true" {
-			master, readErr := media.FailoverMaster(object)
+		if file == "master.m3u8" {
+			master, readErr := media.MasterFor(object, media.Sound(ctx.Query("surround")), ctx.Query("failover") == "true")
 			if readErr != nil {
 				_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "stream file is unavailable")
 				return

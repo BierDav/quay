@@ -1,6 +1,7 @@
 package quay.ui.shared
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -11,11 +12,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.InternalComposeTracingApi
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
@@ -35,20 +35,32 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -105,9 +117,11 @@ import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.LocalLanguageSettings
 import quay.ui.i18n.LocalQuayLanguage
 import quay.ui.shared.home.HomeViewModel
+import quay.ui.shared.home.rememberHomeLibrary
 import quay.ui.shared.screens.AGE_RATING_TAG
 import quay.ui.shared.screens.HERO_MORE_TAG
 import quay.ui.shared.screens.HERO_WATCH_TAG
+import quay.ui.shared.screens.MEDIA_BADGES_TAG
 import quay.ui.shared.screens.ProfileChoice
 import quay.ui.shared.screens.SharedDownloadsScreen
 import quay.ui.shared.screens.SharedHomeScreen
@@ -115,6 +129,7 @@ import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedSignInScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.screens.TITLE_HERO_TAG
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.screens.contentLanguage
 import quay.ui.shared.screens.tmdbLanguageTag
@@ -122,6 +137,7 @@ import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.QuayTheme
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -335,13 +351,21 @@ private fun homeFeedReplies(feed: String, retry: Boolean): (String?) -> Pair<Str
     }
 }
 
+private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.captureScreenshot(name: String) {
+    val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+        .encodeToData(EncodedImageFormat.PNG)
+    File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
+}
+
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
-class SharedScreensRenderTest {
+internal abstract class SharedScreenFixture {
     private lateinit var dbDir: File
     private lateinit var scope: CoroutineScope
-    private lateinit var store: ProfileSyncStore
-    private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
+    protected lateinit var store: ProfileSyncStore
+    protected lateinit var platform: FakePlatform
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -369,13 +393,304 @@ class SharedScreensRenderTest {
         Dispatchers.resetMain()
     }
 
-    private val session get() = QuaySession(
+    protected val session get() = QuaySession(
         "Ada",
         "https://quay.test",
         store,
         OfflineFirstLibraryRepository(store.session.database),
     )
 
+    // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
+    // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
+    // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
+    // TestMotion ends animations on their next frame, as Android's animator duration scale of 0 does.
+    protected fun render(
+        name: String,
+        width: Int,
+        height: Int,
+        waitFor: String,
+        content: @Composable () -> Unit,
+        checks: ComposeUiTest.() -> Unit,
+    ) = runDesktopComposeUiTest(width, height, effectContext = TestMotion(), testTimeout = 6.minutes) {
+        setContent { QuayTheme { Surface(content = content) } }
+        try {
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+        } finally {
+            captureScreenshot(name)
+        }
+        checks()
+    }
+
+    protected fun ComposeUiTest.expect(vararg texts: String) {
+        for (text in texts) {
+            assertTrue(
+                onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+                "expected \"$text\" on screen",
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal class MediaBadgesRenderTest : SharedScreenFixture() {
+    @Test
+    fun `the hero of a film shows its picture and sound quality at every width`() {
+        useFakeArtwork()
+        runBlocking {
+            store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
+            // A wide film: its black bars are gone.
+            store.setMedia(
+                MOVIE_VIDEO,
+                video(3840, 1600, "dolby_vision"),
+                stereo("eng"),
+                surround("eng", 6, atmos = true),
+            )
+        }
+        for ((name, width, height) in listOf(
+            Triple("narrow", 320, 700),
+            Triple("phone", 412, 915),
+            Triple("landscape", 915, 412),
+            Triple("desktop", 1280, 820),
+        )) {
+            render("badges-movie-$name", width, height, waitFor = "87%", content = {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+            }) {
+                assertEquals(listOf("4K Ultra HD video", "Dolby Vision video", "Dolby Atmos sound"), badges())
+                val row = onNodeWithTag(MEDIA_BADGES_TAG).getUnclippedBoundsInRoot()
+                assertTrue(row.left >= 0.dp && row.right <= width.dp, "$name: the badges stay on the screen: $row")
+                for (badge in badges()) onNodeWithContentDescription(badge).assertIsDisplayed()
+                val watch = onNodeWithText("Continue watching").getUnclippedBoundsInRoot()
+                assertTrue(row.bottom <= watch.top || row.top >= watch.bottom, "$name: $row lies over $watch")
+            }
+        }
+    }
+
+    @Test
+    fun `the hero of a show has the best of its ready episodes, and nothing of the others`() {
+        runBlocking {
+            store.setMedia(episodeVideo(1), video(1280, 720), stereo("eng"))
+            store.setMedia(episodeVideo(2), video(1920, 800, "hdr10"), stereo("eng"))
+            store.setMedia(episodeVideo(3), video(1920, 1080), stereo("eng"), surround("eng", 6))
+            store.setMedia(episodeVideo(4), video(3840, 2160, "dolby_vision"), surround("eng", 6, atmos = true))
+            store.powerSync.execute("UPDATE videos SET state = 'packaging' WHERE id = '${episodeVideo(4)}'")
+        }
+        render("badges-show", 412, 915, waitFor = "87%", content = {
+            SharedTitleScreen(SHOW, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            assertEquals(listOf("Full HD video", "High dynamic range video", "Dolby surround sound, 5.1"), badges())
+        }
+    }
+
+    @Test
+    fun `a film packaged before surround sound was kept claims none`() {
+        // What such a package recorded: the channels of the source, which the server mixed down.
+        val mixedDown = """{"codec":"aac","language":"eng","channels":6,"default":true}"""
+        runBlocking { store.setMedia(MOVIE_VIDEO, video(1920, 1080), mixedDown) }
+        render("badges-older", 412, 915, waitFor = "87%", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+        }) {
+            assertEquals(listOf("Full HD video"), badges())
+        }
+    }
+
+    @Test
+    fun `the details show what a film takes and what it is made of`() {
+        runBlocking {
+            store.setMedia(
+                MOVIE_VIDEO,
+                video(1920, 800),
+                stereo("eng"),
+                stereo("deu"),
+                stereo("fra"),
+                surround("eng", 6, true),
+            )
+            store.powerSync.execute(
+                """UPDATE videos SET subtitles = '[{"language":"fra"},{"language":"deu"}]' WHERE id = '$MOVIE_VIDEO'""",
+            )
+            store.setStorage(
+                MOVIE_VIDEO,
+                uploaded = 7_730_000_000,
+                video = 2_790_000_000,
+                small = 920_000_000,
+                stereo = 460_000_000,
+                surround = 690_000_000,
+            )
+        }
+        for ((name, width, height) in listOf(Triple("phone", 412, 1800), Triple("desktop", 1280, 1300))) {
+            render("details-movie-$name", width, height, waitFor = "Storage", content = {
+                TitleTheme(titleColorScheme(Color(0xFFB5522B))) {
+                    Surface { SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {}) }
+                }
+            }) {
+                expect("About", "4.5 GB", "Full HD · English, Deutsch +1")
+                val about = onNodeWithText("About").getUnclippedBoundsInRoot()
+                val video = onNodeWithText("Video & audio")
+                val storage = onNodeWithText("Storage")
+                for (row in listOf(video, storage)) {
+                    assertTrue(about.bottom < row.getUnclippedBoundsInRoot().top)
+                }
+                onNodeWithText("720p for slow connections").assertDoesNotExist()
+                onNodeWithText("Average bitrate").assertDoesNotExist()
+                video.performClick()
+                expect(
+                    "1920 × 800 · HEVC",
+                    "3.7 Mbit/s",
+                    "English · AAC / E-AC-3 5.1 Atmos\nDeutsch · AAC\nFrançais · AAC",
+                    "Français, Deutsch",
+                )
+                onNodeWithText("720p for slow connections").assertDoesNotExist()
+                storage.performClick()
+                expect(
+                    "Uploaded as 7.1 GB · 37% saved · 2.7 GB per hour",
+                    "720p for slow connections",
+                    "Surround sound",
+                    "87 KB",
+                    "3.7 Mbit/s",
+                )
+                captureScreenshot("details-movie-$name-open")
+                storage.performClick()
+                video.performClick()
+                onNodeWithText("720p for slow connections").assertDoesNotExist()
+                onNodeWithText("Average bitrate").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun `the details of a show compare its seasons, and claim no savings there are not`() {
+        runBlocking {
+            store.powerSync.execute(
+                "INSERT INTO seasons (id, title_id, number, name, overview, created_at, updated_at) " +
+                    "VALUES ('season-2', '$SHOW', 2, '{}', '{}', '$TS', '$TS')",
+            )
+            store.powerSync.execute("UPDATE episodes SET season_id = 'season-2' WHERE number > 4")
+            for (n in 1..7) {
+                val picture = if (n == 1) video(1280, 720) else video(1920, 1080, "hdr10")
+                store.setMedia(episodeVideo(n), picture, stereo("eng"))
+                store.setStorage(
+                    episodeVideo(n),
+                    uploaded = 900_000_000,
+                    video = 1_150_000_000,
+                    small = 330_000_000,
+                    stereo = 50_000_000,
+                )
+            }
+        }
+        for ((name, width, height) in listOf(Triple("phone", 412, 1980), Triple("desktop", 1280, 1620))) {
+            render("details-show-$name", width, height, waitFor = "Storage", content = {
+                TitleTheme(titleColorScheme(Color(0xFF1F7F86))) {
+                    Surface { SharedTitleScreen(SHOW, null, store, session.library, platform, {}, {}) }
+                }
+            }) {
+                expect("9.9 GB", "Up to Full HD · English")
+                onNodeWithText("Season 2").assertDoesNotExist()
+                onNodeWithText("Storage").performClick()
+                // Larger than its uploads: nothing is saved, and nothing claims so.
+                expect("7 episodes · Uploaded as 5.8 GB · 1.7 GB per hour", "Season 2", "5.7 GB", "4.2 GB")
+                onNodeWithText("saved", substring = true).assertDoesNotExist()
+                onNodeWithText("Video & audio").performClick()
+                expect("1920 × 1080 · HEVC · HDR10\n1280 × 720 · HEVC")
+                onNodeWithText("4.2 GB").assertIsDisplayed()
+                captureScreenshot("details-show-$name-open")
+            }
+        }
+    }
+
+    @Test
+    fun `hover previews leave the page in place and keyboard activation keeps details open`() {
+        runBlocking {
+            store.setMedia(MOVIE_VIDEO, video(3840, 2160), stereo("eng"))
+            store.setStorage(MOVIE_VIDEO, uploaded = 800_000_000, video = 500_000_000, small = 0, stereo = 5_000_000)
+        }
+        render("details-interactions", 1000, 1140, waitFor = "Storage", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {})
+        }) {
+            val video = onNodeWithText("Video & audio")
+            val storage = onNodeWithText("Storage")
+            val bounds = storage.getUnclippedBoundsInRoot()
+            storage.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Stereo sound").assertIsDisplayed()
+            assertEquals(bounds, storage.getUnclippedBoundsInRoot())
+            video.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Stereo sound").assertDoesNotExist()
+            onNodeWithText("3840 × 2160 · HEVC").assertIsDisplayed()
+            video.performClick()
+            video.performMouseInput { moveTo(Offset(-10f, -10f)) }
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("3840 × 2160 · HEVC").assertIsDisplayed()
+            video.requestFocus()
+            video.performKeyInput { pressKey(Key.Escape) }
+            onNodeWithText("Average bitrate").assertDoesNotExist()
+            storage.requestFocus()
+            storage.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Stereo sound").assertIsDisplayed()
+            storage.performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Stereo sound").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `tapping at the bottom of a short phone reveals the expanded rows`() {
+        runBlocking {
+            store.setMedia(MOVIE_VIDEO, video(3840, 1600, "dolby_vision"), stereo("eng"), surround("eng", 6, true))
+            store.setStorage(MOVIE_VIDEO, 7_000_000_000, 3_900_000_000, 500_000_000, 220_000_000, 400_000_000)
+        }
+        val navigation = 84.dp
+        render("details-narrow", 320, 640, waitFor = "87%", content = {
+            CompositionLocalProvider(LocalPagePadding provides PaddingValues(bottom = navigation)) {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {})
+            }
+        }) {
+            val scroll = hasScrollToIndexAction()
+            onNode(scroll and !hasAnyAncestor(scroll)).performScrollToNode(hasText("Storage"))
+            val storage = onNodeWithText("Storage")
+            storage.performScrollTo()
+            storage.performTouchInput { click() }
+            val last = onNodeWithText("87 KB")
+            last.assertIsDisplayed()
+            assertTrue(last.getUnclippedBoundsInRoot().bottom <= 640.dp - navigation)
+            storage.performTouchInput { click() }
+            onNodeWithText("Video & audio").performTouchInput { click() }
+            onNodeWithText("3840 × 1600 · HEVC · Dolby Vision").assertIsDisplayed()
+            val audio = onNodeWithText("English · AAC / E-AC-3 5.1 Atmos")
+            audio.assertIsDisplayed()
+            assertTrue(audio.getUnclippedBoundsInRoot().bottom <= 640.dp - navigation)
+            captureScreenshot("details-narrow-open")
+        }
+    }
+
+    @Test
+    fun `the catalogue stands alone until video and storage information arrive`() {
+        render("details-catalogue", 412, 1500, waitFor = "About", content = {
+            SharedTitleScreen(MOVIE, null, store, session.library, platform, {}, {})
+        }) {
+            expect("Original title", "Release year", "Runtime")
+            onNodeWithText("Video & audio").assertDoesNotExist()
+            onNodeWithText("Storage").assertDoesNotExist()
+            runBlocking { store.setMedia(MOVIE_VIDEO, video(1920, 800), stereo("deu")) }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Full HD · Deutsch").fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("Video & audio").performClick()
+            expect("1920 × 800 · HEVC", "Deutsch · AAC")
+            onNodeWithText("Average bitrate").assertDoesNotExist()
+            onNodeWithText("Storage").assertDoesNotExist()
+        }
+    }
+
+    /** What the hero's badges say to a screen reader. */
+    private fun ComposeUiTest.badges(): List<String> =
+        onAllNodes(hasAnyAncestor(hasTestTag(MEDIA_BADGES_TAG)), useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+}
+
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
+internal class SharedScreensRenderTest : SharedScreenFixture() {
     @Test
     fun `phone and desktop shells render the same shared home`() {
         for ((name, size) in listOf("phone" to (412 to 2000), "desktop" to (1280 to 1600))) {
@@ -460,6 +775,83 @@ class SharedScreensRenderTest {
     }
 
     @Test
+    fun `the library page shows its titles wherever it is scrolled, with Home under it`() {
+        addFilms()
+        render("library-far-down", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            // Home stays in use under the page, and its row asks for the first titles whenever its list changes.
+            for ((row, title) in listOf(0 to "Film 1990", 600 to "Film 0800", 950 to "Film 0100", 0 to "Film 1990")) {
+                onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(row)
+                waitForText(title)
+            }
+            captureScreenshot("library-far-down")
+        }
+    }
+
+    @Test
+    fun `the library page shows its titles after a jump while a sync changes another`() {
+        addFilms()
+        render("library-jump", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            val list = onAllNodes(hasScrollToIndexAction()).onFirst()
+            // The list is loaded again around the place it is just leaving, and nothing it shows there has changed.
+            for (wait in List(12) { 5L + it % 6 * 5 }) {
+                list.performScrollToIndex(0)
+                waitForText("Film 1990")
+                runBlocking {
+                    store.powerSync.execute("UPDATE titles SET backdrop = '/changed-$wait.jpg' WHERE id = 'film-0400'")
+                }
+                Thread.sleep(wait)
+                list.performScrollToIndex(600)
+                waitForText("Film 0800")
+            }
+        }
+    }
+
+    private fun ComposeUiTest.waitForText(text: String) = waitUntil(timeoutMillis = 10_000) {
+        onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test
+    fun `a title opened far down the library page has its name in its page's first frame`() {
+        useFakeArtwork()
+        addFilms()
+        render("title-from-far-down", 412, 2000, waitFor = "Your library", content = {
+            val viewModel = remember { HomeViewModel(session.library) }
+            QuayApp(viewModel, session, platform, applyTheme = false)
+        }) {
+            onNodeWithContentDescription("See all Your library").performScrollTo().performClick()
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(600)
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Film 0800", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            mainClock.autoAdvance = false
+            onNodeWithText("Film 0800", useUnmergedTree = true).performClick()
+            val page = hasTestTag(TITLE_HERO_TAG)
+            var frames = 0
+            while (onAllNodes(page).fetchSemanticsNodes().isEmpty() && frames++ < 60) mainClock.advanceTimeByFrame()
+            captureScreenshot("title-from-far-down")
+            onNode(hasText("Film 0800") and hasAnyAncestor(page), useUnmergedTree = true).assertExists()
+            mainClock.autoAdvance = true
+        }
+    }
+
+    private fun addFilms() = runBlocking {
+        store.powerSync.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " +
+                "INSERT INTO titles (id, kind, original_title, added_at, backdrop) " +
+                "SELECT printf('film-%04d', i), 'movie', printf('Film %04d', i), '$TS', '/backdrop.jpg' FROM n",
+        )
+    }
+
+    @Test
     fun `a newly synced dislike hides a hero and recommendation without refetching Home`() {
         var feedLoads = 0
         platform = FakePlatform(mockApi(onHomeFeed = { feedLoads++ }))
@@ -470,7 +862,7 @@ class SharedScreensRenderTest {
             expect("94%")
             onNodeWithText("More").performClick()
             waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithText("About").fetchSemanticsNodes().isNotEmpty()
             }
             runBlocking {
                 store.powerSync.execute(
@@ -499,7 +891,7 @@ class SharedScreensRenderTest {
         }) {
             onNodeWithTag(HERO_WATCH_TAG).performClick()
             waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText("Important information").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithText("About").fetchSemanticsNodes().isNotEmpty()
             }
             assertTrue(platform.played.isEmpty())
         }
@@ -598,7 +990,7 @@ class SharedScreensRenderTest {
                 "Continue watching",
                 "S1 · E2",
                 "7 episodes",
-                "Important information",
+                "About",
                 "87%",
                 "16+",
                 "2024 · 1 season",
@@ -822,6 +1214,29 @@ class SharedScreensRenderTest {
     }
 
     @Test
+    fun `while the server can't be reached the search finds titles of the library and opens them`() {
+        val offline = MockEngine.create {
+            dispatcher = Dispatchers.Unconfined
+            addHandler { throw IOException("offline") }
+        }
+        platform = FakePlatform(QuayApiClient("https://quay.test", { "secret" }, offline))
+        val opened = mutableListOf<String>()
+        // The TV passes only the library: its cards have no menu.
+        for (cardMenus in listOf(store, null)) {
+            render("search-offline", 412, 915, waitFor = "Search movies and shows", content = {
+                SharedSearchScreen(platform, onOpenTitle = opened::add, store = cardMenus, library = store)
+            }) {
+                onNodeWithText("Search movies and shows").performTextInput("mov tes")
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Test Movie").fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(0, onAllNodesWithText("Test Show").fetchSemanticsNodes().size)
+                onNodeWithText("Test Movie").performClick()
+                waitForIdle()
+            }
+        }
+        assertEquals(listOf(MOVIE, MOVIE), opened)
+    }
+
+    @Test
     fun `desktop search shortcut opens search focused and keeps the query on repeat`() {
         val searchRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         render("search-desktop", 1280, 820, waitFor = "More", content = {
@@ -927,45 +1342,6 @@ class SharedScreensRenderTest {
         }
         assertTrue(screens.isEmpty(), "screens recomposed: $screens")
     }
-
-    // Linux CI renders on the CPU and needs more than a minute; build.gradle.kts raises the outer runTest too.
-    // Every wait for idle steps the clock one frame at a time through running animations, drawing each frame,
-    // blur and all, on the CPU: the hero's 10-second backdrop zoom alone cost about 625 frames per wait.
-    // TestMotion ends animations on their next frame, as Android's animator duration scale of 0 does.
-    private fun render(
-        name: String,
-        width: Int,
-        height: Int,
-        waitFor: String,
-        content: @Composable () -> Unit,
-        checks: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, height, effectContext = TestMotion(), testTimeout = 6.minutes) {
-        setContent { QuayTheme { Surface(content = content) } }
-        try {
-            waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-            waitForIdle()
-        } finally {
-            captureScreenshot(name)
-        }
-        checks()
-    }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
-    }
-
-    private fun ComposeUiTest.expect(vararg texts: String) {
-        for (text in texts) {
-            assertTrue(
-                onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
-                "expected \"$text\" on screen",
-            )
-        }
-    }
 }
 
 internal suspend fun seed(store: ProfileSyncStore) {
@@ -1031,11 +1407,37 @@ internal suspend fun seed(store: ProfileSyncStore) {
     )
 }
 
+/** Has the ready video [id] carry [video] and [audio], as the server records them. */
+internal suspend fun ProfileSyncStore.setMedia(id: String, video: String, vararg audio: String) {
+    powerSync.execute("UPDATE videos SET video = '$video', audio = '[${audio.joinToString()}]' WHERE id = '$id'")
+}
+
+internal suspend fun ProfileSyncStore.setStorage(
+    id: String,
+    uploaded: Long,
+    video: Long,
+    small: Long,
+    stereo: Long,
+    surround: Long = 0,
+) {
+    val storage = """{"video":$video,"small":$small,"stereo":$stereo,"surround":$surround,"subtitles":90000}"""
+    powerSync.execute("UPDATE videos SET storage = '$storage', size_bytes = $uploaded WHERE id = '$id'")
+}
+
+internal fun video(width: Int, height: Int, hdr: String? = null) =
+    """{"codec":"hevc","width":$width,"height":$height,"hdr":${hdr != null},"hdrFormat":${hdr?.let { "\"$it\"" }}}"""
+
+internal fun stereo(language: String) =
+    """{"codec":"aac","language":"$language","channels":2,"default":true,"group":"stereo"}"""
+
+internal fun surround(language: String, channels: Int, atmos: Boolean = false) =
+    """{"codec":"eac3","language":"$language","channels":$channels,"group":"surround","atmos":$atmos}"""
+
 /**
  * Scales every animation's duration by [scale], read each frame: 0 finishes animations on their next frame, so
  * waiting for idle doesn't draw each of their frames on the CPU, and 1 plays them as the app does.
  */
-private class TestMotion(var scale: Float = 0f) : MotionDurationScale {
+internal class TestMotion(var scale: Float = 0f) : MotionDurationScale {
     override val scaleFactor: Float get() = scale
 }
 
@@ -1082,7 +1484,6 @@ class TitleThemeRenderTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -1268,12 +1669,6 @@ class TitleThemeRenderTest {
             }.build(),
         )
     }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
-    }
 }
 
 /** Artwork in one [color]: darker towards the bottom, a lighter glow at the top, as a real backdrop might be. */
@@ -1388,8 +1783,8 @@ class HeroScrimRenderTest {
                 "More",
                 @Composable {
                     val viewModel = remember { HomeViewModel(session.library) }
-                    val state by viewModel.uiState.collectAsState()
-                    SharedHomeScreen(state, store, platform, onSelectTitle = {}, onOpenCategory = { _, _ -> })
+                    SharedHomeScreen(rememberHomeLibrary(viewModel), store, platform, onSelectTitle = {
+                    }, onOpenCategory = { _, _ -> })
                 },
             ),
         )
@@ -1483,7 +1878,6 @@ class TvRemoteRenderTest {
     private lateinit var scope: CoroutineScope
     private lateinit var store: ProfileSyncStore
     private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
     @BeforeTest
     fun setUp() = runBlocking {
@@ -1559,6 +1953,24 @@ class TvRemoteRenderTest {
     }
 
     @Test
+    fun `a title on a TV shows its picture and sound quality`() {
+        useFakeArtwork()
+        runBlocking {
+            store.powerSync.execute("UPDATE titles SET backdrop = '/backdrop.jpg'")
+            store.setMedia(MOVIE_VIDEO, video(3840, 1600, "hdr10"), stereo("eng"), surround("eng", 6, atmos = true))
+        }
+        render("badges-movie-tv", 960, 540, waitFor = "87%", content = {
+            TvRemoteScope(TvRemote(), onExit = {}) {
+                SharedTitleScreen(MOVIE, null, store, session.library, platform, onOpenTitle = {}, onBack = {})
+            }
+        }) {
+            for (badge in listOf("4K Ultra HD video", "High dynamic range video", "Dolby Atmos sound")) {
+                onNodeWithContentDescription(badge).assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test
     fun `Back on a TV returns from another tab to Home before it leaves the app`() {
         val remote = TvRemote()
         var exits = 0
@@ -1623,11 +2035,5 @@ class TvRemoteRenderTest {
             captureScreenshot(name)
         }
         checks()
-    }
-
-    private fun ComposeUiTest.captureScreenshot(name: String) {
-        val png = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
-            .encodeToData(EncodedImageFormat.PNG)
-        File(screenshots, "$name.png").writeBytes(requireNotNull(png).bytes)
     }
 }

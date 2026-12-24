@@ -40,13 +40,14 @@ public static class TestLibrary
     public static void ChangeOverview(FakeSync.FakeSync sync) => Title(sync, Film, "movie", 603, "The Matrix",
         "A hacker learns the truth, and then that there is a good deal more of it than anybody would have thought.", artwork: false);
 
-    /// <summary>The row of <paramref name="user"/>, "alice" or "bob", as the server keeps it once they chose whether the next episode starts by itself.</summary>
-    public static void Profile(FakeSync.FakeSync sync, string user, bool autoplayNext)
+    /// <summary>The row of <paramref name="user"/>, "alice" or "bob", as the server keeps it once they chose one of their settings.</summary>
+    public static void Profile(FakeSync.FakeSync sync, string user, bool autoplayNext = true, bool skipTools = false)
     {
         // Each change has its own time, by which the app knows that its choice has come back.
         var data = new JsonObject
         {
-            ["username"] = user, ["display_name"] = user, ["autoplay_next"] = autoplayNext ? 1 : 0, ["created_at"] = Time,
+            ["username"] = user, ["display_name"] = user, ["autoplay_next"] = autoplayNext ? 1 : 0,
+            ["skip_tools"] = skipTools ? 1 : 0, ["created_at"] = Time,
             ["updated_at"] = $"2026-12-13 04:00:{Interlocked.Increment(ref _changes):00}+00",
         };
         sync.Put("profile:" + user, "profiles", user == "bob" ? Bob : Alice, data.ToJsonString());

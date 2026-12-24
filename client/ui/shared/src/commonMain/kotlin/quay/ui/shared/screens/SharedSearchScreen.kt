@@ -44,10 +44,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
+import quay.data.model.TitleKind
 import quay.data.sync.ProfileSyncStore
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
@@ -66,7 +68,7 @@ import quay.ui.shared.tv.tvSnapScroll
 /**
  * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
  * changes. [resultModifier] decorates each result card, keyed by `kind-tmdbId`, e.g. so a TV can return focus to the
- * result it opened.
+ * result it opened. [store] gives the cards their menu; [library] is searched while the server can't be reached.
  */
 @Composable
 fun SharedSearchScreen(
@@ -77,9 +79,10 @@ fun SharedSearchScreen(
     onSearchFocus: () -> Unit = {},
     resultModifier: @Composable (key: String) -> Modifier = { Modifier },
     store: ProfileSyncStore? = null,
+    library: ProfileSyncStore? = store,
 ) {
     var query by rememberPageQuery()
-    var results by remember { mutableStateOf<List<CatalogItemDTO>>(emptyList()) }
+    var results by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -88,20 +91,13 @@ fun SharedSearchScreen(
     KeyboardFollowsScroll(gridState, searchFocus)
 
     val lang = tmdbLanguageTag()
+    val contentLanguage = contentLanguage()
 
-    LaunchedEffect(query, lang) {
+    LaunchedEffect(query, lang, library, contentLanguage) {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) delay(280)
         loading = true
-        results = runCatching {
-            platform.withApi { api ->
-                if (trimmed.isEmpty()) {
-                    api.catalog.listTrendingCatalog(lang = lang).body().items
-                } else {
-                    api.catalog.searchCatalog(q = trimmed, lang = lang).body().items
-                }
-            }
-        }.getOrDefault(emptyList())
+        results = platform.search(trimmed, lang, library, contentLanguage)
         loading = false
         // New results start from their top, as a fresh list would.
         gridState.requestScrollToItem(0)
@@ -160,15 +156,15 @@ fun SharedSearchScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                             contentPadding = PaddingValues(bottom = 24.dp),
                         ) {
-                            items(results, key = ::searchResultKey) { item ->
+                            items(results, key = SearchResult::key) { result ->
                                 CatalogPosterCard(
-                                    item = item,
-                                    modifier = resultModifier(searchResultKey(item)),
+                                    item = result.item,
+                                    modifier = resultModifier(result.key),
                                     onClick = {
                                         if (!opening) {
                                             opening = true
                                             scope.launch {
-                                                val titleId = importCatalogItem(platform, item)
+                                                val titleId = result.titleId ?: importCatalogItem(platform, result.item)
                                                 opening = false
                                                 if (titleId != null) onOpenTitle(titleId)
                                             }
@@ -184,7 +180,45 @@ fun SharedSearchScreen(
     }
 }
 
-private fun searchResultKey(item: CatalogItemDTO): String = "${item.kind}-${item.tmdbId}"
+private suspend fun QuayPlatformBridge.search(
+    query: String,
+    lang: String,
+    library: ProfileSyncStore?,
+    contentLanguage: String,
+): List<SearchResult> = runCatching {
+    withApi { api ->
+        if (query.isEmpty()) {
+            api.catalog.listTrendingCatalog(lang = lang).body().items
+        } else {
+            api.catalog.searchCatalog(q = query, lang = lang).body().items
+        }.map { SearchResult(it) }
+    }
+}.getOrElse { failure ->
+    if (failure is CancellationException) throw failure
+    library?.searchLibrary(query, contentLanguage).orEmpty()
+}
+
+/** What a search found: in TMDB's catalog, or as [titleId] in the library. */
+private class SearchResult(val item: CatalogItemDTO, val titleId: String? = null) {
+    val key: String get() = "${item.kind}-${item.tmdbId}"
+}
+
+/** Searches the titles on this device, for while the server can't be reached. */
+private suspend fun ProfileSyncStore.searchLibrary(query: String, language: String): List<SearchResult> =
+    session.database.searchTitles(query, limit = 60).map { (title, tmdbId) ->
+        val item = CatalogItemDTO(
+            kind = if (title.kind == TitleKind.SHOW) CatalogItemDTO.Kind.SHOW else CatalogItemDTO.Kind.MOVIE,
+            name = title.name.resolve(language, title.originalTitle),
+            originalTitle = title.originalTitle,
+            overview = "",
+            tmdbId = tmdbId,
+            voteAverage = 0.0,
+            backdrop = title.backdrop,
+            poster = title.poster.resolve(language),
+            year = title.year,
+        )
+        SearchResult(item, title.id.value)
+    }
 
 /**
  * While the on-screen keyboard is up for the search field ([field]), scrolling the results away from their top puts

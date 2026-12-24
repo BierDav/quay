@@ -15,6 +15,7 @@ type fragmentPlaylist struct {
 	Sequence   uint32
 	InitID     string
 	InitName   string
+	Peak       int64 // largest segment bitrate over every batch so far
 	Target     int
 	Seconds    float64
 	Entries    string
