@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist.Rendition
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist.Variant
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
@@ -37,6 +38,9 @@ internal fun playsSurround(context: Context): Boolean {
  * Reads what each audio rendition of a master playlist is from the name the server gives its playlist. HLS states
  * codecs per variant, for all of its audio tracks together, so ExoPlayer takes the first of them for every track:
  * with an AC-3 and an E-AC-3 track in one film it would send one of them to the wrong decoder, and miss Atmos.
+ *
+ * The full picture of some older packages states no codecs at all, which ExoPlayer takes for one it can't play. Then
+ * those of the smaller one stand in for them: what is in the file is known once it plays.
  */
 @UnstableApi
 internal object SurroundPlaylistParserFactory : HlsPlaylistParserFactory {
@@ -50,7 +54,7 @@ internal object SurroundPlaylistParserFactory : HlsPlaylistParserFactory {
         val parser = default.createPlaylistParser()
         return ParsingLoadable.Parser { uri, input ->
             when (val playlist = parser.parse(uri, input)) {
-                is HlsMultivariantPlaylist -> withSoundFormats(playlist)
+                is HlsMultivariantPlaylist -> withFormats(playlist)
                 else -> playlist
             }
         }
@@ -61,16 +65,17 @@ internal object SurroundPlaylistParserFactory : HlsPlaylistParserFactory {
         previousMediaPlaylist: HlsMediaPlaylist?,
     ): ParsingLoadable.Parser<HlsPlaylist> = default.createPlaylistParser(multivariantPlaylist, previousMediaPlaylist)
 
-    private fun withSoundFormats(playlist: HlsMultivariantPlaylist): HlsMultivariantPlaylist {
+    private fun withFormats(playlist: HlsMultivariantPlaylist): HlsMultivariantPlaylist {
         val named = playlist.audios.map { audio ->
             soundFormat(audio)?.let { Rendition(audio.url, it, audio.groupId, audio.name, audio.stableRenditionId) }
                 ?: audio
         }
-        if (named == playlist.audios) return playlist
+        val variants = withCodecs(playlist.variants)
+        if (named == playlist.audios && variants == playlist.variants) return playlist
         return HlsMultivariantPlaylist(
             playlist.baseUri,
             playlist.tags,
-            playlist.variants,
+            variants,
             playlist.videos,
             // A track that has no surround sound is in both groups, as the same playlist.
             named.distinctBy { it.url ?: it },
@@ -83,6 +88,14 @@ internal object SurroundPlaylistParserFactory : HlsPlaylistParserFactory {
             playlist.sessionKeyDrmInitData,
             playlist.contentSteeringInfo,
         )
+    }
+
+    private fun withCodecs(variants: List<Variant>): List<Variant> {
+        val stated = variants.firstNotNullOfOrNull { it.format.codecs } ?: return variants
+        return variants.map { variant ->
+            val format = variant.format
+            if (format.codecs != null) variant else variant.copyWithFormat(format.buildUpon().setCodecs(stated).build())
+        }
     }
 
     /** The format of [audio], or null if its name says nothing. */

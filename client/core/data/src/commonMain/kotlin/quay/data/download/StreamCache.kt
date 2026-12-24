@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import quay.data.model.Resolution
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.time.Clock
@@ -535,6 +536,10 @@ class StreamSession internal constructor(
     val directSurround: Boolean
         get() = directMaster?.variants.orEmpty().any { it.audioGroup == Hls.SURROUND_GROUP }
 
+    /** The resolutions the player picks from when this session hands playback directly to it. */
+    val directResolutions: Set<Resolution>
+        get() = directMaster?.variants.orEmpty().mapNotNull { it.resolution }.toSet()
+
     /** Set once the server plays another package of the video: no URL of this session's package is left. */
     @Volatile private var packageChanged = false
     private val ready = CompletableDeferred<Boolean>()
@@ -590,8 +595,14 @@ class StreamSession internal constructor(
      */
     @Volatile private var trackKinds: List<Set<String>> = emptyList()
 
+    /** The resolution of each of the package's variants that states one, by its playlist. */
+    @Volatile private var resolutions: Map<String, Resolution> = emptyMap()
+
     /** Whether the player shows the picture, so the video is fetched ahead too; see [fetchVideo]. */
     @Volatile private var videoWanted = true
+
+    /** The only resolution to fetch ahead, or null for each the player asks for; see [fetchResolution]. */
+    @Volatile private var resolutionWanted: Resolution? = null
     private val reloadLock = Mutex()
 
     /** The master playlist's name; the player opens the video at this name. */
@@ -654,6 +665,19 @@ class StreamSession internal constructor(
         wake()
     }
 
+    /** Fetches only the picture in [resolution] ahead, which the player is held to; null for each it asks for. */
+    fun fetchResolution(resolution: Resolution?) {
+        if (resolutionWanted == resolution) return
+        resolutionWanted = resolution
+        wake()
+    }
+
+    /** The playlists the player asked for whose files it still plays. */
+    private fun wantedPlaylists(): Set<String> = requested.value.filterTo(mutableSetOf()) {
+        it !in videoPlaylists ||
+            (videoWanted && (resolutionWanted == null || resolutions[it] == resolutionWanted))
+    }
+
     /**
      * The parts of the video's timeline on disk, in seconds and in order: where every kind of track the player plays
      * has a cached segment of a playlist it asked for, the picture only while it shows. Of a kind it asked for none
@@ -661,7 +685,7 @@ class StreamSession internal constructor(
      */
     suspend fun cachedSeconds(): List<ClosedFloatingPointRange<Double>> {
         val cached = cache.sizes(videoId)
-        val wanted = requested.value
+        val wanted = wantedPlaylists()
         val playing = videoWanted
         val kinds = trackKinds.map { kind ->
             val playable = kind.filter { playing || it !in videoPlaylists }
@@ -746,6 +770,8 @@ class StreamSession internal constructor(
             val refs = (master.variants.map { it.uri } + master.renditions.map { it.uri }).distinct()
             if (!refs.all(::isSafeFileName)) return false
             videoPlaylists = master.variants.filter { it.audioGroup != null }.map { it.uri }.toSet()
+            resolutions =
+                master.variants.mapNotNull { variant -> variant.resolution?.let { variant.uri to it } }.toMap()
             trackKinds = listOf(
                 master.variants.map { it.uri }.toSet(),
                 master.renditions.filter { it.type == "AUDIO" }.map { it.uri }.toSet(),
@@ -921,10 +947,10 @@ class StreamSession internal constructor(
 
     /**
      * The nearest file at or after the playhead that is not cached yet, of the renditions the player uses: no video
-     * while only the sound plays.
+     * while only the sound plays, and only that in the resolution it is held to.
      */
     private fun nextMissing(cached: Map<String, Long>, busy: Set<String>): Pair<String, Double>? {
-        val wanted = if (videoWanted) requested.value else requested.value - videoPlaylists
+        val wanted = wantedPlaylists()
         val position = playhead.value
         wanted.flatMap { inits[it].orEmpty() }.firstOrNull { it !in cached && it !in busy }?.let {
             return it to

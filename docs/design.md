@@ -551,6 +551,31 @@ yet counts as fast enough.
 
 The audio menu lists a language once: the version is not a choice.
 
+### Choosing the resolution
+
+The playback settings offer "Auto", where the player picks the picture by the
+connection, and each resolution the stream has, once and by the name the title
+page gives it. A video with one, a trailer and a video on a Cast device have no
+such choice. It lasts for the open video, as the speed does, also when the
+stream opens again. A chosen resolution stays on a slow connection too: the
+video then waits for it.
+
+- **Android and Android TV** hold Media3 to the track. The stream cache then
+  fetches only that picture ahead. Where the full picture still states no
+  `CODECS` ([Master playlist](#master-playlist)), as in an older download,
+  Media3 would leave it out; `SurroundPlaylistParserFactory` gives it those
+  of the smaller one.
+- **Browsers and Samsung TVs** hold hls.js to the level, also after a failed
+  request. The player's `<video>` isn't on the page, and Chrome doesn't wait
+  for the picture of such a one while it has sound; `surround.mjs` makes it.
+- **The Mac:** AVPlayer takes only an upper limit, plays what it has loaded
+  first, and never leaves the 720p rendition for a picture without `CODECS`.
+  So the video opens again where it stands, with a master playlist of the
+  chosen resolution alone. `LocalHlsServer` makes that from the server's, with
+  every sound and `EXT-X-START` at the position; the media still comes
+  straight from the server. That playlist's address is the Mac's loopback one,
+  which an AirPlay receiver can't reach, so AirPlay needs "Auto".
+
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
 create.
