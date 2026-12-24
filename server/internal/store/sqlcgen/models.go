@@ -363,6 +363,13 @@ type VideoFragmentUpload struct {
 	Checkpoint     []byte
 }
 
+type VideoMaster struct {
+	VideoID        uuid.UUID
+	PackagePrefix  string
+	MasterPlaylist []byte
+	RetryAt        *time.Time
+}
+
 type VideoProcessing struct {
 	ID        uuid.UUID
 	TitleID   uuid.UUID

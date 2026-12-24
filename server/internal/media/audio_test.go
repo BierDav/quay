@@ -491,6 +491,15 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 	}
 }
 
+func peakSegmentBitrate(root *os.Root, name string) (int64, error) {
+	file, err := root.Open(name)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = file.Close() }()
+	return measureSegmentBitrate(file, name, fileSizes(root))
+}
+
 func firstFile(t *testing.T, dir, rendition string) string {
 	t.Helper()
 	files, _ := playlistFiles(readText(t, filepath.Join(dir, rendition+".m3u8")))
