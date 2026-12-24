@@ -336,12 +336,14 @@ had the test port and surround sound. A person in front of it said what it showe
 - **H.264 with stereo AAC and HEVC** (8 bit, 1080p, 6.8 Mbit/s) play with picture and sound. The HEVC film changed from its 720p to its
   1080p version without a fault; both are HEVC.
 - **From H.264 to HEVC in one stream the picture freezes.** The server lists that for a film uploaded in HEVC until its converter has
-  made the 720p version HEVC too. In a test clip the old picture stood still while the position ran on for 26 seconds; then the player
+  made the 720p version HEVC too. A film stays that way if the conversion failed three times, while S3 has no room for it, or if it was
+  ready before migration 00017, which queues only what comes after it. In a test clip the old picture stood still while the position ran on for 26 seconds; then the player
   buffered without end, and reported no error. So the app asks for `?video=hevc` (`TizenPlayer.kt`), and the server then lists one codec
   only. A film that has only H.264 stays as it is. So does every film on a server that doesn't know the question yet. The price: such a
-  mixed film has no 720p version for a slow connection.
+  mixed film has no 720p version, so on a slow connection the TV has no smaller picture to fall back to.
 - **A stream that stands still opens again** where it stood, after 15 seconds of buffering without progress: `PlayerSession` (ui/player)
-  does that on every platform. It doesn't notice a frozen picture while the position runs on.
+  does that on every platform. The new stream loads from nothing and drops what the old one had buffered. So on a connection too slow for
+  the only picture there is, that can go on without end. It doesn't notice a frozen picture while the position runs on.
 - **HDR10 showed no picture.** Two test clips (Main 10, PQ, 1080p and 4K) played with sound, and the position ran on. The cause isn't
   known; the clips didn't go through Quay's own player page.
 - **A film opens in 5 to 8 seconds.** Much of it is the player's own buffer: with one second of it (`Player.BufferingTime`) a clip opened
