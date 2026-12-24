@@ -202,6 +202,26 @@ func (u *fragmentUpload) finished(t *testing.T) string {
 	return dir
 }
 
+// checkBandwidth fails when the master playlist of an unfinished film does not
+// state what the files so far take: more than the small rendition does, even
+// while that is not listed.
+func (u *fragmentUpload) checkBandwidth(t *testing.T, playback PlaybackStart) {
+	t.Helper()
+	master := u.streamText(t, playback, "master.m3u8")
+	rates := map[string]bitrates{"fallback.m3u8": u.checkpoint(t).Media["fallback.m3u8"].bitrates()}
+	for _, name := range masterPlaylists(master) {
+		var err error
+		if rates[name], err = measureBitrates(strings.NewReader(u.streamText(t, playback, name)), name, func(file string) (int64, error) {
+			return int64(len(u.storage.text(fragmentPrefix(u.id) + "/" + file))), nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := withBandwidths([]byte(master), rates); string(want) != master {
+		t.Errorf("the master playlist says\n%s\nbut the files so far have\n%s", master, want)
+	}
+}
+
 // checkSync compares the finished film with its source, picture by picture.
 func (u *fragmentUpload) checkSync(t *testing.T) {
 	t.Helper()
@@ -256,6 +276,7 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 		}
 	}
 	offers("after the first publication", "main.m3u8")
+	u.checkBandwidth(t, playback)
 	if next >= len(u.bounds)-3 {
 		t.Fatalf("only the batches from %d of %d are left", next, len(u.bounds)-1)
 	}
@@ -273,6 +294,7 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 		t.Errorf("the small rendition covers %.3f of %.3f s", small, main)
 	}
 	offers("while a worker keeps up", "main.m3u8")
+	u.checkBandwidth(t, playback)
 	u.checkStored(t, playback)
 
 	var video sqlcgen.Video
@@ -284,6 +306,7 @@ func TestFragmentUploadLeavesTheSmallRenditionToAWorker(t *testing.T) {
 		t.Fatalf("a complete upload is %s with %d of %d bytes", video.State, video.ReceivedBytes, video.SizeBytes)
 	}
 	offers("after the upload", "main.m3u8")
+	u.checkBandwidth(t, playback)
 	// It ends where the upload does, except in the rendition that still grows.
 	for _, name := range []string{"main.m3u8", "audio-0.m3u8", "fallback.m3u8"} {
 		if ends := strings.Contains(u.streamText(t, playback, name), "#EXT-X-ENDLIST"); ends != (name != "fallback.m3u8") {

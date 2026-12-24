@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,23 +21,25 @@ import (
 	"github.com/BierDav/quay/server/internal/store/sqlcgen"
 )
 
-func TestPeakBitrateTakesSegmentsInARow(t *testing.T) {
+func TestBitratesOfSegments(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
 		playlist string
 		sizes    []int64
-		want     int64
+		want     bitrates
 	}{
 		// 74 Mbit/s for one frame, in a film of 5.
-		"a single frame": {"#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n0\n#EXTINF:0.04,\n1\n#EXTINF:6,\n2\n", []int64{3_750_000, 370_000, 3_750_000}, 5_456_954},
+		"a single frame": {"#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n0\n#EXTINF:0.04,\n1\n#EXTINF:6,\n2\n", []int64{3_750_000, 370_000, 3_750_000}, bitrates{5_456_954, 5_229_236}},
 		// The first alone, not with the second: 1.5 target durations are 9 s.
-		"no more than one and a half":  {"#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n0\n#EXTINF:4,\n1\n", []int64{6_000_000, 8_000_000}, 16_000_000},
-		"half a target duration":       {"#EXT-X-TARGETDURATION:6\n#EXTINF:3,\n0\n#EXTINF:6,\n1\n", []int64{3_000_000, 3_000_000}, 8_000_000},
-		"less than half":               {"#EXT-X-TARGETDURATION:6\n#EXTINF:2,\n0\n#EXTINF:6,\n1\n", []int64{3_000_000, 3_000_000}, 6_000_000},
-		"a playlist too short for any": {"#EXT-X-TARGETDURATION:6\n#EXTINF:1,\n0\n#EXTINF:1,\n1\n", []int64{100_000, 300_000}, 1_600_000},
-		"a last segment of no length":  {"#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n0\n#EXTINF:0.000000,\n1\n", []int64{200_000, 1_000}, 804_000},
+		"no more than one and a half":  {"#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n0\n#EXTINF:4,\n1\n", []int64{6_000_000, 8_000_000}, bitrates{16_000_000, 11_200_000}},
+		"half a target duration":       {"#EXT-X-TARGETDURATION:6\n#EXTINF:3,\n0\n#EXTINF:6,\n1\n", []int64{3_000_000, 3_000_000}, bitrates{8_000_000, 5_333_334}},
+		"less than half":               {"#EXT-X-TARGETDURATION:6\n#EXTINF:2,\n0\n#EXTINF:6,\n1\n", []int64{3_000_000, 3_000_000}, bitrates{6_000_000, 6_000_000}},
+		"a playlist too short for any": {"#EXT-X-TARGETDURATION:6\n#EXTINF:1,\n0\n#EXTINF:1,\n1\n", []int64{100_000, 300_000}, bitrates{1_600_000, 1_600_000}},
+		"a last segment of no length":  {"#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n0\n#EXTINF:0.000000,\n1\n", []int64{200_000, 1_000}, bitrates{804_000, 804_000}},
+		// Too short to count alone, and too long together with the first.
+		"no peak below the average": {"#EXT-X-TARGETDURATION:6\n#EXTINF:6.49,\n0\n#EXTINF:2.9,\n1\n", []int64{1_000_000, 3_000_000}, bitrates{3_407_881, 3_407_881}},
 	} {
-		got, err := measureSegmentBitrate(strings.NewReader("#EXTM3U\n"+test.playlist), name, func(segment string) (int64, error) {
+		got, err := measureBitrates(strings.NewReader("#EXTM3U\n"+test.playlist), name, func(segment string) (int64, error) {
 			i, err := strconv.Atoi(segment)
 			if err != nil {
 				return 0, err
@@ -44,20 +47,33 @@ func TestPeakBitrateTakesSegmentsInARow(t *testing.T) {
 			return test.sizes[i], nil
 		})
 		if err != nil || got != test.want {
-			t.Errorf("%s: %d bit/s, want %d (%v)", name, got, test.want, err)
+			t.Errorf("%s: %+v bit/s, want %+v (%v)", name, got, test.want, err)
 		}
 	}
-	if _, err := measureSegmentBitrate(strings.NewReader("#EXTM3U\n#EXT-X-TARGETDURATION:6\n"), "empty", nil); err == nil {
+	if _, err := measureBitrates(strings.NewReader("#EXTM3U\n#EXT-X-TARGETDURATION:6\n"), "empty", nil); err == nil {
 		t.Error("measured a playlist without segments")
 	}
 }
 
 func TestFullPictureHasTheHighestBandwidth(t *testing.T) {
 	t.Parallel()
-	const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nfallback.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmain.m3u8\n"
-	got := string(withPeaks([]byte(master), map[string]int64{"main.m3u8": 1_500_000, "fallback.m3u8": 2_300_000}))
-	if want := "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2300000\nfallback.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2300001\nmain.m3u8\n"; got != want {
-		t.Errorf("got\n%s\nwant\n%s", got, want)
+	// FFmpeg 9 states an average of its own, 5.1 none.
+	const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,AVERAGE-BANDWIDTH=7\nfallback.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmain.m3u8\n"
+	const want = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2300000,AVERAGE-BANDWIDTH=1900000\nfallback.m3u8\n" +
+		"#EXT-X-STREAM-INF:BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d\nmain.m3u8\n"
+	small := bitrates{peak: 2_300_000, average: 1_900_000}
+	for main, stated := range map[bitrates]bitrates{
+		{1_500_000, 1_200_000}:  {2_300_001, 1_900_001},
+		{17_000_000, 1_200_000}: {17_000_000, 1_900_001},
+		{17_000_000, 6_000_000}: {17_000_000, 6_000_000},
+	} {
+		got := withBandwidths([]byte(master), map[string]bitrates{"main.m3u8": main, "fallback.m3u8": small})
+		if want := fmt.Sprintf(want, stated.peak, stated.average); string(got) != want {
+			t.Errorf("got\n%s\nwant\n%s", got, want)
+		}
+		if again := withBandwidths(got, map[string]bitrates{"main.m3u8": main, "fallback.m3u8": small}); !bytes.Equal(again, got) {
+			t.Errorf("stating it twice gives\n%s", again)
+		}
 	}
 }
 
@@ -154,10 +170,28 @@ func singleFrameSource(t *testing.T, name, encoder string) string {
 	return path
 }
 
-var variantLine = regexp.MustCompile(`(?m)^#EXT-X-STREAM-INF:BANDWIDTH=(\d+),.*\n(main|fallback)\.m3u8$`)
+var variantLine = regexp.MustCompile(`(?m)^#EXT-X-STREAM-INF:BANDWIDTH=(\d+),AVERAGE-BANDWIDTH=(\d+),.*\n(main|fallback)\.m3u8$`)
+
+// averageBitrate is what the segments of a media playlist in root take.
+func averageBitrate(t *testing.T, root *os.Root, name string) float64 {
+	t.Helper()
+	files, seconds := playlistFiles(readText(t, filepath.Join(root.Name(), name+".m3u8")))
+	var size int64
+	for _, file := range files {
+		info, err := root.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if packageContentType(file) == "video/iso.segment" {
+			size += info.Size()
+		}
+	}
+	return float64(size) * 8 / seconds
+}
 
 // checkMaster expects a master playlist to name the same kinds of codecs for
-// each variant of a package in dir, and bandwidths near what its files take.
+// each variant of a package in dir, the average its files take with their
+// sound, and a peak near it.
 func checkMaster(t *testing.T, dir, master, video string) {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -166,34 +200,30 @@ func checkMaster(t *testing.T, dir, master, video string) {
 	}
 	defer func() { _ = root.Close() }()
 	variants := variantLine.FindAllStringSubmatch(master, -1)
-	if len(variants) != 2 || variants[0][2] != "fallback" || variants[1][2] != "main" {
+	if len(variants) != 2 || variants[0][3] != "fallback" || variants[1][3] != "main" {
 		t.Fatalf("want the small variant, then the original:\n%s", master)
 	}
+	var small float64
 	for _, variant := range variants {
-		tracks, err := readPlaylistInit(root, variant[2])
+		tracks, err := readPlaylistInit(root, variant[3])
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(tracks.codecs) != 1 || !strings.HasPrefix(tracks.codecs[0], video+".") ||
 			!strings.Contains(variant[0], `CODECS="`+tracks.codecs[0]+`,mp4a.40.2"`) {
-			t.Errorf("%s has %q: %s", variant[2], tracks.codecs, variant[0])
+			t.Errorf("%s has %q: %s", variant[3], tracks.codecs, variant[0])
 		}
-		bandwidth, err := strconv.ParseFloat(variant[1], 64)
-		if err != nil {
+		peak, peakErr := strconv.ParseFloat(variant[1], 64)
+		average, averageErr := strconv.ParseFloat(variant[2], 64)
+		if err = errors.Join(peakErr, averageErr); err != nil {
 			t.Fatal(err)
 		}
-		files, seconds := playlistFiles(readText(t, filepath.Join(dir, variant[2]+".m3u8")))
-		var size int64
-		for _, name := range files {
-			info, statErr := root.Stat(name)
-			if statErr != nil {
-				t.Fatal(statErr)
-			}
-			size += info.Size()
+		// Rounded up, for the picture and its sound.
+		takes := max(averageBitrate(t, root, variant[3])+averageBitrate(t, root, "audio-0"), small)
+		if average < takes || average > takes+3 || peak < average || peak > 2.5*average {
+			t.Errorf("%s takes %.0f bit/s on average, but the master playlist states %.0f, and %.0f at its peak", variant[3], takes, average, peak)
 		}
-		if average := float64(size) * 8 / seconds; bandwidth < average || bandwidth > 2.5*average {
-			t.Errorf("%s takes %.0f bit/s on average, but the master playlist states %.0f", variant[2], average, bandwidth)
-		}
+		small = average
 	}
 }
 
@@ -313,21 +343,26 @@ func TestFragmentBatchesNameCodecsAndPeaks(t *testing.T) {
 	// An upload begun before sizes were kept is measured from what is known.
 	main := checkpoint.Media["main.m3u8"]
 	main.Sizes = main.Sizes[len(main.Sizes)-1:]
-	if peak := main.peak(); peak <= 0 {
-		t.Errorf("peak of an older checkpoint is %d", peak)
+	if rates := main.bitrates(); rates.average <= 0 || rates.peak < rates.average {
+		t.Errorf("bit rates of an older checkpoint are %+v", rates)
 	}
 }
 
-// oldMaster is the master playlist as FFmpeg left it: no codecs for the copied
-// picture, and the bandwidth of a single frame.
+// withoutAverages is the master playlist as Quay first corrected it.
+func withoutAverages(master string) string {
+	return regexp.MustCompile(",AVERAGE-BANDWIDTH=[0-9]+").ReplaceAllString(master, "")
+}
+
+// oldMaster is the master playlist as FFmpeg 5.1 left it: no averages, no
+// codecs for the copied picture, and the bandwidth of a single frame.
 func oldMaster(master string) string {
 	lines := strings.Split(master, "\n")
 	for i := 1; i < len(lines); i++ {
 		if lines[i] == "main.m3u8" {
-			lines[i-1] = setStreamBandwidth(streamCodecs.ReplaceAllString(lines[i-1], ""), 74_000_000)
+			lines[i-1] = setStreamBandwidth(streamCodecs.ReplaceAllString(lines[i-1], ""), bitrates{peak: 74_000_000})
 		}
 	}
-	return strings.Join(lines, "\n")
+	return withoutAverages(strings.Join(lines, "\n"))
 }
 
 // storeOldPackage makes a ready video whose package has the master playlist
@@ -440,11 +475,86 @@ func TestExistingMastersAreCorrected(t *testing.T) {
 			if got := f.streamText(t, playback, "master.m3u8"); got != "#EXTM3U\n" {
 				t.Fatalf("the new package plays with\n%s", got)
 			}
-			if _, workErr := f.service.correctNextMaster(f.ctx, f.logger); workErr != nil {
-				t.Fatal(workErr)
+			// It has no variant to state anything of, so it is checked just once.
+			for _, want := range []bool{true, false} {
+				if worked, workErr := f.service.correctNextMaster(f.ctx, f.logger); workErr != nil || worked != want {
+					t.Fatalf("checked %t, want %t: %v", worked, want, workErr)
+				}
 			}
 		})
 	}
+}
+
+// TestMastersWithoutAnAverageAreCheckedAgain has films whose master playlist
+// was corrected before Quay stated the average, or by a server that does not
+// state it yet during the rollout.
+func TestMastersWithoutAnAverageAreCheckedAgain(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t)
+	dir, out, _, _ := packageLocal(t.Context(), t, singleFrameSource(t, "film.mkv", "libx264"))
+	video, want := storeOldPackage(t, f, dir, out)
+	playback, err := f.service.Playback(f.ctx, video.ID, f.profile, f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, execErr := f.db.Pool().Exec(f.ctx, sql, args...); execErr != nil {
+			t.Fatal(execErr)
+		}
+	}
+	plays := func(want string) {
+		t.Helper()
+		if got := f.streamText(t, playback, "master.m3u8"); got != want {
+			t.Fatalf("it plays with\n%s\nwant\n%s", got, want)
+		}
+	}
+	check := func(want, fails bool) {
+		t.Helper()
+		if worked, workErr := f.service.correctNextMaster(f.ctx, f.logger); worked != want || (workErr != nil) != fails {
+			t.Fatalf("checked %t, want %t: %v", worked, want, workErr)
+		}
+	}
+	before := withoutAverages(want)
+	exec("INSERT INTO video_masters (video_id, package_prefix, master_playlist) VALUES ($1, $2, $3)", video.ID, *video.S3Prefix, []byte(before))
+	plays(before)
+
+	// While its files can't be read, it keeps what it has, and waits.
+	init := *video.S3Prefix + "/init-main.mp4"
+	content := f.storage.text(init)
+	if err = f.storage.Remove(f.ctx, init, false); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	plays(before)
+	check(false, false)
+	if err = f.storage.Put(f.ctx, init, strings.NewReader(content), int64(len(content)), ""); err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE video_masters SET retry_at = now()")
+	check(true, false)
+	plays(want)
+	check(false, false)
+
+	// An older server adds the small rendition while this one checks the film.
+	added := before + "# added\n"
+	exec("UPDATE video_masters SET master_playlist = $1, retry_at = NULL", []byte(added))
+	if err = f.db.Queries().PublishMaster(f.ctx, sqlcgen.PublishMasterParams{
+		VideoID: video.ID, PackagePrefix: *video.S3Prefix, MasterPlaylist: []byte(want), Previous: []byte(before),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plays(added)
+	check(true, false)
+	plays(want)
+
+	// The playlist of a replaced package is not for the new one.
+	exec("UPDATE video_masters SET master_playlist = $1, package_prefix = 'videos/before'", []byte(before))
+	if err = f.storage.Remove(f.ctx, init, false); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	plays(oldMaster(want))
 }
 
 func TestUnreadablePackageKeepsItsMaster(t *testing.T) {

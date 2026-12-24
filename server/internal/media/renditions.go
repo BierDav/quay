@@ -254,10 +254,11 @@ var audioGroupID = regexp.MustCompile(`^#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="([^"]+
 
 var audioGroup = regexp.MustCompile(`,AUDIO="([^"]+)"`)
 
-var streamBandwidth = regexp.MustCompile("(^#EXT-X-STREAM-INF:|,)BANDWIDTH=[0-9]+")
+// The average directly follows the peak, where FFmpeg has it too.
+var streamBandwidth = regexp.MustCompile("(^#EXT-X-STREAM-INF:|,)BANDWIDTH=[0-9]+(?:,AVERAGE-BANDWIDTH=[0-9]+)?")
 
-func setStreamBandwidth(line string, bandwidth int64) string {
-	return streamBandwidth.ReplaceAllString(line, "${1}BANDWIDTH="+strconv.FormatInt(bandwidth, 10))
+func setStreamBandwidth(line string, rates bitrates) string {
+	return streamBandwidth.ReplaceAllString(line, fmt.Sprintf("${1}BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d", rates.peak, rates.average))
 }
 
 // withMainVariant restores the original variant if FFmpeg omitted it from the

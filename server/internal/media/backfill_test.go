@@ -205,7 +205,7 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 		t.Fatal("the backfilled master should list the smaller variant first")
 	}
 	// All but the bandwidth, which must exceed the new rendition's.
-	bandwidth := regexp.MustCompile("INF:BANDWIDTH=[0-9]+")
+	bandwidth := regexp.MustCompile("INF:BANDWIDTH=[0-9]+,AVERAGE-BANDWIDTH=[0-9]+")
 	declarations := bandwidth.ReplaceAllString(master, "INF:")
 	for _, line := range strings.Split(bandwidth.ReplaceAllString(legacyMaster, "INF:"), "\n") {
 		if (strings.HasPrefix(line, "#EXT-X-MEDIA:") || strings.HasPrefix(line, "#EXT-X-STREAM-INF:")) &&
@@ -347,22 +347,21 @@ main.m3u8
 	const want = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",URI="audio-0.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_1",URI="eac3-0.m3u8"
-#EXT-X-STREAM-INF:BANDWIDTH=2160,RESOLUTION=1280x720,AUDIO="group_audio",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=2160,AVERAGE-BANDWIDTH=1100,RESOLUTION=1280x720,AUDIO="group_audio",SUBTITLES="subtitles"
 fallback.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=2640,RESOLUTION=1280x720,AUDIO="group_surround",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=2640,AVERAGE-BANDWIDTH=1600,RESOLUTION=1280x720,AUDIO="group_surround",SUBTITLES="subtitles"
 fallback.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=9160,AUDIO="group_audio",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=9160,AVERAGE-BANDWIDTH=4100,AUDIO="group_audio",SUBTITLES="subtitles"
 main.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=9640,AUDIO="group_surround",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=9640,AVERAGE-BANDWIDTH=4600,AUDIO="group_surround",SUBTITLES="subtitles"
 main.m3u8
 `
-	peaks := map[string]int64{"audio-0.m3u8": 160, "eac3-0.m3u8": 640}
+	rates := map[string]bitrates{"main.m3u8": {9000, 4000}, "fallback.m3u8": {2000, 1000}, "audio-0.m3u8": {160, 100}, "eac3-0.m3u8": {640, 600}}
 	added, err := archivedFallbackMaster([]byte(master), model.VideoInfo{Width: 1280, Height: 720})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := withBandwidth(withBandwidth(added, "main.m3u8", 9000, peaks), "fallback.m3u8", 2000, peaks)
-	if string(got) != want {
+	if got := withBandwidths(added, rates); string(got) != want {
 		t.Fatalf("%s\nwant\n%s", got, want)
 	}
 }
