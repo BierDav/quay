@@ -4,15 +4,19 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -30,6 +34,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import quay.data.model.ProfileId
 import quay.data.repository.OfflineFirstLibraryRepository
 import quay.data.sync.ProfileSyncStore
@@ -37,6 +43,7 @@ import quay.data.sync.ProfileSyncStoreOptions
 import quay.ui.shared.home.HomeViewModel
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.TITLE_WATCH_TAG
+import quay.ui.shared.tv.TV_WIDTH_DP
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.QuayTheme
@@ -45,6 +52,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /** The whole app as a TV shows it, a pixel for each dp, with a library of its own and the remote's keys. */
@@ -53,7 +61,7 @@ abstract class TvAppTest {
     private lateinit var dbDir: File
     private lateinit var scope: CoroutineScope
     internal lateinit var store: ProfileSyncStore
-    private lateinit var platform: FakePlatform
+    internal lateinit var platform: QuayPlatformBridge
     internal val remote = TvRemote()
     internal val screenshots =
         File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
@@ -146,8 +154,48 @@ abstract class TvAppTest {
 
     internal fun ComposeUiTest.focusedBounds(): Rect? = focused()?.boundsInWindow
 
+    internal fun ComposeUiTest.pressUntil(key: Key, label: String) = pressUntil(key) { it == label }
+
+    /** Presses [key] until what has focus is [there]. */
+    internal fun ComposeUiTest.pressUntil(key: Key, there: (String) -> Boolean) {
+        val way = mutableListOf(focusedLabel())
+        repeat(MAX_KEYS) {
+            if (there(way.last())) return
+            press(key)
+            way += focusedLabel()
+        }
+        assertTrue(there(way.last()), "$key doesn't lead there: $way")
+    }
+
+    internal fun ComposeUiTest.shows(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    internal fun ComposeUiTest.boundsOf(text: String): Rect? =
+        onAllNodes(hasText(text)).fetchSemanticsNodes().firstOrNull()?.boundsInWindow
+
+    internal fun ComposeUiTest.capture(name: String) {
+        val image = Image.makeFromBitmap((this as SkikoComposeUiTest).captureToImage().asSkiaBitmap())
+        File(screenshots, "$name.png").writeBytes(checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes)
+    }
+
+    /** [count] films without a video, the last one the newest; those with a later [year] come before them. */
+    internal fun addTitles(name: String, count: Int, year: Int) = runBlocking {
+        for (number in 1..count) {
+            store.powerSync.execute(
+                """
+                INSERT INTO titles (id, kind, tmdb_id, original_title, original_language, name, overview, tagline,
+                    genres, year, runtime_minutes, poster, logo, status, fetched_at, added_at, updated_at)
+                VALUES ('$name-${number.toString().padStart(2, '0')}', 'movie', ${1000 + number}, '$name $number', 'en',
+                    '{"en":"$name $number"}', '{}', '{}', '[]', 2025, 90, '{}', '{}', 'Released', '$TS',
+                    '$year-01-01 00:00:${number.toString().padStart(2, '0')}+00', '$TS')
+                """.trimIndent(),
+            )
+        }
+    }
+
     internal companion object {
         const val TIMEOUT_MS = 15_000L
+        const val MAX_KEYS = 40
+        val WIDTH = TV_WIDTH_DP.toInt()
         val Rail = setOf("Home", "Search", "Downloads", "Account")
     }
 }
