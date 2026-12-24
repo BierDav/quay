@@ -236,7 +236,9 @@ private class TvRootFocus {
 }
 
 /** The keys a focused item takes for a press of the remote's OK. */
-internal fun KeyEvent.isOk(): Boolean = key == Key.Enter || key == Key.NumPadEnter || key == Key.DirectionCenter
+internal fun KeyEvent.isOk(): Boolean = key in OkKeys
+
+private val OkKeys = setOf(Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar)
 
 internal fun KeyEvent.isVertical(): Boolean =
     type == KeyEventType.KeyDown && (key == Key.DirectionUp || key == Key.DirectionDown)
