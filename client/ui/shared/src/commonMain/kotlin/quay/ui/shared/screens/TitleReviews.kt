@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,8 +29,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,7 +72,10 @@ sealed interface ReviewsState {
 
 /** What TMDB members wrote about a title. */
 @Stable
-class TitleReviews internal constructor() {
+class TitleReviews internal constructor(openId: MutableState<String?>) {
+    /** The id of the review [OpenReview] shows in full; null for none. */
+    var openId by openId
+
     var state: ReviewsState by mutableStateOf(ReviewsState.Loading)
         internal set
 
@@ -83,7 +91,8 @@ class TitleReviews internal constructor() {
 /** Loads [titleId]'s reviews on their own, so nothing else on its page waits for them or fails with them. */
 @Composable
 fun rememberTitleReviews(titleId: String, platform: QuayPlatformBridge): TitleReviews {
-    val reviews = remember(titleId) { TitleReviews() }
+    val openId = rememberSaveable(titleId) { mutableStateOf<String?>(null) }
+    val reviews = remember(titleId) { TitleReviews(openId) }
     val language = tmdbLanguageTag()
     LaunchedEffect(reviews, language, reviews.attempt) {
         val failed = reviews.state is ReviewsState.Failed
@@ -111,21 +120,20 @@ private val ReviewCardWidth = 280.dp
 private val Whitespace = Regex("\\s+")
 
 /**
- * A title page's reviews: a shelf of cards that each show the start of one and open it in full ([ReviewReader]), so
+ * A title page's reviews: a shelf of cards that each show the start of one and open it in full ([OpenReview]), so
  * even long ones take one row of the page. One quiet line stands in when there are none, or when they didn't load.
  */
 @Composable
-internal fun TitleReviewsSection(
-    reviews: TitleReviews,
-    onOpenOriginal: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun TitleReviewsSection(reviews: TitleReviews, modifier: Modifier = Modifier) {
     val state = reviews.state
     if (state is ReviewsState.Loading) {
         SkeletonShelf(ReviewCardWidth, aspectRatio = 1.5f, horizontalPadding = 20.dp, modifier, captions = false)
         return
     }
     val loaded = (state as? ReviewsState.Loaded)?.reviews.orEmpty()
+    val retryFocus = remember { mutableStateOf(false) }
+    // Retry goes once it brought the reviews. The first one takes over its focus, or a remote would lose its place.
+    val focusFirst = remember(state) { retryFocus.value }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column {
             CategoryRowHeader(title = quayString(Res.string.reviews_title), horizontalPadding = 20.dp)
@@ -142,33 +150,44 @@ internal fun TitleReviewsSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (state is ReviewsState.Failed) {
-                    TextButton(onClick = reviews::retry, modifier = Modifier.tvRememberFocus()) {
+                    TextButton(
+                        onClick = reviews::retry,
+                        modifier = Modifier.tvRememberFocus().onFocusChanged { retryFocus.value = it.hasFocus },
+                    ) {
                         Text(quayString(Res.string.action_retry))
                     }
                     if (state.retrying) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
             }
         }
-        if (loaded.isNotEmpty()) ReviewShelf(loaded, onOpenOriginal)
+        if (loaded.isNotEmpty()) ReviewShelf(loaded, focusFirst, onOpen = { reviews.openId = it })
     }
 }
 
 @Composable
-private fun ReviewShelf(reviews: List<TitleReviewDTO>, onOpenOriginal: (String) -> Unit) {
-    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+private fun ReviewShelf(reviews: List<TitleReviewDTO>, focusFirst: Boolean, onOpen: (String) -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(first) {
+        if (focusFirst) {
+            // Wait for the row to lay the card out.
+            withFrameNanos {}
+            runCatching { first.requestFocus() }
+        }
+    }
     ShelfRow(contentPadding = gutters(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(reviews, key = { it.id }) { review ->
+        itemsIndexed(reviews, key = { _, review -> review.id }) { index, review ->
             Surface(
-                onClick = { openId = review.id },
+                onClick = { onOpen(review.id) },
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.width(ReviewCardWidth).testTag(REVIEW_CARD_TAG).tvRememberFocus(),
+                modifier = Modifier.width(ReviewCardWidth).testTag(REVIEW_CARD_TAG)
+                    .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                    .tvRememberFocus(),
             ) {
                 ReviewSummary(review, Modifier.padding(16.dp))
             }
         }
     }
-    reviews.firstOrNull { it.id == openId }?.let { ReviewReader(it, onOpenOriginal, onClose = { openId = null }) }
 }
 
 /**

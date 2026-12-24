@@ -102,7 +102,7 @@
     <string name="title_trailer">Trailer</string>
     <string name="reviews_title">Reviews</string>
     <string name="reviews_source">By TMDB members · may contain spoilers</string>
-    <string name="reviews_none">Nobody has reviewed this on TMDB yet.</string>
+    <string name="reviews_none">No reviews to show yet.</string>
     <string name="reviews_failed">The reviews didn’t load.</string>
     <string name="reviews_spoilers">Mentions spoilers. Open it to read.</string>
     <string name="reviews_rating">%1$s out of 10</string>
