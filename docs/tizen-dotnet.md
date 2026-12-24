@@ -529,9 +529,6 @@ are here:
 - **When the player closes over a page, the rail gets the focus,** not the button that opened it. `tv/TvPlayerDock.kt:189`
   (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
   (`TvFocusHost.restorePage`), which remembers its button.
-- **On a title without a video, only Back and the rail can be reached.** The page's own buttons are not where Down looks first, and
-  its line "No video is available yet." is below the screen. With a video,
-  "Watch now" gets the focus, and from there everything can be reached.
 - **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
 
 ## Layout

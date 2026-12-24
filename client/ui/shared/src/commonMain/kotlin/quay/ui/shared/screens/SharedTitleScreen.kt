@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -501,10 +502,14 @@ fun SharedTitleScreen(
                     maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
                 val listState = rememberPageListState()
                 val hazeState = rememberHazeState()
+                val tv = LocalTvMode.current
+                val content = remember { FocusRequester() }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState))
+                        .then(
+                            if (tv) Modifier.focusRequester(content).focusGroup() else Modifier.hazeSource(hazeState),
+                        )
                         .tvSnapScroll(listState, Orientation.Vertical, pageFocusRoom(StickyHeaderHeight)),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
@@ -603,7 +608,7 @@ fun SharedTitleScreen(
                     hazeState = hazeState,
                     // A TV stops wherever its focused item shows, and with the title beside the rail that can leave the
                     // back button on top of it: there the header comes before the trailer button reaches it.
-                    collapseAfter = if (wide && LocalTvMode.current) 40.dp else 360.dp,
+                    collapseAfter = if (wide && tv) 40.dp else 360.dp,
                 )
                 val backRing = remember { TvRingFrame() }
                 Surface(
@@ -615,7 +620,11 @@ fun SharedTitleScreen(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = CircleShape,
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.tvRingAround(backRing)) {
+                    IconButton(
+                        onClick = onBack,
+                        // It lies over the page, where a remote finds nothing below it: Down goes to the first item.
+                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content },
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
                     }
                 }
