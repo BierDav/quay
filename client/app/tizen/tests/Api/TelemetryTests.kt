@@ -3,11 +3,14 @@ import Quay.FakeServer.FakeSentry
 import System.IO.Directory
 import System.IO.File
 import System.IO.Path
+import System.IO.SearchOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +19,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import quay.telemetry.Telemetry
+import quay.test.anotherEmptyList
+import quay.test.oneEmptyList
+import quay.tizen.auth.TizenAuthState
 import quay.tizen.telemetry.SendTimes
 import quay.tizen.telemetry.TizenTelemetry
 import kotlin.time.Duration.Companion.milliseconds
@@ -26,12 +32,15 @@ private val AT_ONCE = SendTimes(first = 0.milliseconds, again = 200.milliseconds
 private val NEVER = SendTimes(first = 60.minutes)
 
 /** One run of the app: its reports, with whoever [tv] signs in. */
-private suspend fun reporting(dir: String, times: SendTimes = AT_ONCE, tv: Tv? = null, body: suspend (TizenTelemetry) -> Unit) {
+private suspend fun reporting(dir: String, times: SendTimes = AT_ONCE, tv: Tv? = null, body: suspend (TizenTelemetry) -> Unit) =
+    reporting(dir, times, tv?.auth?.state, body)
+
+private suspend fun reporting(dir: String, times: SendTimes, states: Flow<TizenAuthState>?, body: suspend (TizenTelemetry) -> Unit) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val telemetry = TizenTelemetry(dir, "0.4.0", scope, times)
     try {
         telemetry.startSaved()
-        if (tv != null) scope.launch { telemetry.follow(tv.auth.state) }
+        if (states != null) scope.launch { telemetry.follow(states) }
         body(telemetry)
     } finally {
         // As when the process ends: closing the reporter would forget what wasn't sent.
@@ -51,10 +60,28 @@ private fun folder(dir: String) = Path.Combine(dir, "reports")
 
 /** Until the server's Sentry is in use, and kept for the next start. */
 private suspend fun untilInUse(dir: String) = until("the server's Sentry is in use") {
-    Directory.Exists(folder(dir)) && File.Exists(Path.Combine(dir, "telemetry.json"))
+    Directory.Exists(folder(dir)) && Directory.GetDirectories(folder(dir)).size == 1 && File.Exists(Path.Combine(dir, "telemetry.json"))
 }
 
-private fun waiting(dir: String): Int = if (Directory.Exists(folder(dir))) Directory.GetFiles(folder(dir)).size else 0
+private fun files(dir: String, pattern: String = "*"): Array<String> =
+    if (Directory.Exists(folder(dir))) Directory.GetFiles(folder(dir), pattern, SearchOption.AllDirectories) else emptyArray()
+
+private fun waiting(dir: String): Int = files(dir).size
+
+/** The one folder in which the reports to the Sentry in use wait. */
+private fun project(dir: String): String = Directory.GetDirectories(folder(dir)).single()
+
+/**
+ * The folder for the app's next start, with what the last run in [dir] left. The reporter of that run is still in this process, and
+ * deletes its own folder when the next one starts.
+ */
+private fun nextStart(dir: String): String {
+    val next = Directory.CreateDirectory(Path.Combine(dir, "next")).FullName
+    Directory.CreateDirectory(Path.Combine(folder(next), Path.GetFileName(project(dir)).orEmpty()))
+    for (file in files(dir)) File.Copy(file, Path.Combine(folder(next), Path.GetRelativePath(folder(dir), file)))
+    File.Copy(Path.Combine(dir, "telemetry.json"), Path.Combine(next, "telemetry.json"))
+    return next
+}
 
 private fun FakeSentry.item(type: String, number: Int = 0): JsonObject = Json.parseToJsonElement(Items(type)[number]).jsonObject
 
@@ -65,7 +92,7 @@ private fun JsonObject.at(vararg path: String): String? {
 }
 
 private suspend fun withSentry(body: suspend (FakeQuay, FakeSentry) -> Unit) = withQuay { quay ->
-    val sentry = FakeSentry()
+    val sentry = FakeSentry(0)
     try {
         quay.server.SentryDsn = sentry.Dsn
         body(quay.server, sentry)
@@ -162,13 +189,11 @@ internal fun telemetryTests() {
                     assertEquals(1, waiting(dir), "reports when the app ends")
                 }
             }
-            // The reporter of the run before is still in this process and takes its folder along when the next one starts.
-            val next = Directory.CreateDirectory(Path.Combine(dir, "next")).FullName
-            Directory.Move(folder(dir), folder(next))
-            File.Move(Path.Combine(dir, "telemetry.json"), Path.Combine(next, "telemetry.json"))
+            val next = nextStart(dir)
             FakeSentry.CrashHost(next)
             val asked = server.RequestCount("getClientConfig")
-            reporting(next) {
+            // At once, also when everything else waits: it may end soon again.
+            reporting(next, NEVER) {
                 until("both arrive") { sentry.Items("event").size == 2 }
                 val events = listOf(sentry.item("event", 0), sentry.item("event", 1))
                 assertEquals(listOf("fatal", "fatal"), events.map { it.at("level") })
@@ -211,11 +236,12 @@ internal fun telemetryTests() {
         }
     }
     test("a folder for reports that no saved Sentry wants is gone after the start") { dir ->
-        Directory.CreateDirectory(folder(dir))
+        Directory.CreateDirectory(Path.Combine(folder(dir), "project"))
         FakeSentry.CrashHost(dir)
+        assertEquals(1, waiting(dir), "what the host wrote")
         reporting(dir) { assertEquals(false, Directory.Exists(folder(dir)), "the folder for reports") }
     }
-    test("reports end with the server's Sentry") { dir ->
+    test("reports end with the server's Sentry, and nothing is kept from then on") { dir ->
         withSentry { server, sentry ->
             withTv(server, dir) { tv ->
                 tv.auth.start()
@@ -224,13 +250,277 @@ internal fun telemetryTests() {
                     untilInUse(dir)
                     telemetry.failed(lost(), how = "background")
                 }
+                val next = nextStart(dir)
+                assertEquals(1, waiting(next), "reports before the next start")
                 server.SentryDsn = null
-                reporting(dir, NEVER, tv) {
-                    until("what waited is gone") { !Directory.Exists(folder(dir)) }
-                    until("the Sentry is forgotten") { !File.Exists(Path.Combine(dir, "telemetry.json")) }
+                reporting(next, NEVER, tv) { telemetry ->
+                    until("what waited is gone") { !Directory.Exists(folder(next)) }
+                    until("the Sentry is forgotten") { !File.Exists(Path.Combine(next, "telemetry.json")) }
+                    telemetry.crashed(lost())
+                    assertEquals(false, Directory.Exists(folder(next)), "the folder for reports")
                 }
                 assertEquals(0, sentry.Requests, "what the Sentry got")
             }
         }
     }
+    test("another Sentry on the same server gets none of the reports to the first") { dir ->
+        withSentry { server, first ->
+            val second = FakeSentry(0)
+            try {
+                withTv(server, dir) { tv ->
+                    tv.auth.start()
+                    tv.signInByPhone()
+                    reporting(dir, NEVER, tv) { telemetry ->
+                        untilInUse(dir)
+                        telemetry.failed(lost(), how = "old")
+                    }
+                    val next = nextStart(dir)
+                    val old = project(next)
+                    server.SentryDsn = second.Dsn
+                    reporting(next, NEVER, tv) {
+                        until("the second is in use") { Directory.Exists(folder(next)) && Directory.GetDirectories(folder(next)).any { it != old } }
+                        assertEquals(false, Directory.Exists(old), "the first one's folder")
+                        assertEquals(0, waiting(next), "reports")
+                    }
+                    untilInUse(next)
+                    // As if the first one's folder couldn't have been deleted.
+                    val last = nextStart(next)
+                    Directory.CreateDirectory(Path.Combine(folder(last), "first"))
+                    File.WriteAllText(Path.Combine(folder(last), "first", "1.fatal"), "old")
+                    FakeSentry.CrashHost(last)
+                    reporting(last) { telemetry ->
+                        assertEquals(false, Directory.Exists(Path.Combine(folder(last), "first")), "a folder that was left")
+                        telemetry.failed(lost(), how = "new")
+                        until("the new one arrives") { second.Items("event").size == 1 }
+                        val all: String = second.All
+                        assertEquals(false, "\"old\"" in all, "an old report arrived")
+                    }
+                    assertEquals(0, first.Requests, "what the first got")
+                    assertEquals(null, second.Problem, "what the second says")
+                }
+            } finally {
+                Telemetry.use(null)
+                second.Dispose()
+            }
+        }
+    }
+    test("moving to another server takes no reports along") { dir ->
+        withSentry { server, sentry ->
+            withSentry { other, otherSentry ->
+                val there = Directory.CreateDirectory(Path.Combine(dir, "there")).FullName
+                withTv(server, dir) { tv ->
+                    tv.auth.start()
+                    tv.signInByPhone()
+                    withTv(other, there) { otherTv ->
+                        otherTv.auth.start()
+                        otherTv.signInByPhone()
+                        val states = MutableStateFlow(tv.auth.state.value)
+                        reporting(dir, NEVER, states) { telemetry ->
+                            untilInUse(dir)
+                            val old = project(dir)
+                            telemetry.failed(lost(), how = "old")
+                            assertEquals(1, waiting(dir), "reports")
+                            states.value = otherTv.auth.state.value
+                            until("the other server's Sentry is in use") {
+                                Directory.Exists(folder(dir)) && Directory.GetDirectories(folder(dir)).any { it != old }
+                            }
+                            assertEquals(false, Directory.Exists(old), "the first one's folder")
+                            assertEquals(0, waiting(dir), "reports")
+                        }
+                    }
+                }
+                assertEquals(0, sentry.Requests + otherSentry.Requests, "what both got")
+            }
+        }
+    }
+    test("an error that ends the app is kept, whatever was reported before") { dir ->
+        withSentry { server, _ ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, NEVER, tv) { telemetry ->
+                    untilInUse(dir)
+                    for (a in 0..2) for (b in 0..2) for (c in 0..2) telemetry.failed(of(a, of(b, of(c, null))), how = "background")
+                    assertEquals(20, waiting(dir), "of 27 different errors")
+                    telemetry.crashed(of(0, of(0, of(0, null))))
+                    assertEquals(1, files(dir, "*.fatal").size, "errors that ended the app")
+                }
+            }
+        }
+    }
+    test("errors in the same function of a library are different when different code of Quay's calls it") { dir ->
+        withSentry { server, _ ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, NEVER, tv) { telemetry ->
+                    untilInUse(dir)
+                    repeat(2) {
+                        telemetry.failed(assertFails { oneEmptyList() }, how = "background")
+                        telemetry.failed(assertFails { anotherEmptyList() }, how = "background")
+                    }
+                    assertEquals(2, waiting(dir), "errors")
+                }
+            }
+        }
+    }
+    test("a crash of the host that is only half written, and files of a start that ended halfway") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, NEVER, tv) { untilInUse(dir) }
+            }
+            val next = nextStart(dir)
+            File.WriteAllText(Path.Combine(project(next), "host.crash"), "yesterday\nInvalidOperationException")
+            File.WriteAllText(Path.Combine(project(next), "1.fatal.new"), "{\"half")
+            reporting(next, NEVER) {
+                until("it arrives") { sentry.Items("event").size == 1 }
+                val error = sentry.item("event").getValue("exception").jsonObject.getValue("values").jsonArray.single().jsonObject
+                assertEquals("InvalidOperationException", error.at("type"))
+                assertEquals("", error.at("value"))
+                until("nothing is left") { waiting(next) == 0 }
+            }
+            var last = next
+            for (nothing in listOf("", "1", "1\n", "1\n \n\n")) {
+                File.WriteAllText(Path.Combine(project(last), "host.crash"), nothing)
+                val again = nextStart(last)
+                val before = sentry.Items("event").size
+                reporting(again) { telemetry ->
+                    until("it is gone") { waiting(again) == 0 }
+                    telemetry.failed(lost(), how = "after")
+                    until("reports go on") { sentry.Items("event").size == before + 1 && waiting(again) == 0 }
+                }
+                last = again
+            }
+        }
+    }
+    test("an error with a long way to it is reported with the last calls") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, tv = tv) { telemetry ->
+                    untilInUse(dir)
+                    var error: Throwable? = null
+                    repeat(5) { error = assertFails { aFunctionWithANameThatIsLongEnoughToFillAReportWithItsCallsSoonerThanMostWould(100, error) } }
+                    telemetry.failed(checkNotNull(error), how = "background")
+                    until("it arrives") { sentry.Items("event").size == 1 }
+                    val values = sentry.item("event").getValue("exception").jsonObject.getValue("values").jsonArray
+                    assertEquals(5, values.size, "errors")
+                    val calls = values.map { it.jsonObject.getValue("stacktrace").jsonObject.getValue("frames").jsonArray.size }
+                    if (calls.any { it !in 1..59 }) throw AssertionError("Calls: $calls")
+                }
+            }
+        }
+    }
+    test("a report that can't be written doesn't end the ones after it") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, tv = tv) { telemetry ->
+                    untilInUse(dir)
+                    Telemetry.problem("bad", "title", mapOf("value" to Unprintable()))
+                    telemetry.failed(Unprintable.Error(), how = "background")
+                    telemetry.crashed(Unprintable.Error())
+                    Telemetry.problem("good", "title")
+                    until("the good one arrives") { sentry.Items("event").size == 1 }
+                }
+            }
+        }
+    }
+    test("secrets that an error quotes from an answer are left out") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, tv = tv) { telemetry ->
+                    untilInUse(dir)
+                    val quoted = """{"token": "SECRET\"SECRET", "loginCode":"SECRET","title":"kept","body":"{\"password\":\"SECRET\"}","clientSecret":"SECRET"""
+                    telemetry.failed(IllegalStateException(quoted), how = "background")
+                    until("it arrives") { sentry.Items("event").size == 1 }
+                    val all: String = sentry.All
+                    if ("SECRET" in all) throw AssertionError("A secret was sent: $all")
+                    if ("kept" !in all) throw AssertionError("Too much was left out: $all")
+                }
+            }
+        }
+    }
+    test("a Sentry that refuses connections gets the reports once it is back") { dir ->
+        withSentry { server, unused ->
+            val gone = FakeSentry(0)
+            gone.Dispose()
+            server.SentryDsn = gone.Dsn
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, tv = tv) { telemetry ->
+                    untilInUse(dir)
+                    val start = TimeSource.Monotonic.markNow()
+                    telemetry.failed(lost(), how = "background")
+                    Telemetry.problem("kind", "title")
+                    if (start.elapsedNow() > 1000.milliseconds) throw AssertionError("The caller waited for ${start.elapsedNow()}")
+                    until("both are kept") { waiting(dir) == 2 }
+                    delay(500.milliseconds)
+                    assertEquals(2, waiting(dir), "reports after some tries")
+                    val back = FakeSentry(gone.Port)
+                    try {
+                        until("both arrive") { back.Items("event").size == 2 }
+                        until("nothing waits any more") { waiting(dir) == 0 }
+                    } finally {
+                        back.Dispose()
+                    }
+                }
+            }
+            assertEquals(0, unused.Requests, "what the other Sentry got")
+        }
+    }
+    test("an error that nothing catches ends the program, and is sent by the next start") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, NEVER, tv) { untilInUse(dir) }
+            }
+            val next = nextStart(dir)
+            assertEquals(false, FakeSentry.RunAgain("crash", next), "the program ended by itself")
+            assertEquals(1, files(next, "*.fatal").size, "errors that ended the app")
+            reporting(next, NEVER) {
+                until("it arrives") { sentry.Items("event").size == 1 }
+                val event = sentry.item("event")
+                assertEquals("fatal", event.at("level"))
+                val error = event.getValue("exception").jsonObject.getValue("values").jsonArray.single().jsonObject
+                assertEquals("nobody catches this", error.at("value"))
+                assertEquals("false", error.at("mechanism", "handled"))
+            }
+        }
+    }
+}
+
+/** What "an error that nothing catches" runs in a process of its own: the app with its data in [dir], until such an error ends it. */
+internal fun endByError(dir: String) {
+    val telemetry = TizenTelemetry(dir, "0.4.0", CoroutineScope(SupervisorJob() + Dispatchers.Default), NEVER)
+    telemetry.startSaved()
+    FakeSentry.EndByError(telemetry::crashed)
+}
+
+private class Unprintable {
+    override fun toString(): String = error("This can't be printed")
+
+    class Error : RuntimeException() {
+        override val message: String get() = error("This has no message")
+    }
+}
+
+/** One of three kinds of errors. */
+private fun of(kind: Int, cause: Throwable?): Throwable = when (kind) {
+    0 -> IllegalStateException("state", cause)
+    1 -> IllegalArgumentException("argument", cause)
+    else -> UnsupportedOperationException("operation", cause)
+}
+
+private fun aFunctionWithANameThatIsLongEnoughToFillAReportWithItsCallsSoonerThanMostWould(depth: Int, cause: Throwable?): Int {
+    if (depth == 0) throw IllegalStateException("deep", cause)
+    return 1 + aFunctionWithANameThatIsLongEnoughToFillAReportWithItsCallsSoonerThanMostWould(depth - 1, cause)
 }

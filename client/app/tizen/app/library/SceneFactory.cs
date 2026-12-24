@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using Quay.Library;
 using quay.tizen.scene;
 using tvscene;
 
@@ -18,8 +19,7 @@ static class SceneFactory
         if (first)
         {
             AppDomain.CurrentDomain.FirstChanceException += Tell;
-            // Not a null dereference on a TV, which ends the app without another call.
-            AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) QuaySceneKt.reportCrash(x); };
+            UnhandledErrors.To(QuaySceneKt.reportCrash);
             UseLanguage(environment.locale);
             Tls.Prepare(environment.dataDir, m => environment.host.log(1, m));
         }

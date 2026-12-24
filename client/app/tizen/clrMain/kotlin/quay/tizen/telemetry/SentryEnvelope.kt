@@ -84,21 +84,35 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         at,
         "warning",
         account,
-        "message" to json("message" to text(redacted(title))),
+        "message" to json("message" to text(clean(title).take(MAX_TEXT))),
         "fingerprint" to JsonArray(listOf(text(kind))),
-        "tags" to JsonObject(attributes.mapValues { (_, value) -> text(plain(value).take(MAX_TAG)) }),
+        // Telemetry has taken the secrets of URLs out.
+        "tags" to JsonObject(attributes.mapValues { (_, value) -> text(withoutJsonSecrets(plain(value)).take(MAX_TAG)) }),
     )
 
-    /** @param how what caught it, or null if nothing did and it ended the app */
+    /**
+     * With as many calls as fit in a report.
+     *
+     * @param how what caught it, or null if nothing did and it ended the app
+     */
     fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, account: TelemetryAccount?): String {
+        var calls = MAX_CALLS
+        while (true) {
+            val report = failure(at, chain, how, account, calls)
+            if (report.length <= MAX_REPORT || calls == 0) return report
+            calls /= 2
+        }
+    }
+
+    private fun failure(at: DateTimeOffset, chain: List<ReportedException>, how: String?, account: TelemetryAccount?, calls: Int): String {
         val mechanism = json("type" to text(how ?: "unhandled"), "handled" to JsonPrimitive(how != null))
         // The cause comes first.
         val values = chain.reversed().map {
             json(
                 "type" to text(it.type),
-                "value" to text(redacted(it.message).take(MAX_TEXT)),
+                "value" to text(clean(it.message).take(MAX_TEXT)),
                 "mechanism" to mechanism,
-                "stacktrace" to json("frames" to JsonArray(it.calls.take(MAX_CALLS).reversed().map(::frame))),
+                "stacktrace" to json("frames" to JsonArray(it.calls.take(calls).reversed().map(::frame))),
             )
         }
         return event(at, if (how == null) "fatal" else "error", account, "exception" to json("values" to JsonArray(values)))
@@ -108,7 +122,7 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         val id = id()
         val fields = linkedMapOf(
             "event_id" to text(id),
-            "timestamp" to text(at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)),
+            "timestamp" to text(time(at)),
             "platform" to text("other"),
             "level" to text(level),
             "release" to text(release),
@@ -124,13 +138,16 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
         return envelope(json("event_id" to text(id), "sdk" to sdk), json("type" to text("event")), JsonObject(fields))
     }
 
+    /** [envelope] with the time it is sent at, by which Sentry corrects the times of a TV whose clock is wrong. */
+    fun sentNow(envelope: String): String = "{\"sent_at\":\"${time(DateTimeOffset.UtcNow)}\"," + envelope.drop(1)
+
     /** A line each: JSON has no line breaks of its own. */
     private fun envelope(header: JsonObject, item: JsonObject, content: JsonObject) = "$header\n$item\n$content\n"
 
     private val sdk get() = json("name" to text(SDK_NAME), "version" to text(version))
 
     private fun frame(call: String): JsonObject {
-        val parts = CALL.matchEntire(call)?.groupValues ?: return json("function" to text(call))
+        val parts = CALL.matchEntire(call)?.groupValues ?: return json("function" to text(clean(call).take(MAX_TEXT)))
         val module = parts[1].substringBeforeLast('.', "").trimEnd('.')
         val frame = linkedMapOf(
             "function" to text(parts[1].substringAfterLast('.')),
@@ -147,6 +164,17 @@ internal class SentryEnvelopes(private val config: TelemetryConfig, private val 
     private companion object {
         /** `at quay.Some.method(String text) + 0x1c in /a/file.kt:line 12`; what comes after the arguments may be missing. */
         val CALL = Regex("""at ([^(]+?)(?:\(.*?\))?(?: \+ 0x[0-9a-fA-F]+)?(?: in (.*):line (\d+))?""")
+
+        /** A secret in JSON, such as an answer that an exception quotes; also in JSON that is a string itself. It may be cut off. */
+        val JSON_SECRET = Regex("""("[^"\\]*(?:token|code|password|secret)[^"\\]*"\s*:\s*")(?:[^"\\]|\\.)*""", RegexOption.IGNORE_CASE)
+        val QUOTED_JSON_SECRET =
+            Regex("""(\\"[^"\\]*(?:token|code|password|secret)[^"\\]*\\"\s*:\s*\\")[^"\\]*""", RegexOption.IGNORE_CASE)
+
+        fun clean(text: String): String = withoutJsonSecrets(redacted(text))
+
+        fun withoutJsonSecrets(text: String): String = text.replace(JSON_SECRET, "$1[redacted]").replace(QUOTED_JSON_SECRET, "$1[redacted]")
+
+        fun time(at: DateTimeOffset): String = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
 
         fun id(): String = Guid.NewGuid().ToString("N")
 

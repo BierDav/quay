@@ -22,7 +22,7 @@ Directory.CreateDirectory(Path.Combine(folder, "certificates"));
 using var quay = new FakeQuay(Path.Combine(AppContext.BaseDirectory, "responses"), Path.Combine(folder, "requests.jsonl")) { OtherPolls = "pending" };
 using var sync = new FakeSync();
 quay.Sync = sync;
-using var sentry = new FakeSentry();
+using var sentry = new FakeSentry(0);
 quay.SentryDsn = sentry.Dsn;
 
 using var authorityKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
