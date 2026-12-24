@@ -180,18 +180,30 @@ class TitleChoiceTest {
         assertEquals(listOf(1, 2), missing.seasons)
     }
 
-    @Test
-    fun `a season watched to its end starts over when it is asked for`() = runBlocking {
+    /** The second season with both episodes watched, each last at that hour. */
+    private suspend fun secondSeasonWatched(firstAt: Int, secondAt: Int) {
         secondSeason()
-        for (n in 1..2) {
+        listOf(firstAt, secondAt).forEachIndexed { index, hour ->
+            val n = index + 1
             store.powerSync.execute(
                 """
                 INSERT INTO progress (id, profile_id, title_id, episode_id, position_seconds, duration_seconds,
                     duration_updated_at, watched, created_at, updated_at)
-                VALUES ('s2p$n', '$PROFILE', '$SHOW', 's2e$n', 2900, 3000, NULL, 1, '$TS', '2026-12-13 1$n:00:00+00')
+                VALUES ('s2p$n', '$PROFILE', '$SHOW', 's2e$n', 2900, 3000, NULL, 1, '$TS', '2026-12-13 $hour:00:00+00')
                 """.trimIndent(),
             )
         }
+    }
+
+    @Test
+    fun `a season being watched again goes on with its next episode`() = runBlocking {
+        secondSeasonWatched(firstAt = 13, secondAt = 12)
+        assertEquals("s2e2", ready("Test Show", season = 2).request.episodeId)
+    }
+
+    @Test
+    fun `a season watched to its end starts over when it is asked for`() = runBlocking {
+        secondSeasonWatched(firstAt = 11, secondAt = 12)
         val again = ready("Test Show", season = 2).request
         assertEquals("s2e1", again.episodeId)
         assertEquals(0.0, again.startPositionSeconds)

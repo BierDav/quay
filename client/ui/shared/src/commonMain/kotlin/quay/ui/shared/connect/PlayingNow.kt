@@ -27,19 +27,21 @@ sealed interface PlayingNow {
 /**
  * What the profile watches now, on this device, whose open player stands as [here] says, or on another; null if
  * nothing. Connect lets one device of the profile play, but this one may have missed that it was told to stop: a player
- * that stands still here gives way to another device that plays. For that it waits up to [wait] to be online.
+ * that stands still here gives way to another device that plays and, unless it is [inView], to one that is paused too.
+ * For that it waits up to [wait] to be online.
  */
-suspend fun QuayConnect.playingNow(here: PlaybackStatus?, wait: Duration): PlayingNow? {
+suspend fun QuayConnect.playingNow(here: PlaybackStatus?, inView: Boolean, wait: Duration): PlayingNow? {
     if (here?.showsPause == true) return PlayingNow.Here(finished = false)
     awaitOnline(wait)
     val finished = here?.onPlay == PlayAction.RESTART
-    val there = nowPlaying().takeIf { here == null || finished } ?: playsElsewhere()
+    val there = nowPlaying().takeIf { here == null || finished } ?: playsElsewhere(orPaused = here != null && !inView)
     return there?.let(PlayingNow::There) ?: here?.let { PlayingNow.Here(finished) }
 }
 
-/** What another device plays right now, also while this one's own player waits for its turn. */
-private fun QuayConnect.playsElsewhere(): RemotePlayback? =
-    devices.value.firstOrNull { it.id != identity.id && it.playback?.paused == false }?.let(::remoteOf)
+/** What another device plays right now, or has paused, also while this one's own player waits for its turn. */
+private fun QuayConnect.playsElsewhere(orPaused: Boolean): RemotePlayback? = devices.value
+    .firstOrNull { device -> device.id != identity.id && device.playback?.let { orPaused || !it.paused } == true }
+    ?.let(::remoteOf)
 
 /** Waits up to [timeout] for this device to be online and to know the others; whether it is. */
 suspend fun QuayConnect.awaitOnline(timeout: Duration): Boolean {
