@@ -260,109 +260,33 @@ func setStreamBandwidth(line string, bandwidth int64) string {
 	return streamBandwidth.ReplaceAllString(line, "${1}BANDWIDTH="+strconv.FormatInt(bandwidth, 10))
 }
 
-// completeAdaptiveMaster measures the finished renditions and restores the
-// original variant if FFmpeg omitted it from the master.
-func completeAdaptiveMaster(dir string, out *sqlcgen.FinishPackagedVideoParams) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
+// withMainVariant restores the original variant if FFmpeg omitted it from the
+// master of a package with a small rendition. Its bandwidth is still to be set.
+func withMainVariant(master []byte, out *sqlcgen.FinishPackagedVideoParams) ([]byte, error) {
+	if hasBothVideoPlaylists(master) {
+		return master, nil
 	}
-	defer func() { _ = root.Close() }()
-	master, err := root.ReadFile("master.m3u8")
-	if err != nil {
-		return fmt.Errorf("read HLS master playlist: %w", err)
+	const fallback = "\nfallback.m3u8"
+	if !strings.Contains(string(master), fallback) {
+		return nil, fmt.Errorf("HLS master playlist is missing the fallback rendition")
 	}
-	var audioPeak int64
-	for track := range out.Audio {
-		peak, peakErr := peakSegmentBitrate(root, fmt.Sprintf("audio-%d.m3u8", track))
-		if peakErr != nil {
-			return peakErr
-		}
-		audioPeak = max(audioPeak, peak)
+	group := ""
+	if len(out.Audio) > 0 {
+		group = ",AUDIO=\"group_audio\""
 	}
-	mainPeak, err := peakSegmentBitrate(root, "main.m3u8")
-	if err != nil {
-		return err
-	}
-	fallbackPeak, err := peakSegmentBitrate(root, "fallback.m3u8")
-	if err != nil {
-		return err
-	}
-	lines := strings.Split(string(master), "\n")
-	main, fallback := -1, -1
-	for i := 1; i < len(lines); i++ {
-		if !strings.HasPrefix(lines[i-1], "#EXT-X-STREAM-INF:") {
-			continue
-		}
-		switch strings.TrimSpace(lines[i]) {
-		case "main.m3u8":
-			main = i
-			lines[i-1] = setStreamBandwidth(lines[i-1], mainPeak+audioPeak)
-		case "fallback.m3u8":
-			fallback = i
-			lines[i-1] = setStreamBandwidth(lines[i-1], fallbackPeak+audioPeak)
-		}
-	}
-	if fallback == -1 {
-		return fmt.Errorf("HLS master playlist is missing the fallback rendition")
-	}
-	if main == -1 {
-		group := ""
-		if len(out.Audio) > 0 {
-			group = ",AUDIO=\"group_audio\""
-		}
-		lines[fallback] = fmt.Sprintf("%s\n#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d%s\nmain.m3u8",
-			lines[fallback], mainPeak+audioPeak, out.Video.Width, out.Video.Height, group)
-	}
-	return root.WriteFile("master.m3u8", preferFallbackVariant([]byte(strings.Join(lines, "\n"))), 0o600)
+	main := fmt.Sprintf("\n#EXT-X-STREAM-INF:BANDWIDTH=0,RESOLUTION=%dx%d%s\nmain.m3u8", out.Video.Width, out.Video.Height, group)
+	return []byte(strings.Replace(string(master), fallback, fallback+main, 1)), nil
 }
 
-func peakSegmentBitrate(root *os.Root, name string) (int64, error) {
-	file, err := root.Open(name)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = file.Close() }()
-	return measureSegmentBitrate(file, name, func(segment string) (int64, error) {
-		info, statErr := root.Stat(segment)
-		if statErr != nil {
-			return 0, statErr
+// fileSizes returns the sizes of the files in root.
+func fileSizes(root *os.Root) func(name string) (int64, error) {
+	return func(name string) (int64, error) {
+		info, err := root.Stat(name)
+		if err != nil {
+			return 0, err
 		}
 		return info.Size(), nil
-	})
-}
-
-func measureSegmentBitrate(playlist io.Reader, name string, sizeOf func(string) (int64, error)) (int64, error) {
-	const maxPlaylistBytes = 4 << 20
-	text, err := io.ReadAll(io.LimitReader(playlist, maxPlaylistBytes+1))
-	if err != nil {
-		return 0, err
 	}
-	if len(text) > maxPlaylistBytes {
-		return 0, fmt.Errorf("playlist %s exceeds the supported size", name)
-	}
-	var duration, peak float64
-	for line := range strings.SplitSeq(string(text), "\n") {
-		line = strings.TrimSpace(line)
-		if value, ok := strings.CutPrefix(line, "#EXTINF:"); ok {
-			value, _, _ = strings.Cut(value, ",")
-			duration, err = strconv.ParseFloat(value, 64)
-			if err != nil || duration < 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
-				return 0, fmt.Errorf("invalid segment duration in %s", name)
-			}
-		} else if line != "" && !strings.HasPrefix(line, "#") && duration > 0 {
-			size, sizeErr := sizeOf(line)
-			if sizeErr != nil {
-				return 0, sizeErr
-			}
-			peak = max(peak, float64(size)*8/duration)
-			duration = 0
-		}
-	}
-	if peak == 0 {
-		return 0, fmt.Errorf("no media segments in %s", name)
-	}
-	return int64(math.Ceil(peak)), nil
 }
 
 // sourcePixFmt returns the pixel format of the video stream the package takes.
