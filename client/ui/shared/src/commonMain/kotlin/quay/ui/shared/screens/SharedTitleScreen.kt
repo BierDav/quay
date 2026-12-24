@@ -401,6 +401,7 @@ fun SharedTitleScreen(
     var recommendationsLoading by remember(titleId) { mutableStateOf(true) }
     val recommendationsLang = tmdbLanguageTag()
     val ratings = rememberTitleRatings(titleId, platform)
+    val reviews = rememberTitleReviews(titleId, platform)
     LaunchedEffect(titleId, recommendationsLang) {
         recommendations = runCatching {
             platform.withApi { it.catalog.listTitleRecommendations(titleId, lang = recommendationsLang).body().items }
@@ -545,6 +546,13 @@ fun SharedTitleScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    item {
+                        TitleReviewsSection(
+                            reviews,
+                            onOpenOriginal = platform::openExternalUrl,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
                     }
                     if (recommendationsLoading) {
                         item {

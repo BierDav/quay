@@ -100,6 +100,15 @@
     <string name="title_no_video">No video is available yet.</string>
     <string name="title_more_like_this">More like this</string>
     <string name="title_trailer">Trailer</string>
+    <string name="reviews_title">Reviews</string>
+    <string name="reviews_source">By TMDB members · may contain spoilers</string>
+    <string name="reviews_none">Nobody has reviewed this on TMDB yet.</string>
+    <string name="reviews_failed">The reviews didn’t load.</string>
+    <string name="reviews_spoilers">Mentions spoilers. Open it to read.</string>
+    <string name="reviews_rating">%1$s out of 10</string>
+    <string name="reviews_open">Read on TMDB</string>
+    <string name="reviews_scan">Scan to read it on TMDB</string>
+    <string name="reviews_close">Close review</string>
     <string name="title_less">Less</string>
     <string name="title_more">More</string>
     <string name="title_downloads_on">Downloads on</string>
