@@ -519,6 +519,17 @@ S3 is never reachable from outside, so Quay serves the files itself.
    rendition from a timeout with under 10 s buffered until none happened for
    20 s and 20 s are buffered (`StreamBandwidth.m`).
 
+### One video codec
+
+A film uploaded as HEVC has its 720p rendition in H.264 until the converter
+gets to it. A player that cannot change the decoder inside a stream asks for
+`master.m3u8?video=hevc` (or `h264`) and gets only the renditions in that
+codec. A film without any, or with a codec the server cannot tell, is listed
+in full. A Samsung TV's own player needs it: seen in the TV app in December
+2026, it kept the last H.264 picture while the sound went on, and stopped 26
+seconds later without an error. On such a film it then has no smaller
+rendition for a weak connection.
+
 ### Surround sound
 
 `master.m3u8` lists stereo sound only, as every app before surround sound, and

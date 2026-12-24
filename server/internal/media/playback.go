@@ -131,6 +131,39 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 	return s.openStreamFile(ctx, v, name, start)
 }
 
+// OneVideoCodec is the master playlist of the package that token opens, with
+// only its renditions in codec: "hevc" or "h264". The TVs of Samsung keep the
+// last picture they had when a stream changes from one to the other.
+func (s *Service) OneVideoCodec(ctx context.Context, token string, master []byte, codec string) ([]byte, error) {
+	read := func(name string) ([]byte, error) {
+		object, _, err := s.OpenStream(ctx, token, name, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = object.Close() }()
+		return io.ReadAll(object)
+	}
+	return withVideoCodec(master, codec, func(playlist string) ([]string, error) {
+		text, err := read(playlist)
+		if err != nil {
+			return nil, err
+		}
+		files, _ := playlistFiles(string(text))
+		if len(files) == 0 {
+			return nil, fs.ErrNotExist
+		}
+		init, err := read(files[0])
+		if err != nil {
+			return nil, err
+		}
+		tracks, err := readInitTracks(init)
+		if err != nil {
+			return nil, nil //nolint:nilerr // Not known. A film that plays without the question plays with it too.
+		}
+		return tracks.codecs, nil
+	})
+}
+
 func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video, error) {
 	if len(s.StreamKey) < 32 || len(token) != base64.RawURLEncoding.EncodedLen(streamClaimsSize+sha256.Size) {
 		return sqlcgen.Video{}, ErrStreamUnauthorized

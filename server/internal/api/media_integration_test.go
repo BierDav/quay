@@ -375,6 +375,12 @@ waitForReady:
 		strings.Contains(only, `URI="audio-1.m3u8"`) || !strings.Contains(only, `URI="audio-0.m3u8"`) || strings.Count(only, "\nmain.m3u8\n") != 1 {
 		t.Fatalf("unexpected master playlist with surround sound only:\n%s", only)
 	}
+	// Both renditions are H.264, so a player that wants HEVC gets them too.
+	for _, codec := range []string{"hevc", "h264"} {
+		if one := request(http.MethodGet, stream.Path+"?video="+codec, "", nil, nil, http.StatusOK).Body.String(); one != master.Body.String() {
+			t.Fatalf("unexpected master playlist for %s only:\n%s", codec, one)
+		}
+	}
 	request(http.MethodGet, base+"init-ac3-1.mp4", "", nil, nil, http.StatusOK)
 	request(http.MethodGet, base+"segment-ac3-1-000000.m4s", "", nil, nil, http.StatusOK)
 	failover := request(http.MethodGet, stream.Path+"?failover=true", "", nil, nil, http.StatusOK).Body.String()
