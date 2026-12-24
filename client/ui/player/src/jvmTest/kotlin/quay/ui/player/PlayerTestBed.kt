@@ -99,6 +99,10 @@ internal class PlayerTestBed : AutoCloseable {
     var advanced: PlaybackRequest? = null
         private set
 
+    /** The session the player shows. */
+    lateinit var playback: PlayerSession
+        private set
+
     private val api = QuayApiClient(
         SERVER,
         { "quay_secret" },
@@ -193,19 +197,29 @@ internal class PlayerTestBed : AutoCloseable {
     private fun revised() = "2026-12-23 01:00:${(revision++).toString().padStart(2, '0')}+00"
 
     /** Shows the first episode playing from [atMs] on [test]'s screen; from then on the clock only moves when told. */
-    fun show(test: DesktopComposeUiTest, atMs: Long, tv: Boolean = false): FakePlayer = with(test) {
+    fun show(
+        test: DesktopComposeUiTest,
+        atMs: Long,
+        tv: Boolean = false,
+        backend: PlayerBackend = ServerBackend,
+        extras: PlayerExtras = PlayerExtras.None,
+    ): FakePlayer = with(test) {
         val fake = FakePlayer()
         val player = @Composable {
             fake.dispatcher = rememberCoroutineScope().coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
             PlayerScreen(
                 request = EPISODE.copy(startPositionSeconds = atMs / 1_000.0),
                 store = store,
-                backend = ServerBackend,
+                backend = backend,
                 hostScope = scope,
                 window = PageWindow,
                 close = {},
                 newPlayer = fake::newPlayer,
                 playNext = { advanced = it },
+                extras = { session ->
+                    playback = session
+                    extras
+                },
             )
         }
         // Without the app's font, each system measures the player in one of its own.

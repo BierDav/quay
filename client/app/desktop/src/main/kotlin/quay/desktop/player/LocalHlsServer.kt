@@ -3,7 +3,10 @@ package quay.desktop.player
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import quay.data.download.HlsHttp
 import quay.data.download.StreamSession
+import quay.data.download.masterAlone
+import quay.data.model.Resolution
 import quay.desktop.DesktopDownloads
 import java.io.File
 import java.net.InetAddress
@@ -13,13 +16,20 @@ import java.util.concurrent.Executors
 
 /**
  * Serves HLS to AVFoundation over loopback HTTP, which will not play an HLS playlist from a `file://` URL:
- * downloaded episodes at `/<videoId>/<file>`, and streams through the stream cache at `/stream/<videoId>/<file>`.
+ * downloaded episodes at `/<videoId>/<file>`, and streams through the stream cache at `/stream/<videoId>/<file>`. A
+ * stream AVPlayer plays straight from the server has a master playlist for each of its resolutions alone at
+ * `/alone/<videoId>/<start in ms>/<resolution>.m3u8`.
  */
 internal object LocalHlsServer {
     private const val BUFFER = 64 * 1024
     private const val STREAM = "stream"
+    private const val ALONE = "alone"
 
     private val sessions = ConcurrentHashMap<String, StreamSession>()
+
+    /** The server's master playlists by video, for [aloneUrl]. */
+    private val masters = ConcurrentHashMap<String, String>()
+    private val http by lazy { HlsHttp() }
 
     private val server: HttpServer by lazy {
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
@@ -46,7 +56,27 @@ internal object LocalHlsServer {
         sessions.remove(session.videoId, session)
     }
 
+    /**
+     * Plays [videoId], whose master playlist is at [masterUrl], in [resolution] alone from [startMs] on, until
+     * [releaseAlone].
+     */
+    fun aloneUrl(videoId: String, masterUrl: String, resolution: Resolution, startMs: Long): String {
+        masters[videoId] = masterUrl
+        return "http://127.0.0.1:${server.address.port}/$ALONE/$videoId/$startMs/${resolution.name}.m3u8"
+    }
+
+    fun releaseAlone(videoId: String, masterUrl: String) {
+        masters.remove(videoId, masterUrl)
+    }
+
     private fun serve(exchange: HttpExchange) {
+        val playlist = runCatching { masterAlone(exchange.requestURI.path) }.getOrNull()
+        if (playlist != null) {
+            exchange.responseHeaders.add("Content-Type", contentType(".m3u8"))
+            exchange.sendResponseHeaders(200, playlist.size.toLong())
+            exchange.responseBody.use { it.write(playlist) }
+            return
+        }
         val file = runCatching { resolve(exchange.requestURI.path) }.getOrNull()
         if (file == null) {
             exchange.sendResponseHeaders(404, -1)
@@ -61,6 +91,15 @@ internal object LocalHlsServer {
         val count = end - start + 1
         exchange.sendResponseHeaders(if (range != null) 206 else 200, if (count > 0) count else -1)
         if (count > 0 && exchange.requestMethod != "HEAD") copy(file, start, count, exchange)
+    }
+
+    /** The playlist [aloneUrl] names, read from the server now; null when [path] is none. */
+    private fun masterAlone(path: String): ByteArray? {
+        val parts = path.trimStart('/').split('/')
+        if (parts.size != 4 || parts[0] != ALONE) return null
+        val url = masters[parts[1]] ?: return null
+        val resolution = Resolution.valueOf(parts[3].substringBefore('.'))
+        return runBlocking { http.masterAlone(url, resolution, startMs = parts[2].toLong()) }.encodeToByteArray()
     }
 
     /** Maps a request to a file, refusing anything that could escape the folders it serves. */
