@@ -373,7 +373,8 @@ internal class Assistant(private val app: QuayApplication) {
 
     /**
      * Moves [playback], open on this phone, to [place]. The server moves only what it knows of, which this isn't while
-     * another device holds playback: then it plays there from where it stands here.
+     * another device holds playback: then it plays there from where it stands here. Nor would the server stop it here,
+     * so it is paused, once [place] took it.
      */
     private suspend fun moveFromHere(
         place: WatchPlace,
@@ -382,7 +383,8 @@ internal class Assistant(private val app: QuayApplication) {
     ): PlaybackStart {
         val connect = app.connect.connectOf(store)
         val held = connect.devices.value.any { it.id != connect.identity.id && it.playback != null }
-        return if (held) playOn(place, store, playback.asRequest()) else move(place, store, hereAsPlayback(store))
+        if (!held) return move(place, store, hereAsPlayback(store))
+        return playOn(place, store, playback.asRequest()).also { playback.pause() }
     }
 
     /** Moves [playing] to [place], or plays it on there if that is where it is. */
