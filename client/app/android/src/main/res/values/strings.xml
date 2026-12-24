@@ -2,4 +2,6 @@
 <resources>
     <!-- The notification channel of the media notification while something plays. -->
     <string name="playback_channel_name">Playback</string>
+    <!-- Where Android lists what assistants can do with Quay. -->
+    <string name="app_functions_description">Find films and series, play them here or on another device, and control playback</string>
 </resources>
