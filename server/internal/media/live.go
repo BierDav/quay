@@ -399,12 +399,17 @@ func (s *Service) newLivePublisher(dir string, out *sqlcgen.FinishPackagedVideoP
 // stereo sound, until its segments can be measured.
 const provisionalFallbackBandwidth = fallbackBitrate + 400_000
 
-// sourceBandwidth estimates what the original rendition takes from its source.
-func sourceBandwidth(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64) int64 {
+// sourceBandwidth estimates what the original rendition takes from its source,
+// more than a fallback (see withBandwidths).
+func sourceBandwidth(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo) int64 {
+	bandwidth := int64(8_000_000)
 	if out.DurationSeconds != nil && *out.DurationSeconds > 0 {
-		return int64(float64(sourceBytes) * 8 / *out.DurationSeconds * 1.1)
+		bandwidth = int64(float64(sourceBytes) * 8 / *out.DurationSeconds * 1.1)
 	}
-	return 8_000_000
+	if fallback != nil {
+		bandwidth = max(bandwidth, provisionalFallbackBandwidth+1)
+	}
+	return bandwidth
 }
 
 // surroundMaster is the master playlist of a package with surround sound
@@ -429,16 +434,16 @@ func (p *livePublisher) surroundMaster(root *os.Root, mainReady bool) ([]byte, e
 		variants = append(variants, masterVariant{stem: "fallback", video: p.fallback, bandwidth: estimate(provisionalFallbackBandwidth)})
 	}
 	if mainReady {
-		variants = append(variants, masterVariant{stem: "main", video: p.out.Video, bandwidth: estimate(sourceBandwidth(p.out, p.sourceBytes))})
+		variants = append(variants, masterVariant{stem: "main", video: p.out.Video, bandwidth: estimate(sourceBandwidth(p.out, p.sourceBytes, p.fallback))})
 	}
 	return surroundMaster(root, p.audio, variants)
 }
 
-// provisionalMaster is the master playlist ffmpeg writes for the package of
-// out (see appendPlaylists), with a bandwidth estimated from the size and
-// duration of its source.
+// provisionalMaster is the master playlist of the package of out while it is
+// made, with a bandwidth estimated from the size and duration of its source:
+// ffmpeg writes its own late, and without the codec of a copied picture.
 func provisionalMaster(out *sqlcgen.FinishPackagedVideoParams, sourceBytes int64, fallback *model.VideoInfo, mainReady bool) []byte {
-	bandwidth := sourceBandwidth(out, sourceBytes)
+	bandwidth := sourceBandwidth(out, sourceBytes, fallback)
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n")
 	group := ""
@@ -594,23 +599,15 @@ func (p *livePublisher) masterSoFar(root *os.Root, mainReady bool) ([]byte, erro
 	if p.audio.hasSurround() {
 		return p.surroundMaster(root, mainReady || p.fallback == nil)
 	}
-	if p.fallback != nil && !mainReady {
-		return provisionalMaster(p.out, p.sourceBytes, p.fallback, false), nil
+	master := provisionalMaster(p.out, p.sourceBytes, p.fallback, mainReady || p.fallback == nil)
+	codecs := map[string][]string{}
+	for _, name := range masterPlaylists(string(master)) {
+		// One without a segment yet keeps the master from being published.
+		if tracks, err := readPlaylistInit(root, strings.TrimSuffix(name, ".m3u8")); err == nil {
+			codecs[name] = tracks.codecs
+		}
 	}
-	// ffmpeg writes its master playlist once it knows each variant's
-	// bandwidth, which for a copied stream is at the end; until then players
-	// get one that estimates it from the source.
-	master, err := root.ReadFile("master.m3u8")
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	switch {
-	case !bytes.Contains(master, []byte("#EXT-X-STREAM-INF:")) || (p.fallback != nil && !hasBothVideoPlaylists(master)):
-		return provisionalMaster(p.out, p.sourceBytes, p.fallback, true), nil
-	case p.fallback != nil:
-		return preferFallbackVariant(master), nil
-	}
-	return master, nil
+	return withCodecs(master, codecs), nil
 }
 
 // publishMaster advertises only playlists that have been stored. Calls are

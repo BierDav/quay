@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -204,10 +205,10 @@ func checkVariants(t *testing.T, dir, master, codec, rendition string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	peak := func(name string) int64 {
-		value, peakErr := peakSegmentBitrate(root, name+".m3u8")
-		if peakErr != nil {
-			t.Fatal(peakErr)
+	rates := func(name string) bitrates {
+		value, rateErr := playlistBitrates(root, name+".m3u8")
+		if rateErr != nil {
+			t.Fatal(rateErr)
 		}
 		return value
 	}
@@ -223,7 +224,11 @@ func checkVariants(t *testing.T, dir, master, codec, rendition string) {
 			group, sound, audio = surroundGroupID, codec, rendition
 		}
 		got = append(got, stem+" "+group)
-		if !strings.Contains(line, "BANDWIDTH="+strconv.FormatInt(peak(stem)+peak(audio), 10)+",") ||
+		video, played := rates(stem), rates(audio)
+		if small := rates("fallback"); stem == "main" { // always states more
+			video = bitrates{peak: max(video.peak, small.peak+1), average: max(video.average, small.average+1)}
+		}
+		if !strings.Contains(line, fmt.Sprintf(":BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d,", video.peak+played.peak, video.average+played.average)) ||
 			!strings.Contains(line, `,CODECS="avc1.`) || !strings.Contains(line, ","+sound+`",AUDIO="`+group+`"`) {
 			t.Errorf("unexpected variant of %s: %s", stem, line)
 		}
@@ -431,6 +436,7 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 			t.Fatalf("batch %d: %v", i, err)
 		}
 	}
+	f.makeFallback(t)
 	ready := f.video(t, video.ID)
 	if want := (model.TrackList{
 		trackOf("stereo", "aac", "eng", 2, false, false), trackOf("stereo", "aac", "deu", 2, true, false), trackOf("stereo", "aac", "fra", 2, false, false),
@@ -461,9 +467,9 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 		if copied >= 0 && !bytes.Equal(soundOf(t, source, copied), soundOf(t, filepath.Join(dir, name+".m3u8"), 0)) {
 			t.Errorf("%s is not the source's sound", name)
 		}
-		// Each batch used to add 30 ms to the encoded tracks.
+		// Each batch used to add 30 ms to the encoded tracks. Two frames of E-AC-3 are 64 ms.
 		_, length := playlistFiles(playlist)
-		if math.Abs(length-seconds) > 0.06 {
+		if math.Abs(length-seconds) > 0.0645 {
 			t.Errorf("%s lasts %.3f s, want %d", name, length, seconds)
 		}
 	}
@@ -474,21 +480,28 @@ func TestFragmentUploadKeepsSurroundSound(t *testing.T) {
 	}
 	defer func() { _ = root.Close() }()
 	master := readText(t, filepath.Join(dir, "master.m3u8"))
-	peaks := map[string]int64{}
+	rates := map[string]bitrates{}
 	for _, name := range masterPlaylists(master) {
-		if peaks[name], err = peakSegmentBitrate(root, name); err != nil {
+		if rates[name], err = playlistBitrates(root, name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"main.m3u8", "fallback.m3u8"} {
-		if want := withBandwidth([]byte(master), name, peaks[name], peaks); string(want) != master {
-			t.Errorf("%s bandwidth across batches:\n%s\nwant\n%s", name, master, want)
-		}
+	if want := withBandwidths([]byte(master), rates); string(want) != master {
+		t.Errorf("bandwidth across batches:\n%s\nwant\n%s", master, want)
 	}
 	init, err := readInitTracks([]byte(readText(t, filepath.Join(dir, firstFile(t, dir, "eac3-1")))))
 	if err != nil || init.complexity != 16 {
 		t.Errorf("the init segment gives an Atmos complexity of %d, %v", init.complexity, err)
 	}
+}
+
+func playlistBitrates(root *os.Root, name string) (bitrates, error) {
+	file, err := root.Open(name)
+	if err != nil {
+		return bitrates{}, err
+	}
+	defer func() { _ = file.Close() }()
+	return measureBitrates(file, name, fileSizes(root))
 }
 
 func firstFile(t *testing.T, dir, rendition string) string {
@@ -548,11 +561,8 @@ func TestTrimmingKeepsSurroundSound(t *testing.T) {
 	service := &Service{Storage: dirStorage{root: root}}
 	scratch := t.TempDir()
 	joined := filepath.Join(scratch, "joined.mkv")
-	open := func(ctx context.Context, name string) (io.ReadCloser, error) {
-		file, _, _, err := service.Storage.Get(ctx, prefix+"/"+name)
-		return file, err
-	}
-	if err := joinPackage(ctx, open, out.Audio, out.Subtitles, scratch, joined); err != nil {
+	video := sqlcgen.Video{S3Prefix: &prefix, Audio: out.Audio, Subtitles: out.Subtitles}
+	if _, err := service.joinPackage(ctx, video, scratch, joined); err != nil {
 		t.Fatal(err)
 	}
 	again, repackaged, _, _ := packageLocal(ctx, t, joined)

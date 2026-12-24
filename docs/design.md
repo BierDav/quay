@@ -37,6 +37,7 @@ and fall back to the other, then to the original title.
 | `video_processing` | `id` (the video's), `title_id`, `episode_id`, `state` (`uploading`, `queued`, `packaging`, `failed`), `stage` (`probing`, `packaging`, `encoding`, `analyzing`, `publishing`), `progress` (0-1, null while unknown), `duration_seconds`, `playable_seconds` | what the apps show of a video until it is ready: a trigger on `videos` keeps state and upload progress, and the first playable publication is recorded so any API replica can start playback. Stage, encoding progress and subsequent playable extent are delivered over the live connection ([Upload and packaging](#upload-and-packaging)); gone once the video is ready |
 | `markers` | `id`, `video_id`, `kind` (`intro`, `recap`, `outro`, `preview`), `start_seconds`, `end_seconds`, `source` (`skipdb`, `manual`) | unique `(video_id, kind)`; per video, since timings differ between releases ([Skip markers](#skip-markers)) |
 | `video_thumbnails` | `video_id`, `package_prefix`, `published_at`, `retry_at` | which package's thumbnails are in S3, or when to try again ([Thumbnails](#thumbnails)); not synced |
+| `video_masters` | `video_id`, `package_prefix`, `master_playlist`, `retry_at` | the master playlist a package plays with, once checked, or when to try again ([Master playlist](#master-playlist)); not synced |
 | `people` | `id`, `tmdb_id`, `name`, `profile_image`, `fetched_at` | only people credited in the library |
 | `credits` | `id`, `person_id`, `title_id`, `episode_id` (null: whole film or show), `character`, `kind` (`cast`, `guest`, `director`, `writer`), `billing_order`, `episode_count` | from TMDB with the title ([Cast](#cast)) |
 | `profiles` | `id`, `oidc_subject` (unique), `username`, `display_name`, `autoplay_next`, `skip_tools`, `created_at` | one per OIDC account (`sub`), created on first sign-in |
@@ -119,7 +120,10 @@ kind of token, and signing out a device is deleting a row.
   and asks "Who's watching?" on start, unless one of them is the default
   profile, which then opens at once. Each profile keeps its own progress,
   and adding one goes through the normal sign-in or pairing. The settings
-  pick the default and sign any of them out, open or not.
+  pick the default and sign any of them out, open or not. Only the open
+  profile reaches the server, with one exception: a request of an assistant
+  can be for another one
+  ([Assistants on the phone](#assistants-on-the-phone)).
 - **PowerSync** gets a short-lived JWT (`POST /v1/auth/sync-token`, 15
   minutes, `sub` = profile) signed with Quay's key; the service checks it
   against `/.well-known/jwks.json`.
@@ -180,10 +184,11 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   the worker checked that it read the whole upload), then the master
   playlist, and records how many seconds play
   (`video_processing.playable_seconds`, beside the probe's
-  `duration_seconds`). ffmpeg writes the master playlist only at the end,
-  once it measured each variant's bandwidth, so until then the worker
-  stores one with the same variants and a bandwidth estimated from the
-  upload's size. When the last chunk arrives the video turns `packaging`
+  `duration_seconds`). ffmpeg writes the master playlist late and without
+  the codec of a copied picture, so until the end the worker stores one with
+  the same variants, their codecs and a bandwidth estimated from the
+  upload's size ([Master playlist](#master-playlist)). When the last chunk
+  arrives the video turns `packaging`
   under the same attempt; once ffmpeg ends, the playlists become VOD,
   subtitles are added, the rest is stored, and the video is `ready` at the
   prefix it played from. The worker checks the opening for black bars
@@ -196,6 +201,24 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   released attempt does not count against the three, and its prefix is
   deleted. Players read the package of a live attempt through `/stream`
   like any other; archive and eviction only ever see `ready` packages.
+- **Fragmented uploads:** the server packages an `fmp4-fragments-v1` upload
+  itself, batch by batch. A PATCH is answered once its segments of the full
+  picture and the sound are stored. The first one that publishes also makes the
+  beginning of the 720p rendition. After that the workers make it from the
+  stored segments of the full picture, at most a minute at a time and the oldest
+  upload first (`video_fragment_fallbacks`). They read one segment more, because
+  the first pictures of a segment can need the one before it. Until they are
+  done, a complete upload is `packaging` and plays to its end. If a part fails
+  three times, or hangs for 20 minutes each time, the video becomes `ready`
+  without the 720p rendition. While both slots of every worker package other
+  films, it waits. Until the video is `ready`, its master playlist lists only
+  the full picture: a player would stop where the 720p rendition ends so far,
+  and the Android app drops what it has loaded when a master playlist loses a
+  rendition. A player that started before then gets the 720p rendition when it
+  opens the video again.
+  Each batch is placed where its pictures play in the source, not where the
+  batch before it ended. An encoder drops the pictures it cannot decode without
+  that batch, and everything after them would play too early.
 - **Worker:** `quay worker`, the same image as a second Deployment, so
   packaging never slows the API and can run on the node with the most CPU.
   It waits on `LISTEN`, claims a queued video with `FOR UPDATE SKIP LOCKED`
@@ -279,9 +302,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   `videos.audio` lists what is stored, with a track in both groups if it has
   both, and says `atmos` where the packaged frames carry it (E-AC-3's joint
   object coding). Quay writes the master playlist of a package with surround
-  sound itself: every video rendition with either group, `BANDWIDTH` measured
-  for each, `CHANNELS="6"` or `"16/JOC"` (the number of sound objects), and
-  Atmos in the init segment's `dec3` box, which FFmpeg 5.1 leaves out. A track
+  sound itself: every video rendition with either group, `CHANNELS="6"` or
+  `"16/JOC"` (the number of sound objects), and Atmos in the init segment's
+  `dec3` box, which FFmpeg 5.1 leaves out. A track
   without surround sound is in both groups with its stereo playlist, so every
   language is there whichever a player takes. Packages from before this have
   one group without a name and stay as they are: to get their surround sound,
@@ -305,6 +328,49 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
   skip markers ([Skip markers](#skip-markers)).
 - **Delete:** `DELETE /v1/videos/{id}` removes the S3 prefix, the
   thumbnails, the archive pack and the row; the slot stays.
+
+### Master playlist
+
+Players choose a variant by the `BANDWIDTH`, `AVERAGE-BANDWIDTH` and `CODECS`
+it states, so Quay states them itself, from the package's files, whichever way
+it was made:
+
+- **`CODECS`** comes from the init segments of the video playlist and of its
+  audio group. FFmpeg 5.1 leaves it out for a copied H.264 picture, and hls.js
+  never switches between a variant with codecs and one without: it stayed on
+  720p on any connection. Nor does it switch between HEVC and H.264, so an
+  HEVC film stays on its H.264 small rendition until it is converted. Players
+  refuse a variant with a wrong name, so if one can't be read, the playlist
+  keeps what FFmpeg wrote.
+- **`BANDWIDTH`** is the peak segment bit rate of
+  [RFC 8216](https://www.rfc-editor.org/rfc/rfc8216#section-4.1): the largest
+  of segments in a row that last 0.5 to 1.5 target durations together. A copied
+  picture can have segments of a single frame, which alone came to 74 Mbit/s in
+  a film of 5. The full picture always states more than the small rendition,
+  since downloads and some players take the highest for the best.
+- **`AVERAGE-BANDWIDTH`** is the average segment bit rate, under the same rule.
+  Without it, hls.js goes by the peak, and a film of 6 Mbit/s with scenes at 17
+  stayed on 720p even at 25 Mbit/s. ExoPlayer goes by the peak alone, as does
+  AVPlayer's limit (`preferredPeakBitRate`). While a worker still makes a
+  package, it states only `BANDWIDTH`, an estimate from the size of the source.
+
+hls.js goes by the average once twice the last segment is buffered. After one of
+720p that is 4 s, but one of the full picture can last 10 s and take longer than
+that to load, so films stalled at 10 to 12 Mbit/s. In the browser app
+(`surround.mjs`), it goes by the peak until 20 of the 30 s it loads ahead are
+there. Buffer and bandwidth count in seconds of the film there, as hls.js leaves
+out that double speed takes twice the bandwidth. A browser whose buffer can't
+hold 20 s of a demanding scene keeps to the peak after it. A resolution chosen
+by hand isn't affected.
+
+The `all` worker goes once through every ready video, the one played last
+first, and keeps the playlist it measured in `video_masters`, where playback
+looks first. So films packaged before get theirs without a change to their
+package, and an evicted one starts without reading the playlist from Drive. It
+reads only playlists and init segments; the sizes are in the archive's index. A
+video whose files can't be read is tried again after an hour and plays with its
+old playlist meanwhile. One in `video_masters` without an average is checked
+again, as an older server put it there.
 
 ### Thumbnails
 
@@ -343,11 +409,16 @@ libx265 on the processor.
   up to three days until uploads finish and packages are archived; other videos
   wait behind it. One that does not fit even then leaves the video as it is.
 - **Picture:** everything but HEVC is encoded to HEVC, at any resolution, with
-  3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, and never more than 65 % of the
-  source's bitrate. HEVC is copied, so HDR10 stays as it is and Dolby Vision
-  keeps what packaging left of it, its HDR10 or HLG base layer.
-- **Small rendition:** 720p HEVC with about 1 Mbit/s, in ten bits and HDR when
-  the source is. Players do not switch between codecs, or between HDR and SDR,
+  3.5 Mbit/s for 1080p, 10 Mbit/s for 4K, half as much again for 60 pictures a
+  second, and never more than 65 % of the source's bitrate. HEVC is encoded
+  again, with the same rates, only if it takes more than 1.5 times as much, as
+  films from discs do (60 Mbit/s and more). Otherwise it is copied: it would
+  lose quality and save little. HDR10 and HLG stay either way; encoding again
+  drops the scene data of HDR10+ and Dolby Vision. Ten-bit HEVC that names no
+  transfer function is always copied: it may be Dolby Vision profile 5, whose
+  colours would be wrong for good.
+- **Small rendition:** 720p HEVC with about 1 Mbit/s (1.5 for 60 pictures a
+  second), in ten bits and HDR when the source is. Players do not switch between codecs, or between HDR and SDR,
   so it always has those of the full picture. Dolby Vision profile 5 gets none.
 - **Scaling:** the chip skips pixels when it shrinks a picture a lot, so it only
   brings 4K down to 1080p and the processor does the rest. In a test with one
@@ -405,6 +476,12 @@ playback of an evicted package ── each file is a ranged read of the pack
   two hours: with room for one, the episode being played and the next one
   evicted each other in turn and copied 1.7 GB from Drive every 90 seconds.
   A file evicted while a stream looks it up is read from Drive.
+- **Convert or crop:** both first join each track of the package into one
+  file. For an evicted package, files that are adjacent in the pack come in
+  one request of about 32 MiB, up to eight at once. In a pack a track is one
+  run of segments, or one for each batch of a fragmented upload. A request
+  for each segment took 37 minutes for one audio track of a long film. A
+  track with several init segments still comes file by file, eight at once.
 - **Restore order:** the worker copies playlists, init segments and
   subtitles first, then the media segments by their place in the video,
   every rendition side by side. `/stream` serves each file from S3 as soon
@@ -463,6 +540,17 @@ S3 is never reachable from outside, so Quay serves the files itself.
    rendition from a timeout with under 10 s buffered until none happened for
    20 s and 20 s are buffered (`StreamBandwidth.m`).
 
+### One video codec
+
+A film uploaded as HEVC has its 720p rendition in H.264 until the converter
+gets to it. A player that cannot change the decoder inside a stream asks for
+`master.m3u8?video=hevc` (or `h264`) and gets only the renditions in that
+codec. A film without any, or with a codec the server cannot tell, is listed
+in full. A Samsung TV's own player needs it: seen in the TV app in December
+2026, it kept the last H.264 picture while the sound went on, and stopped 26
+seconds later without an error. On such a film it then has no smaller
+rendition for a weak connection.
+
 ### Surround sound
 
 `master.m3u8` lists stereo sound only, as every app before surround sound, and
@@ -497,6 +585,31 @@ yet counts as fast enough.
 - **Downloads** keep both versions on a device that plays surround sound.
 
 The audio menu lists a language once: the version is not a choice.
+
+### Choosing the resolution
+
+The playback settings offer "Auto", where the player picks the picture by the
+connection, and each resolution the stream has, once and by the name the title
+page gives it. A video with one, a trailer and a video on a Cast device have no
+such choice. It lasts for the open video, as the speed does, also when the
+stream opens again. A chosen resolution stays on a slow connection too: the
+video then waits for it.
+
+- **Android and Android TV** hold Media3 to the track. The stream cache then
+  fetches only that picture ahead. Where the full picture still states no
+  `CODECS` ([Master playlist](#master-playlist)), as in an older download,
+  Media3 would leave it out; `SurroundPlaylistParserFactory` gives it those
+  of the smaller one.
+- **Browsers and Samsung TVs** hold hls.js to the level, also after a failed
+  request. The player's `<video>` isn't on the page, and Chrome doesn't wait
+  for the picture of such a one while it has sound; `surround.mjs` makes it.
+- **The Mac:** AVPlayer takes only an upper limit, plays what it has loaded
+  first, and never leaves the 720p rendition for a picture without `CODECS`.
+  So the video opens again where it stands, with a master playlist of the
+  chosen resolution alone. `LocalHlsServer` makes that from the server's, with
+  every sound and `EXT-X-START` at the position; the media still comes
+  straight from the server. That playlist's address is the Mac's loopback one,
+  which an AirPlay receiver can't reach, so AirPlay needs "Auto".
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
@@ -545,6 +658,90 @@ the server relays everything (no LAN discovery).
   streams must reach the same replica. With more than one replica the hub
   needs a fan-out between them (PostgreSQL `LISTEN`/`NOTIFY`), which Quay
   does not have yet.
+
+## Assistants on the phone
+
+On Android 16 and later, assistant apps can use Quay through Android's
+[AppFunctions](https://developer.android.com/ai/appfunctions): find a title,
+play it on the phone or on another device, and control what plays.
+`QuayAppFunctions` declares the functions, with descriptions for a language
+model that knows nothing of Quay; the AppFunctions compiler turns them into
+the metadata Android indexes. Android decides which apps may call them. On
+older Android and on TVs the service is disabled.
+
+- **Same logic as the app:** the search is the app's offline one, and a
+  series goes on with the episode that Watch now plays. Before choosing, and
+  before a search finds nothing, Quay waits up to 3 s for sync, so what was
+  watched or added elsewhere counts; up to 10 s for a profile that isn't open,
+  which may not have synced for weeks.
+- **Whose request it is:** the profile it names, else the one open in Quay,
+  else the default, else the only one signed in. If that profile doesn't have
+  the device the request names, but exactly one other does, the request is
+  for that one, with its history. If it has one but can't reach it, the
+  request stays with it, since "the television" doesn't mean someone else's,
+  unless that same device is now signed in as the other profile, or the
+  request gives the full name of the other's. If this doesn't settle it, the
+  error lists the profiles, so the assistant can ask and pass the name. Every
+  answer about playback names its profile, and `listDevices` names all
+  profiles and whose each device is.
+- **A profile that isn't open** used to be out of reach: only the open one
+  talked to the server, so with several profiles and none open, no request
+  got through, and a television signed in as someone else couldn't be used.
+  Now such a profile is lent to the request (`PhoneAuth.lend`): its own token,
+  its own database with sync, and its own Connect stream, on which the phone
+  shows as a remote that plays nothing. All of it closes when the request
+  ends, and whatever asks the server as that profile later is refused. The
+  open profile, what it plays on the phone and what Quay shows go on.
+  Opening or signing out the lent profile goes first and stops the request,
+  since a database must not be open twice. To list all devices, or to find one
+  that the request's own profile can't reach, the phone asks for the other
+  profiles' devices once, each with its own token.
+- **Playing on the phone as another profile** opens that profile in Quay,
+  since the player belongs to the open one. This happens once the title is
+  found, so a mistaken name changes nothing. A video open on the phone for
+  someone else closes for it only if the request names the profile; otherwise
+  the answer is an error.
+- **"Continue"** means what the profile plays or has paused on any device. A
+  player that stands still on the phone gives way to another device that
+  plays: the phone may have been offline when it was told to stop. Out of
+  view, it gives way to one that is paused as well if that was watched last,
+  by when the two positions were saved: the server lets only one device hold
+  playback, which may be one that was paused long before. After an episode
+  that played to its end, the next one plays, on the same device; that follows
+  from what the device reports, since its history may not have synced yet.
+- **Small answers:** titles are looked up in the phone's own copy of the
+  library, without a request to TMDB. An answer holds a title's Quay ID, name,
+  year and kind, season and episode numbers, whether it can be played, the
+  profile's own progress, devices, and the names of profiles. It holds no
+  plots, people, ratings, artwork, names of episodes or TMDB IDs.
+- **On the phone** a background app may not open a window. So a play request
+  answers `ready_to_open` with a `PendingIntent` that opens the player, and
+  the assistant, which is in front, launches it. If the player already has
+  the video, it plays on at once where it can be seen, picture in picture and
+  casting included. Behind another app it would be sound alone, so there the
+  answer is `ready_to_open` as well.
+- **On another device** the request goes through Quay Connect, which needs no
+  window. The answer is `playing` once the device reports that the video
+  plays, or `requested` after 15 s without such a report. It never plays on
+  the phone instead.
+- **Devices** are those online in Connect and the TVs they cast to. An
+  Apple TV is found while Quay is open on a Mac in the same network; the
+  Connect bar need not be open. The first time it shows a code, which Quay on
+  the phone asks for. The phone remembers devices for 90 days, so one that is
+  off is told apart from one that doesn't exist. A kind of device ("TV")
+  means every device of that kind, and the call asks which one if several can
+  be reached. Chromecasts that only the
+  phone itself finds are left out: Quay looks for them only while its device
+  list is on screen, and casts to them from the phone's open player.
+- **Errors** use Android's types, and their message starts with a name such as
+  `TITLE_NOT_FOUND` or `DEVICE_UNREACHABLE` (`AssistantError`).
+- **Knowing when the viewer pauses:** an assistant that steps aside follows
+  the player's media session. `PAUSED` means that playback waits for someone
+  to resume it. Loading is `BUFFERING`, the end of a film `STOPPED`, and
+  closing the player ends the session without a pause before it. While another
+  app takes the sound for a moment the session stays `PLAYING` at speed 0.
+  While another device plays, the phone has no media session. Before Android
+  16 the session behaves as it did without assistants.
 
 ## Skip markers
 
@@ -614,6 +811,21 @@ rule as the rest.
 - **In the apps:** the cast row on a title, and when paused, the people of
   that episode or film: photo, name, character. A person opens what of
   theirs is in the library, plus their TMDB filmography to add more.
+
+## Reviews
+
+What TMDB's members wrote about a film or a show, on its page in every app: a
+row of cards with the author, the date, their rating if they gave one and how
+the review starts. A card opens the whole review, with the way to the original
+(on a TV, a QR code for the phone). Profiles don't write reviews in Quay.
+
+- **Strangers' text:** it is drawn as plain text, so Markdown, HTML and links
+  in it do nothing.
+- **Spoilers:** TMDB doesn't mark them. The row says that reviews may contain
+  some, and a review whose author mentions spoilers (other than to promise
+  there are none) shows none of its text until it is opened.
+- **On their own:** the page doesn't wait for reviews. One line says when there
+  are none, or that they didn't load, with a Retry.
 
 ## Metadata
 
@@ -863,7 +1075,8 @@ scale and fail over by replica count alone.
   jobs are queued.
 - **Workers** package one queued video each at a time, plus one upload
   still arriving ([Packaging while it uploads](#upload-and-packaging)), so
-  replicas on several nodes package several at once; every role does both. Archiving, restoring, evicting, making
+  replicas on several nodes package several at once; every role does both. The
+  720p rendition of fragmented uploads takes either place. Archiving, restoring, evicting, making
   thumbnails and the SkipDB sync run only in the single `all` worker ([Archive](#archive));
   `package` workers only package and delete scheduled S3 objects (a second
   delete changes nothing).

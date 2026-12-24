@@ -106,11 +106,20 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 		object, _, modified, openErr := s.openObject(ctx, thumbnailPrefix(*v.S3Prefix)+"/"+name, start)
 		return object, modified, openErr
 	}
-	if v.State == model.VideoStateUploading && *v.S3Prefix == fragmentPrefix(v.ID) && strings.HasSuffix(name, ".m3u8") {
+	if v.State != model.VideoStateReady && *v.S3Prefix == fragmentPrefix(v.ID) && strings.HasSuffix(name, ".m3u8") {
 		object, err := s.openFragmentPlaylist(ctx, v.ID, name)
 		// Finalization writes the VOD playlists before removing the checkpoint.
 		if !store.IsNotFound(err) {
 			return object, time.Time{}, err
+		}
+	}
+	if name == "master.m3u8" && v.State == model.VideoStateReady {
+		master, masterErr := s.DB.Queries().GetMaster(ctx, sqlcgen.GetMasterParams{VideoID: v.ID, PackagePrefix: *v.S3Prefix})
+		if masterErr == nil {
+			return databaseMasterReader{bytes.NewReader(master)}, time.Time{}, nil
+		}
+		if !store.IsNotFound(masterErr) {
+			return nil, time.Time{}, masterErr
 		}
 	}
 	if s.Archive != nil && v.State == model.VideoStateReady {
@@ -120,6 +129,39 @@ func (s *Service) OpenStream(ctx context.Context, token, name string, start Stre
 		}
 	}
 	return s.openStreamFile(ctx, v, name, start)
+}
+
+// OneVideoCodec is the master playlist of the package that token opens, with
+// only its renditions in codec: "hevc" or "h264". The TVs of Samsung keep the
+// last picture they had when a stream changes from one to the other.
+func (s *Service) OneVideoCodec(ctx context.Context, token string, master []byte, codec string) ([]byte, error) {
+	read := func(name string) ([]byte, error) {
+		object, _, err := s.OpenStream(ctx, token, name, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = object.Close() }()
+		return io.ReadAll(object)
+	}
+	return withVideoCodec(master, codec, func(playlist string) ([]string, error) {
+		text, err := read(playlist)
+		if err != nil {
+			return nil, err
+		}
+		files, _ := playlistFiles(string(text))
+		if len(files) == 0 {
+			return nil, fs.ErrNotExist
+		}
+		init, err := read(files[0])
+		if err != nil {
+			return nil, err
+		}
+		tracks, err := readInitTracks(init)
+		if err != nil {
+			return nil, nil //nolint:nilerr // Not known. A film that plays without the question plays with it too.
+		}
+		return tracks.codecs, nil
+	})
 }
 
 func (s *Service) streamVideo(ctx context.Context, token string) (sqlcgen.Video, error) {
@@ -173,7 +215,7 @@ func (s *Service) playableVideo(ctx context.Context, id uuid.UUID) (sqlcgen.Vide
 	if v.State == model.VideoStateReady && v.S3Prefix != nil && *v.S3Prefix != "" {
 		return v, false, nil
 	}
-	if row.Fragmented && v.State == model.VideoStateUploading && row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
+	if row.Fragmented && (v.State == model.VideoStateUploading || v.State == model.VideoStatePackaging) && row.PlayableSeconds != nil && *row.PlayableSeconds > 0 {
 		prefix := fragmentPrefix(id)
 		v.S3Prefix, v.DurationSeconds = &prefix, row.LiveDurationSeconds
 		return v, true, nil
@@ -211,13 +253,29 @@ func (s *Service) openFragmentPlaylist(ctx context.Context, id uuid.UUID, name s
 	if err := json.Unmarshal(upload.Checkpoint, &checkpoint); err != nil {
 		return nil, err
 	}
-	text := checkpoint.Master
+	// The small rendition is offered once it is complete. A player that changed
+	// to it before would stop where it ends. Nor may it come and go: the Android
+	// app drops what it has loaded when a master playlist loses a rendition.
+	text := withoutFallback(checkpoint.Master)
 	if name != "master.m3u8" {
 		playlist, ok := checkpoint.Media[name]
 		if !ok {
 			return nil, fs.ErrNotExist
 		}
-		text = playlist.render(false)
+		// Players know it from an upload that an earlier version began.
+		if name == "fallback.m3u8" && checkpoint.FallbackDeferred {
+			progress, err := s.DB.Queries().GetFragmentFallback(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			var made fragmentFallback
+			if err := json.Unmarshal(progress, &made); err != nil {
+				return nil, err
+			}
+			playlist = made.Playlist
+		}
+		// A complete upload ends, but a worker still adds to its small rendition.
+		text = playlist.render(checkpoint.Finished != nil && name != "fallback.m3u8")
 	}
 	return fragmentPlaylistReader{bytes.NewReader([]byte(text))}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -147,7 +148,7 @@ func TestStageFallbackSourceFromEvictedArchive(t *testing.T) {
 	}
 	f.service.cleanMedia(f.ctx, f.logger)
 	before := archive.reads.Load()
-	if err = f.service.stageFallbackSource(f.ctx, video, open, filepath.Join(dir, "staged.mp4")); err != nil {
+	if err = f.service.joinStoredPlaylist(f.ctx, video, open, "main.m3u8", filepath.Join(dir, "staged.mp4")); err != nil {
 		t.Fatal(err)
 	}
 	if reads := archive.reads.Load() - before; reads != 3 {
@@ -203,9 +204,12 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 	if strings.Index(master, "\nfallback.m3u8\n") > strings.Index(master, "\nmain.m3u8\n") {
 		t.Fatal("the backfilled master should list the smaller variant first")
 	}
-	for _, line := range strings.Split(legacyMaster, "\n") {
+	// All but the bandwidth, which must exceed the new rendition's.
+	bandwidth := regexp.MustCompile("INF:BANDWIDTH=[0-9]+,AVERAGE-BANDWIDTH=[0-9]+")
+	declarations := bandwidth.ReplaceAllString(master, "INF:")
+	for _, line := range strings.Split(bandwidth.ReplaceAllString(legacyMaster, "INF:"), "\n") {
 		if (strings.HasPrefix(line, "#EXT-X-MEDIA:") || strings.HasPrefix(line, "#EXT-X-STREAM-INF:")) &&
-			!strings.Contains(master, line+"\n") {
+			!strings.Contains(declarations, line+"\n") {
 			t.Fatalf("master lost original declaration %q", line)
 		}
 	}
@@ -213,21 +217,16 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 		f.streamText(t, playback, originalSegments[0]) != originalSegment {
 		t.Fatal("backfill changed the original media")
 	}
-	q := f.db.Queries()
-	video, err := q.GetVideo(f.ctx, id)
-	if err != nil {
+	// A film whose small rendition was added before the worker corrected masters.
+	staleMaster := oldMaster(master)
+	if strings.Count(master, `,CODECS="avc1.`) != 2 || strings.Count(staleMaster, `,CODECS="avc1.`) != 1 {
+		t.Fatalf("the backfill did not name the codecs of both renditions:\n%s", master)
+	}
+	if _, err = f.db.Pool().Exec(f.ctx, `WITH forgotten AS (DELETE FROM video_masters)
+		UPDATE video_fallbacks SET master_playlist = $1`, []byte(staleMaster)); err != nil {
 		t.Fatal(err)
 	}
-	staleMaster := withBandwidth([]byte(master), "main.m3u8", 176000, nil)
-	if string(staleMaster) == master {
-		t.Fatal("the backfill did not measure the main rendition bandwidth")
-	}
-	if changed, updateErr := q.UpdateFallbackMaster(f.ctx, sqlcgen.UpdateFallbackMasterParams{
-		VideoID: id, PackagePrefix: *video.S3Prefix, PreviousMaster: []byte(master), UpdatedMaster: staleMaster,
-	}); updateErr != nil || changed != 1 {
-		t.Fatalf("install stale bitrate: %d rows, %v", changed, updateErr)
-	}
-	if got := f.streamText(t, playback, "master.m3u8"); got != string(staleMaster) {
+	if got := f.streamText(t, playback, "master.m3u8"); got != staleMaster {
 		t.Fatal("the issued URL did not serve the stale master")
 	}
 	token, _, _ := strings.Cut(strings.TrimPrefix(playback.StreamURL, f.service.PublicURL+"/stream/"), "/")
@@ -235,8 +234,11 @@ func TestBackfillKeepsAnIssuedPlaybackURL(t *testing.T) {
 	if published, err := f.service.BackfillFallback(f.ctx, f.scratch, id); err != nil || published || len(archive.files) != 2 {
 		t.Fatalf("repeat backfill: %t, %v, %d archive files", published, err, len(archive.files))
 	}
+	if worked, err := f.service.correctNextMaster(f.ctx, f.logger); err != nil || !worked {
+		t.Fatalf("correct the stale master: %t, %v", worked, err)
+	}
 	if got := f.streamText(t, playback, "master.m3u8"); got != master {
-		t.Fatal("repeating backfill did not repair the bitrate on the issued URL")
+		t.Fatalf("the issued URL serves\n%s\nwant\n%s", got, master)
 	}
 	if warmed, err := f.service.warmFallbackNext(f.ctx); err != nil || !warmed {
 		t.Fatalf("warm fallback for cached package: %t, %v", warmed, err)
@@ -345,22 +347,21 @@ main.m3u8
 	const want = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",URI="audio-0.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_1",URI="eac3-0.m3u8"
-#EXT-X-STREAM-INF:BANDWIDTH=2160,RESOLUTION=1280x720,AUDIO="group_audio",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=2160,AVERAGE-BANDWIDTH=1100,RESOLUTION=1280x720,AUDIO="group_audio",SUBTITLES="subtitles"
 fallback.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=2640,RESOLUTION=1280x720,AUDIO="group_surround",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=2640,AVERAGE-BANDWIDTH=1600,RESOLUTION=1280x720,AUDIO="group_surround",SUBTITLES="subtitles"
 fallback.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=9160,AUDIO="group_audio",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=9160,AVERAGE-BANDWIDTH=4100,AUDIO="group_audio",SUBTITLES="subtitles"
 main.m3u8
-#EXT-X-STREAM-INF:BANDWIDTH=9640,AUDIO="group_surround",SUBTITLES="subtitles"
+#EXT-X-STREAM-INF:BANDWIDTH=9640,AVERAGE-BANDWIDTH=4600,AUDIO="group_surround",SUBTITLES="subtitles"
 main.m3u8
 `
-	peaks := map[string]int64{"audio-0.m3u8": 160, "eac3-0.m3u8": 640}
+	rates := map[string]bitrates{"main.m3u8": {9000, 4000}, "fallback.m3u8": {2000, 1000}, "audio-0.m3u8": {160, 100}, "eac3-0.m3u8": {640, 600}}
 	added, err := archivedFallbackMaster([]byte(master), model.VideoInfo{Width: 1280, Height: 720})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := withBandwidth(withBandwidth(added, "main.m3u8", 9000, peaks), "fallback.m3u8", 2000, peaks)
-	if string(got) != want {
+	if got := withBandwidths(added, rates); string(got) != want {
 		t.Fatalf("%s\nwant\n%s", got, want)
 	}
 }

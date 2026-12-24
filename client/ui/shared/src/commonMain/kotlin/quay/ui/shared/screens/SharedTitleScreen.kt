@@ -412,6 +412,7 @@ fun SharedTitleScreen(
     var recommendationsLoading by remember(titleId) { mutableStateOf(true) }
     val recommendationsLang = tmdbLanguageTag()
     val ratings = rememberTitleRatings(titleId, platform)
+    val reviews = rememberTitleReviews(titleId, platform)
     LaunchedEffect(titleId, recommendationsLang) {
         recommendations = runCatching {
             platform.withApi { it.catalog.listTitleRecommendations(titleId, lang = recommendationsLang).body().items }
@@ -561,6 +562,7 @@ fun SharedTitleScreen(
                             )
                         }
                     }
+                    item { TitleReviewsSection(reviews, Modifier.padding(vertical = 8.dp)) }
                     if (recommendationsLoading) {
                         item {
                             SkeletonShelf(
@@ -601,6 +603,7 @@ fun SharedTitleScreen(
                     }
                     item { Spacer(Modifier.height(24.dp)) }
                 }
+                OpenReview(reviews, onOpenOriginal = platform::openExternalUrl)
                 TitleStickyHeader(
                     name = name,
                     logoPath = logoPath,
