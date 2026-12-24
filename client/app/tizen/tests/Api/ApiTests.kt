@@ -70,6 +70,7 @@ fun main(args: Array<String>) {
     tizenAuthTests()
     syncTests()
     telemetryTests()
+    replayTests()
     finish()
 }
 

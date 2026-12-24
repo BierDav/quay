@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import quay.telemetry.ReplaySegment
 import quay.telemetry.TelemetryAccount
 import quay.telemetry.TelemetryConfig
 import quay.telemetry.TelemetrySink
@@ -27,6 +28,10 @@ import quay.telemetry.TelemetrySink
 /** Of one run of the app. An error that comes with every picture must not fill Sentry. */
 private const val MAX_FAILURES = 20
 private const val WAITING = 64
+
+/** Pieces of replays that wait in memory, of five seconds and up to some 200 KB each. */
+private const val PIECES = 8
+private const val TRIES = 3
 private val PATIENCE = 30.seconds
 
 /**
@@ -57,26 +62,35 @@ class SendTimes(
     val first: Duration = 20.seconds,
     /** After Sentry didn't take one. */
     val again: Duration = 10.minutes,
+    /** After it didn't take a piece of a replay, which waits in memory. */
+    val replayAgain: Duration = 15.seconds,
 )
 
 /**
  * Reports to the Sentry project of [config]: Sentry has no SDK that runs here. All of it goes through files in [folder] and is sent
  * later, one after the other, so that no caller waits for the network, and what Sentry didn't get is sent another time. Whatever goes
  * wrong with a report, no caller hears of it and the next one is sent.
+ *
+ * Replays go another way: from memory, and what Sentry doesn't take after some tries is forgotten.
+ *
+ * @param encode makes a WebP picture; without it there are no replays
  */
 internal class SentryReporter(
     config: TelemetryConfig,
     private val version: String,
     system: String?,
+    device: TvDevice,
     folder: String,
     scope: CoroutineScope,
     private val times: SendTimes,
+    encode: ((ScreenPicture) -> ByteArray?)?,
+    pictureLimitMs: Double,
     readNames: () -> List<String>,
     private val onClose: (SentryReporter) -> Unit,
 ) : TelemetrySink {
     private val address = SentryAddress(config.dsn)
     private val names = Names(readNames)
-    private val envelopes = SentryEnvelopes(config, version, system, names::get)
+    private val envelopes = SentryEnvelopes(config, version, system, device, names::get) { screen?.currentId }
     private val queue = ReportQueue(folder, config.dsn)
 
     /** Reports to be written, off the caller's thread. */
@@ -86,6 +100,22 @@ internal class SentryReporter(
 
     @Volatile
     private var account: TelemetryAccount? = null
+
+    /** When it is full, the newest is dropped: without its first piece a replay can't be played. */
+    private val pieces = Channel<Pair<ReplaySegment, TelemetryAccount>>(PIECES, BufferOverflow.DROP_LATEST)
+
+    /** Null if the server wants no replays. */
+    val screen: ScreenRecorder? = if (encode == null || !config.replays) {
+        null
+    } else {
+        ScreenRecorder(
+            scope,
+            encode,
+            pictureLimitMs,
+            measured = { ms, attributes -> distribution("replay.capture", ms, "millisecond", attributes) },
+            send = { piece -> account?.let { pieces.trySend(piece to it) } },
+        )
+    }
 
     init {
         queue.open()
@@ -108,6 +138,13 @@ internal class SentryReporter(
         delay(times.first)
         for (go in toSend) {
             while (!send(queue.all())) delay(times.again)
+        }
+    }
+
+    private val replaying = scope.launch {
+        if (screen != null) {
+            delay(times.first)
+            sendReplays()
         }
     }
 
@@ -163,6 +200,8 @@ internal class SentryReporter(
 
     /** In the background, where [quay.telemetry.TelemetrySetup] follows who is signed in; at the start nobody is. */
     override fun user(account: TelemetryAccount?) {
+        // First, so that what is there goes to the one it shows.
+        if (account?.profileId != this.account?.profileId) whateverHappens { screen?.startOver() }
         this.account = account
         if (account != null) whateverHappens { names.learn() }
     }
@@ -172,6 +211,7 @@ internal class SentryReporter(
         onClose(this)
         writing.cancel()
         sending.cancel()
+        replaying.cancel()
         queue.close()
     }
 
@@ -184,9 +224,7 @@ internal class SentryReporter(
             client = sentry
             for (file in files) {
                 val report = queue.read(file) ?: continue
-                val status = withTimeout(PATIENCE) { sentry.send(report) }
-                if (status == TOO_MANY || status >= SERVER_ERROR) return false
-                // Also what it refuses: it would every time.
+                if (!sentry.settled(report)) return false
                 queue.remove(file)
             }
             return true
@@ -199,6 +237,35 @@ internal class SentryReporter(
         } finally {
             client?.close()
         }
+    }
+
+    /** For as long as the app runs. One client for all pieces: they come every five seconds, and connecting anew is work. */
+    private suspend fun sendReplays() {
+        val sentry = HttpClient { expectSuccess = false }
+        try {
+            for ((piece, who) in pieces) {
+                val report = envelopes.replay(piece, who)
+                var tries = 1
+                while (!sentry.took(report) && tries++ < TRIES) delay(times.replayAgain)
+            }
+        } finally {
+            sentry.close()
+        }
+    }
+
+    private suspend fun HttpClient.took(report: String): Boolean = try {
+        settled(report)
+    } catch (
+        @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
+    ) {
+        currentCoroutineContext().ensureActive()
+        false
+    }
+
+    /** Sends [report]. Whether that is all there is to do, also when Sentry refuses it: it would every time. */
+    private suspend fun HttpClient.settled(report: String): Boolean {
+        val status = withTimeout(PATIENCE) { send(report) }
+        return status != TOO_MANY && status < SERVER_ERROR
     }
 
     private suspend fun HttpClient.send(report: String): Int = post(address.url) {
