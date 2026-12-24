@@ -98,7 +98,12 @@ sealed class RecordedScene(TvScene scene, SceneEnvironment environment, ScreenRe
 
     public void resize(int width, int height, float density) => scene.resize(width, height, density);
     public void playerState(ScenePlayerState state) => scene.playerState(state);
-    public void appEvent(int e) => scene.appEvent(e);
+
+    public void appEvent(int e)
+    {
+        if (e == 1) recording.hidden(); // TVS_APP_HIDDEN
+        scene.appEvent(e);
+    }
 
     public void dispose()
     {
