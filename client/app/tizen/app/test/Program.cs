@@ -218,7 +218,7 @@ internal static class Program
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
         Rest(100);
         See("library-5-stopped");
-        Check("the film's page has the text that came meanwhile", Ink(250, 440, 200, 25) > 1);
+        Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);
         Press(RemoteKey.Back);
         Rest();
         Press(RemoteKey.Back);
