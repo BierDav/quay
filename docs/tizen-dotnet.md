@@ -2,11 +2,12 @@
 
 Status: **all of Quay's shared code compiles to .NET, and its pages open there:** signing in, profiles, Home, films and series, Search,
 Account and Settings, and the player, all with the TV's remote. The library and the watch progress come through PowerSync, as in the
-other apps. On a Samsung TV with Tizen 9.0 the app has reached the sign-in page and renewed its code against a real server.
+other apps. On a Samsung TV with Tizen 9.0 it runs against a real server: signed in, with a synced library, playing films
+([what it showed](#the-player-on-a-tv)).
 The tests of sync and playback use a fake service and player ([next steps](#next-steps)).
 
 - `client/app/tizen/clrLib/` compiles PowerSync's Kotlin SDK, and Room 3 comes as packages. They run Quay's own `QuayDatabase` and sync it
-  with a fake sync service ([data layer](#powersync-and-room)). They have never met a real one.
+  with a fake sync service ([data layer](#powersync-and-room)). On a TV they sync with a real one.
 - `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
   core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
 - `client/app/tizen/tests/Screens/` draws the pages into pictures and operates them with the remote's keys
@@ -97,8 +98,9 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
 
   All `tvs_*` calls come on the GL thread, so they must not wait for the database or the network.
 
-- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`:
-  - `TvHost` scales the window to 960 dp wide (the 10-foot scale), provides a `LocalUriHandler` that opens
+- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`, except for the size:
+  - `TvHost` lays the window out 1280 dp wide (`TV_WIDTH_DP`), so that every page has its desktop layout. The browser app
+    still has Android TV's 960 dp, which leaves its pages a phone's. It also provides a `LocalUriHandler` that opens
     the TV's browser, and wraps the content in `TvRemoteScope`.
   - `TvRemoteScope` provides `LocalTvMode`, `LocalTvRemote` and the focus root, and registers a
     `NavigationEventInput`. Back (`XF86Back`) calls `TvRemote.back()`, which dispatches through that input.
@@ -329,6 +331,45 @@ list. On the TV we tested the window, rendering, key input and keyboard while en
   in front, the player pauses. An Android TV never pauses its sync, because it stays a target for Quay Connect; once this app is one too,
   that has to change here.
 
+**HEVC and surround sound.** The app plays the server's HLS stream as it is; the TV's player gets every picture size in it. By Samsung's
+[table for 2024 TVs](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2024-tv-video-specifications.html)
+they decode HEVC up to level 5.1 or 5.2, AC-3 and E-AC-3 5.1, but no DTS, which the server doesn't store either. The table is for web
+apps, and lists Main 10 for some TVs only. A 2024 TV played AC-3 and E-AC-3 5.1 with this app on 24 December 2026: a clip of
+each, in which one speaker after the other says its name, and a film in HEVC with AC-3. A person in front of it saw and heard that.
+
+- **Surround sound has to be asked for** (`TizenPlayer.kt`): with `?surround=only` the server lists each language once, in surround
+  sound where the film has it. The player can't be asked whether it plays that. If it says that it lacks the codec, and the title has
+  surround sound, the stream opens again in stereo, and so does every later one while the profile is open. After any other error, and
+  after standing still for 15 seconds, just that video goes on in stereo: then it is more often the network, or another app that took
+  the player. A lost connection changes nothing. The library knows only which titles have surround sound, not which stream of a series.
+- **A picture the TV can't decode** says "Playback stopped" and is tried again without end: `PlayerSession.kind()` (ui/player) turns
+  only a lost connection into a message of its own.
+
+**The player on a TV** <a id="the-player-on-a-tv"></a>was tried on a 2024 TV with Tizen 9.0 on 24 December 2026, with a build that also
+had the test port and surround sound. A person in front of it said what it showed and played: the app can't see the video.
+
+- **H.264 with stereo AAC and HEVC** (8 bit, 1080p, 6.8 Mbit/s) play with picture and sound. The HEVC film changed from its 720p to its
+  1080p version without a fault; both are HEVC.
+- **From H.264 to HEVC in one stream the picture freezes.** The server lists that for a film uploaded in HEVC until its converter has made
+  the 720p version HEVC too. A film stays that way if the conversion failed three times, while S3 has no room for it, or if it was ready
+  before migration 00017, which queues only what comes after it. In a test clip the old picture stood still while the position ran on for 26
+  seconds; then the player buffered without end, and reported no error. So the app asks for `?video=hevc` (`TizenPlayer.kt`), and the server
+  then lists one codec only. A film that has only H.264 stays as it is. So does every film on a server that doesn't know the question yet.
+  The price: such a mixed film has no 720p version, so on a slow connection the TV has no smaller picture to fall back to.
+- **A stream that stands still opens again** where it stood, after 15 seconds of buffering without progress: `PlayerSession` (ui/player)
+  does that on every platform. The new stream loads from nothing and drops what the old one had buffered. So on a connection too slow for
+  the only picture there is, that can go on without end. It doesn't notice a frozen picture while the position runs on.
+- **HDR10 showed no picture.** Two test clips (Main 10, PQ, 1080p and 4K) played with sound, and the position ran on. The cause isn't
+  known; the clips didn't go through Quay's own player page.
+- **A film opens in 5 to 8 seconds, and at other times in 11 to 15,** probably because of the connection. Of 14 seconds, about 5 went by
+  until the server's list was there, and 8 while the player filled its buffer with the 720p version. With one second of buffer
+  (`Player.BufferingTime`) a clip opened in 1.9 seconds instead of 4.9. The app doesn't set that yet.
+- **`?video=hevc` leaves one codec in the list:** 720p and 1080p in HEVC, both with AC-3. The TV began with 720p and went to 1080p within
+  two minutes, without standing still.
+- **Down in the credits puts the focus on "Next episode".** The player's buttons show focus by their fill, without the ring.
+- **After a restart the app opens where it was,** at the page and the scroll position. Going back up to the big picture's button with the
+  arrow keys leaves Home scrolled: the picture's upper half stays off the screen.
+
 **The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
 player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
 ends; `tests/Host` checks that. `ScreenSaver.cs` then calls `screensaver_reset_timeout` of the TV's `libcapi-screensaver.so` every 30
@@ -509,30 +550,22 @@ dotnet build tests/Screens -o artifacts/screens
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
 
-What the pages showed about the shared code. All seven are the same on the JVM, so they are not the port's. All but the first stay as they
-are here:
+What the pages showed about the shared code. All six are the same on the JVM, so they were not the port's. #123 fixed them in the
+shared code:
 
-- **Docking the player ends the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
-  subtitles goes to 0 on a springy animation, which first goes below. `ui/player` `PlayerScreen.kt:138` needs
-  `bottom.coerceAtLeast(0.dp)`. The TV build has that in its copy (`eng/adapt-sources.py`); the browser's TV mode doesn't.
-- **A key can get lost while a film plays,** if it comes just as the player hides its controls, three seconds after the last key: the
-  controls stay away, and only the next key brings them. `ui/player` `PlayerHud.kt:165`: `reveal()` shows them at once, but the old
-  countdown stops only with the next frame, and can still hide them before that. So the gap is one frame, longer where drawing is slow.
-  On the JVM a Down was lost at 11 of 81 moments a millisecond apart around the third second. None was with one more condition: the
-  effect keeps `hud.touch` from when it starts, and hides only `if (hud.touch == touch)`.
-- **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
-  of it. Beside the rail it works. `QuayApp.kt:367`: a `focusProperties` around the rail's `focusGroup` could send Right (`onExit`) to
-  the page on top, with `TvFocusHost.restorePage`.
-- **Left from "Start watching" goes to a button that can't be seen,** that of the title before. OK opens that title. Only the next Left
-  reaches the rail. `screens/HomeHero.kt:452`: a page that isn't `leading` should let no focus in on a TV (`onEnter` with
-  `cancelFocusChange()`, on a `focusGroup`); now only the page itself can't have it, but its buttons can.
-- **When the player closes over a page, the rail gets the focus,** not the button that opened it. `tv/TvPlayerDock.kt:189`
-  (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
-  (`TvFocusHost.restorePage`), which remembers its button.
-- **On a title without a video, only Back and the rail can be reached.** The page's own buttons are not where Down looks first, and
-  its line "No video is available yet." is below the screen. With a video,
-  "Watch now" gets the focus, and from there everything can be reached.
-- **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
+- **Docking the player ended the app** ("Padding must be non-negative") while its controls showed or a moment after: the gap under the
+  subtitles goes to 0 on a springy animation, which first goes below. `PlayerScaffold` now stops it at 0.
+- **A key could get lost while a film played,** if it came just as the player hid its controls, three seconds after the last key: the old
+  countdown stopped only with the next frame, and could still hide the controls that the key had brought. It now hides them only if no key
+  has come since it began (`PlayerHud`).
+- **Right didn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
+  of it. The rail now sends Right to the page on top (`tvRailFocus`).
+- **Left from "Start watching" went to a button that couldn't be seen,** that of the title before. On a TV, only the title on show now
+  takes the focus (`HomeHero`).
+- **When the player closed over a page, the rail got the focus,** not the button that opened it. `TvPlayerDock` now asks the page on top
+  first, which remembers its button.
+- **The Account icon was black, not grey, when a profile's photo couldn't be loaded:** the picture that replaces it had no tint. It now has
+  the other icons' colour.
 
 ## Layout
 
@@ -594,9 +627,8 @@ files of each run.
 
 ## Next steps
 
-1. **The player on a TV:** H.264 with stereo AAC plays with picture and sound, pauses, seeks and docks. From OK to the picture it took 9
-   to 15 seconds, most of them for opening the stream and seeking to the saved position. HEVC, HDR and changing between the two
-   renditions haven't been tried. One thing to watch for is what the Mac had: on a connection that
+1. **The player on a TV:** what is open there is [HDR and the slow start](#the-player-on-a-tv). One thing to watch for is what the Mac
+   had: on a connection that
    other downloads fill, AVPlayer gave up on the 720p rendition's segments, asked for the original instead and stood still
    ([design.md](design.md), `StreamBandwidth.m`). The TV gets the same two renditions, and its player chooses between them by itself, by
    rules that Samsung doesn't publish. So it may do the same. It says nothing of requests that time out, only that it buffers. After 15

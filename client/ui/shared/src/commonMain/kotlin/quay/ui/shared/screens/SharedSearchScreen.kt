@@ -64,6 +64,7 @@ import quay.ui.shared.restore.rememberPageGridState
 import quay.ui.shared.restore.rememberPageQuery
 import quay.ui.shared.tv.LocalTvMode
 import quay.ui.shared.tv.tvSnapScroll
+import quay.ui.shared.tv.tvTextField
 
 /**
  * Search with trending titles before the first keystroke. A positive [focusRequest] focuses the field whenever it
@@ -119,7 +120,7 @@ fun SharedSearchScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus),
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(searchFocus).tvTextField(),
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
                     placeholder = { Text(quayString(Res.string.search_placeholder)) },

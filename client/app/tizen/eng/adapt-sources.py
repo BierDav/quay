@@ -58,9 +58,6 @@ WORKAROUNDS = [
             { block -> platform.withApi(block) }
     }
 """),
-    ("ui/player/src/commonMain/kotlin/quay/ui/player/PlayerScreen.kt",
-     "not DotKt's: the springy animation of the subtitles' gap goes below 0 when the player docks, and Compose ends with \"Padding must be non-negative\"",
-     "Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom)", "Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom.coerceAtLeast(0.dp))"),
 ]
 
 

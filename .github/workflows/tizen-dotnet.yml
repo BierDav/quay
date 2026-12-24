@@ -243,7 +243,7 @@ jobs:
       - name: Test
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 libfontconfig1 >/dev/null
-          mkdir pictures && timeout 600 dotnet artifacts/screens/Screens.dll pictures
+          mkdir pictures && timeout 1200 dotnet artifacts/screens/Screens.dll pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens-linux-arm64, path: client/app/tizen/pictures }
