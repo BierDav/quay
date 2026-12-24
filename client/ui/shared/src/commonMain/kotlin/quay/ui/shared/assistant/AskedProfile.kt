@@ -1,0 +1,118 @@
+package quay.ui.shared.assistant
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import quay.ui.shared.connect.WatchPlace
+import quay.ui.shared.connect.called
+import quay.ui.shared.connect.plainWords
+import quay.ui.shared.connect.words
+import quay.ui.shared.screens.ProfileChoice
+
+/** Which of the profiles signed in here an assistant's request is for; see [askedFor]. */
+sealed interface AskedProfile {
+    data class One(val profile: ProfileChoice) : AskedProfile
+
+    /** No profile is called that. */
+    data object NoSuchProfile : AskedProfile
+
+    /** Several profiles are called that; the caller has to say which. */
+    data class SeveralProfiles(val profiles: List<ProfileChoice>) : AskedProfile
+
+    /** The device is one of several profiles, none of which the request would be for without it. */
+    data class SeveralOwners(val profiles: List<ProfileChoice>) : AskedProfile
+
+    /** No profile has a device called that; [places] are those they have. */
+    data class NoSuchDevice(val places: List<WatchPlace>) : AskedProfile
+
+    /** Several profiles are signed in, and none is open or the default. */
+    data object NotChosen : AskedProfile
+}
+
+/**
+ * Whom a request is for that names the profile [name], the [device] to play on, both or neither. A profile that is
+ * named counts. Otherwise it is the [open] one, by its ID, else the default, else the only one signed in. If that one
+ * can't reach the [device] named, but one other profile has it, the request is for that one.
+ *
+ * [placesOf] a profile are those it can reach now and those it could before; the other profiles are only asked for
+ * theirs if it takes them to tell.
+ */
+suspend fun List<ProfileChoice>.askedFor(
+    name: String?,
+    device: String?,
+    open: String?,
+    placesOf: suspend (ProfileChoice) -> List<WatchPlace>,
+): AskedProfile {
+    if (name != null) return named(name)
+    val usual = firstOrNull { it.id == open } ?: firstOrNull { it.default } ?: singleOrNull()
+    if (device != null && size > 1) return ownerOf(device, usual, placesOf)
+    return usual?.let(AskedProfile::One) ?: AskedProfile.NotChosen
+}
+
+/** Whose [device] is meant: the [usual] profile's if it can reach one called that, else that of the one that has it. */
+private suspend fun List<ProfileChoice>.ownerOf(
+    device: String,
+    usual: ProfileChoice?,
+    placesOf: suspend (ProfileChoice) -> List<WatchPlace>,
+): AskedProfile {
+    val own = usual?.let { placesOf(it) }.orEmpty()
+    if (usual != null && own.called(device).any { it.reachable }) return AskedProfile.One(usual)
+    val others = coroutineScope { (this@ownerOf - setOfNotNull(usual)).map { async { it to placesOf(it) } }.awaitAll() }
+    val all = own + others.flatMap { (_, places) -> places }
+    val meant = all.called(device)
+    if (usual != null && own.any { it in meant }) return AskedProfile.One(usual)
+    val owners = others.filter { (_, places) -> places.any { it in meant } }.map { (profile, _) -> profile }
+    return when (owners.size) {
+        0 -> AskedProfile.NoSuchDevice(all)
+        1 -> AskedProfile.One(owners.single())
+        else -> AskedProfile.SeveralOwners(owners)
+    }
+}
+
+/** The profile called [text]; a name that fits exactly goes before one that has all its words ("Bea's profile"). */
+private fun List<ProfileChoice>.named(text: String): AskedProfile {
+    val exact = text.plainWords()
+    val words = text.words().filterNot { it in PROFILE_WORDS }
+    val fits = listOf<(List<String>) -> Boolean>(
+        { it == exact },
+        { words.isNotEmpty() && it.containsAll(words) },
+        { name -> words.isNotEmpty() && name.map(::unpossessive).containsAll(words.map(::unpossessive)) },
+    ).firstNotNullOfOrNull { fit -> filter { fit(it.name.plainWords()) }.ifEmpty { null } }.orEmpty()
+    return when (fits.size) {
+        0 -> AskedProfile.NoSuchProfile
+        1 -> AskedProfile.One(fits.single())
+        else -> AskedProfile.SeveralProfiles(fits)
+    }
+}
+
+/** "Beas" is Bea's. */
+private fun unpossessive(word: String) = word.removeSuffix("s")
+
+private val PROFILE_WORDS = setOf("profile", "profil", "account", "konto")
+
+/**
+ * These profiles as an assistant can tell them apart by name alone: each once, even if it is signed in at two
+ * addresses, and those of the same name numbered.
+ */
+fun List<ProfileChoice>.nameable(): List<ProfileChoice> {
+    val once = distinctBy { it.id }.map { profile ->
+        profile.copy(default = any { it.id == profile.id && it.default })
+    }
+    return once.map { profile ->
+        val same = once.filter { it.name.plainWords() == profile.name.plainWords() }
+        if (same.size == 1) profile else profile.copy(name = "${profile.name} (${same.indexOf(profile) + 1})")
+    }
+}
+
+/** A place, and the [profiles] that can play there now or, if none can, those that could before. */
+data class SharedPlace(val place: WatchPlace, val profiles: List<ProfileChoice>)
+
+/** The places of all profiles, one that several share once; those that can be reached now go first. */
+fun Map<ProfileChoice, List<WatchPlace>>.shared(): List<SharedPlace> =
+    flatMap { (profile, places) -> places.map { it to profile } }.groupBy { (place, _) -> place.id }.values
+        .map { all ->
+            val now = all.filter { (place, _) -> place.reachable }.ifEmpty { all }
+            val shown = now.firstOrNull { (place, _) -> place.playback != null } ?: now.first()
+            SharedPlace(shown.first, now.map { (_, profile) -> profile }.distinct())
+        }
+        .sortedByDescending { it.place.reachable }
