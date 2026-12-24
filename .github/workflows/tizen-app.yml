@@ -11,6 +11,7 @@ on:
     paths:
       - "client/app/tizen/**"
       - "client/core/*/src/commonMain/**"
+      - "client/core/*/src/nonWebMain/**"
       - "client/ui/*/src/commonMain/**"
       - ".github/workflows/tizen-app.yml"
 
