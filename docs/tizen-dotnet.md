@@ -361,8 +361,14 @@ had the test port and surround sound. A person in front of it said what it showe
   the only picture there is, that can go on without end. It doesn't notice a frozen picture while the position runs on.
 - **HDR10 showed no picture.** Two test clips (Main 10, PQ, 1080p and 4K) played with sound, and the position ran on. The cause isn't
   known; the clips didn't go through Quay's own player page.
-- **A film opens in 5 to 8 seconds.** Much of it is the player's own buffer: with one second of it (`Player.BufferingTime`) a clip opened
-  in 1.9 seconds instead of 4.9. The app doesn't set that yet.
+- **A film opens in 5 to 8 seconds, and at other times in 11 to 15,** probably because of the connection. Of 14 seconds, about 5 went by
+  until the server's list was there, and 8 while the player filled its buffer with the 720p version. With one second of buffer
+  (`Player.BufferingTime`) a clip opened in 1.9 seconds instead of 4.9. The app doesn't set that yet.
+- **`?video=hevc` leaves one codec in the list:** 720p and 1080p in HEVC, both with AC-3. The TV began with 720p and went to 1080p within
+  two minutes, without standing still.
+- **Down in the credits puts the focus on "Next episode".** The player's buttons show focus by their fill, without the ring.
+- **After a restart the app opens where it was,** at the page and the scroll position. Going back up to the big picture's button with the
+  arrow keys leaves Home scrolled: the picture's upper half stays off the screen.
 
 **The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
 player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
