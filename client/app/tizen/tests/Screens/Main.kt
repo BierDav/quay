@@ -233,9 +233,28 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
     fun waitForText(text: String) = waitFor("\"$text\"") { texts().any { text in it } }
 
     fun press(key: Key, codePoint: Int = 0) {
+        send(key, codePoint)
+        frames(12)
+    }
+
+    private fun send(key: Key, codePoint: Int = 0) {
         host.sendKey(key.keyCode, down = true, codePoint = codePoint)
         host.sendKey(key.keyCode, down = false, codePoint = codePoint)
-        frames(12)
+    }
+
+    /**
+     * For what goes away with the player's controls, three seconds of the real clock after the key: under QEMU that can be fewer frames
+     * than [press] draws. So this looks after every frame, and presses again when nothing came of it.
+     */
+    fun pressUntil(what: String, key: Key, met: () -> Boolean) {
+        for (i in 1..5) {
+            send(key)
+            for (frame in 1..30) {
+                frames(1)
+                if (met()) return
+            }
+        }
+        throw IllegalStateException("No $what. On the screen: ${texts()}, focus on ${focused()}")
     }
 
     /** Presses [keys] in turn until the remote is on the element with [text]: where it starts depends on how fast the code came. */
@@ -402,12 +421,10 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
     playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
-        tv.goTo("Harbour", TO_SECOND_CARD)
-        tv.press(Key.Enter)
-        tv.waitForText("Low tide")
+        openSeries(tv)
         tv.picture("13-series")
-        tv.goTo("High tide", down)
-        tv.goTo("Low tide", listOf(Key.DirectionRight))
+        tv.goTo("S01E01", down)
+        tv.goTo("S01E02", listOf(Key.DirectionRight))
         tv.picture("14-episodes")
         tv.back()
     }
@@ -440,17 +457,22 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
 }
 
+/** The series' page, from Home. Its card there names an episode too, "S1 E1 · High tide", so only the focus tells that the page is open. */
+private fun openSeries(tv: Tv) {
+    tv.goTo("Harbour", TO_SECOND_CARD)
+    tv.press(Key.Enter)
+    tv.waitFor("focus on the page's button") { "S1 · E" in tv.focused() }
+}
+
 /** From Home, plays the series from its first episode to its last. */
 private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     val player = tv.player
     // The credits are the last 20 seconds: nobody marked them.
     val beforeCredits = DURATION_MS - 21_000
     fun firstEpisode() {
-        tv.goTo("Harbour", TO_SECOND_CARD)
-        tv.press(Key.Enter)
-        tv.waitForText("A town by the sea.")
+        openSeries(tv)
         // The episodes may be below the screen's edge. Then they come as the remote gets there.
-        tv.goTo("High tide", listOf(Key.DirectionDown))
+        tv.goTo("S01E01", listOf(Key.DirectionDown))
     }
     page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {
         firstEpisode()
@@ -505,8 +527,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         tv.picture("24-next-episode-waits")
         expect(before, player.opened, "streams opened")
         expect(true, player.playing, "the credits play")
-        tv.press(Key.DirectionDown)
-        tv.waitFor("focus on the button") { tv.focused().startsWith("Next episode") }
+        tv.pressUntil("focus on the button", Key.DirectionDown) { tv.focused().startsWith("Next episode") }
         tv.press(Key.Enter)
         tv.waitFor("third episode") { player.opened == before + 1 && player.playing }
         tv.media("XF86AudioStop")
