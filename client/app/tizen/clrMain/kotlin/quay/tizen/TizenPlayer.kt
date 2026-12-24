@@ -31,10 +31,11 @@ import quay.ui.shared.tv.TvPlayerDock
 
 /**
  * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
- * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So after a stream with it failed, everything plays in stereo until
- * the app starts anew, as in the browser (surround.mjs).
+ * surround sound in, AC-3 and E-AC-3, but the player can't be asked. So after a stream with it failed, everything plays in stereo for as
+ * long as the profile is open, as in the browser until its page loads anew (surround.mjs). It belongs to [TizenPlatformBridge]: the player
+ * and all that is remembered in it goes with each film.
  */
-private class SurroundSound {
+internal class SurroundSound {
     private var failed = false
 
     /** The video that stood still with it. That is more often the network than the sound, so only this one goes on in stereo. */
@@ -66,7 +67,7 @@ private class SurroundSound {
 
 /** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
 private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
-    val surround = SurroundSound()
+    private val surround get() = platform.surround
 
     override suspend fun open(videoId: String): PlayerStream {
         surround.opening()
@@ -128,10 +129,10 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
                 LaunchedEffect(session) {
-                    launch { snapshotFlow { session.player.error }.collect { if (it != null) backend.surround.failed(it) } }
+                    launch { snapshotFlow { session.player.error }.collect { if (it != null) platform.surround.failed(it) } }
                     // Stopped without an error of the player's. The session tries again a second later at the earliest.
                     snapshotFlow { session.error != null }.collect { stopped ->
-                        if (stopped && session.player.error == null) backend.surround.stoodStill()
+                        if (stopped && session.player.error == null) platform.surround.stoodStill()
                     }
                 }
                 // Behind another app or the TV's menu nobody watches, and the other app may need the TV's player.

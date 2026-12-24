@@ -46,6 +46,7 @@ internal class TizenPlatformBridge(
     /** What the player shows over the app; null while it is closed. */
     val nowPlaying: StateFlow<PlaybackRequest?> = nowPlayingState.asStateFlow()
     val playerDock = TvPlayerDock(onStop = ::closePlayer)
+    val surround = SurroundSound()
 
     override fun play(request: PlaybackRequest) {
         nowPlayingState.value = request
