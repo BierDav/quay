@@ -97,6 +97,22 @@ These still need a real device (or, last, an emulator) as a final smoke check:
   Media3's `PlayerView` focus, the system Back gesture
 - smoothness: frame pacing, scrolling and animation jank, startup time
 
+### Calling the assistant functions
+
+Assistants on a phone reach Quay through Android's AppFunctions (see
+[docs/design.md](docs/design.md#assistants-on-the-phone)). On an emulator with
+Android 16 or later and Quay installed, the shell can call them as they do:
+
+```bash
+adb shell cmd app_function list-app-functions --package io.github.bierdav.quay
+adb shell "cmd app_function execute-app-function --package io.github.bierdav.quay \
+  --function 'io.github.bierdav.quay.QuayAppFunctions#searchLibrary' \
+  --parameters '{\"query\": \"Home Alone\"}' --brief-yaml"
+```
+
+To open the player that `playTitle` and `continueWatching` return, add
+`--pending-intent-path property/androidAppfunctionsReturnValue.property/openPlayer`.
+
 ## Data & Licences
 
 This product uses the TMDB API but is not endorsed or certified by

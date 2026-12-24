@@ -134,6 +134,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     ) {
         val keeper = uiState ?: return
         val open = opening(intentSlot, restored, afterProcessDeath)
+        if (intent.getBooleanExtra(EXTRA_REPLACES_OPEN, false)) app.connect.closeOpenPlayer()
         if (restored != null) intent = intent(this, open.slot, open.title, open.episode, open.start, open.paused)
         val session = PhonePlayback(
             app,
@@ -159,15 +160,19 @@ class PhonePlaybackActivity : ComponentActivity() {
             }
         }
         // The session drives the media notification (PlaybackService), the lock screen, media buttons and
-        // Bluetooth controls; it wraps the Cast-aware player, so they control a Cast device while casting.
+        // Bluetooth controls; it wraps the Cast-aware player, so they control a Cast device while casting. Other apps
+        // read from it whether the viewer paused: held while another app has the sound for a moment, playback goes on
+        // by itself, so there the session says it plays, at speed 0, and a media key then does pause it. A TV's own
+        // home screen reads it instead, and has always been told that it pauses.
         val ms = MediaSession.Builder(this, session.player)
+            .setShowPlayButtonIfPlaybackIsSuppressed(tv)
             // Unique, so a player opened over another one doesn't clash with the session it hasn't released yet.
             .setId("quay-playback-${SystemClock.elapsedRealtimeNanos()}")
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this,
                     0,
-                    Intent(this, PhonePlaybackActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    bringIntent(this),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
@@ -283,11 +288,12 @@ class PhonePlaybackActivity : ComponentActivity() {
         playback = session
         app.connect.bind(session, ::finish)
         watch(app, session)
+        // Loaded first, so the session goes from one playing player to the next, with no pause to be seen between.
+        session.load()
         mediaSession?.player = session.player
         // Opened again (after Android reclaimed the window, say), it shows this episode.
         intent = intent(this, slot, next.title, next.subtitle)
         current.close()
-        session.load()
         return true
     }
 
@@ -299,6 +305,12 @@ class PhonePlaybackActivity : ComponentActivity() {
         if (key == null || playback == null || pip) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) playerKeys.tryEmit(key)
         return true
+    }
+
+    /** The open player, brought to the front to play on ([resumeIntent]) or as it is (its notification). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_RESUME, false)) playback?.play()
     }
 
     override fun onStart() {
@@ -318,8 +330,27 @@ class PhonePlaybackActivity : ComponentActivity() {
         }
     }
 
+    override fun finish() {
+        endSession()
+        super.finish()
+    }
+
+    /**
+     * Ends the media session, before a closing player pauses: whoever follows it, such as an assistant that waits for
+     * the viewer to pause, sees the session go rather than a pause that wasn't one.
+     */
+    private fun endSession() {
+        mediaSession?.let {
+            PlaybackService.hide(it)
+            it.release()
+        }
+        mediaSession = null
+    }
+
     override fun onStop() {
         windowStarted = false
+        // Closed by Android for the viewer, from picture in picture or the list of recent apps.
+        if (isFinishing) endSession()
         // Whether it played up to here, before the pause below: a restart moments from now plays on. The app notes
         // that it went down once its last activity stops (QuayApplication).
         playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }
@@ -344,11 +375,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         // Closed, rather than let go of by Android: a restart doesn't open it again.
         if (isFinishing) playback?.let { uiState?.playerClosed(it.slot.videoId) }
         setVideoView(null)
-        mediaSession?.let {
-            PlaybackService.hide(it)
-            it.release()
-        }
-        mediaSession = null
+        endSession()
         playback?.let { (application as QuayApplication).connect.unbind(it) }
         playback?.close()
         super.onDestroy()
@@ -429,6 +456,8 @@ class PhonePlaybackActivity : ComponentActivity() {
 
         private const val EXTRA_START = "startPositionSeconds"
         private const val EXTRA_PAUSED = "startPaused"
+        private const val EXTRA_REPLACES_OPEN = "replacesOpen"
+        private const val EXTRA_RESUME = "resume"
         private const val CONNECT_REPORT_MS = 1_000L
 
         fun intent(
@@ -448,6 +477,19 @@ class PhonePlaybackActivity : ComponentActivity() {
             .putExtra("trailer", slot.trailer)
             .putExtra("title", title)
             .putExtra("episodeTitle", episodeTitle)
+
+        /** [player], an [intent], for someone else to open: the player it opens closes the one open by then. */
+        fun replacingOpen(player: Intent): Intent = player.putExtra(EXTRA_REPLACES_OPEN, true)
+
+        /**
+         * Brings the open player to the front, from under the app's pages too, where it is once Quay was opened from
+         * the launcher over a player that a notification or an assistant had opened.
+         */
+        fun bringIntent(context: Context): Intent = Intent(context, PhonePlaybackActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+
+        /** Brings the open player to the front and plays on. */
+        fun resumeIntent(context: Context): Intent = bringIntent(context).putExtra(EXTRA_RESUME, true)
 
         /** Where [intent] starts playback instead of the saved position, if it says. */
         fun Intent.startPositionSeconds(): Double? = getDoubleExtra(EXTRA_START, -1.0).takeIf { it >= 0 }
