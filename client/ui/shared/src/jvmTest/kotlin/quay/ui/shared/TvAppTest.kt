@@ -114,10 +114,12 @@ abstract class TvAppTest {
         press(Key.DirectionRight)
         assertEquals("More", focusedLabel())
         press(Key.Enter)
-        waitUntil("the button has focus", TIMEOUT_MS) {
-            onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() && focusedBounds() == watchBounds()
-        }
+        waitUntil("the button has focus", TIMEOUT_MS) { atTitle() }
     }
+
+    /** Whether a title's page is open, with the remote on its watch button. */
+    internal fun ComposeUiTest.atTitle(): Boolean =
+        onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() && focusedBounds() == watchBounds()
 
     internal fun ComposeUiTest.watchBounds(): Rect = onNodeWithTag(TITLE_WATCH_TAG).fetchSemanticsNode().boundsInRoot
 
