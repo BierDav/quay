@@ -287,7 +287,7 @@ internal static class Program
     private static void Leave()
     {
         OpenFilm("leave", library: true);
-        Play();
+        Play("film.m3u8"); // 0.3.0 doesn't ask for surround sound.
         Plays(650);
         // It saves every ten seconds, and when the player closes.
         Check("the server gets how far it was watched", Wait(() => Uploaded(650)));
@@ -313,7 +313,7 @@ internal static class Program
         OpenFilm("updated");
         Check("the server gets what the older version left", Wait(() => Uploaded(750)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
-        Play();
+        Play("film.m3u8?surround=only");
         // A film that goes on somewhere opens paused, and moves there once it is open.
         Plays(0, playing: false);
         Wait(() => Host.Sought != null);
@@ -346,10 +346,10 @@ internal static class Program
         See($"{pictures}-2-film");
     }
 
-    private static void Play()
+    private static void Play(string stream)
     {
         Press(RemoteKey.Enter);
-        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+        Check("the film plays", Wait(() => Host.Playing?.Url == "https://stream.example.test/" + stream));
     }
 
     private static void Stop()
