@@ -557,8 +557,13 @@ the metadata Android indexes. Android decides which apps may call them. On
 older Android and on TVs the service is disabled.
 
 - **Same logic as the app:** the search is the app's offline one, and a
-  series goes on with the episode that Watch now plays. Before choosing, Quay
-  waits up to 3 s for sync, so what was watched on another device counts.
+  series goes on with the episode that Watch now plays. Before choosing, and
+  before a search finds nothing, Quay waits up to 3 s for sync, so what was
+  watched or added elsewhere counts.
+- **"Continue"** means what plays or is paused on any device. A player that
+  stands still on the phone gives way to another device that plays: the phone
+  may have been offline when it was told to stop. After an episode that
+  played to its end, the next one plays, on the same device.
 - **Small answers:** titles are looked up in the phone's own copy of the
   library, without a request to TMDB. An answer holds a title's Quay ID, name,
   year and kind, season and episode numbers, whether it can be played, the
@@ -567,7 +572,9 @@ older Android and on TVs the service is disabled.
 - **On the phone** a background app may not open a window. So a play request
   answers `ready_to_open` with a `PendingIntent` that opens the player, and
   the assistant, which is in front, launches it. If the player already has
-  the video, it plays on at once.
+  the video, it plays on at once where it can be seen, picture in picture and
+  casting included. Behind another app it would be sound alone, so there the
+  answer is `ready_to_open` as well.
 - **On another device** the request goes through Quay Connect, which needs no
   window. The answer is `playing` once the device reports that the video
   plays, or `requested` after 15 s without such a report. It never plays on
@@ -576,7 +583,9 @@ older Android and on TVs the service is disabled.
   Apple TV is found while Quay is open on a Mac in the same network; the
   Connect bar need not be open. The first time it shows a code, which Quay on
   the phone asks for. The phone remembers devices for 90 days, so one that is
-  off is told apart from one that doesn't exist. Chromecasts that only the
+  off is told apart from one that doesn't exist. A kind of device ("TV")
+  means every device of that kind, and the call asks which one if several can
+  be reached. Chromecasts that only the
   phone itself finds are left out: Quay looks for them only while its device
   list is on screen, and casts to them from the phone's open player.
 - **Errors** use Android's types, and their message starts with a name such as
@@ -586,7 +595,8 @@ older Android and on TVs the service is disabled.
   to resume it. Loading is `BUFFERING`, the end of a film `STOPPED`, and
   closing the player ends the session without a pause before it. While another
   app takes the sound for a moment the session stays `PLAYING` at speed 0.
-  While another device plays, the phone has no media session.
+  While another device plays, the phone has no media session. Before Android
+  16 the session behaves as it did without assistants.
 
 ## Skip markers
 

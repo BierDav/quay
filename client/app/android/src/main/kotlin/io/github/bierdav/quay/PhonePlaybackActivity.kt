@@ -83,6 +83,7 @@ class PhonePlaybackActivity : ComponentActivity() {
 
     /** A TV, whose remote moves through the player's controls instead of acting on the video at once. */
     private val tv get() = (application as QuayApplication).connect.isTv
+    private val tellsPauses get() = sessionTellsPauses(tv)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         openedAt = TimeSource.Monotonic.markNow()
@@ -148,7 +149,7 @@ class PhonePlaybackActivity : ComponentActivity() {
             askedAt = openedAt,
         )
         playback = session
-        app.connect.bind(session, ::finish)
+        app.connect.bind(session, ::finish, ::inView)
         lifecycleScope.launch {
             while (true) {
                 playback?.let(app.connect::report)
@@ -165,7 +166,7 @@ class PhonePlaybackActivity : ComponentActivity() {
         // by itself, so there the session says it plays, at speed 0, and a media key then does pause it. A TV's own
         // home screen reads it instead, and has always been told that it pauses.
         val ms = MediaSession.Builder(this, session.player)
-            .setShowPlayButtonIfPlaybackIsSuppressed(tv)
+            .setShowPlayButtonIfPlaybackIsSuppressed(!tellsPauses)
             // Unique, so a player opened over another one doesn't clash with the session it hasn't released yet.
             .setId("quay-playback-${SystemClock.elapsedRealtimeNanos()}")
             .setSessionActivity(
@@ -262,8 +263,11 @@ class PhonePlaybackActivity : ComponentActivity() {
         })
     }
 
-    /** Whether the player is on screen or in picture in picture, or plays on as sound with the screen off. */
-    private fun inSight() = windowStarted || isInPictureInPictureMode || playback?.soundOnly == true
+    /** Whether the player is on screen or in picture in picture. */
+    private fun inView() = windowStarted || isInPictureInPictureMode
+
+    /** Whether the player is [inView], or plays on as sound with the screen off. */
+    private fun inSight() = inView() || playback?.soundOnly == true
 
     /**
      * Moves on to [next], the following episode, in this window: a new session takes over the player the current
@@ -286,14 +290,15 @@ class PhonePlaybackActivity : ComponentActivity() {
         )
         app.connect.unbind(current)
         playback = session
-        app.connect.bind(session, ::finish)
+        app.connect.bind(session, ::finish, ::inView)
         watch(app, session)
         // Loaded first, so the session goes from one playing player to the next, with no pause to be seen between.
-        session.load()
+        if (tellsPauses) session.load()
         mediaSession?.player = session.player
         // Opened again (after Android reclaimed the window, say), it shows this episode.
         intent = intent(this, slot, next.title, next.subtitle)
         current.close()
+        if (!tellsPauses) session.load()
         return true
     }
 
@@ -331,7 +336,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     }
 
     override fun finish() {
-        endSession()
+        if (tellsPauses) endSession()
         super.finish()
     }
 
@@ -350,7 +355,7 @@ class PhonePlaybackActivity : ComponentActivity() {
     override fun onStop() {
         windowStarted = false
         // Closed by Android for the viewer, from picture in picture or the list of recent apps.
-        if (isFinishing) endSession()
+        if (isFinishing && tellsPauses) endSession()
         // Whether it played up to here, before the pause below: a restart moments from now plays on. The app notes
         // that it went down once its last activity stops (QuayApplication).
         playback?.savedPlayer()?.let { uiState?.updatePlayer(it) }

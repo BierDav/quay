@@ -35,33 +35,6 @@ data class LibrarySearchResult(
     val titles: List<LibraryTitle>,
 )
 
-/** A film or series that was started and not finished. */
-@AppFunctionSerializable(isDescribedByKDoc = true)
-data class UnfinishedTitle(
-    /** Names this title in other calls. Not for reading out. */
-    val titleId: String,
-    /** Whether it is a film or a series. */
-    @property:AppFunctionStringValueConstraint(enumValues = [KIND_FILM, KIND_SERIES])
-    val kind: String,
-    /** Its name in the owner's language. */
-    val name: String,
-    /** The year it came out. */
-    val year: Int?,
-    /** The number of the season of the episode that plays next, or null for a film. */
-    val season: Int?,
-    /** The number in its season of the episode that plays next, or null for a film. */
-    val episode: Int?,
-    /** How much of the film, or of that episode, was watched, from 0 to 100. */
-    val percentWatched: Int,
-)
-
-/** The films and series that were started and not finished. */
-@AppFunctionSerializable(isDescribedByKDoc = true)
-data class UnfinishedTitles(
-    /** The titles, the one watched last first. Empty if there are none. */
-    val titles: List<UnfinishedTitle>,
-)
-
 /** A device that videos can play on. */
 @AppFunctionSerializable(isDescribedByKDoc = true)
 data class PlaybackDevice(
@@ -132,11 +105,13 @@ data class NowPlaying(
     /**
      * What playback does. "loading": it waits for the video and plays by itself once it has it. "interrupted": it waits
      * for another app that needs the sound for a moment, such as a call. "ended": it played to the end. "failed": it
-     * lost the video and tries again by itself. "stopped": it was stopped and its player closed.
+     * lost the video and tries again by itself. "stopped": it was stopped and its player closed. "ready_to_open": it is
+     * still paused, because its player is not on this phone's screen; it plays on as soon as openPlayer is launched.
      */
     @property:AppFunctionStringValueConstraint(
         enumValues = [
             STATE_PLAYING, STATE_PAUSED, STATE_LOADING, STATE_INTERRUPTED, STATE_ENDED, STATE_FAILED, STATE_STOPPED,
+            STATE_READY_TO_OPEN,
         ],
     )
     val state: String,
@@ -211,8 +186,9 @@ abstract class QuayAppFunctions : AppFunctionService() {
 
     /**
      * Goes on with what the owner is watching, without being told its name: what plays or is paused now, on any device,
-     * or else what they watched last. With a device, it goes on there: what plays elsewhere moves over at the same
-     * position and stops where it was. Use it for requests such as "continue" or "continue on the television".
+     * or else what they watched last. After an episode that played to its end, that is the next one. With a device, it
+     * goes on there: what plays elsewhere moves over at the same position and stops where it was. Use it for requests
+     * such as "continue" or "continue on the television".
      *
      * @param device The device to go on with: its deviceId or name, or what it is, such as "television", "Apple TV" or
      * "this phone". Leave it out to go on where it plays now, or on this phone if nothing does.
@@ -220,15 +196,6 @@ abstract class QuayAppFunctions : AppFunctionService() {
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
     suspend fun continueWatching(device: String? = null): PlaybackStart = assistant.goOn(device)
-
-    /**
-     * Lists the films and series the owner started and did not finish, with the episode that is next. Does not play
-     * anything.
-     *
-     * @return The titles, the one watched last first.
-     */
-    @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun listUnfinishedTitles(): UnfinishedTitles = assistant.unfinished()
 
     /**
      * Lists the devices of the owner that videos can play on, such as televisions and computers, and whether each can
@@ -257,7 +224,7 @@ abstract class QuayAppFunctions : AppFunctionService() {
 
     /**
      * Plays on what is paused now, on the device it is paused on, at the same position. If no player is open any more,
-     * the call fails.
+     * the call fails. With the state "ready_to_open" nothing plays yet: launch openPlayer.
      *
      * @return What plays, and where it stands.
      */
@@ -323,3 +290,4 @@ internal const val STATE_INTERRUPTED = "interrupted"
 internal const val STATE_ENDED = "ended"
 internal const val STATE_FAILED = "failed"
 internal const val STATE_STOPPED = "stopped"
+internal const val STATE_READY_TO_OPEN = "ready_to_open"

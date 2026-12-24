@@ -1,0 +1,52 @@
+package quay.ui.shared.connect
+
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import quay.player.PlayAction
+import quay.player.PlaybackStatus
+import kotlin.time.Duration
+
+/** What the profile watches at the moment, playing or paused: what "pause" and "continue" are about. */
+sealed interface PlayingNow {
+    /** Whether it played to its end, so that going on means what comes after it. */
+    val finished: Boolean
+
+    /** The player open on this device. */
+    data class Here(override val finished: Boolean) : PlayingNow
+
+    /** What another device plays. */
+    data class There(val playing: RemotePlayback) : PlayingNow {
+        override val finished: Boolean
+            get() = playing.run {
+                paused && durationSeconds > 0 && positionSeconds >= durationSeconds - END_SLACK_SECONDS
+            }
+    }
+}
+
+/**
+ * What the profile watches now, on this device, whose open player stands as [here] says, or on another; null if
+ * nothing. Connect lets one device of the profile play, but this one may have missed that it was told to stop: a player
+ * that stands still here gives way to another device that plays. For that it waits up to [wait] to be online.
+ */
+suspend fun QuayConnect.playingNow(here: PlaybackStatus?, wait: Duration): PlayingNow? {
+    if (here?.showsPause == true) return PlayingNow.Here(finished = false)
+    awaitOnline(wait)
+    val finished = here?.onPlay == PlayAction.RESTART
+    val there = nowPlaying().takeIf { here == null || finished } ?: playsElsewhere()
+    return there?.let(PlayingNow::There) ?: here?.let { PlayingNow.Here(finished) }
+}
+
+/** What another device plays right now, also while this one's own player waits for its turn. */
+private fun QuayConnect.playsElsewhere(): RemotePlayback? =
+    devices.value.firstOrNull { it.id != identity.id && it.playback?.paused == false }?.let(::remoteOf)
+
+/** Waits up to [timeout] for this device to be online and to know the others; whether it is. */
+suspend fun QuayConnect.awaitOnline(timeout: Duration): Boolean {
+    fun knows() = online.value && devices.value.isNotEmpty()
+    if (!knows()) withTimeoutOrNull(timeout) { combine(online, devices) { _, _ -> knows() }.first { it } }
+    return knows()
+}
+
+/** How close to its end a paused video counts as played through; devices report it in their own steps. */
+private const val END_SLACK_SECONDS = 1.0

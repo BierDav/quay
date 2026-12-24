@@ -21,7 +21,7 @@ enum class WatchPlaceKind { PHONE, TV, COMPUTER, BROWSER, AIRPLAY, CHROMECAST }
 /** What people call a device of this kind, in English and German. */
 private val WatchPlaceKind.words: Set<String>
     get() = when (this) {
-        WatchPlaceKind.PHONE -> PHONE_WORDS
+        WatchPlaceKind.PHONE -> PHONE_WORDS + TABLET_WORDS
         WatchPlaceKind.TV -> TV_WORDS
         WatchPlaceKind.COMPUTER -> setOf("computer", "mac", "macbook", "desktop", "laptop", "rechner")
         WatchPlaceKind.BROWSER -> setOf("browser", "web", "computer")
@@ -29,8 +29,10 @@ private val WatchPlaceKind.words: Set<String>
         WatchPlaceKind.CHROMECAST -> TV_WORDS + setOf("chromecast", "cast", "google")
     }
 
-private val PHONE_WORDS = setOf("phone", "smartphone", "tablet", "handy", "telefon")
+private val PHONE_WORDS = setOf("phone", "smartphone", "handy", "telefon")
+private val TABLET_WORDS = setOf("tablet")
 private val TV_WORDS = setOf("tv", "television", "telly", "fernseher", "fernsehgerät")
+private val KIND_WORDS = WatchPlaceKind.entries.flatMap { it.words }.toSet()
 
 /**
  * Somewhere the profile can watch besides this device: another of its Quay devices, or a TV one of them casts to
@@ -76,16 +78,26 @@ private fun ConnectCastReceiver.Kind.place() = when (this) {
     ConnectCastReceiver.Kind.CHROMECAST -> WatchPlaceKind.CHROMECAST
 }
 
-/** Whether [text] means the device in hand, called [name]. */
-fun meansThisDevice(text: String, name: String): Boolean {
+/**
+ * Whether [text] means the device in hand, called [name], which is a [tablet] or a phone. "Phone" on a tablet means
+ * another device, and so does the name of one of the [others]; "this phone" means the one in hand, whatever it is.
+ */
+fun meansThisDevice(text: String, name: String, tablet: Boolean, others: List<String>): Boolean {
+    val exact = text.plainWords()
     val words = text.words()
-    return text.plainWords() == name.plainWords() || (words.isNotEmpty() && THIS_DEVICE.containsAll(words))
+    val own = when {
+        words.any { it in POINTING } -> PHONE_WORDS + TABLET_WORDS
+        tablet -> TABLET_WORDS
+        else -> PHONE_WORDS
+    }
+    val pointsHere = words.isNotEmpty() && (POINTING + "device" + own).containsAll(words)
+    return exact == name.plainWords() || (pointsHere && others.none { it.plainWords() == exact })
 }
 
 /**
  * The places [text] can mean, an ID or a name as someone says it. A name that fits exactly goes before one that has
- * all its words, which goes before the kind of device ("the television", "Apple TV"). Of several, those that can be
- * reached now are meant.
+ * all its words, which goes before the kind of device ("the television", "Apple TV"). A kind alone ("TV") means every
+ * device of that kind, not the one that has the word in its name. Of several, those that can be reached now are meant.
  */
 fun List<WatchPlace>.called(text: String): List<WatchPlace> {
     val exact = text.plainWords()
@@ -93,7 +105,7 @@ fun List<WatchPlace>.called(text: String): List<WatchPlace> {
     val fits = listOf<(WatchPlace) -> Boolean>(
         { it.id == text.trim() },
         { it.name.plainWords() == exact },
-        { words.isNotEmpty() && it.name.plainWords().containsAll(words) },
+        { !KIND_WORDS.containsAll(words) && it.name.plainWords().containsAll(words) },
         { words.isNotEmpty() && (it.name.plainWords() + it.kind.words).containsAll(words) },
     ).firstNotNullOfOrNull { fit -> filter(fit).ifEmpty { null } }.orEmpty()
     return fits.filter { it.reachable }.ifEmpty { fits }
@@ -111,7 +123,7 @@ private val FILLERS = setOf(
     "meinen", "meiner", "unser", "unserem",
 )
 
-private val THIS_DEVICE = PHONE_WORDS + setOf("this", "here", "device", "hier", "diesem", "dieses")
+private val POINTING = setOf("this", "here", "hier", "diesem", "dieses")
 
 /** A place seen before, kept so it can be told from one that doesn't exist while it is offline. */
 @Serializable

@@ -1,5 +1,6 @@
 package quay.ui.shared.connect
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -12,11 +13,14 @@ import quay.api.generated.models.ConnectDevice
 import quay.api.generated.models.ConnectPairing
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
+import quay.player.PlaybackPhase
+import quay.player.PlaybackStatus
 import quay.ui.shared.PlaybackRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -101,11 +105,38 @@ class WatchPlacesTest {
     }
 
     @Test
+    fun `a kind of device means all of that kind, not the one with the word in its name`() {
+        val mini = device("mini", "Mac mini", ConnectDevice.Kind.DESKTOP)
+        val laptop = device("laptop", "David's Laptop", ConnectDevice.Kind.DESKTOP, receivers = MAC.receivers)
+        val places = watchPlaces("phone", listOf(PHONE, mini, laptop, BEDROOM.copy(id = "bedroom")))
+
+        assertEquals(setOf("bedroom", "atv"), places.ids("TV").toSet())
+        assertEquals(setOf("mini", "laptop"), places.ids("my Mac").toSet())
+        assertEquals(listOf("mini"), places.ids("the Mac mini"))
+
+        val off = watchPlaces("phone", listOf(PHONE, laptop, BEDROOM.copy(id = "bedroom", canPlay = false)))
+        assertEquals(listOf("atv"), off.ids("TV"), "the one that can be reached")
+    }
+
+    @Test
     fun `this phone is meant by its name and by pointing at it`() {
-        for (words in listOf("this phone", "Pixel", "my phone", "here", "das Handy")) {
-            assertTrue(meansThisDevice(words, "Pixel"), words)
-        }
-        for (words in listOf("Bedroom TV", "the", "")) assertFalse(meansThisDevice(words, "Pixel"), words)
+        fun here(words: String, tablet: Boolean = false) = meansThisDevice(words, "Pixel", tablet, listOf("Old phone"))
+
+        for (words in listOf("this phone", "Pixel", "my phone", "here", "das Handy")) assertTrue(here(words), words)
+        for (words in listOf("Bedroom TV", "the", "", "old phone")) assertFalse(here(words), words)
+        assertFalse(meansThisDevice("handy", "Pixel", tablet = false, others = listOf("Handy")), "another one's name")
+    }
+
+    @Test
+    fun `a tablet is another device than the phone in hand, and the other way round`() {
+        assertFalse(meansThisDevice("my tablet", "Pixel", tablet = false, others = emptyList()))
+        assertFalse(meansThisDevice("my phone", "Galaxy Tab", tablet = true, others = emptyList()))
+        assertTrue(meansThisDevice("my tablet", "Galaxy Tab", tablet = true, others = emptyList()))
+        assertTrue(meansThisDevice("this phone", "Galaxy Tab", tablet = true, others = emptyList()), "pointed at")
+
+        val tab = device("tab", "Galaxy Tab", ConnectDevice.Kind.PHONE)
+        assertEquals(listOf("tab"), watchPlaces("phone", listOf(PHONE, tab, BEDROOM)).ids("my tablet"))
+        assertEquals(emptyList(), watchPlaces("phone", listOf(PHONE, BEDROOM)).ids("my tablet"))
     }
 
     @Test
@@ -145,6 +176,65 @@ class WatchPlacesTest {
     private fun TestScope.list(vararg devices: ConnectDevice) {
         server.events.trySend(ConnectEvent.Devices(devices.toList()))
         runCurrent()
+    }
+
+    private val paused = PlaybackStatus(PlaybackPhase.PAUSED, playWhenReady = false, 60_000, 6_180_000)
+
+    @Test
+    fun `what plays elsewhere is asked for once this phone is online, not before`() = runTest {
+        val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, backgroundScope)
+        connect.start()
+
+        val now = async { connect.playingNow(here = null, wait = 5.seconds) }
+        advanceTimeBy(1.seconds)
+        assertFalse(now.isCompleted, "it can't know yet")
+        server.events.trySend(ConnectEvent.Online)
+        list(BEDROOM.copy(active = true, playback = playback(paused = true)), PHONE)
+
+        val there = assertIs<PlayingNow.There>(now.await())
+        assertEquals("tv", there.playing.device.id)
+        assertFalse(there.finished)
+    }
+
+    @Test
+    fun `what cannot be asked in time is not waited for any longer`() = runTest {
+        val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, backgroundScope)
+        assertEquals(null, connect.playingNow(here = null, wait = 5.seconds))
+        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, wait = 5.seconds))
+    }
+
+    @Test
+    fun `what played to its end is finished, here and elsewhere`() = runTest {
+        val ended = PlaybackStatus(PlaybackPhase.ENDED, playWhenReady = true, 6_180_000, 6_180_000)
+        val connect = connect(PHONE, BEDROOM)
+        assertEquals(PlayingNow.Here(finished = true), connect.playingNow(ended, 5.seconds))
+        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, 5.seconds))
+
+        val credits = playback(paused = true).copy(positionSeconds = 6100.0)
+        list(BEDROOM.copy(active = true, playback = credits), PHONE)
+        assertEquals(false, connect.playingNow(null, 5.seconds)?.finished)
+        list(BEDROOM.copy(active = true, playback = credits.copy(positionSeconds = 6179.8)), PHONE)
+        assertEquals(true, connect.playingNow(null, 5.seconds)?.finished)
+    }
+
+    @Test
+    fun `a player paused here gives way to a device that plays, though this phone missed its stop`() = runTest {
+        val identity = ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE)
+        val connect = QuayConnect(identity, server, backgroundScope)
+        // Offline while the television started: back online, its own paused player waits for its turn.
+        server.reportGate = CompletableDeferred()
+        connect.report(playback(paused = true))
+        connect.start()
+        server.events.trySend(ConnectEvent.Online)
+        list(BEDROOM.copy(active = true, playback = playback()), PHONE)
+        assertTrue(connect.waitingForPlayback.value)
+
+        val there = assertIs<PlayingNow.There>(connect.playingNow(paused, 5.seconds))
+        assertEquals("tv", there.playing.device.id)
+        assertIs<PlayingNow.Here>(connect.playingNow(paused.copy(playWhenReady = true), 5.seconds), "it plays here")
+
+        list(BEDROOM.copy(active = true, playback = playback(paused = true)), PHONE)
+        assertIs<PlayingNow.Here>(connect.playingNow(paused, 5.seconds), "both stand still")
     }
 
     private fun place(connect: QuayConnect, id: String) =

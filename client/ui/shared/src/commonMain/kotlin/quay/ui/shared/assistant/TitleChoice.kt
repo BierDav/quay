@@ -1,6 +1,7 @@
 package quay.ui.shared.assistant
 
 import kotlinx.coroutines.flow.first
+import quay.data.model.EpisodeId
 import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
@@ -11,6 +12,7 @@ import quay.ui.shared.screens.ContinueWatchingItem
 import quay.ui.shared.screens.continueWatching
 import quay.ui.shared.screens.resolveShowPlayback
 import quay.ui.shared.screens.resolveTitlePlayback
+import kotlin.time.Duration
 
 /** What an assistant's words for something to play come to; see [chooseTitle]. */
 sealed interface TitleChoice {
@@ -71,9 +73,16 @@ private suspend fun ProfileSyncStore.chooseEpisode(
     }
     if (season == null && episode != null && seasons.size > 1) return TitleChoice.SeasonNeeded(show, seasons)
     if (asked.isEmpty() && episodes.isNotEmpty()) return TitleChoice.NoSuchEpisode(show, seasons)
-    val request = resolveShowPlayback(this, show.id.value, show.called(language), asked)
+    // A season watched to its end starts over, where the app would offer its last episode again.
+    val startOver = season != null && episode == null && watched(show.id).containsAll(asked.map { it.id })
+    val offered = if (startOver) asked.filter { it.videoId != null }.take(1) else asked
+    val request = resolveShowPlayback(this, show.id.value, show.called(language), offered)
+        ?.let { if (startOver) it.copy(startPositionSeconds = 0.0) else it }
     return show.ready(asked.firstOrNull { it.id.value == request?.episodeId }, request)
 }
+
+private suspend fun ProfileSyncStore.watched(show: TitleId): Set<EpisodeId?> =
+    session.database.read { progress().ofTitle(profileId, show) }.filter { it.watched }.map { it.episodeId }.toSet()
 
 private fun TitleSummary.called(language: String) = name.resolve(language, originalTitle)
 
@@ -95,9 +104,12 @@ private suspend fun ProfileSyncStore.titlesCalled(text: String): List<TitleSumma
     return fromYear.calledExactly(name).ifEmpty { fromYear }
 }
 
-/** The library's titles that [text] finds by name, the best match first, as the app's own search does offline. */
-suspend fun ProfileSyncStore.searchLibrary(text: String): List<TitleSummary> =
-    session.database.searchTitles(text, MAX_FOUND).map { it.summary }
+/**
+ * The library's titles that [text] finds by name, the best match first, as the app's own search does offline. Before it
+ * finds nothing, it waits up to [wait] for sync.
+ */
+suspend fun ProfileSyncStore.searchLibrary(text: String, wait: Duration = Duration.ZERO): List<TitleSummary> =
+    findTitles(text, MAX_FOUND, wait).map { it.summary }
 
 /** What the profile can go on watching, the last watched first: the app's Continue watching. */
 suspend fun ProfileSyncStore.continueWatching(language: String): List<ContinueWatchingItem> =
