@@ -99,30 +99,29 @@ abstract class TvAppTest {
         profiles: DeviceProfiles? = null,
         uiState: UiStateKeeper? = null,
         body: ComposeUiTest.() -> Unit,
-    ) =
-        runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
-            val library = OfflineFirstLibraryRepository(store.session.database)
-            val session = QuaySession("Ada", "https://quay.test", store, library)
-            setContent {
-                QuayTheme {
-                    Surface {
-                        TvRemoteScope(remote, onExit = {}) {
-                            QuayApp(
-                                remember { HomeViewModel(library) },
-                                if (profiles == null) session else session.copy(profiles = profiles),
-                                platform,
-                                applyTheme = false,
-                                uiState = uiState,
-                                windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
-                            )
-                        }
+    ) = runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
+        val library = OfflineFirstLibraryRepository(store.session.database)
+        val session = QuaySession("Ada", "https://quay.test", store, library)
+        setContent {
+            QuayTheme {
+                Surface {
+                    TvRemoteScope(remote, onExit = {}) {
+                        QuayApp(
+                            remember { HomeViewModel(library) },
+                            if (profiles == null) session else session.copy(profiles = profiles),
+                            platform,
+                            applyTheme = false,
+                            uiState = uiState,
+                            windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
+                        )
                     }
                 }
             }
-            waitUntil("Home's button has focus", TIMEOUT_MS) { focusedLabel().startsWith("Continue watching") }
-            waitForIdle()
-            body()
         }
+        waitUntil("Home's button has focus", TIMEOUT_MS) { focusedLabel().startsWith("Continue watching") }
+        waitForIdle()
+        body()
+    }
 
     /** From Home to the page of the title it shows first. */
     internal fun ComposeUiTest.openTitle() {
