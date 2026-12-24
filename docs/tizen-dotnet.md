@@ -2,11 +2,12 @@
 
 Status: **all of Quay's shared code compiles to .NET, and its pages open there:** signing in, profiles, Home, films and series, Search,
 Account and Settings, and the player, all with the TV's remote. The library and the watch progress come through PowerSync, as in the
-other apps. On a Samsung TV with Tizen 9.0 the app has reached the sign-in page and renewed its code against a real server.
+other apps. On a Samsung TV with Tizen 9.0 it runs against a real server: signed in, with a synced library, playing films
+([what it showed](#the-player-on-a-tv)).
 The tests of sync and playback use a fake service and player ([next steps](#next-steps)).
 
 - `client/app/tizen/clrLib/` compiles PowerSync's Kotlin SDK, and Room 3 comes as packages. They run Quay's own `QuayDatabase` and sync it
-  with a fake sync service ([data layer](#powersync-and-room)). They have never met a real one.
+  with a fake sync service ([data layer](#powersync-and-room)). On a TV they sync with a real one.
 - `client/app/tizen/tests/Api/` signs in, browses, uploads progress and follows Quay Connect with Quay's own core/api and
   core/data, against a fake server on the same machine ([results](#what-ci-shows-today)).
 - `client/app/tizen/tests/Screens/` draws the pages into pictures and operates them with the remote's keys
@@ -329,6 +330,23 @@ list. On the TV we tested the window, rendering, key input and keyboard while en
   in front, the player pauses. An Android TV never pauses its sync, because it stays a target for Quay Connect; once this app is one too,
   that has to change here.
 
+**The player on a TV** <a id="the-player-on-a-tv"></a>was tried on a 2024 TV with Tizen 9.0 on 24 December 2026, with a build that also
+had the test port and surround sound. A person in front of it said what it showed and played: the app can't see the video.
+
+- **H.264 with stereo AAC and HEVC** (8 bit, 1080p, 6.8 Mbit/s) play with picture and sound. The HEVC film changed from its 720p to its
+  1080p version without a fault; both are HEVC.
+- **From H.264 to HEVC in one stream the picture freezes.** The server lists that for a film uploaded in HEVC until its converter has
+  made the 720p version HEVC too. In a test clip the old picture stood still while the position ran on for 26 seconds; then the player
+  buffered without end, and reported no error. So the app asks for `?video=hevc` (`TizenPlayer.kt`), and the server then lists one codec
+  only. A film that has only H.264 stays as it is. So does every film on a server that doesn't know the question yet. The price: such a
+  mixed film has no 720p version for a slow connection.
+- **A stream that stands still opens again** where it stood, after 15 seconds of buffering without progress: `PlayerSession` (ui/player)
+  does that on every platform. It doesn't notice a frozen picture while the position runs on.
+- **HDR10 showed no picture.** Two test clips (Main 10, PQ, 1080p and 4K) played with sound, and the position ran on. The cause isn't
+  known; the clips didn't go through Quay's own player page.
+- **A film opens in 5 to 8 seconds.** Much of it is the player's own buffer: with one second of it (`Player.BufferingTime`) a clip opened
+  in 1.9 seconds instead of 4.9. The app doesn't set that yet.
+
 **The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
 player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
 ends; `tests/Host` checks that. `ScreenSaver.cs` then calls `screensaver_reset_timeout` of the TV's `libcapi-screensaver.so` every 30
@@ -594,9 +612,8 @@ files of each run.
 
 ## Next steps
 
-1. **The player on a TV:** H.264 with stereo AAC plays with picture and sound, pauses, seeks and docks. From OK to the picture it took 9
-   to 15 seconds, most of them for opening the stream and seeking to the saved position. HEVC, HDR and changing between the two
-   renditions haven't been tried. One thing to watch for is what the Mac had: on a connection that
+1. **The player on a TV:** what is open there is [HDR and the slow start](#the-player-on-a-tv). One thing to watch for is what the Mac
+   had: on a connection that
    other downloads fill, AVPlayer gave up on the 720p rendition's segments, asked for the original instead and stood still
    ([design.md](design.md), `StreamBandwidth.m`). The TV gets the same two renditions, and its player chooses between them by itself, by
    rules that Samsung doesn't publish. So it may do the same. It says nothing of requests that time out, only that it buffers. After 15

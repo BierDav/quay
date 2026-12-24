@@ -24,6 +24,12 @@ import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.TvPlayerDock
 
+/**
+ * The stream at [url], in one kind of picture: HEVC where the film has it, or else what it has. The server's list may mix HEVC with
+ * H.264 for slow connections. The TV's player changes to such a picture, but the old one stands still while the sound plays on.
+ */
+private fun inOneCodec(url: String): String = url + (if ('?' in url) "&" else "?") + "video=hevc"
+
 /** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
 private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
     override suspend fun open(videoId: String): PlayerStream {
@@ -34,7 +40,12 @@ private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : Pl
         }
         // A package the server still makes grows until it ends; the player shows the whole video's duration.
         val live = if (playback.live == true) playback.durationSeconds ?: 0.0 else null
-        return PlayerStream(playback.streamUrl, playback.positionSeconds, liveDurationSeconds = live)
+        return PlayerStream(
+            inOneCodec(playback.streamUrl),
+            playback.positionSeconds,
+            shareUrl = playback.streamUrl,
+            liveDurationSeconds = live,
+        )
     }
 }
 

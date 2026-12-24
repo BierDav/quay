@@ -474,7 +474,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open https://stream.example.test/film.m3u8") { "asked: ${player.asked}" }
+        check(player.asked.first() == "open https://stream.example.test/film.m3u8?video=hevc") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -536,6 +536,17 @@ private fun playing(tv: Tv) {
             tv.waitFor("full screen after $key") { player.place == full }
             expect(true, player.playing, "plays on after $key")
         }
+    }
+    page(tv, "a film that stands still opens again, and goes on from there", null) {
+        val opened = player.opened
+        player.starves = true
+        val stopped = player.positionMs
+        // The session waits for 15 s of the real clock, in which QEMU draws few frames.
+        for (look in 1..500) if (player.opened == opened) tv.frames(4)
+        player.starves = false
+        expect(opened + 1, player.opened, "streams")
+        tv.waitFor("film that goes on") { player.playing && player.positionMs > stopped }
+        check(player.positionMs < stopped + 60_000) { "It stood at $stopped, and goes on at ${player.positionMs}" }
     }
     page(tv, "Stop closes the player, and the film goes on from there", null) {
         val stopped = player.positionMs
