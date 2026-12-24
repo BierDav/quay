@@ -1,0 +1,43 @@
+# Start-up time and memory of the TV app's library (linux-x64) from two finished runs of tizen-app.yml, in turn on the same machines.
+name: Trial measurements
+on:
+  push:
+    branches: [clr/measure-4b9d5b8e0]
+permissions: { contents: read, actions: read }
+env:
+  GH_TOKEN: ${{ github.token }}
+  # t3/tizen-dotnet at 1012b17b, whose code is that of 6a21bb9a, with build 6 of the patched DotKt.
+  OLD: "51469434408"
+  # clr/trial-4b9d5b8e0 with unmodified upstream main.
+  NEW: "51476761014"
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { machine: [1, 2, 3, 4] }
+    defaults: { run: { shell: bash, working-directory: client/app/tizen } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "6.0.x\n10.0.x" }
+      - run: |
+          gh run download "$OLD" -R "$GITHUB_REPOSITORY" -n library-linux-x64 -D old
+          gh run download "$NEW" -R "$GITHUB_REPOSITORY" -n library-linux-x64 -D new
+          gh run download "$NEW" -R "$GITHUB_REPOSITORY" -n test -D out-test
+          ls -l old new
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
+      - name: Measure
+        run: |
+          for round in 1 2 3; do
+            # The order changes, so that neither always runs on the warmer machine.
+            [ $(((round + ${{ matrix.machine }}) % 2)) = 0 ] && order="old new" || order="new old"
+            for which in $order; do
+              app/test/run.sh linux-x64 $which out-test pictures > log.txt 2>&1 && result=passed || result=failed
+              echo "RUN ${{ matrix.machine }} $round $which $result"
+              awk -v w="$which" '/^== /{part=$2} /start-up:|memory at rest/{sub(/^ +/, ""); print "M " w " " part " " $0}' log.txt
+              [ $result = passed ] || grep -A6 FAIL log.txt | cut -c1-400
+            done
+          done
