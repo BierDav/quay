@@ -182,8 +182,7 @@ class TvWaysTest : TvAppTest() {
             }
         }
         tvTest(WIDTH, DeviceProfiles(listOf(ada), actions)) {
-            pressUntil(Key.DirectionLeft, "Account")
-            press(Key.Enter)
+            openFromRail("Account")
             waitUntil("Account is open", TIMEOUT_MS) { focusedLabel() !in Rail }
             pressUntil(Key.DirectionUp, "Settings")
             press(Key.Enter)
