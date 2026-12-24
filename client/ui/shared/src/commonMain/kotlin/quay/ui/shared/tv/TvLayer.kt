@@ -80,7 +80,7 @@ private class TvLayerElement(private val pages: TvFocusHost, private val layer: 
     override fun hashCode() = 31 * pages.hashCode() + layer.hashCode()
 }
 
-private class TvLayerNode(private val pages: TvFocusHost, layer: TvFocusHost) :
+private class TvLayerNode(private val pages: TvFocusHost, private val layer: TvFocusHost) :
     DelegatingNode(),
     KeyInputModifierNode,
     DrawModifierNode,
@@ -90,6 +90,7 @@ private class TvLayerNode(private val pages: TvFocusHost, layer: TvFocusHost) :
 
     override fun onAttach() {
         ring.watch(target)
+        layer.onOwnFocusChanged = { ring.wake(glide = false) }
         coroutineScope.launch { ring.follow() }
         pages.ownFocus++
         pages.onOwnFocusChanged?.invoke()
