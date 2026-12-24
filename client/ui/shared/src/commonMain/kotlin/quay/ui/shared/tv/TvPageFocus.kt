@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +59,10 @@ internal fun Modifier.tvInitialFocus(enabled: Boolean = true): Modifier {
 }
 
 /** What one page knows about its focus. */
+@Stable
 internal class TvFocusMemory {
     /** Which registered item last had focus; see [tvRememberFocus]. */
-    var last: FocusRequester? = null
+    var last by mutableStateOf<FocusRequester?>(null)
 
     /** Whether a text field has focus; see [tvTextField]. */
     var inTextField = false
