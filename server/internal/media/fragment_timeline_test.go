@@ -15,7 +15,7 @@ func TestFragmentTimelineWithMissingAACPacketDuration(t *testing.T) {
 		{"stream_index":0,"dts":2048,"duration":1024}
 	]}`
 	ranges, err := parseFragmentTrackRanges([]byte(probe))
-	want := fragmentTrackRange{First: 0, End: 3072}
+	want := fragmentTrackRange{First: 0, End: 3072, Packets: 3}
 	if err != nil || len(ranges) != 1 || ranges[1] != want {
 		t.Fatalf("track ranges = %v, %v, want %v", ranges, err, want)
 	}
@@ -33,7 +33,7 @@ func TestFragmentTimelineWithMissingAACPacketDuration(t *testing.T) {
 		{"stream_index":0,"dts":1008},
 		{"stream_index":0,"dts":2009}
 	]}`
-	want = fragmentTrackRange{First: 0, End: 3010}
+	want = fragmentTrackRange{First: 0, End: 3010, Packets: 3}
 	if ranges, err = parseFragmentTrackRanges([]byte(cropped)); err != nil || ranges[1] != want {
 		t.Fatalf("track ranges without a duration = %v, %v, want %v", ranges, err, want)
 	}

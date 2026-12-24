@@ -13,6 +13,36 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimFragmentFallback = `-- name: ClaimFragmentFallback :one
+WITH job AS (
+    SELECT f.video_id FROM video_fragment_fallbacks f JOIN videos v ON v.id = f.video_id
+    WHERE f.segments < f.available AND (f.lease_until IS NULL OR f.lease_until <= now())
+      AND (f.attempts < 3 OR v.state = 'packaging')
+    ORDER BY v.created_at, v.id
+    LIMIT 1 FOR UPDATE OF f SKIP LOCKED
+)
+UPDATE video_fragment_fallbacks f
+SET attempts = f.attempts + 1, lease_id = $1::uuid, lease_until = now() + interval '3 minutes'
+FROM job WHERE f.video_id = job.video_id
+RETURNING f.video_id, f.progress, f.segments, f.available, f.attempts, f.lease_id, f.lease_until
+`
+
+// Oldest upload first. After three failures, a complete upload is claimed once more to finish without the rendition.
+func (q *Queries) ClaimFragmentFallback(ctx context.Context, leaseID uuid.UUID) (VideoFragmentFallback, error) {
+	row := q.db.QueryRow(ctx, claimFragmentFallback, leaseID)
+	var i VideoFragmentFallback
+	err := row.Scan(
+		&i.VideoID,
+		&i.Progress,
+		&i.Segments,
+		&i.Available,
+		&i.Attempts,
+		&i.LeaseID,
+		&i.LeaseUntil,
+	)
+	return i, err
+}
+
 const claimVideo = `-- name: ClaimVideo :one
 WITH job AS (
     SELECT q.id, q.packaging_id AS old_packaging_id FROM videos q
@@ -105,6 +135,63 @@ func (q *Queries) ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimV
 	return i, err
 }
 
+const completeFragmentUpload = `-- name: CompleteFragmentUpload :one
+UPDATE videos SET state = 'packaging', received_bytes = size_bytes, updated_at = statement_timestamp()
+WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage
+`
+
+// Every byte is in, and a worker still makes the rest of the small rendition. Without a lease, ClaimVideo leaves the
+// video alone.
+func (q *Queries) CompleteFragmentUpload(ctx context.Context, id uuid.UUID) (Video, error) {
+	row := q.db.QueryRow(ctx, completeFragmentUpload, id)
+	var i Video
+	err := row.Scan(
+		&i.ID,
+		&i.TitleID,
+		&i.EpisodeID,
+		&i.State,
+		&i.Attempts,
+		&i.LeaseUntil,
+		&i.S3UploadID,
+		&i.FileName,
+		&i.SizeBytes,
+		&i.ReceivedBytes,
+		&i.DurationSeconds,
+		&i.Video,
+		&i.Audio,
+		&i.Subtitles,
+		&i.Error,
+		&i.UploadedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ClientKey,
+		&i.PackagingID,
+		&i.S3Prefix,
+		&i.PackageBytes,
+		&i.Crop,
+		&i.CropCheckedAt,
+		&i.LivePackaging,
+		&i.Storage,
+	)
+	return i, err
+}
+
+const createFragmentFallback = `-- name: CreateFragmentFallback :exec
+INSERT INTO video_fragment_fallbacks (video_id, progress, segments, available)
+VALUES ($1, $2, $3, $3)
+`
+
+type CreateFragmentFallbackParams struct {
+	VideoID  uuid.UUID
+	Progress []byte
+	Segments int32
+}
+
+func (q *Queries) CreateFragmentFallback(ctx context.Context, arg CreateFragmentFallbackParams) error {
+	_, err := q.db.Exec(ctx, createFragmentFallback, arg.VideoID, arg.Progress, arg.Segments)
+	return err
+}
+
 const createFragmentUpload = `-- name: CreateFragmentUpload :exec
 INSERT INTO video_fragment_uploads (video_id) VALUES ($1)
 `
@@ -130,6 +217,25 @@ DELETE FROM videos WHERE id = $1
 func (q *Queries) DeleteVideo(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteVideo, id)
 	return err
+}
+
+const extendFragmentFallbackLease = `-- name: ExtendFragmentFallbackLease :execrows
+UPDATE video_fragment_fallbacks SET lease_until = now() + make_interval(secs => $1::double precision)
+WHERE video_id = $2 AND lease_id = $3::uuid AND lease_until > now()
+`
+
+type ExtendFragmentFallbackLeaseParams struct {
+	LeaseSeconds float64
+	VideoID      uuid.UUID
+	LeaseID      uuid.UUID
+}
+
+func (q *Queries) ExtendFragmentFallbackLease(ctx context.Context, arg ExtendFragmentFallbackLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, extendFragmentFallbackLease, arg.LeaseSeconds, arg.VideoID, arg.LeaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const extendPackagingLease = `-- name: ExtendPackagingLease :execrows
@@ -275,7 +381,7 @@ SET state = 'ready', received_bytes = size_bytes, s3_prefix = $1,
     package_bytes = $2, duration_seconds = $3,
     video = $4, audio = $5, subtitles = $6,
     crop = $7, crop_checked_at = $8, updated_at = now()
-WHERE id = $9 AND state = 'uploading'
+WHERE id = $9 AND state IN ('uploading', 'packaging')
 `
 
 type FinishFragmentUploadParams struct {
@@ -345,6 +451,17 @@ func (q *Queries) FinishPackagedVideo(ctx context.Context, arg FinishPackagedVid
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getFragmentFallback = `-- name: GetFragmentFallback :one
+SELECT progress FROM video_fragment_fallbacks WHERE video_id = $1
+`
+
+func (q *Queries) GetFragmentFallback(ctx context.Context, videoID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getFragmentFallback, videoID)
+	var progress []byte
+	err := row.Scan(&progress)
+	return progress, err
 }
 
 const getFragmentUpload = `-- name: GetFragmentUpload :one
@@ -999,6 +1116,21 @@ func (q *Queries) QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video
 	return i, err
 }
 
+const raiseFragmentFallback = `-- name: RaiseFragmentFallback :exec
+UPDATE video_fragment_fallbacks SET available = $2, attempts = 0 WHERE video_id = $1
+`
+
+type RaiseFragmentFallbackParams struct {
+	VideoID   uuid.UUID
+	Available int32
+}
+
+// New segments also give a rendition that failed another chance.
+func (q *Queries) RaiseFragmentFallback(ctx context.Context, arg RaiseFragmentFallbackParams) error {
+	_, err := q.db.Exec(ctx, raiseFragmentFallback, arg.VideoID, arg.Available)
+	return err
+}
+
 const raiseUploadOffset = `-- name: RaiseUploadOffset :one
 UPDATE videos SET received_bytes = $2, updated_at = statement_timestamp()
 WHERE id = $1 AND state = 'uploading' RETURNING id, title_id, episode_id, state, attempts, lease_until, s3_upload_id, file_name, size_bytes, received_bytes, duration_seconds, video, audio, subtitles, error, uploaded_by, created_at, updated_at, client_key, packaging_id, s3_prefix, package_bytes, crop, crop_checked_at, live_packaging, storage
@@ -1089,6 +1221,25 @@ func (q *Queries) RecordLivePackage(ctx context.Context, arg RecordLivePackagePa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const releaseFragmentFallback = `-- name: ReleaseFragmentFallback :exec
+UPDATE video_fragment_fallbacks
+SET attempts = attempts - CASE WHEN $1::boolean THEN 1 ELSE 0 END, lease_id = NULL,
+    lease_until = CASE WHEN $1::boolean THEN NULL ELSE now() + interval '1 minute' END
+WHERE video_id = $2 AND lease_id = $3::uuid
+`
+
+type ReleaseFragmentFallbackParams struct {
+	Interrupted bool
+	VideoID     uuid.UUID
+	LeaseID     uuid.UUID
+}
+
+// An interrupted attempt does not count. The lease that stays after a failure keeps the next attempt away for a while.
+func (q *Queries) ReleaseFragmentFallback(ctx context.Context, arg ReleaseFragmentFallbackParams) error {
+	_, err := q.db.Exec(ctx, releaseFragmentFallback, arg.Interrupted, arg.VideoID, arg.LeaseID)
+	return err
 }
 
 const releaseLivePackaging = `-- name: ReleaseLivePackaging :execrows
@@ -1210,6 +1361,32 @@ type SaveFragmentCheckpointParams struct {
 func (q *Queries) SaveFragmentCheckpoint(ctx context.Context, arg SaveFragmentCheckpointParams) error {
 	_, err := q.db.Exec(ctx, saveFragmentCheckpoint, arg.VideoID, arg.Checkpoint)
 	return err
+}
+
+const saveFragmentFallback = `-- name: SaveFragmentFallback :execrows
+UPDATE video_fragment_fallbacks
+SET progress = $1, segments = $2, attempts = 0, lease_id = NULL, lease_until = NULL
+WHERE video_id = $3 AND lease_id = $4::uuid
+`
+
+type SaveFragmentFallbackParams struct {
+	Progress []byte
+	Segments int32
+	VideoID  uuid.UUID
+	LeaseID  uuid.UUID
+}
+
+func (q *Queries) SaveFragmentFallback(ctx context.Context, arg SaveFragmentFallbackParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveFragmentFallback,
+		arg.Progress,
+		arg.Segments,
+		arg.VideoID,
+		arg.LeaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveFragmentInitialization = `-- name: SaveFragmentInitialization :exec
