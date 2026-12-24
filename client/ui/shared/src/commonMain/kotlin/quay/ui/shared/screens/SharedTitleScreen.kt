@@ -596,7 +596,9 @@ fun SharedTitleScreen(
                     logoPath = logoPath,
                     listState = listState,
                     hazeState = hazeState,
-                    collapseAfter = 360.dp,
+                    // A TV stops wherever its focused item shows, and with the title beside the rail that can leave the
+                    // back button on top of it: there the header comes before the trailer button reaches it.
+                    collapseAfter = if (wide && LocalTvMode.current) 40.dp else 360.dp,
                 )
                 val backRing = remember { TvRingFrame() }
                 Surface(
