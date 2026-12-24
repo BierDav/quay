@@ -331,8 +331,9 @@ uploader ── POST /v1/uploads (Upload-Length, Upload-Metadata)
 
 ### Master playlist
 
-Players choose a variant by the `BANDWIDTH` and `CODECS` it states, so Quay
-states both itself, from the package's files, whichever way it was made:
+Players choose a variant by the `BANDWIDTH`, `AVERAGE-BANDWIDTH` and `CODECS`
+it states, so Quay states them itself, from the package's files, whichever way
+it was made:
 
 - **`CODECS`** comes from the init segments of the video playlist and of its
   audio group. FFmpeg 5.1 leaves it out for a copied H.264 picture, and hls.js
@@ -347,6 +348,14 @@ states both itself, from the package's files, whichever way it was made:
   picture can have segments of a single frame, which alone came to 74 Mbit/s in
   a film of 5. The full picture always states more than the small rendition,
   since downloads and some players take the highest for the best.
+- **`AVERAGE-BANDWIDTH`** is the average segment bit rate, under the same rule.
+  Once hls.js has two segments buffered, it goes by this one. Without it, a
+  film of 6 Mbit/s with scenes at 17 stayed on 720p even at 25 Mbit/s. On a
+  connection between the two rates, hls.js can now ask for a segment of 8 to
+  10 s with a few seconds buffered, and stall. ExoPlayer goes by the peak
+  alone, as does AVPlayer's limit (`preferredPeakBitRate`). While a worker
+  still makes a package, it states only `BANDWIDTH`, an estimate from the size
+  of the source.
 
 The `all` worker goes once through every ready video, the one played last
 first, and keeps the playlist it measured in `video_masters`, where playback
@@ -354,7 +363,8 @@ looks first. So films packaged before get theirs without a change to their
 package, and an evicted one starts without reading the playlist from Drive. It
 reads only playlists and init segments; the sizes are in the archive's index. A
 video whose files can't be read is tried again after an hour and plays with its
-old playlist meanwhile.
+old playlist meanwhile. One in `video_masters` without an average is checked
+again, as an older server put it there.
 
 ### Thumbnails
 
