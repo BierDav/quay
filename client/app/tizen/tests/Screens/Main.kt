@@ -183,6 +183,13 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         return texts
     }
 
+    /** The names of the icons on the screen. */
+    fun icons(): List<String> {
+        val icons = ArrayList<String>()
+        for (node in nodes()) for (icon in node.config.getOrNull(SemanticsProperties.ContentDescription) ?: emptyList()) icons.add(icon)
+        return icons
+    }
+
     /** The texts of the element the remote is on, and the names of its icons. */
     fun focused(): String {
         val node = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true } ?: return "nothing"
@@ -343,6 +350,8 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Bob", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Start watching")
+        // Only the desktop layout has arrows beside the first picture's dots. A phone's would be far too large on a TV.
+        tv.waitFor("desktop layout") { "Next featured title" in tv.icons() }
         tv.picture("8-home")
     }
     page(tv, "a title opens before it has synced, and Back returns", "Home") {

@@ -97,8 +97,9 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
 
   All `tvs_*` calls come on the GL thread, so they must not wait for the database or the network.
 
-- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`:
-  - `TvHost` scales the window to 960 dp wide (the 10-foot scale), provides a `LocalUriHandler` that opens
+- **TV mode.** This mirrors `client/app/web/.../TvWeb.kt`, except for the size:
+  - `TvHost` lays the window out 1280 dp wide (`TV_WIDTH_DP`), so that every page has its desktop layout. The browser app
+    still has Android TV's 960 dp, which leaves its pages a phone's. It also provides a `LocalUriHandler` that opens
     the TV's browser, and wraps the content in `TvRemoteScope`.
   - `TvRemoteScope` provides `LocalTvMode`, `LocalTvRemote` and the focus root, and registers a
     `NavigationEventInput`. Back (`XF86Back`) calls `TvRemote.back()`, which dispatches through that input.

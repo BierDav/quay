@@ -16,6 +16,7 @@ import androidx.compose.ui.text.platform.Typeface
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import quay.ui.shared.tv.RemoteMediaKey
+import quay.ui.shared.tv.TV_WIDTH_DP
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.rememberGoogleSansFontFamily
@@ -26,9 +27,6 @@ import quay.ui.theme.rememberGoogleSansFontFamily
  * to TvRemote.back(), which TvRemoteScope turns into a NavigationEventInput back event (closing the player, a page,
  * then Home) and calls onExit at the root; the D-pad and OK arrive as ordinary Compose key events.
  */
-
-/** How wide a TV screen is in dp, whatever its pixels: the 10-foot scale of Android TV (960 x 540 dp). */
-private const val TV_WIDTH_DP = 960f
 
 /** The TV's safe area: content keeps this far from the screen's edges, which some TVs still crop. */
 internal val TvWindowInsets = WindowInsets(left = 24.dp, top = 16.dp, right = 24.dp, bottom = 16.dp)
@@ -104,8 +102,8 @@ private fun FallbackFont() {
 }
 
 /**
- * [content] as the TV shows it: [TvRemoteScope] for the remote (LocalTvMode, focus root, Back), drawn at the
- * 10-foot scale. Back at the app's root leaves the app, and links open in the TV's browser.
+ * [content] as the TV shows it: [TvRemoteScope] for the remote (LocalTvMode, focus root, Back), laid out [TV_WIDTH_DP]
+ * wide. Back at the app's root leaves the app, and links open in the TV's browser.
  */
 @Composable
 fun TvHost(tizen: QuayTizenRemote, content: @Composable () -> Unit) {
