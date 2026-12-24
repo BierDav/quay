@@ -603,6 +603,7 @@ fun main(args: Array<String>) {
     val typing = Directory.CreateTempSubdirectory("quay-typing").FullName
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
 
+    homesLibrary()
     if (args.size > 2 && args[2] == "errors") {
         failures(pictures)
         end()
