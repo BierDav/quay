@@ -40,14 +40,14 @@ public class Loop {
         return b.toString();
     }
     static void probe() throws Exception {
-        Object test = System.getProperties().get("quay.test"); Object fr = get(test, "frameRecomposer"); Object rc = get(fr, "recomposer"); Object q = get(get(fr, "frameClock"), "queue");
+        Object test = System.getProperties().get("quay.test"); Object fr = get(test, "frameRecomposer"); Object rc = get(fr, "recomposer"); Object q = get(get(fr, "frameClock"), "queue"); Object inner = get(get(rc, "broadcastFrameClock"), "queue"); System.out.println("PROBE inner clock " + inner);
         Map<String, Integer> why = new TreeMap<>(), who = new HashMap<>();
         Object clock = call(test, "getMainClock"); Object t0 = call(clock, "getCurrentTime"); long r0 = System.currentTimeMillis();
         for (int i = 0; i < 3000; i++) {
             try {
                 String s = "recomposer=" + call(rc, "getHasPendingWork") + " trampoline=" + call(get(fr, "trampolineDispatcher"), "hasImmediateTasks") + " frames=" + call(get(fr, "frameDispatcher"), "hasImmediateTasks") + " awaiters=" + call(get(fr, "frameClock"), "getHasAwaiters") + " layout=" + call(get(test, "scene"), "getHasPendingMeasureOrLayout");
                 why.merge(s, 1, Integer::sum);
-                List<Object> l = new ArrayList<>(); awaiters(q, 0, Collections.newSetFromMap(new IdentityHashMap<>()), l);
+                List<Object> l = new ArrayList<>(); awaiters(q, 0, Collections.newSetFromMap(new IdentityHashMap<>()), l); awaiters(inner, 0, Collections.newSetFromMap(new IdentityHashMap<>()), l);
                 for (Object x : l) who.merge(who(x), 1, Integer::sum);
             } catch (Exception e) { why.merge("race " + e, 1, Integer::sum); }
             Thread.sleep(1);
@@ -96,7 +96,7 @@ public class Loop {
         for (int n = 0; n < times; n++) for (String name : names) {
             now = name; started = System.currentTimeMillis();
             Result r = new JUnitCore().run(Request.method(c, name));
-            long took = System.currentTimeMillis() - started; started = 0; ms.add(took); System.out.println("RUN " + n + " " + name.substring(0, 12) + " " + took); System.out.flush();
+            long took = System.currentTimeMillis() - started; started = 0; ms.add(took); System.out.println("STEPS " + System.getProperties().get("quay.step")); System.out.println("RUN " + n + " " + name.replace(" ", "_") + " " + took); System.out.flush();
             for (Failure f : r.getFailures()) { bad++; System.out.println("FAIL " + name + " after " + took + " ms: " + f.getMessage() + "\n" + f.getTrace().lines().limit(25).reduce("", (x, y) -> x + "\n  " + y)); }
         }
         Collections.sort(ms);
