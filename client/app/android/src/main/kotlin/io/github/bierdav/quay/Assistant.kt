@@ -7,10 +7,11 @@ import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.util.UnstableApi
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import quay.api.generated.models.ConnectPlayback
 import quay.api.generated.models.SendConnectCommandInputBody
@@ -21,10 +22,14 @@ import quay.data.sync.ProfileSyncStore
 import quay.player.PlaybackStatus
 import quay.ui.i18n.LanguageMapping
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.assistant.AskedProfile
 import quay.ui.shared.assistant.TitleChoice
+import quay.ui.shared.assistant.askedFor
 import quay.ui.shared.assistant.chooseTitle
 import quay.ui.shared.assistant.goOnAfter
+import quay.ui.shared.assistant.nameable
 import quay.ui.shared.assistant.searchLibrary
+import quay.ui.shared.assistant.shared
 import quay.ui.shared.assistant.watchedLater
 import quay.ui.shared.connect.ConnectException
 import quay.ui.shared.connect.PlayingNow
@@ -40,6 +45,7 @@ import quay.ui.shared.connect.playingNow
 import quay.ui.shared.connect.shownOn
 import quay.ui.shared.connect.toResume
 import quay.ui.shared.connect.watchPlaces
+import quay.ui.shared.screens.ProfileChoice
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
@@ -54,6 +60,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Quay is mostly in the background then, where Android lets it open no window. So a video for this phone comes back as
  * a [PendingIntent] for the assistant, which is in front, to launch. Another device needs no window here.
+ *
+ * A request is for one of the profiles signed in here ([askedProfile]). If that isn't the open one, it is lent for the
+ * request ([asProfile]), and what the open one shows and plays here goes on.
  */
 @RequiresApi(Build.VERSION_CODES.BAKLAVA)
 @OptIn(UnstableApi::class)
@@ -61,23 +70,29 @@ internal class Assistant(private val app: QuayApplication) {
     private val language get() = LanguageMapping
         .resolve(app.languageSettings.selectedTag.value, Locale.getDefault().toLanguageTag()).contentLanguage
 
-    suspend fun search(query: String): LibrarySearchResult = answer { store ->
-        val found = store.searchLibrary(query, CATCH_UP)
+    suspend fun search(query: String, profile: String?): LibrarySearchResult = answer(profile) { store ->
+        val found = store.searchLibrary(query, store.catchUpTime())
         if (found.isEmpty()) TitleChoice.NoSuchTitle.orThrow(query, language)
         LibrarySearchResult(found.map { it.asLibraryTitle(language) })
     }
 
-    suspend fun play(title: String, season: Int?, episode: Int?, fromStart: Boolean, device: String?): PlaybackStart =
-        answer { store ->
-            // Named first: a device that isn't there says so before anything is looked up.
-            val place = device?.let { placeCalled(it, store) }
-            store.catchUp(CATCH_UP)
-            val choice = store.chooseTitle(title, season, episode, language).orThrow(title, language)
-            val request = if (fromStart) choice.request.copy(startPositionSeconds = 0.0) else choice.request
-            if (place == null) playHere(store, request) else playOn(place, store, request)
-        }
+    suspend fun play(
+        title: String,
+        season: Int?,
+        episode: Int?,
+        fromStart: Boolean,
+        device: String?,
+        profile: String?,
+    ): PlaybackStart = start(profile, device) { store ->
+        // Named first: a device that isn't there says so before anything is looked up.
+        val place = device?.let { placeCalled(it, store) }
+        store.catchUp(store.catchUpTime())
+        val choice = store.chooseTitle(title, season, episode, language).orThrow(title, language)
+        val request = if (fromStart) choice.request.copy(startPositionSeconds = 0.0) else choice.request
+        if (place == null) playHere(store, request) else playOn(place, store, request)
+    }
 
-    suspend fun goOn(device: String?): PlaybackStart = answer { store ->
+    suspend fun goOn(device: String?, profile: String?): PlaybackStart = start(profile, device) { store ->
         val place = device?.let { placeCalled(it, store) }
         when (val current = currentOrNull(store)) {
             null -> goOnWithLast(store, place)
@@ -109,42 +124,49 @@ internal class Assistant(private val app: QuayApplication) {
         place: WatchPlace?,
         finished: PlaybackRequest? = null,
     ): PlaybackStart {
-        store.catchUp(CATCH_UP)
+        store.catchUp(store.catchUpTime())
         val request = store.goOnAfter(finished, language)
             ?: throw AssistantError.NOTHING_TO_CONTINUE.because("Nothing was started that isn't finished.")
         return if (place == null) playHere(store, request) else playOn(place, store, request)
     }
 
-    suspend fun devices(): PlaybackDevices = answer { store ->
-        val connect = onlineConnect(store)
-        val places = app.connect.known().with(connect?.places().orEmpty()).sortedByDescending { it.reachable }
+    suspend fun devices(): PlaybackDevices = app.connect.whileAsked {
+        val profiles = signedIn()
+        val now = coroutineScope { profiles.map { async { it to app.connect.placesNow(it) } }.awaitAll() }.toMap()
+        val phone = app.connect.identity()
         val self = PlaybackDevice(
-            deviceId = app.connect.connectOf(store).identity.id,
-            name = app.connect.connectOf(store).identity.name,
+            deviceId = phone.id,
+            name = phone.name,
             kind = DEVICE_THIS_PHONE,
+            profiles = profiles.map { it.name },
             reachable = true,
-            nowPlaying = app.connect.player()?.title,
+            nowPlaying = openStore()?.let(app.connect::player)?.title,
             whyUnreachable = null,
         )
+        val others = now.mapValues { (profile, places) ->
+            app.connect.known(profile.id).with(places.orEmpty())
+        }.shared()
         PlaybackDevices(
-            listOf(self) + places.map { place ->
+            profiles = profiles.map { PlaybackProfile(it.name, isOpen = it.isOpen(), isDefault = it.default) },
+            devices = listOf(self) + others.map { (place, whose) ->
                 PlaybackDevice(
                     deviceId = place.id,
                     name = place.name,
                     kind = place.kind.asDeviceKind(),
+                    profiles = whose.map { it.name },
                     reachable = place.reachable,
-                    // What a computer casts shows on the television, not on itself.
-                    nowPlaying = place.device?.takeIf { it.casting == place.receiverId }?.playback?.title,
-                    whyUnreachable = if (connect == null) OFFLINE else place.whyUnreachable(),
+                    nowPlaying = place.playback?.title,
+                    whyUnreachable = if (whose.all { now[it] == null }) OFFLINE else place.whyUnreachable(),
                 )
             },
         )
     }
 
-    suspend fun nowPlaying(): NowPlaying = answer { store -> current(store).now(store) }
+    suspend fun nowPlaying(device: String?, profile: String?): NowPlaying =
+        answer(profile, device) { store -> current(store, device).now(store) }
 
-    suspend fun pause(): NowPlaying = answer { store ->
-        val current = current(store)
+    suspend fun pause(device: String?, profile: String?): NowPlaying = answer(profile, device) { store ->
+        val current = current(store, device)
         when (current) {
             is Current.Here -> {
                 current.playback.pause()
@@ -153,11 +175,11 @@ internal class Assistant(private val app: QuayApplication) {
 
             is Current.There -> current.command(store, SendConnectCommandInputBody.Action.PAUSE) { it?.paused != false }
         }
-        current.latest(store).now(store)
+        current.latest(store, device).now(store)
     }
 
-    suspend fun resume(): NowPlaying = answer { store ->
-        val current = current(store, toResume = true)
+    suspend fun resume(device: String?, profile: String?): NowPlaying = answer(profile, device) { store ->
+        val current = current(store, device, toResume = true)
         val plays = when (current) {
             is Current.Here -> current.playback.playOn()
 
@@ -166,18 +188,15 @@ internal class Assistant(private val app: QuayApplication) {
                 true
             }
         }
-        val now = current.latest(store).now(store)
+        val now = current.latest(store, device).now(store)
         if (plays) now else now.copy(state = STATE_READY_TO_OPEN)
     }
 
-    suspend fun stop(): NowPlaying = answer { store ->
-        val current = current(store)
+    suspend fun stop(device: String?, profile: String?): NowPlaying = answer(profile, device) { store ->
+        val current = current(store, device)
         val before = current.now(store)
         val stopped = when (current) {
-            is Current.Here -> {
-                app.connect.closeOpenPlayer()
-                withTimeoutOrNull(STOP_WAIT) { while (app.connect.player() === current.playback) delay(POLL) } != null
-            }
+            is Current.Here -> closeHere(store)
 
             // Offline, this phone no longer hears what plays there, which is not a stop.
             is Current.There ->
@@ -185,32 +204,33 @@ internal class Assistant(private val app: QuayApplication) {
                     app.connect.connectOf(store).online.value
         }
         // A device that says nothing may still play: then its own last report is the answer.
-        if (stopped) before.copy(state = STATE_STOPPED, openPlayer = null) else current.latest(store).now(store)
+        if (stopped) before.copy(state = STATE_STOPPED, openPlayer = null) else current.latest(store, device).now(store)
     }
 
-    suspend fun seek(positionSeconds: Int?, offsetSeconds: Int?): NowPlaying = answer { store ->
-        if ((positionSeconds == null) == (offsetSeconds == null)) {
-            throw AssistantError.INVALID_POSITION.because("Give either positionSeconds or offsetSeconds.")
-        }
-        val current = current(store)
-        val now = current.now(store)
-        val target = (positionSeconds ?: (now.positionSeconds + (offsetSeconds ?: 0)))
-            .coerceIn(0, now.durationSeconds ?: Int.MAX_VALUE)
-        when (current) {
-            is Current.Here -> {
-                current.playback.seekTo(target * MILLIS)
-                // The player says where it stands once it has the video there.
-                current.now(store).copy(positionSeconds = target)
+    suspend fun seek(positionSeconds: Int?, offsetSeconds: Int?, device: String?, profile: String?): NowPlaying =
+        answer(profile, device) { store ->
+            if ((positionSeconds == null) == (offsetSeconds == null)) {
+                throw AssistantError.INVALID_POSITION.because("Give either positionSeconds or offsetSeconds.")
             }
-
-            is Current.There -> {
-                current.command(store, SendConnectCommandInputBody.Action.SEEK, target.toDouble()) {
-                    it == null || abs(it.positionSeconds - target) <= SEEK_SLACK_SECONDS
+            val current = current(store, device)
+            val now = current.now(store)
+            val target = (positionSeconds ?: (now.positionSeconds + (offsetSeconds ?: 0)))
+                .coerceIn(0, now.durationSeconds ?: Int.MAX_VALUE)
+            when (current) {
+                is Current.Here -> {
+                    current.playback.seekTo(target * MILLIS)
+                    // The player says where it stands once it has the video there.
+                    current.now(store).copy(positionSeconds = target)
                 }
-                current.latest(store).now(store)
+
+                is Current.There -> {
+                    current.command(store, SendConnectCommandInputBody.Action.SEEK, target.toDouble()) {
+                        it == null || abs(it.positionSeconds - target) <= SEEK_SLACK_SECONDS
+                    }
+                    current.latest(store, device).now(store)
+                }
             }
         }
-    }
 
     // What plays now, on this phone or elsewhere.
 
@@ -223,23 +243,50 @@ internal class Assistant(private val app: QuayApplication) {
         class There(val playing: RemotePlayback, override val finished: Boolean) : Current
     }
 
-    /** What plays or is paused now, or the error that says why there is nothing to control. */
-    private suspend fun current(store: ProfileSyncStore, toResume: Boolean = false): Current =
-        currentOrNull(store, toResume) ?: throw if (app.connect.connectOf(store).online.value) {
-            AssistantError.NOTHING_PLAYING.because("Nothing plays or is paused on any device.")
-        } else {
-            AssistantError.SERVER_UNREACHABLE.because(
-                "Nothing plays on this phone, and what other devices play is unknown: $OFFLINE",
-            )
+    /**
+     * What the profile plays or has paused now, on the [device] named or, without one, on any; or the error that says
+     * why there is nothing to control.
+     */
+    private suspend fun current(store: ProfileSyncStore, device: String?, toResume: Boolean = false): Current {
+        val place = device?.let { placeCalled(it, store) }
+        val connect = app.connect.connectOf(store)
+        val current = when {
+            device == null -> currentOrNull(store, toResume)
+
+            place == null -> app.connect.player(store)?.let { Current.Here(it, finished = false) }
+
+            else -> (place.device ?: place.deviceOrThrow()).takeIf { place.playback != null }
+                ?.let(connect::remoteOf)?.let { Current.There(it, finished = false) }
         }
+        return current ?: throw when {
+            device != null ->
+                AssistantError.NOTHING_PLAYING
+                    .because("Nothing plays or is paused on ${place?.name ?: "this phone"}.")
+
+            connect.online.value ->
+                AssistantError.NOTHING_PLAYING
+                    .because("Nothing plays or is paused on any device." + othersThan(store))
+
+            else ->
+                AssistantError.SERVER_UNREACHABLE
+                    .because("Nothing plays on this phone, and what other devices play is unknown: $OFFLINE")
+        }
+    }
+
+    /** That only the profile of [store] was looked at, if there are others: what they play is not touched unasked. */
+    private fun othersThan(store: ProfileSyncStore): String {
+        val others = profiles().filter { it.id != store.profileId.value }.ifEmpty { return "" }
+        return " This is about ${nameOf(store)}'s profile. For what another one plays, give that profile: " +
+            "${others.joinToString { it.name }}."
+    }
 
     private suspend fun currentOrNull(store: ProfileSyncStore, toResume: Boolean = false): Current? {
-        val here = app.connect.player()
+        val here = app.connect.player(store)
         // In view, Quay has been running and would have heard if another device had taken over.
-        val inView = app.connect.playerInView()
+        val inView = here != null && app.connect.playerInView()
         val wait = if (inView) Duration.ZERO else ONLINE_WAIT
         val now = app.connect.connectOf(store).playingNow(here?.status, inView, wait) { there ->
-            store.catchUp(CATCH_UP)
+            store.catchUp(store.catchUpTime())
             here != null && store.watchedLater(here.asRequest(), there.asRequest())
         }
         return when (val current = if (toResume) now?.toResume(here?.status) else now) {
@@ -250,13 +297,13 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     /** The same player after a command, or what the other device says by now. */
-    private suspend fun Current.latest(store: ProfileSyncStore): Current = when (this) {
+    private suspend fun Current.latest(store: ProfileSyncStore, device: String?): Current = when (this) {
         is Current.Here -> this
 
         is Current.There -> {
             val connect = app.connect.connectOf(store)
             connect.devices.value.firstOrNull { it.id == playing.device.id }?.let(connect::remoteOf)
-                ?.let { Current.There(it, finished) } ?: current(store)
+                ?.let { Current.There(it, finished) } ?: current(store, device)
         }
     }
 
@@ -273,6 +320,7 @@ internal class Assistant(private val app: QuayApplication) {
                 positionSeconds = (status.positionMs / MILLIS).toInt(),
                 durationSeconds = (status.durationMs / MILLIS).toInt().takeIf { it > 0 },
                 device = hereName(store),
+                profile = nameOf(store),
                 onThisPhone = true,
                 openPlayer = reopenPlayer(),
             )
@@ -290,6 +338,7 @@ internal class Assistant(private val app: QuayApplication) {
                 positionSeconds = playing.positionSeconds.toInt(),
                 durationSeconds = playback.durationSeconds.toInt().takeIf { it > 0 },
                 device = playing.device.shownOn(),
+                profile = nameOf(store),
                 onThisPhone = false,
                 openPlayer = null,
             )
@@ -310,14 +359,17 @@ internal class Assistant(private val app: QuayApplication) {
 
     // Playing on this phone.
 
-    /** Has [request] ready for the assistant to open, or plays on if the player in view already has that video. */
+    /**
+     * Has [request] ready for the assistant to open, or plays on if the player in view already has that video. For a
+     * profile that isn't open, [start] opens it before the assistant gets the answer.
+     */
     private suspend fun playHere(store: ProfileSyncStore, request: PlaybackRequest): PlaybackStart {
-        val open = app.connect.player()?.takeIf { it.slot.videoId == request.videoId }
+        val open = app.connect.player(store)?.takeIf { it.slot.videoId == request.videoId }
         if (open != null) {
             request.startPositionSeconds?.let { open.seekTo((it * MILLIS).toLong()) }
             return resumeHere(store, open)
         }
-        return started(store, request, START_READY_TO_OPEN, place = null, openPlayer = openPlayer(request))
+        return started(store, request, START_READY_TO_OPEN, place = null, openPlayer = openPlayer(store, request))
     }
 
     private suspend fun resumeHere(store: ProfileSyncStore, playback: PhonePlayback): PlaybackStart {
@@ -347,10 +399,18 @@ internal class Assistant(private val app: QuayApplication) {
      * as when it was opened there. Quay builds the whole intent and nobody can change it; each is its own, so a later
      * one doesn't rewrite what an earlier answer opens.
      */
-    private fun openPlayer(request: PlaybackRequest): PendingIntent? = app.connect.playerIntent(request)?.let {
+    private fun openPlayer(store: ProfileSyncStore, request: PlaybackRequest): PendingIntent {
         val pages = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        pending(pages, PhonePlaybackActivity.replacingOpen(it))
+        val player = app.connect.playerIntent(store.profileId.value, request)
+        return pending(pages, PhonePlaybackActivity.replacingOpen(player))
+    }
+
+    /** Closes this phone's player, which saves where it stands; whether it is gone. */
+    private suspend fun closeHere(store: ProfileSyncStore): Boolean {
+        val playback = app.connect.player(store) ?: return true
+        app.connect.closeOpenPlayer()
+        return withTimeoutOrNull(STOP_WAIT) { while (app.connect.player(store) === playback) delay(POLL) } != null
     }
 
     /** Brings the open player to the front and plays on. */
@@ -422,8 +482,9 @@ internal class Assistant(private val app: QuayApplication) {
             RemoteStart.ASKED -> START_REQUESTED
 
             RemoteStart.CODE_NEEDED -> throw AssistantError.CODE_NEEDED.because(
-                "${place.name} shows a code, as it does the first time. Open Quay on this phone and enter it there " +
-                    "within three minutes; then ${request.title} plays.",
+                "${place.name} shows a code, as it does the first time. Open Quay on this phone" +
+                    (if (store === openStore()) "" else ", switch to ${nameOf(store)}") +
+                    " and enter it there within three minutes; then ${request.title} plays.",
             )
 
             RemoteStart.GONE -> throw AssistantError.DEVICE_UNREACHABLE.because(
@@ -441,13 +502,18 @@ internal class Assistant(private val app: QuayApplication) {
 
     /** The place called [text]; null for this phone. */
     private suspend fun placeCalled(text: String, store: ProfileSyncStore): WatchPlace? {
-        val identity = app.connect.connectOf(store).identity
-        val tablet = app.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH_DP
-        val others = app.connect.known().places.map { it.name }
-        if (text.trim() == identity.id || meansThisDevice(text, identity.name, tablet, others)) return null
+        if (isThisPhone(text)) return null
         val connect = onlineConnect(store)
             ?: throw AssistantError.SERVER_UNREACHABLE.because("Other devices can't be reached. $OFFLINE")
-        return app.connect.known().with(connect.places()).oneCalled(text)
+        return app.connect.known(store.profileId.value).with(connect.places()).oneCalled(text)
+    }
+
+    /** Whether [text] means this phone, and no other device that any profile here knows. */
+    private fun isThisPhone(text: String): Boolean {
+        val identity = app.connect.identity()
+        val tablet = app.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH_DP
+        val others = app.phoneAuth.profiles.value.flatMap { app.connect.known(it.id).places }.map { it.name }
+        return text.trim() == identity.id || meansThisDevice(text, identity.name, tablet, others)
     }
 
     /** Where [playing] shows, as a place to play the next thing on. */
@@ -500,6 +566,7 @@ internal class Assistant(private val app: QuayApplication) {
             episode = episode?.episodeNumber,
             startsAtSeconds = (request.startPositionSeconds ?: store.leftOffAt(request)).toInt(),
             device = place ?: hereName(store),
+            profile = nameOf(store),
             onThisPhone = place == null,
             openPlayer = openPlayer,
         )
@@ -539,26 +606,100 @@ internal class Assistant(private val app: QuayApplication) {
         startPositionSeconds = positionSeconds,
     )
 
+    // Whose request it is.
+
     /**
-     * Runs [block] for the open profile, on the main thread, where the player lives, with sync and Connect running
-     * meanwhile. Quay may have been started for this call alone, so it waits for the profile to open.
+     * Runs [block] for the profile the request is for ([askedProfile]), on the main thread, where the player lives,
+     * with sync and Connect running meanwhile.
      */
-    private suspend fun <T> answer(block: suspend (ProfileSyncStore) -> T): T = withContext(Dispatchers.Main) {
-        app.connect.whileAsked {
-            val state = withTimeoutOrNull(OPEN_WAIT) { app.phoneAuth.state.first { it != PhoneAuthState.Starting } }
-            when (state) {
-                is PhoneAuthState.SignedIn -> block(state.store)
+    private suspend fun <T : Any> answer(
+        named: String?,
+        device: String? = null,
+        block: suspend (ProfileSyncStore) -> T,
+    ): T = app.connect.whileAsked { asProfile(askedProfile(named, device), block) }
 
-                is PhoneAuthState.ChoosingProfile -> throw AssistantError.PROFILE_NOT_CHOSEN.because(
-                    "Several people use Quay on this phone. Open Quay and pick who is watching.",
+    /** [answer], for what may come to play on this phone, where only the open profile can: then its profile opens. */
+    private suspend fun start(
+        named: String?,
+        device: String?,
+        block: suspend (ProfileSyncStore) -> PlaybackStart,
+    ): PlaybackStart = app.connect.whileAsked {
+        val profile = askedProfile(named, device)
+        asProfile(profile, block).also { if (it.onThisPhone) openHere(profile, asked = named != null) }
+    }
+
+    /** The profiles signed in here. Quay may have been started for this call alone, so it waits for them to load. */
+    private suspend fun signedIn(): List<ProfileChoice> {
+        withTimeoutOrNull(OPEN_WAIT) { app.phoneAuth.state.first { it != PhoneAuthState.Starting } }
+            ?: throw AssistantError.STILL_STARTING.because("Quay is still starting. Try again in a moment.")
+        return profiles()
+            .ifEmpty { throw AssistantError.NOT_SIGNED_IN.because("Nobody is signed in. Open Quay and sign in.") }
+    }
+
+    private fun openStore(): ProfileSyncStore? = (app.phoneAuth.state.value as? PhoneAuthState.SignedIn)?.store
+
+    private fun ProfileChoice.isOpen() = openStore()?.profileId?.value == id
+
+    private fun profiles() = app.phoneAuth.profiles.value.nameable()
+
+    private fun nameOf(store: ProfileSyncStore): String =
+        profiles().firstOrNull { it.id == store.profileId.value }?.name.orEmpty()
+
+    /** The profile [named], or the one that the [device] named or what is open here says; see [askedFor]. */
+    private suspend fun askedProfile(named: String?, device: String?): ProfileChoice {
+        val profiles = signedIn()
+        val elsewhere = device?.takeUnless(::isThisPhone)
+        var online = false
+        val asked = profiles.askedFor(named, elsewhere, openStore()?.profileId?.value) { profile ->
+            val now = app.connect.placesNow(profile)
+            if (now != null) online = true
+            app.connect.known(profile.id).with(now.orEmpty())
+        }
+        if (asked is AskedProfile.NoSuchDevice && !online) {
+            throw AssistantError.SERVER_UNREACHABLE.because("Other devices can't be reached. $OFFLINE")
+        }
+        return asked.orThrow(named ?: device.orEmpty(), profiles)
+    }
+
+    /** Runs [block] for [profile]: as it is open here, or else lent for this alone. */
+    private suspend fun <T : Any> asProfile(profile: ProfileChoice, block: suspend (ProfileSyncStore) -> T): T {
+        openStore()?.takeIf { it.profileId.value == profile.id }?.let { return block(it) }
+        return app.phoneAuth.lend(profile) { store -> app.connect.lent(store) { block(store) } }
+            ?: throw AssistantError.STILL_STARTING.because(
+                "Quay is just opening or closing ${profile.name}'s profile. Try again in a moment.",
+            )
+    }
+
+    /**
+     * Opens [profile] in Quay for the player in the answer. What someone else watches on this phone closes for it only
+     * if the profile was [asked] for by name.
+     */
+    private suspend fun openHere(profile: ProfileChoice, asked: Boolean) {
+        if (profile.isOpen()) return
+        val open = openStore()
+        val playing = open?.let(app.connect::player)
+        if (open != null && playing != null) {
+            if (!asked) {
+                throw AssistantError.PLAYING_FOR_ANOTHER.because(
+                    "${nameOf(open)} has ${playing.title} open on this phone. Ask whether to close it. To play as " +
+                        "${profile.name} instead, give that profile.",
                 )
-
-                null -> throw AssistantError.STILL_STARTING.because("Quay is still starting. Try again in a moment.")
-
-                else -> throw AssistantError.NOT_SIGNED_IN.because("Nobody is signed in. Open Quay and sign in.")
             }
+            closeHere(open)
+        }
+        app.phoneAuth.choose(profile)
+        if (!profile.isOpen()) {
+            throw AssistantError.PROFILE_NOT_CHOSEN.because(
+                "Quay could not open ${profile.name}'s profile on this phone. Open Quay and pick it there.",
+            )
         }
     }
+
+    /**
+     * How long to wait for what was watched elsewhere. A profile that isn't open may not have synced for weeks, and
+     * its history decides what plays.
+     */
+    private fun ProfileSyncStore.catchUpTime(): Duration = if (this === openStore()) CATCH_UP else LENT_CATCH_UP
 
     private companion object {
         const val OFFLINE = "This phone has no connection to the Quay server."
@@ -571,6 +712,7 @@ internal class Assistant(private val app: QuayApplication) {
 
         /** How long to wait for what was watched on other devices; without it, what this phone knows counts. */
         val CATCH_UP = 3.seconds
+        val LENT_CATCH_UP = 10.seconds
         val ONLINE_WAIT = 5.seconds
 
         /** How long another device may take to say that it plays: a television first opens its player. */

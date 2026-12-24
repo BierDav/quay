@@ -8,6 +8,7 @@ import com.powersync.connectors.PowerSyncCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -25,6 +26,7 @@ import quay.data.di.ActiveProfileHost
 import quay.data.di.QuaySessionConfig
 import quay.data.download.StreamUrl
 import quay.data.model.ProfileId
+import quay.data.profiles.ProfileLoans
 import quay.data.profiles.SavedProfile
 import quay.data.profiles.SavedProfiles
 import quay.data.profiles.refreshAvatars
@@ -56,8 +58,9 @@ internal sealed interface PhoneAuthState {
 
 /**
  * The phone's or TV's sign-in: the profiles signed in on it, each with the session its own sign-in gave it, and the
- * one open now. With several and no default among them, it asks at every start which one to open. Only the one open
- * reaches the server, with its own token, so one profile never sees another's data.
+ * one open now. With several and no default among them, it asks at every start which one to open. The one open reaches
+ * the server, and another one only while an assistant's request for it runs ([lend], [askAs]). Each does with its own
+ * token and database, so one profile never sees another's data.
  */
 internal class PhoneAuth(
     private val app: Application,
@@ -73,6 +76,7 @@ internal class PhoneAuth(
     /** The profiles signed in here, the open one among them. */
     val profiles = mutableProfiles.asStateFlow()
     private var currentSession: SavedProfile? = null
+    private val loans = ProfileLoans()
 
     suspend fun start() = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -322,6 +326,7 @@ internal class PhoneAuth(
                 else -> return@withLock
             }
             mutableState.value = recover(failed) {
+                loans.end(session.profileId)
                 withApi(session.server, session.token) { client ->
                     val response = client.auth.revokeSession()
                     if (!response.success && response.status != 401) throw IOException("Session revocation failed")
@@ -369,15 +374,50 @@ internal class PhoneAuth(
         }
 
     /**
-     * Calls the server as [profile], which must be the profile open now: whatever another profile left running gets
-     * no answer with this one's session.
+     * Calls the server as [profile], which must be the profile open now or the one lent ([lend]): whatever another
+     * profile left running gets no answer with this one's session.
      */
     internal suspend fun <T> withSignedInApi(profile: String, block: suspend (QuayApiClient) -> T): T =
         withContext(Dispatchers.IO) {
-            val session = mutex.withLock { currentSession } ?: throw IOException("Sign in to Quay first.")
-            if (session.profileId != profile) throw IOException("Another profile is open now.")
+            val sessions = mutex.withLock { listOfNotNull(currentSession, loans.lent) }
+            if (sessions.isEmpty()) throw IOException("Sign in to Quay first.")
+            val session = sessions.firstOrNull { it.profileId == profile }
+                ?: throw IOException("Another profile is open now.")
             withApi(session.server, session.token, block)
         }
+
+    /** Asks the server one thing as [choice], a profile signed in here, open or not. */
+    suspend fun <T> askAs(choice: ProfileChoice, block: suspend (QuayApiClient) -> T): T = withContext(Dispatchers.IO) {
+        val session = mutex.withLock { loadProfiles() }.find(choice.server, choice.id)
+            ?: throw IOException("This profile is not signed in.")
+        withApi(session.server, session.token, block)
+    }
+
+    /**
+     * Runs [block] for [choice], a profile signed in here that isn't open, on its own database and with its own
+     * session. The open profile goes on beside it, and what [block] opened closes with it. Null if that profile is
+     * being opened or signed out here: that goes first, and stops [block].
+     */
+    suspend fun <T : Any> lend(choice: ProfileChoice, block: suspend (ProfileSyncStore) -> T): T? {
+        val session = withContext(Dispatchers.IO) { mutex.withLock { loadProfiles() } }.find(choice.server, choice.id)
+            ?: return null
+        return loans.lend(session) {
+            // Whoever opens or signs it out from here on ends the loan first ([connect], [signOut]).
+            val free = withContext(Dispatchers.IO) {
+                mutex.withLock {
+                    currentSession?.profileId != session.profileId &&
+                        loadProfiles().find(choice.server, choice.id)?.token == session.token
+                }
+            }
+            if (!free) return@lend null
+            val lent = ActiveProfileHost()
+            try {
+                block(withContext(Dispatchers.IO) { lent.connectSession(driver, config(session)) })
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { lent.close() }
+            }
+        }
+    }
 
     /** What shows when [only] couldn't open at startup: the picker, if there are others to open instead. */
     private fun notOpened(profiles: SavedProfiles, only: SavedProfile): PhoneAuthState = if (profiles.profiles.size >
@@ -429,26 +469,27 @@ internal class PhoneAuth(
     }
 
     private suspend fun connect(session: SavedProfile): PhoneAuthState.SignedIn {
-        val store = host.connectSession(
-            driver,
-            QuaySessionConfig(
-                serverBaseUrl = session.server,
-                profileId = ProfileId(session.profileId),
-                accessTokenProvider = { session.token },
-                syncEndpointProvider = {
-                    withApi(session.server, session.token) { client ->
-                        val response = client.auth.issueSyncToken()
-                        if (!response.success) throw IOException("Could not obtain sync credentials")
-                        val credentials = response.body()
-                        PowerSyncCredentials(endpoint = credentials.endpoint, token = credentials.token)
-                    }
-                },
-                storeOptions = ProfileSyncStoreOptions(dbDirectory = app.noBackupFilesDir.path),
-            ),
-        )
+        loans.end(session.profileId)
+        val store = host.connectSession(driver, config(session))
         currentSession = session
         return PhoneAuthState.SignedIn(session.name, session.server, store)
     }
+
+    /** [session]'s own database, server and token. */
+    private fun config(session: SavedProfile) = QuaySessionConfig(
+        serverBaseUrl = session.server,
+        profileId = ProfileId(session.profileId),
+        accessTokenProvider = { session.token },
+        syncEndpointProvider = {
+            withApi(session.server, session.token) { client ->
+                val response = client.auth.issueSyncToken()
+                if (!response.success) throw IOException("Could not obtain sync credentials")
+                val credentials = response.body()
+                PowerSyncCredentials(endpoint = credentials.endpoint, token = credentials.token)
+            }
+        },
+        storeOptions = ProfileSyncStoreOptions(dbDirectory = app.noBackupFilesDir.path),
+    )
 
     /** The profiles signed in here; the one session kept before there could be several becomes the first. */
     private fun loadProfiles(): SavedProfiles {
