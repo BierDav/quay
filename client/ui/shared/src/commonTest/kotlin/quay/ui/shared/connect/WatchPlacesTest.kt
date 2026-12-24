@@ -185,7 +185,7 @@ class WatchPlacesTest {
         val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, backgroundScope)
         connect.start()
 
-        val now = async { connect.playingNow(here = null, wait = 5.seconds) }
+        val now = async { connect.playingNow(here = null, inView = false, wait = 5.seconds) }
         advanceTimeBy(1.seconds)
         assertFalse(now.isCompleted, "it can't know yet")
         server.events.trySend(ConnectEvent.Online)
@@ -199,22 +199,22 @@ class WatchPlacesTest {
     @Test
     fun `what cannot be asked in time is not waited for any longer`() = runTest {
         val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, backgroundScope)
-        assertEquals(null, connect.playingNow(here = null, wait = 5.seconds))
-        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, wait = 5.seconds))
+        assertEquals(null, connect.playingNow(here = null, inView = false, wait = 5.seconds))
+        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, inView = false, wait = 5.seconds))
     }
 
     @Test
     fun `what played to its end is finished, here and elsewhere`() = runTest {
         val ended = PlaybackStatus(PlaybackPhase.ENDED, playWhenReady = true, 6_180_000, 6_180_000)
         val connect = connect(PHONE, BEDROOM)
-        assertEquals(PlayingNow.Here(finished = true), connect.playingNow(ended, 5.seconds))
-        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, 5.seconds))
+        assertEquals(PlayingNow.Here(finished = true), connect.playingNow(ended, inView = true, 5.seconds))
+        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, inView = true, 5.seconds))
 
         val credits = playback(paused = true).copy(positionSeconds = 6100.0)
         list(BEDROOM.copy(active = true, playback = credits), PHONE)
-        assertEquals(false, connect.playingNow(null, 5.seconds)?.finished)
+        assertEquals(false, connect.playingNow(null, inView = false, 5.seconds)?.finished)
         list(BEDROOM.copy(active = true, playback = credits.copy(positionSeconds = 6179.8)), PHONE)
-        assertEquals(true, connect.playingNow(null, 5.seconds)?.finished)
+        assertEquals(true, connect.playingNow(null, inView = false, 5.seconds)?.finished)
     }
 
     @Test
@@ -229,12 +229,15 @@ class WatchPlacesTest {
         list(BEDROOM.copy(active = true, playback = playback()), PHONE)
         assertTrue(connect.waitingForPlayback.value)
 
-        val there = assertIs<PlayingNow.There>(connect.playingNow(paused, 5.seconds))
+        suspend fun now(here: PlaybackStatus, inView: Boolean) = connect.playingNow(here, inView, 5.seconds)
+        val there = assertIs<PlayingNow.There>(now(paused, inView = true))
         assertEquals("tv", there.playing.device.id)
-        assertIs<PlayingNow.Here>(connect.playingNow(paused.copy(playWhenReady = true), 5.seconds), "it plays here")
+        assertIs<PlayingNow.Here>(now(paused.copy(playWhenReady = true), inView = false), "it plays here")
 
+        // Both stand still: the one the viewer looks at is meant, or else the one the server knows of.
         list(BEDROOM.copy(active = true, playback = playback(paused = true)), PHONE)
-        assertIs<PlayingNow.Here>(connect.playingNow(paused, 5.seconds), "both stand still")
+        assertIs<PlayingNow.Here>(now(paused, inView = true), "in view")
+        assertIs<PlayingNow.There>(now(paused, inView = false), "out of view")
     }
 
     private fun place(connect: QuayConnect, id: String) =

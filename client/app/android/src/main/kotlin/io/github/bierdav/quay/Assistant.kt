@@ -234,8 +234,9 @@ internal class Assistant(private val app: QuayApplication) {
     private suspend fun currentOrNull(store: ProfileSyncStore): Current? {
         val here = app.connect.player()
         // In view, Quay has been running and would have heard if another device had taken over.
-        val wait = if (here != null && app.connect.playerInView()) Duration.ZERO else ONLINE_WAIT
-        return when (val now = app.connect.connectOf(store).playingNow(here?.status, wait)) {
+        val inView = app.connect.playerInView()
+        val wait = if (inView) Duration.ZERO else ONLINE_WAIT
+        return when (val now = app.connect.connectOf(store).playingNow(here?.status, inView, wait)) {
             is PlayingNow.Here -> here?.let { Current.Here(it, now.finished) }
             is PlayingNow.There -> Current.There(now.playing, now.finished)
             null -> null

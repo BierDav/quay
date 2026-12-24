@@ -1,7 +1,6 @@
 package quay.ui.shared.assistant
 
 import kotlinx.coroutines.flow.first
-import quay.data.model.EpisodeId
 import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
@@ -75,15 +74,19 @@ private suspend fun ProfileSyncStore.chooseEpisode(
     if (season == null && episode != null && seasons.size > 1) return TitleChoice.SeasonNeeded(show, seasons)
     if (asked.isEmpty() && episodes.isNotEmpty()) return TitleChoice.NoSuchEpisode(show, seasons)
     // A season watched to its end starts over, where the app would offer its last episode again.
-    val startOver = season != null && episode == null && watched(show.id).containsAll(asked.map { it.id })
+    val startOver = season != null && episode == null && watchedToTheEnd(show.id, asked)
     val offered = if (startOver) asked.filter { it.videoId != null }.take(1) else asked
     val request = resolveShowPlayback(this, show.id.value, show.called(language), offered)
         ?.let { if (startOver) it.copy(startPositionSeconds = 0.0) else it }
     return show.ready(asked.firstOrNull { it.id.value == request?.episodeId }, request)
 }
 
-private suspend fun ProfileSyncStore.watched(show: TitleId): Set<EpisodeId?> =
-    session.database.read { progress().ofTitle(profileId, show) }.filter { it.watched }.map { it.episodeId }.toSet()
+/** Whether the last playable of [episodes] was watched, and after all the others: watched again, they stay watched. */
+private suspend fun ProfileSyncStore.watchedToTheEnd(show: TitleId, episodes: List<ShowEpisode>): Boolean {
+    val latest = session.database.read { progress().ofTitle(profileId, show) }
+        .filter { row -> episodes.any { it.id == row.episodeId } }.maxByOrNull { it.updatedAt }
+    return latest?.watched == true && latest.episodeId == episodes.lastOrNull { it.videoId != null }?.id
+}
 
 private fun TitleSummary.called(language: String) = name.resolve(language, originalTitle)
 
