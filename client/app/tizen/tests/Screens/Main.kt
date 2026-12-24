@@ -424,6 +424,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("focus on Watch now") { "Watch now" in tv.focused() }
         tv.picture("11-film")
     }
+    reviews(tv)
     playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
         openSeries(tv)
@@ -459,6 +460,25 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("19-category")
         tv.back()
         tv.goTo("Im Trend", down)
+    }
+}
+
+/** What others wrote about the film whose page is open. */
+private fun reviews(tv: Tv) {
+    page(tv, "a review opens from the film's page, scrolls, and Back returns to its card", null) {
+        tv.goTo("Noel Winter", listOf(Key.DirectionDown))
+        check("Noel Winter" in tv.focused() && "Dec 24, 2023" in tv.focused() && "8.5/10" in tv.focused()) { "The card: ${tv.focused()}" }
+        tv.picture("11-reviews")
+        tv.press(Key.Enter)
+        tv.waitForText("Scan to read it on TMDB")
+        tv.waitFor("focus on the text") { "The end of it." in tv.focused() }
+        tv.picture("11-review-open")
+        for (i in 1..3) tv.press(Key.DirectionDown)
+        tv.picture("11-review-scrolled")
+        tv.back()
+        tv.waitForNo("Scan to read it on TMDB")
+        tv.waitFor("focus on the card") { "Noel Winter" in tv.focused() }
+        tv.goTo("Watch now", listOf(Key.DirectionUp))
     }
 }
 
