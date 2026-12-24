@@ -56,7 +56,7 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     if (polls != quay.RequestCount("pollPairing"))
     {
         polls = quay.RequestCount("pollPairing");
-        File.WriteAllText(Path.Combine(folder, "pairing.txt"), quay.Last("startPairing", "body", ""));
+        Write("pairing.txt", quay.Last("startPairing", "body", ""));
         Write("polls.txt", $"{polls}");
     }
     if (uploads != quay.RequestCount("uploadSyncTransaction"))
