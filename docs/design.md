@@ -561,9 +561,10 @@ stream opens again. A chosen resolution stays on a slow connection too: the
 video then waits for it.
 
 - **Android and Android TV** hold Media3 to the track. The stream cache then
-  fetches only that picture ahead. The full picture of some older packages
-  states no `CODECS`, for which Media3 would leave it out;
-  `SurroundPlaylistParserFactory` gives it those of the smaller one.
+  fetches only that picture ahead. Where the full picture still states no
+  `CODECS` ([Master playlist](#master-playlist)), as in an older download,
+  Media3 would leave it out; `SurroundPlaylistParserFactory` gives it those
+  of the smaller one.
 - **Browsers and Samsung TVs** hold hls.js to the level, also after a failed
   request. The player's `<video>` isn't on the page, and Chrome doesn't wait
   for the picture of such a one while it has sound; `surround.mjs` makes it.
@@ -572,7 +573,8 @@ video then waits for it.
   So the video opens again where it stands, with a master playlist of the
   chosen resolution alone. `LocalHlsServer` makes that from the server's, with
   every sound and `EXT-X-START` at the position; the media still comes
-  straight from the server.
+  straight from the server. That playlist's address is the Mac's loopback one,
+  which an AirPlay receiver can't reach, so AirPlay needs "Auto".
 
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can

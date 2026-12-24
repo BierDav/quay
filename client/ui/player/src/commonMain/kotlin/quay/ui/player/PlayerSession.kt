@@ -357,8 +357,11 @@ class PlayerSession(
         if (resolution == this.resolution) return
         this.resolution = resolution
         reports.asked(StallCause.TRACK)
-        if (stream?.resolutions.isNullOrEmpty() && reopenMs == null) holdResolution() else reopen(positionMs)
+        if (stream?.resolutions.isNullOrEmpty() && reopenMs == null) holdResolution() else reopen(standsAt())
     }
+
+    /** Where the video stands, or where it resumes while it has yet to get there. */
+    private fun standsAt(): Long = reopenMs ?: if (settled && !resumeMissed) positionMs else startingPosition
 
     /** Holds the player to the chosen resolution, or leaves the picture to it again. */
     private fun holdResolution() {
@@ -397,7 +400,9 @@ class PlayerSession(
     private val episodeId = request.episodeId?.let(::EpisodeId)
     private var lastSave: Position? = null
     private var startingPosition = 0L
-    private var loaded = false
+
+    /** Whether [player] has the stream opened last; while that one opens, it plays the one before. */
+    private var loaded by mutableStateOf(false)
     private var watched = false
     private var loadJob: Job? = null
     private var stream by mutableStateOf<PlayerStream?>(null)
@@ -507,7 +512,7 @@ class PlayerSession(
         }
         scope.launch {
             // The browser's player knows its tracks before it takes a choice of them.
-            snapshotFlow { player.tracks.takeIf { player.hasMedia }.orEmpty() }.collect { available ->
+            snapshotFlow { player.tracks.takeIf { loaded && player.hasMedia }.orEmpty() }.collect { available ->
                 if (available.isEmpty()) return@collect
                 val alone = stream?.resolutions.orEmpty().keys
                 if (!trailer) {
