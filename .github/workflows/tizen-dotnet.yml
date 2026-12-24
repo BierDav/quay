@@ -13,7 +13,7 @@ name: Tizen .NET (DotKt)
 on:
   workflow_dispatch:
   push:
-    branches: [t3/tizen-dotnet, t3/tizen-room]
+    branches: [t3/tizen-dotnet]
     paths:
       - "client/app/tizen/**"
       - "client/core/api/**"
