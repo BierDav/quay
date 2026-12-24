@@ -341,6 +341,9 @@ private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen
     }
 }
 
+/** From Home's button to the second card of the row below it: the film watched last is the first. */
+private val TO_SECOND_CARD = listOf(Key.DirectionDown, Key.DirectionRight)
+
 /** Quay's pages, one after the other in the same run. */
 @Suppress("LongMethod") // One page after the other.
 private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
@@ -368,6 +371,8 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
         tv.waitForText("2 h 16 min") // the film's length, beside the first picture; all else came before it
         tv.goTo("Harbour", down)
+        // Its rows come through Dispatchers.Main, which is another one for each scene, and this isn't the first.
+        tv.waitForText("Your library")
         tv.picture("9-home-library")
         tv.goTo("Film", down)
         tv.waitForText("Im Trend")
@@ -382,7 +387,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
     playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
-        tv.goTo("Harbour", down)
+        tv.goTo("Harbour", TO_SECOND_CARD)
         tv.press(Key.Enter)
         tv.waitForText("Low tide")
         tv.picture("13-series")
@@ -426,7 +431,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     // The credits are the last 20 seconds: nobody marked them.
     val beforeCredits = DURATION_MS - 21_000
     page(tv, "in the credits, the next episode starts by itself", "Home") {
-        tv.goTo("Harbour", listOf(Key.DirectionDown))
+        tv.goTo("Harbour", TO_SECOND_CARD)
         tv.press(Key.Enter)
         tv.waitForText("Low tide")
         tv.goTo("High tide", listOf(Key.DirectionDown))

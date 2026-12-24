@@ -8,11 +8,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import org.jetbrains.skia.Bitmap
@@ -27,7 +27,7 @@ import tvscene.compose.ComposeContent
 
 private const val WIDTH = 960
 private const val HEIGHT = 540
-private const val ROW = 60
+private const val ROW = 60 // in pixels, like the others
 
 private val FAMILIES = listOf(
     "no font" to null,
@@ -50,8 +50,9 @@ private fun drawn(text: String): Surface {
     val content = ComposeContent(environment) {
         LocalizedQuayTheme(LanguageSettings(InMemoryLanguageStore())) {
             TvHost(remote) {
+                val row = with(LocalDensity.current) { ROW.toDp() }
                 Column(Modifier.fillMaxSize().background(Color.Black)) {
-                    for ((_, family) in FAMILIES) Box(Modifier.height(ROW.dp)) { Line(text, family) }
+                    for ((_, family) in FAMILIES) Box(Modifier.height(row)) { Line(text, family) }
                 }
                 Popup(offset = IntOffset(0, FAMILIES.size * ROW)) { Line(text, null) }
             }
