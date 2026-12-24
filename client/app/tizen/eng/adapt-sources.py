@@ -20,44 +20,6 @@ FUN_INTERFACE = "function reference passed as a fun interface: bir2cir \"SAM con
 
 # (file, bug, old, new)
 WORKAROUNDS = [
-    ("core/data/src/nonWebMain/kotlin/quay/data/sync/QuayConnectionFactory.nonWeb.kt",
-     "suspend override with a type parameter of its own that drops a generic result: bir2cir \"Unconsumed executable lowering node\" (tmyt/dotkt#2678)",
-     """        action: suspend (writer: SQLiteConnectionLease, readers: List<SQLiteConnectionLease>) -> R,
-    ) {
-        write { action(it, emptyList()) }
-    }
-""",
-     """        action: suspend (writer: SQLiteConnectionLease, readers: List<SQLiteConnectionLease>) -> R,
-    ) {
-        withWriter(action)
-    }
-
-    private suspend fun withWriter(action: suspend (SQLiteConnectionLease, List<SQLiteConnectionLease>) -> Any?) {
-        write { action(it, emptyList()) }
-    }
-"""),
-    ("core/player/src/commonMain/kotlin/quay/player/PlaybackTelemetry.kt", FUN_INTERFACE,
-     ".collect(meter::update)", ".collect { meter.update(it) }"),
-    ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
-     ".collect(keeper::setStack)", ".collect { keeper.setStack(it) }"),
-    ("ui/player/src/commonMain/kotlin/quay/ui/player/ConnectPlayerReceiver.kt", FUN_INTERFACE,
-     ".collect(connect::report)", ".collect { connect.report(it) }"),
-    ("ui/player/src/commonMain/kotlin/quay/ui/player/PlayerRestore.kt", FUN_INTERFACE,
-     ".collect(keeper::updatePlayer)", ".collect { keeper.updatePlayer(it) }"),
-    ("ui/shared/src/commonMain/kotlin/quay/ui/shared/screens/TitleActions.kt",
-     "function reference passed as a suspend function: \"the suspend function value is not a coroutine state machine\" when it runs",
-     ".onEach(writer::reconcile)", ".onEach { writer.reconcile(it) }"),
-    ("ui/shared/src/commonMain/kotlin/quay/ui/shared/connect/ConnectServer.kt",
-     "suspend lambda in the arguments of this(...): bir2cir \"Unconsumed executable lowering node\"",
-     """ : this({ block -> platform.withApi(block) })
-""",
-     """ : this(apiOf(platform))
-
-    private companion object {
-        fun apiOf(platform: QuayPlatformBridge): suspend (suspend (QuayApiClient) -> Unit) -> Unit =
-            { block -> platform.withApi(block) }
-    }
-"""),
     ("ui/player/src/commonMain/kotlin/quay/ui/player/PlayerScreen.kt",
      "not DotKt's: the springy animation of the subtitles' gap goes below 0 when the player docks, and Compose ends with \"Padding must be non-negative\"",
      "Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom)", "Box(modifier.padding(start = 48.dp, end = 48.dp, bottom = bottom.coerceAtLeast(0.dp))"),
