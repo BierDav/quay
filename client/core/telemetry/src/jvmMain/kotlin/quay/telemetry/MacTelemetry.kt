@@ -62,7 +62,7 @@ class MacTelemetry(preferences: Preferences, private val version: String?) {
         val sender = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         // This Sentry's, even when another server's took over by the time a segment is sent.
         val scopes = Sentry.getCurrentScopes()
-        recorder = ReplayRecorder { segment -> sender.launch { scopes.send(segment) } }
+        recorder = ReplayRecorder(page = "quay://mac") { segment -> sender.launch { scopes.send(segment) } }
         // Records the app coming up, too.
         interacted()
         SentrySink(onClose = {

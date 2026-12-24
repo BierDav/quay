@@ -17,8 +17,19 @@ import quay.tizen.auth.replacePrivately
 /**
  * The TV app's reports: what the shared code tells `Telemetry`, and errors. As in the other apps the Quay server names the Sentry
  * project; without one, nothing is collected. docs/telemetry.md
+ *
+ * @param encode makes a WebP picture for the replays; without it there are none
+ * @param pictureLimitMs how long taking one may hold up a frame, before there are no more
  */
-class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times: SendTimes = SendTimes()) {
+class TizenTelemetry(
+    data: String,
+    version: String,
+    scope: CoroutineScope,
+    times: SendTimes = SendTimes(),
+    device: TvDevice = TvDevice(),
+    encode: ((ScreenPicture) -> ByteArray?)? = null,
+    pictureLimitMs: Double = PICTURE_LIMIT_MS,
+) {
     @Volatile
     private var reporter: SentryReporter? = null
     private val folder = Path.Combine(data, "reports")
@@ -28,9 +39,23 @@ class TizenTelemetry(data: String, version: String, scope: CoroutineScope, times
     private fun names(): List<String> = runCatching { profiles.load().profiles.map { it.name } }.getOrDefault(emptyList())
 
     private val setup = TelemetrySetup(TelemetryApp.TIZEN, FileTelemetryStore(data)) { config ->
-        SentryReporter(config, version, tizenVersion(), folder, scope, times, ::names, onClose = { if (reporter === it) reporter = null })
-            .also { reporter = it }
+        SentryReporter(
+            config,
+            version,
+            tizenVersion(),
+            device,
+            folder,
+            scope,
+            times,
+            encode,
+            pictureLimitMs,
+            ::names,
+            onClose = { if (reporter === it) reporter = null },
+        ).also { reporter = it }
     }
+
+    /** For what draws the app. */
+    val screen = ScreenRecording { reporter?.screen }
 
     /** Reports as the server last said, from the app's first moment on. Needs no network. */
     fun startSaved() {

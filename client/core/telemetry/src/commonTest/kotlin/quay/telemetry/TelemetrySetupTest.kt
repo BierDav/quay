@@ -108,8 +108,30 @@ class TelemetrySetupTest {
         assertNull(store.saved)
     }
 
-    private fun setup() = TelemetrySetup(
-        TelemetryApp.WEB,
+    @Test
+    fun aServerCanDoWithoutReplaysFromTvs() = runTest {
+        answers[alice.server] = TelemetryAnswer.Server(
+            "1",
+            ClientTelemetry(environment = "test", webDsn = "dsn-web", tizenDsn = "dsn-tv", tizenNoReplays = true),
+        )
+        follow(alice, setup(TelemetryApp.TIZEN))
+        assertEquals(listOf("dsn-tv" to false), started.map { it.dsn to it.replays })
+
+        // The others don't ask.
+        store.saved = null
+        follow(alice)
+        assertEquals("dsn-web" to true, started.last().let { it.dsn to it.replays })
+    }
+
+    @Test
+    fun replaysAreOnWhereTheServerIsTooOldToSay() = runTest {
+        store.saved = """{"server":"https://a.example","dsn":"dsn-a","environment":"test","serverVersion":"1"}"""
+        setup(TelemetryApp.TIZEN).startSaved()
+        assertEquals(true, started.single().replays)
+    }
+
+    private fun setup(app: TelemetryApp = TelemetryApp.WEB) = TelemetrySetup(
+        app,
         store,
         ask = { answers.getValue(it) },
         updated = { steps += "version ${it.serverVersion}" },

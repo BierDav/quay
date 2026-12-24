@@ -100,6 +100,9 @@ public sealed class FakeQuay : IDisposable
     /// <summary>The Sentry project for the TV app (<see cref="FakeSentry"/>); without one the server has none, as by default.</summary>
     public string SentryDsn { get; set; }
 
+    /// <summary>Whether TVs are to send no replays. Only with <see cref="SentryDsn"/>.</summary>
+    public bool NoReplays { get; set; }
+
     /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
     public byte[] Picture { get; set; }
 
@@ -170,6 +173,7 @@ public sealed class FakeQuay : IDisposable
                 var config = JsonNode.Parse(Response("getClientConfig"))!.AsObject();
                 if (SentryDsn == null) config.Remove("telemetry");
                 else config["telemetry"]!["tizenDsn"] = SentryDsn;
+                if (NoReplays) config["telemetry"]!["tizenNoReplays"] = true;
                 await Reply(context, 200, config.ToJsonString());
                 break;
             case "startPairing":

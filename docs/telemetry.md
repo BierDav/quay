@@ -15,6 +15,7 @@ to another server stops reporting to the first one's Sentry at once.
 | --- | --- |
 | `QUAY_SENTRY_DSN` | errors of the server and workers (set it on both) |
 | `QUAY_SENTRY_ANDROID_DSN`, `QUAY_SENTRY_MACOS_DSN`, `QUAY_SENTRY_WEB_DSN`, `QUAY_SENTRY_TIZEN_DSN` | the apps (set them on the server). `TIZEN` is the app for Samsung TVs |
+| `QUAY_SENTRY_TIZEN_NO_REPLAYS` | `true` has the app for Samsung TVs send no session replays, but all else. An app hears of it when it starts or somebody signs in |
 | `QUAY_SENTRY_ENVIRONMENT` | the environment they all report as; `production` by default. Development builds of the apps say `development` |
 
 Each is a project's public DSN. The Sentry needs session replay and application
@@ -78,10 +79,13 @@ the start if it was that first one. The folder exists only while the
 server names a Sentry project for the TV; without it nothing is kept, and what
 waits for another project is deleted.
 
-The release is `quay-tv@` and the app's version. There are no replays, and the
-TV's name and model are left out. Unlike the other apps, it names the profile by
+The release is `quay-tv@` and the app's version. Every report has the TV's name,
+as its owner set it, and its model. Unlike the other apps, it names the profile by
 its id alone: `user.name` is missing, and the names of the profiles signed in on
-the TV are taken out of every text but a video's title.
+the TV are taken out of every text but a video's title and the TV's name. Two
+things can still name a person: a TV that is called after one ("Anna's TV"), and
+a [replay](#replays), whose pictures show what the pages show. The account page
+shows the names of all profiles on the TV.
 
 What it does not report:
 
@@ -95,6 +99,8 @@ What it does not report:
   see
 - errors of the graphics (Skia, OpenGL) outside `GuardedContent`: the TV only
   shows them
+- the last seconds of a replay when the app ends in that moment: its pictures
+  wait in memory only
 - the last metric when the app ends in that moment, such as a stall of the film
   that was playing: it is written down off the caller's thread
 
@@ -121,6 +127,21 @@ break of 5 minutes starts a new replay.
 - **Browser**: Sentry's recorder, given a picture of Compose's canvas a second.
   A browser's first visit has no replay: the page has to know about Sentry before
   it makes the canvas.
+- **Samsung TV**: `ReplayRecorder` as on the Mac, with a picture a second at
+  most, 540 pixels high. The film isn't in it, because the TV shows it behind the
+  app: where it plays, the picture is black. Only the pages of a profile that is
+  signed in are recorded, never the screens before, which show the code that signs
+  the TV in and the server's address. The TV's keyboard
+  isn't in the pictures either, but a text field that shows what was typed is.
+  Pieces go from memory to Sentry, at the earliest 20 seconds after the start, and
+  are forgotten after three tries. Another profile starts another replay.
+
+A TV has little time to spare while someone scrolls, which is when it records. So
+its GPU makes the picture smaller, and the app gets it in small steps, several
+frames later (`client/app/tizen/app/library`). If that still holds up a frame by more
+than 15 ms three times in a row, the app records no more until its next start.
+The metric `replay.capture` says after the first 20 pictures, and once the app has
+given up (`stopped`), how long the slowest one held up a frame, in ms.
 
 Text and artwork are not masked. A password field shows dots, and signing in
 happens on the identity provider's page.

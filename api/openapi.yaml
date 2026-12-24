@@ -184,6 +184,9 @@ components:
         tizenDsn:
           description: Sentry DSN of the app for Samsung TVs.
           type: string
+        tizenNoReplays:
+          description: Whether the app for Samsung TVs is to send no session replays.
+          type: boolean
         webDsn:
           description: Sentry DSN of the browser app.
           type: string

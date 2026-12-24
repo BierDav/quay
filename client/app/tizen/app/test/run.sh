@@ -14,6 +14,8 @@ if [ "$rid" = linux-armel ]; then
   chmod +x qemu-arm; QEMU=$(realpath qemu-arm); export QEMU
   run() { timeout 2400 "$host" "${TIZEN_ROOT:-/tmp/tizen9}" "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 else
+  # Without a GPU, the pictures for replays take longer than the app has patience for. Under QEMU it gives up on them, as it should.
+  export QUAY_PICTURE_LIMIT_MS=2000
   # The TV's .NET, if it is there.
   run() { DOTNET_ROLL_FORWARD=${QUAY_ROLL_FORWARD:-LatestPatch} timeout 300 dotnet "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 fi
@@ -31,14 +33,14 @@ part() { # <name> <data folder> [NAME=value]...
 }
 trust="SSL_CERT_DIR=$work/server/certificates"
 pages() { # one after the other, with the same data
-  part sign-in data "$trust" "lib=${from:-$lib}" && part library data "$trust" && part restart data || failed=1
+  part sign-in data "$trust" "lib=${from:-$lib}" "QUAY_OLDER=$from" && part library data "$trust" && part restart data || failed=1
 }
 finish() {
   for name in "$@"; do echo "== $name"; cut -c1-1500 "$work/$name.txt" 2>/dev/null || echo "did not run"; done
   exit $failed
 }
 if [ -n "$from" ] && grep -qa powersync_replace_schema "$from/libtvscene.so"; then
-  part sign-in data "$trust" "lib=$from" && part leave data "$trust" "lib=$from" && cp -r "$work/data" "$work/before" &&
+  part sign-in data "$trust" "lib=$from" "QUAY_OLDER=$from" && part leave data "$trust" "lib=$from" && cp -r "$work/data" "$work/before" &&
     part restart data && { python3 "$(dirname "$0")/compare-databases.py" "$work/before" "$work/data" > "$work/databases.txt" 2>&1 || failed=1; } &&
     part updated data "$trust" || failed=1
   finish sign-in leave restart databases updated
