@@ -173,7 +173,11 @@ import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvRingFrame
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvRingAround
+import quay.ui.shared.tv.tvRingFrame
+import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 
 /** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
@@ -593,15 +597,17 @@ fun SharedTitleScreen(
                     hazeState = hazeState,
                     collapseAfter = 360.dp,
                 )
+                val backRing = remember { TvRingFrame() }
                 Surface(
                     modifier = Modifier.align(Alignment.TopStart)
                         .padding(start = page.calculateStartPadding(direction), top = page.calculateTopPadding())
-                        .padding(16.dp),
+                        .padding(16.dp)
+                        .tvRingFrame(backRing),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = CircleShape,
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.tvRingAround(backRing)) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
                     }
                 }
@@ -795,6 +801,7 @@ private fun TitleSummaryHeader(
             Column(
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 6.dp)
                     .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+                    .tvRingShape(12.dp, TextRingPadding)
                     .clickable(enabled = expandable, interactionSource = interactionSource, indication = null) {
                         expanded = !expanded
                     },
@@ -942,7 +949,9 @@ private fun ActionIconButton(
     progress: Float? = null,
 ) {
     val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // On a TV the remote's ring goes between the button and its label.
+    val gap = if (LocalTvMode.current) 10.dp else 4.dp
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap)) {
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -1006,6 +1015,7 @@ private fun SeasonEpisodes(
             Box {
                 Surface(
                     onClick = { menuOpen = true },
+                    modifier = Modifier.tvRingShape(12.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.primary,

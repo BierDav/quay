@@ -42,10 +42,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.navigationevent.NavigationEventInput
@@ -63,7 +67,13 @@ private val RING_GAP = 4.dp
 private val RING_HALO = 2.dp
 private val RING_CORNER = 14.dp
 
-/** Items at most this tall or wide get a fully round ring (pills, round icon buttons); bigger ones rounded corners. */
+/** How far the ring reaches past the item it goes around. */
+internal val RingReach = RING_GAP + RING_WIDTH + RING_HALO
+
+/**
+ * Items at most this tall or wide get a fully round ring (pills, round icon buttons); bigger ones rounded corners. An
+ * item with another shape says so with [tvRingShape].
+ */
 private val ROUND_RING_MAX = 64.dp
 
 /** A focused item that covers this much of the screen both ways (the player's video) gets no ring. */
@@ -143,6 +153,9 @@ internal class TvFocusHost {
      * closing).
      */
     var onOwnFocusChanged: (() -> Unit)? = null
+
+    /** What the ring goes around while the item it belongs to has focus ([tvRingAround]), instead of that item. */
+    var ringFrame: TvRingFrame? = null
     var restorePage: (() -> Boolean)? = null
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
@@ -211,7 +224,7 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
     val focus = remember { TvRootFocus() }
     val host = remember { TvFocusHost() }
     val ring = remember(host) {
-        FocusRing { host.ownFocus > 0 }.also { ring ->
+        FocusRing(host).also { ring ->
             host.onOwnFocusChanged =
                 { ring.wake(glide = false) }
         }
@@ -307,7 +320,9 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
 
     private fun link() {
         ring.focusedRect = { target.getFocusedRect() }
+        ring.boundsOf = { requireLayoutCoordinates().localBoundingBoxOf(it, clipBounds = false) }
         ring.size = { requireLayoutCoordinates().size.toSize() }
+        ring.density = { requireDensity() }
     }
 
     override fun onDetach() {
@@ -315,19 +330,25 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
     }
 }
 
+/** Where the ring goes: around [rect], whose own corners have the radius [corner]. */
+private data class RingPlace(val rect: Rect, val corner: Float)
+
 /**
  * The ring around the focused item, drawn over everything at the root, so every focusable item of the shared screens
- * shows focus the same way without drawing it itself; none while the item shows focus itself ([itemShowsFocus]).
+ * shows focus the same way without drawing it itself; none while the item shows focus itself ([tvShowsOwnFocus]).
  * Compose doesn't say when the focused item moves, so the ring looks every frame after each key press until focus has
  * come to rest (gliding from item to item as the remote moves it), and twice a second otherwise.
  */
 @Stable
-private class FocusRing(private val itemShowsFocus: () -> Boolean) {
+private class FocusRing(private val host: TvFocusHost) {
     var focusedRect: () -> Rect? = { null }
+    var boundsOf: (LayoutCoordinates) -> Rect = { Rect.Zero }
     var size: () -> Size = { Size.Zero }
+    var density: () -> Density = { Density(1f) }
     var onRoot = false
     private val wakes = Channel<Boolean>(Channel.CONFLATED)
     private val bounds = Animatable(Rect.Zero, Rect.VectorConverter)
+    private val corner = Animatable(0f)
     private var shown by mutableStateOf(false)
 
     /** Something may have moved focus; [glide] when it was the remote, so the ring travels to the next item. */
@@ -336,7 +357,7 @@ private class FocusRing(private val itemShowsFocus: () -> Boolean) {
     }
 
     suspend fun follow() = coroutineScope {
-        var target: Rect? = null
+        var target: RingPlace? = null
         var glide = false
         var travel: Job? = null
         while (true) {
@@ -358,10 +379,14 @@ private class FocusRing(private val itemShowsFocus: () -> Boolean) {
                     when {
                         next == null -> shown = false
 
-                        shown && glide -> travel = launch { bounds.animateTo(next, spring(stiffness = RING_SPRING)) }
+                        shown && glide -> travel = launch {
+                            launch { corner.animateTo(next.corner, spring(stiffness = RING_SPRING)) }
+                            bounds.animateTo(next.rect, spring(stiffness = RING_SPRING))
+                        }
 
                         else -> {
-                            bounds.snapTo(next)
+                            corner.snapTo(next.corner)
+                            bounds.snapTo(next.rect)
                             shown = true
                         }
                     }
@@ -371,31 +396,45 @@ private class FocusRing(private val itemShowsFocus: () -> Boolean) {
         }
     }
 
-    private fun measure(): Rect? {
-        if (onRoot || itemShowsFocus()) return null
-        val rect = focusedRect() ?: return null
-        return rect.takeUnless { it.isEmpty || it.covers(size()) }
+    private fun measure(): RingPlace? {
+        if (onRoot || host.ownFocus > 0) return null
+        val item = focusedRect() ?: return null
+        if (item.isEmpty || item.covers(size())) return null
+        val frame = host.ringFrame
+        val around = frame?.coordinates?.takeIf { it.isAttached }?.let { boundsOf(it) }
+        return with(density()) {
+            if (frame == null || around == null) {
+                val round = minOf(item.width, item.height) <= ROUND_RING_MAX.toPx()
+                RingPlace(item, cornerOf(item, if (round) Dp.Infinity else RING_CORNER))
+            } else {
+                val padded = around.inflate(frame.padding.toPx())
+                RingPlace(padded, cornerOf(padded, frame.corner))
+            }
+        }
     }
 
     fun draw(scope: DrawScope) = with(scope) {
-        if (shown) drawRing(bounds.value)
+        if (shown) drawRing(bounds.value, corner.value)
     }
 }
 
-private fun DrawScope.drawRing(rect: Rect) {
-    val gap = RING_GAP.toPx()
+/** [corner] in pixels, but never more than makes the shorter side of [rect] a half circle. */
+private fun Density.cornerOf(rect: Rect, corner: Dp): Float = minOf(corner.toPx(), minOf(rect.width, rect.height) / 2)
+
+/** The ring around [rect], [RING_GAP] away on every side and around its corners, which have the radius [corner]. */
+private fun DrawScope.drawRing(rect: Rect, corner: Float) {
     val width = RING_WIDTH.toPx()
     val halo = RING_HALO.toPx()
-    val round = minOf(rect.width, rect.height) <= ROUND_RING_MAX.toPx()
-    val radius = if (round) minOf(rect.width, rect.height) / 2 else RING_CORNER.toPx()
-    // Around the item, but never past the screen's edge: an item as wide as the screen (the hero) gets it inside.
+    val out = RING_GAP.toPx() + width / 2
+    // Never past the screen's edge: an item as wide as the screen gets it inside. Whatever scrolls leaves room for it
+    // ([tvSnapScroll]).
     val edge = width / 2 + halo
     val screen = Rect(edge, edge, size.width - edge, size.height - edge)
-    val ring = rect.inflate(gap + width / 2).intersect(screen)
-    val corner = CornerRadius(radius + gap + width / 2)
+    val ring = rect.inflate(out).intersect(screen)
+    val radius = CornerRadius(corner + out)
     // The halo runs along both sides of the white line, so the ring reads on bright artwork and dark pages alike.
-    drawRoundRect(Color.Black.copy(alpha = 0.55f), ring.topLeft, ring.size, corner, Stroke(width + 2 * halo))
-    drawRoundRect(Color.White, ring.topLeft, ring.size, corner, Stroke(width))
+    drawRoundRect(Color.Black.copy(alpha = 0.55f), ring.topLeft, ring.size, radius, Stroke(width + 2 * halo))
+    drawRoundRect(Color.White, ring.topLeft, ring.size, radius, Stroke(width))
 }
 
 private fun Rect.covers(screen: Size): Boolean =
