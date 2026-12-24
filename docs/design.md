@@ -417,8 +417,8 @@ libx265 on the processor.
   drops the scene data of HDR10+ and Dolby Vision. Ten-bit HEVC that names no
   transfer function is always copied: it may be Dolby Vision profile 5, whose
   colours would be wrong for good.
-- **Small rendition:** 720p HEVC with about 1 Mbit/s, in ten bits and HDR when
-  the source is. Players do not switch between codecs, or between HDR and SDR,
+- **Small rendition:** 720p HEVC with about 1 Mbit/s (1.5 for 60 pictures a
+  second), in ten bits and HDR when the source is. Players do not switch between codecs, or between HDR and SDR,
   so it always has those of the full picture. Dolby Vision profile 5 gets none.
 - **Scaling:** the chip skips pixels when it shrinks a picture a lot, so it only
   brings 4K down to 1080p and the processor does the rest. In a test with one
