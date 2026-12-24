@@ -179,13 +179,17 @@ class WatchPlacesTest {
     }
 
     private val paused = PlaybackStatus(PlaybackPhase.PAUSED, playWhenReady = false, 60_000, 6_180_000)
+    private val ended = PlaybackStatus(PlaybackPhase.ENDED, playWhenReady = true, 6_180_000, 6_180_000)
+
+    private suspend fun QuayConnect.now(here: PlaybackStatus?, inView: Boolean = false, laterHere: Boolean = false) =
+        playingNow(here, inView, 5.seconds) { laterHere }
 
     @Test
     fun `what plays elsewhere is asked for once this phone is online, not before`() = runTest {
         val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, backgroundScope)
         connect.start()
 
-        val now = async { connect.playingNow(here = null, inView = false, wait = 5.seconds) }
+        val now = async { connect.now(here = null) }
         advanceTimeBy(1.seconds)
         assertFalse(now.isCompleted, "it can't know yet")
         server.events.trySend(ConnectEvent.Online)
@@ -199,45 +203,63 @@ class WatchPlacesTest {
     @Test
     fun `what cannot be asked in time is not waited for any longer`() = runTest {
         val connect = QuayConnect(ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE), server, backgroundScope)
-        assertEquals(null, connect.playingNow(here = null, inView = false, wait = 5.seconds))
-        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, inView = false, wait = 5.seconds))
+        assertEquals(null, connect.now(here = null))
+        assertEquals(PlayingNow.Here(finished = false), connect.now(paused))
     }
 
     @Test
     fun `what played to its end is finished, here and elsewhere`() = runTest {
-        val ended = PlaybackStatus(PlaybackPhase.ENDED, playWhenReady = true, 6_180_000, 6_180_000)
         val connect = connect(PHONE, BEDROOM)
-        assertEquals(PlayingNow.Here(finished = true), connect.playingNow(ended, inView = true, 5.seconds))
-        assertEquals(PlayingNow.Here(finished = false), connect.playingNow(paused, inView = true, 5.seconds))
+        assertEquals(PlayingNow.Here(finished = true), connect.now(ended, inView = true))
+        assertEquals(PlayingNow.Here(finished = false), connect.now(paused, inView = true))
 
         val credits = playback(paused = true).copy(positionSeconds = 6100.0)
         list(BEDROOM.copy(active = true, playback = credits), PHONE)
-        assertEquals(false, connect.playingNow(null, inView = false, 5.seconds)?.finished)
+        assertEquals(false, connect.now(null)?.finished)
         list(BEDROOM.copy(active = true, playback = credits.copy(positionSeconds = 6179.8)), PHONE)
-        assertEquals(true, connect.playingNow(null, inView = false, 5.seconds)?.finished)
+        assertEquals(true, connect.now(null)?.finished)
     }
 
-    @Test
-    fun `a player paused here gives way to a device that plays, though this phone missed its stop`() = runTest {
+    /** Online with a player open that was offline before, while the television took playback over with [there]. */
+    private fun TestScope.waitingBehind(there: ConnectPlayback): QuayConnect {
         val identity = ConnectIdentity("phone", "Pixel", ConnectDevice.Kind.PHONE)
         val connect = QuayConnect(identity, server, backgroundScope)
-        // Offline while the television started: back online, its own paused player waits for its turn.
         server.reportGate = CompletableDeferred()
         connect.report(playback(paused = true))
         connect.start()
         server.events.trySend(ConnectEvent.Online)
-        list(BEDROOM.copy(active = true, playback = playback()), PHONE)
+        list(BEDROOM.copy(active = true, playback = there), PHONE)
         assertTrue(connect.waitingForPlayback.value)
+        return connect
+    }
 
-        suspend fun now(here: PlaybackStatus, inView: Boolean) = connect.playingNow(here, inView, 5.seconds)
-        val there = assertIs<PlayingNow.There>(now(paused, inView = true))
+    @Test
+    fun `a player paused here gives way to a device that plays, though this phone missed its stop`() = runTest {
+        val connect = waitingBehind(playback())
+
+        val there = assertIs<PlayingNow.There>(connect.now(paused, inView = true, laterHere = true))
         assertEquals("tv", there.playing.device.id)
-        assertIs<PlayingNow.Here>(now(paused.copy(playWhenReady = true), inView = false), "it plays here")
+        assertIs<PlayingNow.There>(connect.now(paused, laterHere = true))
+        assertIs<PlayingNow.Here>(connect.now(paused.copy(playWhenReady = true)), "it plays here")
+    }
 
-        // Both stand still: the one the viewer looks at is meant, or else the one the server knows of.
-        list(BEDROOM.copy(active = true, playback = playback(paused = true)), PHONE)
-        assertIs<PlayingNow.Here>(now(paused, inView = true), "in view")
-        assertIs<PlayingNow.There>(now(paused, inView = false), "out of view")
+    @Test
+    fun `paused here and elsewhere, the player in view is meant, or else the one watched last`() = runTest {
+        val connect = waitingBehind(playback(paused = true))
+
+        assertIs<PlayingNow.Here>(connect.now(paused, inView = true), "in view")
+        assertIs<PlayingNow.There>(connect.now(paused, laterHere = false), "the television was watched after it")
+        assertIs<PlayingNow.Here>(connect.now(paused, laterHere = true), "it was watched after the television")
+        assertEquals(PlayingNow.Here(finished = true), connect.now(ended, laterHere = true), "to its end")
+    }
+
+    @Test
+    fun `resuming means what is paused here, not what ended elsewhere`() = runTest {
+        val over = waitingBehind(playback(paused = true).copy(positionSeconds = 6180.0)).now(paused)
+        assertEquals(true, assertIs<PlayingNow.There>(over).finished)
+        assertEquals(PlayingNow.Here(finished = false), over.toResume(paused))
+        assertEquals(over, over.toResume(null))
+        assertEquals(over, over.toResume(ended), "both ended")
     }
 
     private fun place(connect: QuayConnect, id: String) =

@@ -23,7 +23,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** What an assistant's words for something to play come to, in a library with a few Christmas films and a show. */
 class TitleChoiceTest {
@@ -207,6 +209,48 @@ class TitleChoiceTest {
         val again = ready("Test Show", season = 2).request
         assertEquals("s2e1", again.episodeId)
         assertEquals(0.0, again.startPositionSeconds)
+    }
+
+    @Test
+    fun `the last episode of a season goes on where it is being watched again`() = runBlocking {
+        secondSeasonWatched(firstAt = 11, secondAt = 12)
+        store.powerSync.execute("UPDATE progress SET position_seconds = 1500 WHERE id = 's2p2'")
+        assertEquals("s2e2", ready("Test Show", season = 2).request.episodeId)
+
+        // Marked as watched, or imported so.
+        store.powerSync.execute("UPDATE progress SET position_seconds = 0, duration_seconds = NULL WHERE id = 's2p2'")
+        assertEquals("s2e1", ready("Test Show", season = 2).request.episodeId)
+    }
+
+    /** That film's position was last saved then. */
+    private suspend fun left(film: String, atSeconds: Int, time: String) = store.powerSync.execute(
+        """
+        INSERT INTO progress (id, profile_id, title_id, episode_id, position_seconds, duration_seconds,
+            duration_updated_at, watched, created_at, updated_at)
+        VALUES ('at-$film', '$PROFILE', '$film', NULL, $atSeconds, 6000, NULL, 0, '$TS', '2026-12-13 $time:00+00')
+        """.trimIndent(),
+    )
+
+    private fun pausedAt(film: String, seconds: Double) =
+        PlaybackRequest(film, null, "v-$film", "", null, startPositionSeconds = seconds)
+
+    @Test
+    fun `of two paused films the one whose position was saved last was watched last`() = runBlocking {
+        val here = pausedAt(KEVIN, 600.0)
+        val there = pausedAt(KEVIN_2, 40.0)
+        left(KEVIN, 600, "20:00")
+        assertFalse(store.watchedLater(here, there), "nothing saved there yet: it was only just started")
+
+        left(KEVIN_2, 40, "20:05")
+        assertFalse(store.watchedLater(here, there), "there after here")
+        assertTrue(store.watchedLater(there, here), "here after there")
+    }
+
+    @Test
+    fun `of one film paused on two devices the one that stands where it was saved was watched last`() = runBlocking {
+        left(KEVIN, 3600, "20:00")
+        assertTrue(store.watchedLater(here = pausedAt(KEVIN, 3600.2), there = pausedAt(KEVIN, 1200.0)))
+        assertFalse(store.watchedLater(here = pausedAt(KEVIN, 1200.0), there = pausedAt(KEVIN, 3600.2)))
     }
 
     @Test

@@ -28,14 +28,31 @@ sealed interface PlayingNow {
  * What the profile watches now, on this device, whose open player stands as [here] says, or on another; null if
  * nothing. Connect lets one device of the profile play, but this one may have missed that it was told to stop: a player
  * that stands still here gives way to another device that plays and, unless it is [inView], to one that is paused too.
- * For that it waits up to [wait] to be online.
+ * That one may have been paused long before this device played, though, so [watchedLaterHere] decides between the two.
+ * For all that it waits up to [wait] to be online.
  */
-suspend fun QuayConnect.playingNow(here: PlaybackStatus?, inView: Boolean, wait: Duration): PlayingNow? {
+suspend fun QuayConnect.playingNow(
+    here: PlaybackStatus?,
+    inView: Boolean,
+    wait: Duration,
+    watchedLaterHere: suspend (RemotePlayback) -> Boolean,
+): PlayingNow? {
     if (here?.showsPause == true) return PlayingNow.Here(finished = false)
     awaitOnline(wait)
     val finished = here?.onPlay == PlayAction.RESTART
-    val there = nowPlaying().takeIf { here == null || finished } ?: playsElsewhere(orPaused = here != null && !inView)
-    return there?.let(PlayingNow::There) ?: here?.let { PlayingNow.Here(finished) }
+    val hidden = here != null && !inView
+    val there = nowPlaying().takeIf { here == null || finished } ?: playsElsewhere(orPaused = hidden)
+    val before = there != null && there.paused && hidden && watchedLaterHere(there)
+    return there?.takeUnless { before }?.let(PlayingNow::There) ?: here?.let { PlayingNow.Here(finished) }
+}
+
+/**
+ * What "resume" means where [this] is what the profile watches: a player paused [here] rather than what played to its
+ * end on another device, which would start over.
+ */
+fun PlayingNow.toResume(here: PlaybackStatus?): PlayingNow {
+    val pausedHere = here != null && here.onPlay != PlayAction.RESTART
+    return if (this is PlayingNow.There && finished && pausedHere) PlayingNow.Here(finished = false) else this
 }
 
 /** What another device plays right now, or has paused, also while this one's own player waits for its turn. */
