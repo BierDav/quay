@@ -129,8 +129,8 @@ internal class FocusRing(private val host: TvFocusHost) {
                     }
                 }
             }
-            // Under a menu or a dialog there is no ring to place, and theirs looks already: two that take turns would keep
-            // a slow TV drawing without a pause.
+            // Under a menu or a dialog there is no ring to place, and theirs looks already: two that take turns would
+            // keep a slow TV drawing without a pause.
             glide = if (host.ownFocus > 0) {
                 wakes.receive()
             } else {
