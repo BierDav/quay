@@ -181,6 +181,9 @@ components:
         macosDsn:
           description: Sentry DSN of the macOS app.
           type: string
+        tizenDsn:
+          description: Sentry DSN of the app for Samsung TVs.
+          type: string
         webDsn:
           description: Sentry DSN of the browser app.
           type: string
