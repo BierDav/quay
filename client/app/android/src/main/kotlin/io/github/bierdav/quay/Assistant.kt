@@ -25,6 +25,7 @@ import quay.ui.shared.assistant.TitleChoice
 import quay.ui.shared.assistant.chooseTitle
 import quay.ui.shared.assistant.goOnAfter
 import quay.ui.shared.assistant.searchLibrary
+import quay.ui.shared.assistant.watchedLater
 import quay.ui.shared.connect.ConnectException
 import quay.ui.shared.connect.PlayingNow
 import quay.ui.shared.connect.QuayConnect
@@ -37,6 +38,7 @@ import quay.ui.shared.connect.awaitStart
 import quay.ui.shared.connect.meansThisDevice
 import quay.ui.shared.connect.playingNow
 import quay.ui.shared.connect.shownOn
+import quay.ui.shared.connect.toResume
 import quay.ui.shared.connect.watchPlaces
 import java.io.IOException
 import java.util.Locale
@@ -83,7 +85,7 @@ internal class Assistant(private val app: QuayApplication) {
             is Current.Here -> when {
                 current.finished -> goOnWithLast(store, place, current.playback.asRequest())
                 place == null -> resumeHere(store, current.playback)
-                else -> move(place, store, hereAsPlayback(store))
+                else -> moveFromHere(place, store, current.playback)
             }
 
             is Current.There -> when {
@@ -155,7 +157,7 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     suspend fun resume(): NowPlaying = answer { store ->
-        val current = current(store)
+        val current = current(store, toResume = true)
         val plays = when (current) {
             is Current.Here -> current.playback.playOn()
 
@@ -222,8 +224,8 @@ internal class Assistant(private val app: QuayApplication) {
     }
 
     /** What plays or is paused now, or the error that says why there is nothing to control. */
-    private suspend fun current(store: ProfileSyncStore): Current = currentOrNull(store)
-        ?: throw if (app.connect.connectOf(store).online.value) {
+    private suspend fun current(store: ProfileSyncStore, toResume: Boolean = false): Current =
+        currentOrNull(store, toResume) ?: throw if (app.connect.connectOf(store).online.value) {
             AssistantError.NOTHING_PLAYING.because("Nothing plays or is paused on any device.")
         } else {
             AssistantError.SERVER_UNREACHABLE.because(
@@ -231,14 +233,18 @@ internal class Assistant(private val app: QuayApplication) {
             )
         }
 
-    private suspend fun currentOrNull(store: ProfileSyncStore): Current? {
+    private suspend fun currentOrNull(store: ProfileSyncStore, toResume: Boolean = false): Current? {
         val here = app.connect.player()
         // In view, Quay has been running and would have heard if another device had taken over.
         val inView = app.connect.playerInView()
         val wait = if (inView) Duration.ZERO else ONLINE_WAIT
-        return when (val now = app.connect.connectOf(store).playingNow(here?.status, inView, wait)) {
-            is PlayingNow.Here -> here?.let { Current.Here(it, now.finished) }
-            is PlayingNow.There -> Current.There(now.playing, now.finished)
+        val now = app.connect.connectOf(store).playingNow(here?.status, inView, wait) { there ->
+            store.catchUp(CATCH_UP)
+            here != null && store.watchedLater(here.asRequest(), there.asRequest())
+        }
+        return when (val current = if (toResume) now?.toResume(here?.status) else now) {
+            is PlayingNow.Here -> here?.let { Current.Here(it, current.finished) }
+            is PlayingNow.There -> Current.There(current.playing, current.finished)
             null -> null
         }
     }
@@ -363,6 +369,20 @@ internal class Assistant(private val app: QuayApplication) {
         val device = place.deviceOrThrow()
         reaching(place.name) { connect.playOn(device, place.receiverId, request) }
         return started(connect, place, store, request)
+    }
+
+    /**
+     * Moves [playback], open on this phone, to [place]. The server moves only what it knows of, which this isn't while
+     * another device holds playback: then it plays there from where it stands here.
+     */
+    private suspend fun moveFromHere(
+        place: WatchPlace,
+        store: ProfileSyncStore,
+        playback: PhonePlayback,
+    ): PlaybackStart {
+        val connect = app.connect.connectOf(store)
+        val held = connect.devices.value.any { it.id != connect.identity.id && it.playback != null }
+        return if (held) playOn(place, store, playback.asRequest()) else move(place, store, hereAsPlayback(store))
     }
 
     /** Moves [playing] to [place], or plays it on there if that is where it is. */

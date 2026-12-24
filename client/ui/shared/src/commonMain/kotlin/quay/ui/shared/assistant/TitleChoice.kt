@@ -1,6 +1,7 @@
 package quay.ui.shared.assistant
 
 import kotlinx.coroutines.flow.first
+import quay.data.model.EpisodeId
 import quay.data.model.ShowEpisode
 import quay.data.model.TitleId
 import quay.data.model.TitleKind
@@ -12,6 +13,7 @@ import quay.ui.shared.screens.ContinueWatchingItem
 import quay.ui.shared.screens.continueWatching
 import quay.ui.shared.screens.resolveShowPlayback
 import quay.ui.shared.screens.resolveTitlePlayback
+import kotlin.math.abs
 import kotlin.time.Duration
 
 /** What an assistant's words for something to play come to; see [chooseTitle]. */
@@ -81,11 +83,32 @@ private suspend fun ProfileSyncStore.chooseEpisode(
     return show.ready(asked.firstOrNull { it.id.value == request?.episodeId }, request)
 }
 
-/** Whether the last playable of [episodes] was watched, and after all the others: watched again, they stay watched. */
+/**
+ * Whether the last playable of [episodes] was watched, and after all the others. Watched again they stay watched, so
+ * it must not stand partway through either; one marked as watched has no position.
+ */
 private suspend fun ProfileSyncStore.watchedToTheEnd(show: TitleId, episodes: List<ShowEpisode>): Boolean {
     val latest = session.database.read { progress().ofTitle(profileId, show) }
         .filter { row -> episodes.any { it.id == row.episodeId } }.maxByOrNull { it.updatedAt }
-    return latest?.watched == true && latest.episodeId == episodes.lastOrNull { it.videoId != null }?.id
+    val partway = latest?.durationSeconds?.let { latest.positionSeconds in 1.0..<it * WATCHED_FRACTION } == true
+    return latest?.watched == true && !partway && latest.episodeId == episodes.lastOrNull { it.videoId != null }?.id
+}
+
+/**
+ * Whether the profile watched [here], which stands still on this device, after [there], which does on another: by when
+ * their positions were saved last, or, if both are the same video, by which of them stands where it was saved. False if
+ * nothing was saved of [there] yet: then it was only just started.
+ */
+suspend fun ProfileSyncStore.watchedLater(here: PlaybackRequest, there: PlaybackRequest): Boolean {
+    suspend fun saved(video: PlaybackRequest) = session.database.read {
+        progress().slot(profileId, TitleId(video.titleId), video.episodeId?.let(::EpisodeId))
+    }
+    val last = saved(there) ?: return false
+    fun PlaybackRequest.isOff() = abs((startPositionSeconds ?: 0.0) - last.positionSeconds)
+    return when (here.titleId to here.episodeId) {
+        there.titleId to there.episodeId -> here.isOff() <= there.isOff()
+        else -> saved(here)?.let { it.updatedAt > last.updatedAt } == true
+    }
 }
 
 private fun TitleSummary.called(language: String) = name.resolve(language, originalTitle)
@@ -143,6 +166,9 @@ private fun String.plain(): String = lowercase().map { if (it.isLetterOrDigit())
     .split(' ').filter { it.isNotEmpty() }.joinToString(" ")
 
 private val NAME_AND_YEAR = Regex("""(.+?)[\s,]*\(?((?:18|19|20)\d{2})\)?""")
+
+/** How far into it the players count a video as watched. */
+private const val WATCHED_FRACTION = 0.9
 
 /** More titles than an assistant can read out; a longer list means the search was too short. */
 private const val MAX_FOUND = 20
