@@ -37,6 +37,11 @@ func TestPackageClips(t *testing.T) {
 			// One thing at a time: only "mixed" has the picture in H.264 too.
 			master = regexp.MustCompile(`#EXT-X-STREAM-INF:[^\n]*\nfallback\.m3u8\n`).ReplaceAll(master, nil)
 		}
+		if strings.HasSuffix(name, "-listed") {
+			// As Apple asks for it; the server doesn't say it yet.
+			master = regexp.MustCompile(`(#EXT-X-STREAM-INF:[^\n]*)`).ReplaceAll(master,
+				[]byte(`${1},FRAME-RATE=24.000,CODECS="hvc1.2.4.L120.90,mp4a.40.2",VIDEO-RANGE=PQ`))
+		}
 		if err := os.WriteFile(file, master, 0o600); err != nil {
 			t.Fatal(err)
 		}
