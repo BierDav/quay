@@ -76,6 +76,31 @@ internal fun replayTests() {
             }
         }
     }
+    test("a picture that is ready only after the recording has ended still arrives, and so does all when the app is hidden") { dir ->
+        withSentry { server, sentry ->
+            withTv(server, dir) { tv ->
+                tv.auth.start()
+                tv.signInByPhone()
+                reporting(dir, tv = tv) { telemetry ->
+                    untilInUse(dir)
+                    val screen = telemetry.screen
+                    screen.pagesShown(ALICE)
+                    screen.begin()
+                    until("the recording ends") { !screen.isOn() }
+                    checkNotNull(screen.buffer(WIDTH * HEIGHT * 4)).fill(1)
+                    screen.taken(WIDTH, HEIGHT, agoMs = 5_000, heldUpMs = 1.0)
+                    // Nobody asks whether to record.
+                    until("the late one arrives") { sentry.Pictures().size == 1 }
+
+                    screen.used()
+                    screen.show(2)
+                    screen.hidden()
+                    until("the one before the app was hidden arrives") { sentry.Pictures().size == 2 }
+                    assertEquals(listOf(1, 2), sentry.colors())
+                }
+            }
+        }
+    }
     test("nothing is recorded on the screens that sign in") { dir ->
         withSentry { server, sentry ->
             withTv(server, dir) { tv ->
