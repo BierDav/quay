@@ -44,6 +44,7 @@ sealed class RecordedScene(TvScene scene, SceneEnvironment environment, ScreenRe
             if (_step == Step.None) return;
         }
         var start = Stopwatch.GetTimestamp();
+        if (_step != Step.None && !recording.isExpected()) _step = Step.None;
         if (on && drew)
         {
             if (_picture?.Fits(width, height) == false) Forget();
@@ -55,6 +56,7 @@ sealed class RecordedScene(TvScene scene, SceneEnvironment environment, ScreenRe
         switch (_step)
         {
             case Step.None when _fresh && Stopwatch.GetElapsedTime(_taken) >= Interval:
+                recording.begin();
                 _picture!.StartReading();
                 (_fresh, _taken, _longest, _step) = (false, start, TimeSpan.Zero, Step.Reading);
                 break;

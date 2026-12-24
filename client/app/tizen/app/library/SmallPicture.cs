@@ -64,9 +64,10 @@ sealed unsafe class SmallPicture : IDisposable
         _gl.BindFramebuffer(Framebuffer, (uint)framebuffer);
     }
 
-    /// <summary>Has the GPU copy the last small picture into the buffer.</summary>
+    /// <summary>Has the GPU copy the last small picture into the buffer, in place of one that may still be on its way.</summary>
     public void StartReading()
     {
+        if (_fence != IntPtr.Zero) _gl.DeleteSync(_fence);
         var before = 0;
         _gl.GetIntegerv(0x8CA6, &before); // the framebuffer the host draws into
         _gl.BindFramebuffer(ReadFramebuffer, _framebuffer);
