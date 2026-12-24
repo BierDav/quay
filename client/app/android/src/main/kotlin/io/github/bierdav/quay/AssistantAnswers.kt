@@ -5,13 +5,12 @@ import quay.data.model.TitleSummary
 import quay.player.PlaybackPhase
 import quay.player.PlaybackStatus
 import quay.ui.shared.assistant.TitleChoice
-import quay.ui.shared.assistant.names
 import quay.ui.shared.connect.WatchPlace
 import quay.ui.shared.connect.WatchPlaceKind
 import quay.ui.shared.connect.called
 
-/** The title and episode chosen, or the error that says what the caller has to do. */
-internal fun TitleChoice.orThrow(asked: String): TitleChoice.Ready = when (this) {
+/** The title and episode chosen, or the error that says what the caller has to do, with names in [language]. */
+internal fun TitleChoice.orThrow(asked: String, language: String): TitleChoice.Ready = when (this) {
     is TitleChoice.Ready -> this
 
     TitleChoice.NoSuchTitle -> throw AssistantError.TITLE_NOT_FOUND.because(
@@ -20,24 +19,24 @@ internal fun TitleChoice.orThrow(asked: String): TitleChoice.Ready = when (this)
 
     is TitleChoice.SeveralTitles -> throw AssistantError.SEVERAL_TITLES.because(
         "\"$asked\" fits several titles. Call again with the titleId of one: " + titles.joinToString("; ") {
-            "${it.called()}, titleId ${it.id.value}"
+            "${it.called(language)}, titleId ${it.id.value}"
         } + ".",
     )
 
     is TitleChoice.NotAShow -> throw AssistantError.NOT_A_SERIES.because(
-        "${title.called()} is a film and has no seasons or episodes.",
+        "${title.called(language)} is a film and has no seasons or episodes.",
     )
 
     is TitleChoice.NoSuchEpisode -> throw AssistantError.EPISODE_NOT_FOUND.because(
-        "${title.called()} has no such episode. It has ${seasons.asSeasons()}.",
+        "${title.called(language)} has no such episode. It has ${seasons.asSeasons()}.",
     )
 
     is TitleChoice.SeasonNeeded -> throw AssistantError.SEASON_NEEDED.because(
-        "${title.called()} has ${seasons.asSeasons()}. Say which season the episode is of.",
+        "${title.called(language)} has ${seasons.asSeasons()}. Say which season the episode is of.",
     )
 
     is TitleChoice.NotAvailable -> throw AssistantError.NOT_PLAYABLE.because(
-        "${title.called()} is in the library, but there is no video of ${
+        "${title.called(language)} is in the library, but there is no video of ${
             if (title.kind == TitleKind.SHOW) "that episode" else "it"
         } to play yet.",
     )
@@ -46,9 +45,9 @@ internal fun TitleChoice.orThrow(asked: String): TitleChoice.Ready = when (this)
 private fun List<Int>.asSeasons() = if (size == 1) "season ${first()}" else "the seasons ${joinToString()}"
 
 /** The title by its name and year, which tells it from others of that name. */
-private fun TitleSummary.called(): String {
-    val name = names().take(2).joinToString(" / ")
-    return year?.let { "$name ($it)" } ?: name
+private fun TitleSummary.called(language: String): String {
+    val shown = name.resolve(language, originalTitle)
+    return year?.let { "$shown ($it)" } ?: shown
 }
 
 /** The one place [asked] means, or the error that says which there are; whether it can be reached is not checked. */
@@ -113,15 +112,10 @@ internal fun PlaybackStatus.asState(): String = when (phase) {
 
 internal fun TitleKind.asKind(): String = if (this == TitleKind.SHOW) KIND_SERIES else KIND_FILM
 
-internal fun TitleSummary.asLibraryTitle(language: String): LibraryTitle {
-    val shown = name.resolve(language, originalTitle)
-    return LibraryTitle(
-        titleId = id.value,
-        kind = kind.asKind(),
-        name = shown,
-        otherNames = names() - shown,
-        year = year,
-        playable = availableCount > 0,
-        playableEpisodes = availableCount.takeIf { kind == TitleKind.SHOW },
-    )
-}
+internal fun TitleSummary.asLibraryTitle(language: String) = LibraryTitle(
+    titleId = id.value,
+    kind = kind.asKind(),
+    name = name.resolve(language, originalTitle),
+    year = year,
+    playable = availableCount > 0,
+)

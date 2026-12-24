@@ -59,7 +59,7 @@ internal class Assistant(private val app: QuayApplication) {
 
     suspend fun search(query: String): LibrarySearchResult = answer { store ->
         val found = store.searchLibrary(query)
-        if (found.isEmpty()) TitleChoice.NoSuchTitle.orThrow(query)
+        if (found.isEmpty()) TitleChoice.NoSuchTitle.orThrow(query, language)
         LibrarySearchResult(found.map { it.asLibraryTitle(language) })
     }
 
@@ -68,7 +68,7 @@ internal class Assistant(private val app: QuayApplication) {
             // Named first: a device that isn't there says so before anything is looked up.
             val place = device?.let { placeCalled(it, store) }
             store.catchUp(CATCH_UP)
-            val choice = store.chooseTitle(title, season, episode, language).orThrow(title)
+            val choice = store.chooseTitle(title, season, episode, language).orThrow(title, language)
             val request = if (fromStart) choice.request.copy(startPositionSeconds = 0.0) else choice.request
             if (place == null) playHere(store, request) else playOn(place, store, request)
         }
@@ -95,7 +95,7 @@ internal class Assistant(private val app: QuayApplication) {
         val last = store.continueWatching(language).firstOrNull()
             ?: throw AssistantError.NOTHING_TO_CONTINUE.because("Nothing was started that isn't finished.")
         val id = last.title.id.value
-        val request = store.chooseTitle(id, language = language).orThrow(id).request
+        val request = store.chooseTitle(id, language = language).orThrow(id, language).request
         return if (place == null) playHere(store, request) else playOn(place, store, request)
     }
 
@@ -108,7 +108,8 @@ internal class Assistant(private val app: QuayApplication) {
                     kind = it.title.kind.asKind(),
                     name = it.title.name.resolve(language, it.title.originalTitle),
                     year = it.title.year,
-                    nextEpisode = it.nextEpisodeHint,
+                    season = it.nextEpisode?.seasonNumber,
+                    episode = it.nextEpisode?.episodeNumber,
                     percentWatched = ((it.progressFraction ?: 0f) * PERCENT).roundToInt(),
                 )
             },
@@ -233,7 +234,6 @@ internal class Assistant(private val app: QuayApplication) {
                 title = playback.title,
                 season = episode?.seasonNumber,
                 episode = episode?.episodeNumber,
-                episodeName = episode?.shownName(),
                 positionSeconds = (status.positionMs / MILLIS).toInt(),
                 durationSeconds = (status.durationMs / MILLIS).toInt().takeIf { it > 0 },
                 device = hereName(store),
@@ -251,7 +251,6 @@ internal class Assistant(private val app: QuayApplication) {
                 title = playback.title,
                 season = episode?.seasonNumber,
                 episode = episode?.episodeNumber,
-                episodeName = episode?.shownName(),
                 positionSeconds = playing.positionSeconds.toInt(),
                 durationSeconds = playback.durationSeconds.toInt().takeIf { it > 0 },
                 device = playing.device.shownOn(),
@@ -447,7 +446,6 @@ internal class Assistant(private val app: QuayApplication) {
             title = request.title,
             season = episode?.seasonNumber,
             episode = episode?.episodeNumber,
-            episodeName = episode?.shownName(),
             startsAtSeconds = (request.startPositionSeconds ?: store.leftOffAt(request)).toInt(),
             device = place ?: hereName(store),
             onThisPhone = place == null,
@@ -459,8 +457,6 @@ internal class Assistant(private val app: QuayApplication) {
         episodeId?.let { id ->
             session.database.read { titles().episodes(TitleId(titleId)) }.firstOrNull { it.id.value == id }
         }
-
-    private fun ShowEpisode.shownName(): String? = name.resolve(language).takeIf { it.isNotBlank() }
 
     /** Where the player will start [request], as far as this phone knows; see [PhonePlayback]. */
     private suspend fun ProfileSyncStore.leftOffAt(request: PlaybackRequest): Double {

@@ -20,16 +20,12 @@ data class LibraryTitle(
     /** Whether it is a film or a series. */
     @property:AppFunctionStringValueConstraint(enumValues = [KIND_FILM, KIND_SERIES])
     val kind: String,
-    /** Its name in the owner's language. */
+    /** Its name in the owner's language, which may not be the one searched for. */
     val name: String,
-    /** Its other names: in German or English, and the original one. */
-    val otherNames: List<String>,
     /** The year it came out. Tells versions of the same name apart. */
     val year: Int?,
     /** Whether there is something to play: false while a film, or every episode of a series, has no video yet. */
     val playable: Boolean,
-    /** How many episodes of a series can be played. Null for a film. */
-    val playableEpisodes: Int?,
 )
 
 /** What a search of the library found. */
@@ -51,8 +47,10 @@ data class UnfinishedTitle(
     val name: String,
     /** The year it came out. */
     val year: Int?,
-    /** The episode that plays next, with its name if it has one, such as "S2 E5 · The Letter". Null for a film. */
-    val nextEpisode: String?,
+    /** The number of the season of the episode that plays next, or null for a film. */
+    val season: Int?,
+    /** The number in its season of the episode that plays next, or null for a film. */
+    val episode: Int?,
     /** How much of the film, or of that episode, was watched, from 0 to 100. */
     val percentWatched: Int,
 )
@@ -115,8 +113,6 @@ data class PlaybackStart(
     val season: Int?,
     /** The number of the episode in its season, or null for a film. */
     val episode: Int?,
-    /** The name of the episode, or null for a film or if it has none. */
-    val episodeName: String?,
     /** Where it starts, in seconds from the beginning. 0 if it starts from the beginning. */
     val startsAtSeconds: Int,
     /** The name of the device it plays on. */
@@ -152,8 +148,6 @@ data class NowPlaying(
     val season: Int?,
     /** The number of the episode in its season, or null for a film. */
     val episode: Int?,
-    /** The name of the episode, or null for a film or if it has none. */
-    val episodeName: String?,
     /** Where it stands, in seconds from the beginning. */
     val positionSeconds: Int,
     /** How long it is, in seconds, or null while that is not known. */
@@ -172,6 +166,9 @@ data class NowPlaying(
  *
  * The descriptions are read by a language model that knows nothing of Quay, and each function's ID holds this class's
  * name, so renaming either breaks the assistants that call them.
+ *
+ * The answers hold what it takes to pick a title, play it and say where it stands, and nothing more about it: no plot,
+ * people, ratings, artwork, names of episodes or IDs of other services.
  */
 @RequiresApi(Build.VERSION_CODES.BAKLAVA)
 @AppFunctionServiceEntryPoint(serviceName = "QuayAppFunctionService", appFunctionXmlFileName = "quay_app_functions")

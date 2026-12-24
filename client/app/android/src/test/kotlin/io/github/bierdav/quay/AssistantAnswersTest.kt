@@ -88,46 +88,46 @@ class AssistantAnswersTest {
     }
 
     @Test
-    fun `a title is told by its name in the owner's language, its other names and its year`() {
-        val german = homeAlone.asLibraryTitle("de")
-        assertEquals("Kevin – Allein zu Haus", german.name)
-        assertEquals(listOf("Home Alone"), german.otherNames)
-        assertEquals(1990, german.year)
-        assertEquals(KIND_FILM, german.kind)
-        assertTrue(german.playable)
-        assertNull(german.playableEpisodes)
-
+    fun `a title is told by its name in the owner's language and its year, and nothing more about it`() {
+        assertEquals(
+            LibraryTitle(
+                titleId = "kevin",
+                kind = KIND_FILM,
+                name = "Kevin – Allein zu Haus",
+                year = 1990,
+                playable = true,
+            ),
+            homeAlone.asLibraryTitle("de"),
+        )
         assertEquals("Home Alone", homeAlone.asLibraryTitle("en").name)
         assertEquals(false, animated.asLibraryTitle("en").playable)
-        assertEquals(26, show.asLibraryTitle("en").playableEpisodes)
         assertEquals(KIND_SERIES, show.asLibraryTitle("en").kind)
     }
 
     @Test
     fun `a choice is passed on, and anything else says what to do about it`() {
         val ready = TitleChoice.Ready(homeAlone, null, PlaybackRequest("kevin", null, "v", "Home Alone", null))
-        assertSame(ready, ready.orThrow("home alone"))
+        assertSame(ready, ready.orThrow("home alone", "de"))
 
         assertError(AppFunctionElementNotFoundException::class, AssistantError.TITLE_NOT_FOUND, "Die Hard") {
-            TitleChoice.NoSuchTitle.orThrow("Die Hard")
+            TitleChoice.NoSuchTitle.orThrow("Die Hard", "de")
         }
         assertError(
             AppFunctionInvalidArgumentException::class,
             AssistantError.SEVERAL_TITLES,
-            "(2000), titleId grinch-2000",
-            "(2018), titleId grinch-2018",
-        ) { TitleChoice.SeveralTitles(listOf(grinch, animated)).orThrow("Der Grinch") }
+            "one: Der Grinch (2000), titleId grinch-2000; Der Grinch (2018), titleId grinch-2018.",
+        ) { TitleChoice.SeveralTitles(listOf(grinch, animated)).orThrow("Der Grinch", "de") }
         assertError(AppFunctionNotSupportedException::class, AssistantError.NOT_PLAYABLE, "Der Grinch", "(2018)") {
-            TitleChoice.NotAvailable(animated).orThrow("grinch-2018")
+            TitleChoice.NotAvailable(animated).orThrow("grinch-2018", "de")
         }
         assertError(AppFunctionElementNotFoundException::class, AssistantError.EPISODE_NOT_FOUND, "seasons 1, 2, 3") {
-            TitleChoice.NoSuchEpisode(show, listOf(1, 2, 3)).orThrow("Dark")
+            TitleChoice.NoSuchEpisode(show, listOf(1, 2, 3)).orThrow("Dark", "de")
         }
         assertError(AppFunctionInvalidArgumentException::class, AssistantError.SEASON_NEEDED, "seasons 1, 2, 3") {
-            TitleChoice.SeasonNeeded(show, listOf(1, 2, 3)).orThrow("Dark")
+            TitleChoice.SeasonNeeded(show, listOf(1, 2, 3)).orThrow("Dark", "de")
         }
-        assertError(AppFunctionInvalidArgumentException::class, AssistantError.NOT_A_SERIES, "Home Alone") {
-            TitleChoice.NotAShow(homeAlone).orThrow("Home Alone")
+        assertError(AppFunctionInvalidArgumentException::class, AssistantError.NOT_A_SERIES, "Kevin – Allein zu Haus") {
+            TitleChoice.NotAShow(homeAlone).orThrow("Home Alone", "de")
         }
     }
 

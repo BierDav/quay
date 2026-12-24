@@ -109,7 +109,7 @@ private fun List<TitleSummary>.calledExactly(name: String): List<TitleSummary> {
 }
 
 /** Every name the library knows a title by: German, English and original, each once. */
-fun TitleSummary.names(): List<String> =
+private fun TitleSummary.names(): List<String> =
     listOfNotNull(name.de, name.en, originalTitle).filter { it.isNotBlank() }.distinct()
 
 /** [this] as someone would say it: without capitals and punctuation. */
