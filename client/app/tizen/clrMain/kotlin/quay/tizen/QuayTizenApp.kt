@@ -35,7 +35,7 @@ import quay.ui.shared.tv.TvPlayerDockHost
  * The root the Tizen host composes into its window: signing in, picking a profile, and Quay's pages. [scope] outlives the
  * screens and runs off the thread that draws, which must not wait for files or the network.
  *
- * @param onPages hears before they are drawn whether Quay's pages show, and not one of the screens that sign in
+ * @param onPages hears whose pages show, before they are drawn; null for the screens that sign in
  */
 @Composable
 fun QuayTizenApp(
@@ -43,7 +43,7 @@ fun QuayTizenApp(
     auth: TizenAuth,
     uiStates: UiStateStorage,
     scope: CoroutineScope,
-    onPages: (Boolean) -> Unit = {},
+    onPages: (profile: String?) -> Unit = {},
 ) {
     remember { followSceneWithMain() } // before anything asks for Dispatchers.Main
     // TODO(quay-integration): keep the choice in Tizen's Preference store instead of memory.
@@ -64,10 +64,11 @@ fun QuayTizenApp(
                     TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
 
                 is TizenAuthState.SignedIn -> {
+                    val profile = state.store.profileId.value
                     // It runs with the change of the screen, in the frame that draws the pages first, or no longer.
-                    DisposableEffect(Unit) {
-                        onPages(true)
-                        onDispose { onPages(false) }
+                    DisposableEffect(profile) {
+                        onPages(profile)
+                        onDispose { onPages(null) }
                     }
                     Pages(tizen, auth, state, uiStates, profileActions, scope)
                 }

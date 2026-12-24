@@ -23,29 +23,50 @@ class ScreenPicture(val pixels: ByteArray, val width: Int, val height: Int)
  * server's address and who has a profile here.
  */
 class ScreenRecording internal constructor(private val recorder: () -> ScreenRecorder?) {
-    private var pages = false
+    /** The profile whose pages show. */
+    private var pages: String? = null
 
-    /** The pages are on the screen from the next picture on, or no longer. */
-    fun pagesShown(shown: Boolean) {
-        pages = shown
+    /** What the picture on its way is for: before it is there, another Sentry may have come, or somebody else signed in. */
+    private var asked: ScreenRecorder? = null
+    private var round = 0
+
+    /** The pages of [profile] are on the screen from the next picture on, or those of nobody. */
+    fun pagesShown(profile: String?) {
+        pages = profile
         // Records them coming up, too.
         used()
     }
 
     /** Someone pressed a key, or typed. */
     fun used() {
-        if (pages) recorder()?.used()
+        if (pages != null) recorder()?.used()
     }
 
     /** Whether what was drawn last may be recorded, and is to be. Asked with every frame: this also ends a recording. */
-    fun isOn(): Boolean = recorder()?.isOn() == true && pages
+    fun isOn(): Boolean {
+        val recorder = recorder() ?: return false
+        // Who is signed in is known a moment before or after their pages show.
+        return recorder.isOn() && pages != null && pages == recorder.profile
+    }
 
-    /** Where the next picture goes, [size] bytes; null while the last one is still in use. */
-    fun buffer(size: Int): ByteArray? = recorder()?.buffer(size)
+    /** What the screen shows now is on its way. */
+    fun begin() {
+        asked = recorder()
+        round = asked?.round ?: 0
+    }
+
+    /** Whether it is still of use. */
+    fun isExpected(): Boolean {
+        val asked = asked
+        return asked != null && asked === recorder() && asked.round == round
+    }
+
+    /** Where it goes, [size] bytes; null while the last one is still in use. */
+    fun buffer(size: Int): ByteArray? = asked?.buffer(size)
 
     /** [buffer] has the picture that the screen showed [agoMs] ago. Taking it held the thread that draws up for [heldUpMs] at most in a frame. */
     fun taken(width: Int, height: Int, agoMs: Long, heldUpMs: Double) {
-        recorder()?.taken(width, height, agoMs, heldUpMs)
+        asked?.taken(width, height, round, agoMs, heldUpMs)
     }
 }
 
@@ -67,6 +88,9 @@ internal class ScreenRecorder(
 ) {
     private val lock = Any()
     private var recorder = newRecorder()
+
+    /** Whether [recorder] may be recording. */
+    private var awake = false
     private var pixels = ByteArray(0)
 
     @Volatile
@@ -74,6 +98,16 @@ internal class ScreenRecorder(
 
     @Volatile
     private var stopped = false
+
+    /** Whose replay it is. */
+    @Volatile
+    var profile: String? = null
+        private set
+
+    /** Counts whose replays there were. */
+    @Volatile
+    var round = 0
+        private set
 
     /** The replay that has pictures, whose id the reports made meanwhile carry. */
     @Volatile
@@ -90,10 +124,21 @@ internal class ScreenRecorder(
     private fun newRecorder() = ReplayRecorder(page = "quay://tv", send = send)
 
     fun used() {
-        if (!stopped) locked { recorder.interaction(now()) }
+        if (stopped) return
+        locked {
+            recorder.interaction(now())
+            awake = true
+        }
     }
 
-    fun isOn(): Boolean = !stopped && locked { recorder.wantsFrame(now()) }
+    /** Next to nothing to do while nobody uses the app: that is most of the time, sixty times a second. */
+    fun isOn(): Boolean {
+        if (stopped || !awake) return false
+        return locked {
+            awake = recorder.wantsFrame(now())
+            awake
+        }
+    }
 
     fun buffer(size: Int): ByteArray? {
         if (encoding) return null
@@ -101,7 +146,7 @@ internal class ScreenRecorder(
         return pixels
     }
 
-    fun taken(width: Int, height: Int, agoMs: Long, heldUpMs: Double) {
+    fun taken(width: Int, height: Int, round: Int, agoMs: Long, heldUpMs: Double) {
         if (!stopped) measure(heldUpMs)
         if (stopped) return
         val at = now() - agoMs
@@ -109,7 +154,7 @@ internal class ScreenRecorder(
         encoding = true
         scope.launch {
             try {
-                add(picture, at)
+                add(picture, round, at)
             } catch (
                 @Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception,
             ) {
@@ -120,23 +165,27 @@ internal class ScreenRecorder(
         }
     }
 
-    private fun add(picture: ScreenPicture, at: Long) {
+    private fun add(picture: ScreenPicture, round: Int, at: Long) {
         val start = Stopwatch.GetTimestamp()
         val webp = encode(picture) ?: return
         val frame = ReplayFrame(webp, picture.width, picture.height)
         encodeMs = maxOf(encodeMs, Stopwatch.GetElapsedTime(start).TotalMilliseconds)
         locked {
-            recorder.frame(frame, at)
-            currentId = recorder.currentId
+            if (round == this.round) {
+                recorder.frame(frame, at)
+                currentId = recorder.currentId
+            }
         }
     }
 
-    /** Somebody else is signed in now: their replay is another one. */
-    fun startOver() = locked {
+    /** [profile] is signed in now, or nobody: what comes is another replay. */
+    fun startOver(profile: String?) = locked {
         val going = recorder.wantsFrame(now())
         recorder.flush(now())
         recorder = newRecorder()
         currentId = null
+        round++
+        this.profile = profile
         if (going) recorder.interaction(now())
     }
 
@@ -154,7 +203,7 @@ internal class ScreenRecorder(
     }
 
     /** The thread that draws and the one that encodes take turns; neither keeps the other for longer than a few objects take to make. */
-    private fun <T> locked(action: () -> T): T {
+    private inline fun <T> locked(action: () -> T): T {
         Monitor.Enter(lock)
         try {
             return action()
