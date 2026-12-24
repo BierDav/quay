@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Job
 import quay.ui.shared.NextEpisodeState
+import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 import kotlin.math.exp
 
@@ -382,7 +383,7 @@ private fun ProfileOptions(next: NextEpisodeState?, skips: PlayerSkips?) {
 private fun ProfileOption(label: String, on: Boolean, unsaved: Boolean, onChange: (Boolean) -> Unit) = Column {
     Row(
         // Its label lines up with the card's other headings, and what shows a press or focus reaches past it.
-        Modifier.reachingPast(12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        Modifier.reachingPast(12.dp).fillMaxWidth().tvRingShape(12.dp).clip(RoundedCornerShape(12.dp))
             .toggleable(on, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -460,6 +461,7 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, mo
     val shape = RoundedCornerShape(corner)
     Box(
         modifier = modifier
+            .tvRingShape(corner)
             .clip(shape)
             .background(container)
             .hoverable(interactionSource)

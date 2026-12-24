@@ -1,8 +1,5 @@
 package quay.ui.shared.tv
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.Box
@@ -26,14 +23,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusTargetModifierNode
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.getFocusedRect
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -44,42 +34,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import androidx.navigationevent.NavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-
-/** The ring around the focused item: its width, its gap to the item, and the dark halo that keeps it visible. */
-private val RING_WIDTH = 3.dp
-private val RING_GAP = 4.dp
-private val RING_HALO = 2.dp
-private val RING_CORNER = 14.dp
-
-/** Items at most this tall or wide get a fully round ring (pills, round icon buttons); bigger ones rounded corners. */
-private val ROUND_RING_MAX = 64.dp
-
-/** A focused item that covers this much of the screen both ways (the player's video) gets no ring. */
-private const val FULL_SCREEN_SHARE = 0.99f
-
-/**
- * After a key press the ring follows focus every frame until it has held still for [SETTLE_FRAMES] frames, for at
- * most [AWAKE_FRAMES] (a second at 60 Hz); otherwise it looks every [IDLE_LOOK_MS]. Each frame it asks for is a frame
- * the TV draws whole, so it asks for no more than it needs.
- */
-private const val SETTLE_FRAMES = 6
-private const val AWAKE_FRAMES = 60
-private const val IDLE_LOOK_MS = 500L
-
-/** How briskly the ring travels to the next item. */
-private const val RING_SPRING = Spring.StiffnessMediumLow
 
 /**
  * What [TvSnapScrolling] gives the scrolling containers under it: they don't scroll to the focused item themselves.
@@ -143,7 +101,13 @@ internal class TvFocusHost {
      * closing).
      */
     var onOwnFocusChanged: (() -> Unit)? = null
+
+    /** What the ring goes around while the item it belongs to has focus ([tvRingAround]), instead of that item. */
+    var ringFrame: TvRingFrame? = null
     var restorePage: (() -> Boolean)? = null
+
+    /** Whether OK is down: a menu that a long press opens ([TvLayer]) waits until it is up again. */
+    var okDown = false
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
 }
 
@@ -211,7 +175,7 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
     val focus = remember { TvRootFocus() }
     val host = remember { TvFocusHost() }
     val ring = remember(host) {
-        FocusRing { host.ownFocus > 0 }.also { ring ->
+        FocusRing(host).also { ring ->
             host.onOwnFocusChanged =
                 { ring.wake(glide = false) }
         }
@@ -254,6 +218,7 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
                     host.keyPresses++
                     ring.wake(glide = true)
                 }
+                if (event.isOk()) host.okDown = event.type == KeyEventType.KeyDown
                 event.isVertical() &&
                     (host.verticalFirst?.invoke(event) == true || focusManager.moveFocus(event.direction()))
             }
@@ -270,13 +235,18 @@ private class TvRootFocus {
     var onRoot by mutableStateOf(false)
 }
 
-private fun KeyEvent.isVertical(): Boolean =
+/** The keys a focused item takes for a press of the remote's OK. */
+internal fun KeyEvent.isOk(): Boolean = key in OkKeys
+
+private val OkKeys = setOf(Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar)
+
+internal fun KeyEvent.isVertical(): Boolean =
     type == KeyEventType.KeyDown && (key == Key.DirectionUp || key == Key.DirectionDown)
 
-private fun KeyEvent.isHorizontal(): Boolean =
+internal fun KeyEvent.isHorizontal(): Boolean =
     type == KeyEventType.KeyDown && (key == Key.DirectionLeft || key == Key.DirectionRight)
 
-private fun KeyEvent.direction(): FocusDirection = when (key) {
+internal fun KeyEvent.direction(): FocusDirection = when (key) {
     Key.DirectionUp -> FocusDirection.Up
     Key.DirectionDown -> FocusDirection.Down
     Key.DirectionLeft -> FocusDirection.Left
@@ -298,105 +268,12 @@ private class FocusRingTargetNode(private var ring: FocusRing) : DelegatingNode(
     private val target = delegate(FocusTargetModifierNode())
 
     fun connect(to: FocusRing) {
-        if (to !== ring) ring.focusedRect = { null }
+        if (to !== ring) ring.release()
         ring = to
-        if (isAttached) link()
+        if (isAttached) ring.watch(target)
     }
 
-    override fun onAttach() = link()
+    override fun onAttach() = ring.watch(target)
 
-    private fun link() {
-        ring.focusedRect = { target.getFocusedRect() }
-        ring.size = { requireLayoutCoordinates().size.toSize() }
-    }
-
-    override fun onDetach() {
-        ring.focusedRect = { null }
-    }
+    override fun onDetach() = ring.release()
 }
-
-/**
- * The ring around the focused item, drawn over everything at the root, so every focusable item of the shared screens
- * shows focus the same way without drawing it itself; none while the item shows focus itself ([itemShowsFocus]).
- * Compose doesn't say when the focused item moves, so the ring looks every frame after each key press until focus has
- * come to rest (gliding from item to item as the remote moves it), and twice a second otherwise.
- */
-@Stable
-private class FocusRing(private val itemShowsFocus: () -> Boolean) {
-    var focusedRect: () -> Rect? = { null }
-    var size: () -> Size = { Size.Zero }
-    var onRoot = false
-    private val wakes = Channel<Boolean>(Channel.CONFLATED)
-    private val bounds = Animatable(Rect.Zero, Rect.VectorConverter)
-    private var shown by mutableStateOf(false)
-
-    /** Something may have moved focus; [glide] when it was the remote, so the ring travels to the next item. */
-    fun wake(glide: Boolean) {
-        wakes.trySend(glide)
-    }
-
-    suspend fun follow() = coroutineScope {
-        var target: Rect? = null
-        var glide = false
-        var travel: Job? = null
-        while (true) {
-            var frames = 0
-            var still = 0
-            while (frames < AWAKE_FRAMES && (still < SETTLE_FRAMES || travel?.isActive == true)) {
-                frames++
-                still++
-                val next = withFrameNanos { measure() }
-                wakes.tryReceive().getOrNull()?.let {
-                    glide = glide || it
-                    still = 0
-                }
-                if (next != target) {
-                    still = 0
-                    target = next
-                    travel?.cancel()
-                    travel = null
-                    when {
-                        next == null -> shown = false
-
-                        shown && glide -> travel = launch { bounds.animateTo(next, spring(stiffness = RING_SPRING)) }
-
-                        else -> {
-                            bounds.snapTo(next)
-                            shown = true
-                        }
-                    }
-                }
-            }
-            glide = withTimeoutOrNull(IDLE_LOOK_MS) { wakes.receive() } ?: false
-        }
-    }
-
-    private fun measure(): Rect? {
-        if (onRoot || itemShowsFocus()) return null
-        val rect = focusedRect() ?: return null
-        return rect.takeUnless { it.isEmpty || it.covers(size()) }
-    }
-
-    fun draw(scope: DrawScope) = with(scope) {
-        if (shown) drawRing(bounds.value)
-    }
-}
-
-private fun DrawScope.drawRing(rect: Rect) {
-    val gap = RING_GAP.toPx()
-    val width = RING_WIDTH.toPx()
-    val halo = RING_HALO.toPx()
-    val round = minOf(rect.width, rect.height) <= ROUND_RING_MAX.toPx()
-    val radius = if (round) minOf(rect.width, rect.height) / 2 else RING_CORNER.toPx()
-    // Around the item, but never past the screen's edge: an item as wide as the screen (the hero) gets it inside.
-    val edge = width / 2 + halo
-    val screen = Rect(edge, edge, size.width - edge, size.height - edge)
-    val ring = rect.inflate(gap + width / 2).intersect(screen)
-    val corner = CornerRadius(radius + gap + width / 2)
-    // The halo runs along both sides of the white line, so the ring reads on bright artwork and dark pages alike.
-    drawRoundRect(Color.Black.copy(alpha = 0.55f), ring.topLeft, ring.size, corner, Stroke(width + 2 * halo))
-    drawRoundRect(Color.White, ring.topLeft, ring.size, corner, Stroke(width))
-}
-
-private fun Rect.covers(screen: Size): Boolean =
-    width >= screen.width * FULL_SCREEN_SHARE && height >= screen.height * FULL_SCREEN_SHARE

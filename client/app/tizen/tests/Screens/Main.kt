@@ -9,17 +9,23 @@ import System.Threading.Thread
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.Lifecycle
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.ImageResult
 import coil3.svg.SvgDecoder
+import dev.nucleusframework.mediaplayer.VideoPlayerError
+import dotktx.compose.tizen.player.ERROR_CODEC
+import dotktx.compose.tizen.player.ERROR_NETWORK
+import dotktx.compose.tizen.player.ERROR_UNKNOWN
 import dotktx.compose.tizen.player.TvPlayers
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +44,7 @@ import quay.tizen.FileUiStateStorage
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
 import quay.tizen.ReportFailure
+import quay.tizen.SurroundSound
 import quay.tizen.installImageLoader
 import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
@@ -81,9 +88,15 @@ private class Work {
     }
 }
 
-/** Knows every window's semantics, to read what is on the screen. */
+/**
+ * Knows every window's semantics, to read what is on the screen. Like the TV's host, it has view models of its own: the ones
+ * [PlatformContext.Empty] has are the same for all, so that a TV would get Home's list from the one before, which is closed.
+ */
 private class Platform : PlatformContext.Empty() {
     val owners = ArrayList<SemanticsOwner>()
+
+    override val architectureComponentsOwner =
+        DefaultArchitectureComponentsOwner(enforceMainThread = false).apply { setLifecycleState(Lifecycle.State.RESUMED) }
 
     override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener =
         object : PlatformContext.SemanticsOwnerListener {
@@ -183,6 +196,13 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         return texts
     }
 
+    /** The names of the icons on the screen. */
+    fun icons(): List<String> {
+        val icons = ArrayList<String>()
+        for (node in nodes()) for (icon in node.config.getOrNull(SemanticsProperties.ContentDescription) ?: emptyList()) icons.add(icon)
+        return icons
+    }
+
     /** The texts of the element the remote is on, and the names of its icons. */
     fun focused(): String {
         val node = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true } ?: return "nothing"
@@ -213,9 +233,28 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
     fun waitForText(text: String) = waitFor("\"$text\"") { texts().any { text in it } }
 
     fun press(key: Key, codePoint: Int = 0) {
+        send(key, codePoint)
+        frames(12)
+    }
+
+    private fun send(key: Key, codePoint: Int = 0) {
         host.sendKey(key.keyCode, down = true, codePoint = codePoint)
         host.sendKey(key.keyCode, down = false, codePoint = codePoint)
-        frames(12)
+    }
+
+    /**
+     * For what goes away with the player's controls, three seconds of the real clock after the key: under QEMU that can be fewer frames
+     * than [press] draws. So this looks after every frame, and presses again when nothing came of it.
+     */
+    fun pressUntil(what: String, key: Key, met: () -> Boolean) {
+        for (i in 1..5) {
+            send(key)
+            for (frame in 1..30) {
+                frames(1)
+                if (met()) return
+            }
+        }
+        throw IllegalStateException("No $what. On the screen: ${texts()}, focus on ${focused()}")
     }
 
     /** Presses [keys] in turn until the remote is on the element with [text]: where it starts depends on how fast the code came. */
@@ -233,8 +272,13 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
     /**
      * Opens a page from the rail, whatever has the focus. It comes from another page: opening the one that shows leaves the focus
      * on the rail, and from there Right doesn't lead into Home, because its first picture runs under the rail (on the JVM too).
+     * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
+        if (failed > 0 && player.isOpen) {
+            media("XF86AudioStop")
+            waitFor("closed player after a failed test") { !player.isOpen }
+        }
         press(if (page == "Account") "Home" else "Account")
         press(page)
     }
@@ -279,6 +323,7 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
 
     fun close() {
         host.close()
+        platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.DESTROYED)
         TvPlayers.detach()
         scope.cancel()
         // Or its profile's sync goes on, and the next run's waits for it.
@@ -334,6 +379,9 @@ private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen
     }
 }
 
+/** From Home's button to the second card of the row below it: the film watched last is the first. */
+private val TO_SECOND_CARD = listOf(Key.DirectionDown, Key.DirectionRight)
+
 /** Quay's pages, one after the other in the same run. */
 @Suppress("LongMethod") // One page after the other.
 private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
@@ -343,6 +391,8 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Bob", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Start watching")
+        // Only the desktop layout has arrows beside the first picture's dots. A phone's would be far too large on a TV.
+        tv.waitFor("desktop layout") { "Next featured title" in tv.icons() }
         tv.picture("8-home")
     }
     page(tv, "a title opens before it has synced, and Back returns", "Home") {
@@ -357,8 +407,11 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     page(tv, "Home fills from the sync, and shows the feed", "Home") {
         check("Harbour" !in tv.texts()) { "the library is there before its sync: ${tv.texts()}" }
         TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
-        tv.waitForText("2 h 16 min") // the film's length, beside the first picture; all else came before it
+        tv.waitForText("2 h 16 min") // the film's length, beside the first picture
+        tv.waitForText("Low tide") // the row below, which may come later: until then the remote goes on to the next one
         tv.goTo("Harbour", down)
+        // Its rows come through Dispatchers.Main, which is another one for each scene, and this isn't the first.
+        tv.waitForText("Your library")
         tv.picture("9-home-library")
         tv.goTo("Film", down)
         tv.waitForText("Im Trend")
@@ -373,12 +426,10 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
     playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
-        tv.goTo("Harbour", down)
-        tv.press(Key.Enter)
-        tv.waitForText("Low tide")
+        openSeries(tv)
         tv.picture("13-series")
-        tv.goTo("High tide", down)
-        tv.goTo("Low tide", listOf(Key.DirectionRight))
+        tv.goTo("S01E01", down)
+        tv.goTo("S01E02", listOf(Key.DirectionRight))
         tv.picture("14-episodes")
         tv.back()
     }
@@ -411,16 +462,42 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     }
 }
 
+/** The series' page, from Home. Its card there names an episode too, "S1 E1 · High tide", so only the focus tells that the page is open. */
+private fun openSeries(tv: Tv) {
+    tv.goTo("Harbour", TO_SECOND_CARD)
+    tv.press(Key.Enter)
+    tv.waitFor("focus on the page's button") { "S1 · E" in tv.focused() }
+}
+
 /** From Home, plays the series from its first episode to its last. */
 private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     val player = tv.player
     // The credits are the last 20 seconds: nobody marked them.
     val beforeCredits = DURATION_MS - 21_000
+    fun firstEpisode() {
+        openSeries(tv)
+        // The episodes may be below the screen's edge. Then they come as the remote gets there.
+        tv.goTo("S01E01", listOf(Key.DirectionDown))
+    }
+    page(tv, "another app takes the player, and only that episode goes on in stereo", "Home") {
+        firstEpisode()
+        tv.plays(SURROUND, STEREO) { player.fail(ERROR_UNKNOWN, "The TV took the player away (ResourceConflict)") }
+        tv.back()
+    }
+    page(tv, "a film without surround sound that the TV can't play says nothing about the others", null) {
+        openFilmAgain(tv)
+        tv.plays(SURROUND, STEREO, from = 600_000) { player.fail(ERROR_CODEC, "CodecNotSupported") }
+        tv.back()
+    }
+    page(tv, "a TV that fails on surround sound gets stereo, from then on at once", "Home") {
+        firstEpisode()
+        player.stereoOnly = true
+        tv.plays(SURROUND, STEREO)
+        tv.back()
+        // The next page counts the streams: one for each episode, in stereo.
+    }
     page(tv, "in the credits, the next episode starts by itself", "Home") {
-        tv.goTo("Harbour", listOf(Key.DirectionDown))
-        tv.press(Key.Enter)
-        tv.waitForText("Low tide")
-        tv.goTo("High tide", listOf(Key.DirectionDown))
+        firstEpisode()
         val before = player.opened
         tv.press(Key.Enter)
         tv.waitFor("first episode") { player.opened == before + 1 && player.playing && player.positionMs > 1_000 }
@@ -455,8 +532,7 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
         tv.picture("24-next-episode-waits")
         expect(before, player.opened, "streams opened")
         expect(true, player.playing, "the credits play")
-        tv.press(Key.DirectionDown)
-        tv.waitFor("focus on the button") { tv.focused().startsWith("Next episode") }
+        tv.pressUntil("focus on the button", Key.DirectionDown) { tv.focused().startsWith("Next episode") }
         tv.press(Key.Enter)
         tv.waitFor("third episode") { player.opened == before + 1 && player.playing }
         tv.media("XF86AudioStop")
@@ -465,7 +541,19 @@ private fun nextEpisodes(tv: Tv, server: FakeQuay) {
     }
 }
 
+private const val FILM = "https://stream.example.test/film.m3u8"
+private const val STEREO = "$FILM?video=hevc"
+private const val SURROUND = "$FILM?surround=only&video=hevc"
 private val full get() = "0 0 $width $height"
+
+/** The film's page from Home, after the player closed. */
+private fun openFilmAgain(tv: Tv) {
+    tv.open("Home")
+    tv.goTo("More", listOf(Key.DirectionRight))
+    tv.press(Key.Enter)
+    tv.waitForText("A hacker learns the truth.")
+    tv.waitFor("focus on Continue watching") { "Continue watching" in tv.focused() }
+}
 
 /** The player, from the film's page on, which is open. */
 @Suppress("LongMethod") // One thing after the other.
@@ -474,7 +562,7 @@ private fun playing(tv: Tv) {
     page(tv, "a film plays, and its picture shows through the app", null) {
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
-        check(player.asked.first() == "open https://stream.example.test/film.m3u8") { "asked: ${player.asked}" }
+        check(player.asked.first() == "open $SURROUND") { "asked: ${player.asked}" }
         expect(full, player.place, "the video's place")
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
     }
@@ -541,18 +629,73 @@ private fun playing(tv: Tv) {
         val stopped = player.positionMs
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen && player.place == "" }
-        tv.open("Home")
-        tv.goTo("More", listOf(Key.DirectionRight))
-        tv.press(Key.Enter)
-        tv.waitForText("A hacker learns the truth.")
-        tv.waitFor("focus on Continue watching") { "Continue watching" in tv.focused() }
+        openFilmAgain(tv)
         tv.press(Key.Enter)
         tv.waitFor("film where it was") { player.playing && player.positionMs > stopped - 10_000 }
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
+    }
+    page(tv, "after a lost connection, a film that stands still goes on in stereo from where it was", null) {
+        val ten = 600_000L
+        openFilmAgain(tv)
+        tv.plays(SURROUND, SURROUND, STEREO, from = ten) {
+            player.playedTo(ten)
+            tv.waitFor("film that goes on") { player.positionMs > ten + 1_000 }
+            player.fail(ERROR_NETWORK, "ConnectionFailed")
+            player.starves = true
+            // The session waits for 15 s of the real clock, in which QEMU draws few frames.
+            for (look in 1..1_000) if (player.asked.last { it.startsWith("open ") } != "open $STEREO") tv.frames(4)
+            player.starves = false
+        }
+        openFilmAgain(tv)
+        tv.plays(STEREO, from = ten)
         tv.back()
         tv.waitForNo("A hacker learns the truth.")
     }
+}
+
+/**
+ * OK, on the button that plays a video, with [trouble] once it plays, until it goes on from the last of [streams], at [from] or a little
+ * later. Then closes it.
+ */
+private fun Tv.plays(vararg streams: String, from: Long = 0, trouble: () -> Unit = {}) {
+    val before = player.opened
+    press(Key.Enter)
+    waitFor("video") { player.opened > before && (player.playing || player.opened == before + streams.size) }
+    trouble()
+    waitFor("video that plays from the last stream") {
+        player.opened >= before + streams.size && player.playing && player.positionMs > from
+    }
+    expect(streams.map { "open $it" }, player.asked.filter { it.startsWith("open ") }.drop(before), "streams")
+    check(player.positionMs < from + 60_000) { "It goes on at ${player.positionMs}, not $from" }
+    media("XF86AudioStop")
+    waitFor("closed player") { !player.isOpen }
+}
+
+/** Which streams the TV is asked to play after which failure. */
+private fun surround() {
+    val network = VideoPlayerError.NetworkError("ConnectionFailed")
+    val taken = VideoPlayerError.UnknownError("The TV took the player away (ResourceConflict)")
+    val codec = VideoPlayerError.CodecError("AudioCodecNotSupported")
+    val picture = VideoPlayerError.CodecError("VideoCodecNotSupported")
+
+    fun after(what: String, one: Boolean, others: Boolean, vararg errors: VideoPlayerError?, has: Boolean = true) {
+        val sound = SurroundSound()
+        sound.address("one", FILM)
+        sound.address("two", FILM) // as the next episode, which is opened while the first one still plays
+        for (error in errors) sound.failed("one", error, has)
+        expect(if (one) "$FILM?surround=only" else FILM, sound.address("one", FILM), "$what, the video itself")
+        expect(if (others) "$FILM?surround=only" else FILM, sound.address("two", FILM), "$what, another one")
+    }
+    after("nothing", one = true, others = true)
+    after("a lost connection", one = true, others = true, network, network)
+    after("a standstill", one = false, others = true, null)
+    after("a standstill after a lost connection", one = false, others = true, network, null)
+    after("another app that took the player", one = false, others = true, taken)
+    after("a sound the TV can't play", one = false, others = false, codec)
+    after("a codec it can't play, without surround sound", one = false, others = true, codec, has = false)
+    after("a picture it can't play", one = false, others = true, picture)
+    after("a codec it can't play in stereo", one = false, others = true, null, codec)
 }
 
 /** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */
@@ -616,6 +759,7 @@ fun main(args: Array<String>) {
         installImageLoader(Path.Combine(data, "images"))
         expect(1000L, NativeReleaseQueue.minPixelCollectIntervalMillis, "least time between collections for bitmaps")
     }
+    screen("which failures end surround sound, and for which videos") { surround() }
     screen("without an address the app asks for one, and Back leaves it") {
         withTv("", typing, pictures) { tv ->
             tv.waitForText("Server address")

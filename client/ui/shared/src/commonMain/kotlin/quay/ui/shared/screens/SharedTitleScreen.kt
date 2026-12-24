@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +71,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -173,7 +177,14 @@ import quay.ui.shared.titleArtworkUrl
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tmdbLogoUrl
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvLayer
+import quay.ui.shared.tv.TvRingFrame
+import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvMenuItem
+import quay.ui.shared.tv.tvRingAround
+import quay.ui.shared.tv.tvRingFrame
+import quay.ui.shared.tv.tvRingShape
 import quay.ui.shared.tv.tvSnapScroll
 
 /** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
@@ -491,11 +502,15 @@ fun SharedTitleScreen(
                     maxWidth - page.calculateStartPadding(direction) - page.calculateEndPadding(direction) >= 840.dp
                 val listState = rememberPageListState()
                 val hazeState = rememberHazeState()
+                val tv = LocalTvMode.current
+                val content = remember { FocusRequester() }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .then(if (LocalTvMode.current) Modifier else Modifier.hazeSource(hazeState))
-                        .tvSnapScroll(listState, Orientation.Vertical),
+                        .then(
+                            if (tv) Modifier.focusRequester(content).focusGroup() else Modifier.hazeSource(hazeState),
+                        )
+                        .tvSnapScroll(listState, Orientation.Vertical, pageFocusRoom(StickyHeaderHeight)),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = page.calculateBottomPadding()),
                 ) {
@@ -591,17 +606,25 @@ fun SharedTitleScreen(
                     logoPath = logoPath,
                     listState = listState,
                     hazeState = hazeState,
-                    collapseAfter = 360.dp,
+                    // A TV stops wherever its focused item shows, and with the title beside the rail that can leave the
+                    // back button on top of it: there the header comes before the trailer button reaches it.
+                    collapseAfter = if (wide && tv) 40.dp else 360.dp,
                 )
+                val backRing = remember { TvRingFrame() }
                 Surface(
                     modifier = Modifier.align(Alignment.TopStart)
                         .padding(start = page.calculateStartPadding(direction), top = page.calculateTopPadding())
-                        .padding(16.dp),
+                        .padding(16.dp)
+                        .tvRingFrame(backRing),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = CircleShape,
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        // It lies over the page, where a remote finds nothing below it: Down goes to the first item.
+                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content },
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
                     }
                 }
@@ -795,6 +818,7 @@ private fun TitleSummaryHeader(
             Column(
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 6.dp)
                     .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+                    .tvRingShape(12.dp, TextRingPadding)
                     .clickable(enabled = expandable, interactionSource = interactionSource, indication = null) {
                         expanded = !expanded
                     },
@@ -817,11 +841,13 @@ private fun TitleSummaryHeader(
                 }
             }
         }
-        TitlePlaybackActions(watchNow, watchNowLabel)
+        val firstAction = remember { FocusRequester() }
+        TitlePlaybackActions(watchNow, watchNowLabel, firstAction)
         processing?.let {
             TitleProcessingPanel(it, Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp))
         }
         ActionIconRow(
+            first = firstAction,
             watchlisted = watchlisted,
             watched = watched,
             rating = rating,
@@ -837,15 +863,18 @@ private fun TitleSummaryHeader(
 }
 
 @Composable
-private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String) {
+private fun TitlePlaybackActions(watchNow: Pair<String, () -> Unit>?, label: String, below: FocusRequester) {
     val (subtitle, onClick) = watchNow ?: return
+    val tv = LocalTvMode.current
     WatchNowPill(
         label,
         subtitle,
         onClick,
         Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 8.dp).testTag(TITLE_WATCH_TAG)
-            // A TV remote lands here when the page opens.
-            .tvInitialFocus(),
+            // A TV remote lands here when the page opens. Down leads to the first of the actions below, not to the one
+            // that happens to be under the button's middle.
+            .tvInitialFocus()
+            .focusProperties { if (tv) down = below },
     )
 }
 
@@ -863,6 +892,7 @@ private fun downloadActionLabel(enabled: Boolean, complete: Boolean, inProgress:
 
 @Composable
 private fun ActionIconRow(
+    first: FocusRequester,
     watchlisted: Boolean,
     watched: Boolean,
     rating: Int?,
@@ -889,6 +919,7 @@ private fun ActionIconRow(
                 localWatchlisted = !localWatchlisted
                 onUpdate(localWatchlisted, watched, localRating)
             },
+            modifier = Modifier.focusRequester(first),
         )
         if (downloadAvailable) DownloadActionButton(downloadEnabled, downloadProgress, keepNext, onToggleDownload)
         ActionIconButton(
@@ -938,11 +969,18 @@ private fun ActionIconButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     active: Boolean = false,
     progress: Float? = null,
 ) {
     val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // On a TV the remote's ring goes between the button and its label.
+    val gap = if (LocalTvMode.current) 10.dp else 4.dp
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
         Box(
             modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -1006,6 +1044,7 @@ private fun SeasonEpisodes(
             Box {
                 Surface(
                     onClick = { menuOpen = true },
+                    modifier = Modifier.tvRingShape(12.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.primary,
@@ -1022,15 +1061,19 @@ private fun SeasonEpisodes(
                         )
                     }
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    for (number in seasons.keys) {
-                        DropdownMenuItem(
-                            text = { Text(quayString(Res.string.title_season, number)) },
-                            onClick = {
-                                selected = number
-                                menuOpen = false
-                            },
-                        )
+                TvLayer { layer ->
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, modifier = layer) {
+                        val shown = remember { season }
+                        for (number in seasons.keys) {
+                            DropdownMenuItem(
+                                text = { Text(quayString(Res.string.title_season, number)) },
+                                onClick = {
+                                    selected = number
+                                    menuOpen = false
+                                },
+                                modifier = Modifier.tvMenuItem(start = number == shown),
+                            )
+                        }
                     }
                 }
             }
@@ -1195,6 +1238,9 @@ private fun EpisodeDownloadBadge(downloadProgress: Float?, onDownload: () -> Uni
     }
 }
 
+/** The height of [TitleStickyHeader] below the safe area. */
+private val StickyHeaderHeight = 80.dp
+
 /**
  * Compact header that fades and slides in once the hero's title has scrolled away: the title's logo (or its name
  * without one) over a live blur of the content scrolling beneath it, sharing the screen's floating back button.
@@ -1248,7 +1294,7 @@ private fun TitleStickyHeader(
                 drawLine(hairline, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = 1f)
             }
             .padding(top = page.calculateTopPadding())
-            .height(80.dp),
+            .height(StickyHeaderHeight),
     ) {
         StickyHeaderTitle(
             name,

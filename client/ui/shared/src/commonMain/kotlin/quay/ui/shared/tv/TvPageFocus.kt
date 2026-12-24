@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,7 +16,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusEnterExitScope
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -55,9 +58,17 @@ internal fun Modifier.tvInitialFocus(enabled: Boolean = true): Modifier {
     return focusRequester(initial.requester)
 }
 
-/** Which registered item of one page last had focus; see [tvRememberFocus]. */
+/** What one page knows about its focus. */
+@Stable
 internal class TvFocusMemory {
-    var last: FocusRequester? = null
+    /** Which registered item last had focus; see [tvRememberFocus]. */
+    var last by mutableStateOf<FocusRequester?>(null)
+
+    /** Whether something on the page has focus. While nothing has, focus is to come back to [last]. */
+    var holdsFocus by mutableStateOf(false)
+
+    /** Whether a text field has focus; see [tvTextField]. */
+    var inTextField = false
 }
 
 /** The focus memory of the page around the content, on a TV; null everywhere else. */
@@ -79,6 +90,17 @@ internal fun Modifier.tvRememberFocus(): Modifier {
 }
 
 /**
+ * A text field on a page: on a TV, Up and Down leave the page from it when it has nothing else above or below, since
+ * Left and Right only move the field's cursor. Every text field on a page needs it. Nothing outside TV mode.
+ */
+@Composable
+internal fun Modifier.tvTextField(): Modifier {
+    val memory = LocalTvFocusMemory.current ?: return this
+    DisposableEffect(memory) { onDispose { memory.inTextField = false } }
+    return onFocusChanged { memory.inTextField = it.isFocused }
+}
+
+/**
  * The rail beside the pages on a TV: the key towards them (Right, or Left right to left) gives focus back to the page
  * on top. Pages draw under the rail to the window's edge, so Compose finds nothing beside it to move focus to. Nothing
  * off a TV.
@@ -96,8 +118,9 @@ internal fun Modifier.tvRailFocus(): Modifier {
  * One page of the page stack on a TV. When it arrives on top it takes focus: the item its screen marked with
  * [tvInitialFocus], or else its first item, trying again while its content loads until the remote moves focus.
  * When it comes back to the top (the page above it closed) it gives focus back to the item that last had it, the
- * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). [settled] says whether
- * the page is on top and at rest, [holdsFocus] whether something in it has focus.
+ * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). Up and Down stay in the page,
+ * except from a text field ([tvTextField]): past its last item they would lead to the rail's lowest one, which is no
+ * way to go on. [settled] says whether the page is on top and at rest, [holdsFocus] whether something in it has focus.
  */
 @Composable
 internal fun TvPageFocus(
@@ -134,7 +157,17 @@ internal fun TvPageFocus(
         onDispose { if (host?.restorePage === restore) host.restorePage = null }
     }
     CompositionLocalProvider(LocalTvInitialFocus provides initial, LocalTvFocusMemory provides memory) {
-        Box(modifier.focusRequester(group).focusGroup()) { content() }
+        val exit: FocusEnterExitScope.() -> Unit = remember {
+            {
+                val vertical = requestedFocusDirection == FocusDirection.Up ||
+                    requestedFocusDirection == FocusDirection.Down
+                if (vertical && !memory.inTextField) cancelFocusChange()
+            }
+        }
+        Box(
+            modifier.focusRequester(group).onFocusChanged { memory.holdsFocus = it.hasFocus }
+                .focusProperties { onExit = exit }.focusGroup(),
+        ) { content() }
     }
 }
 

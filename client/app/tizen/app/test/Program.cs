@@ -204,7 +204,7 @@ internal static class Program
         See("library-3-film");
 
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
-        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8?surround=only&video=hevc" }));
         for (var second = 600; second < 620; second++) Plays(second);
         Heard();
         See("library-4-playing");
@@ -221,7 +221,7 @@ internal static class Program
         Check("... and by whom it was watched, in a report as Sentry wants it", Reports().StartsWith('\n') && Reports().Contains("\"user.id\""));
         Rest(100);
         See("library-5-stopped");
-        Check("the film's page has the text that came meanwhile", Ink(250, 440, 200, 25) > 1);
+        Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);
         Press(RemoteKey.Back);
         Rest();
         Press(RemoteKey.Back);
@@ -290,7 +290,7 @@ internal static class Program
     private static void Leave()
     {
         OpenFilm("leave", library: true);
-        Play();
+        Play("film.m3u8"); // 0.3.0 asks for neither surround sound nor one kind of picture.
         Plays(650);
         // It saves every ten seconds, and when the player closes.
         Check("the server gets how far it was watched", Wait(() => Uploaded(650)));
@@ -316,7 +316,7 @@ internal static class Program
         OpenFilm("updated");
         Check("the server gets what the older version left", Wait(() => Uploaded(750)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
-        Play();
+        Play("film.m3u8?surround=only&video=hevc");
         // A film that goes on somewhere opens paused, and moves there once it is open.
         Plays(0, playing: false);
         Wait(() => Host.Sought != null);
@@ -349,10 +349,10 @@ internal static class Program
         See($"{pictures}-2-film");
     }
 
-    private static void Play()
+    private static void Play(string stream)
     {
         Press(RemoteKey.Enter);
-        Check("the film plays", Wait(() => Host.Playing is { Url: "https://stream.example.test/film.m3u8" }));
+        Check("the film plays", Wait(() => Host.Playing?.Url == "https://stream.example.test/" + stream));
     }
 
     private static void Stop()
