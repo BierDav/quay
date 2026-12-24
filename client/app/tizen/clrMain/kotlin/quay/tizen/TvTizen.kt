@@ -28,8 +28,11 @@ import quay.ui.theme.rememberGoogleSansFontFamily
  * then Home) and calls onExit at the root; the D-pad and OK arrive as ordinary Compose key events.
  */
 
-/** The TV's safe area: content keeps this far from the screen's edges, which some TVs still crop. */
-internal val TvWindowInsets = WindowInsets(left = 24.dp, top = 16.dp, right = 24.dp, bottom = 16.dp)
+/**
+ * The TV's safe area: content keeps this far from the screen's edges, which some TVs still crop. In pixels it is the
+ * browser app's (48 and 32 at 1080p), whose pages have fewer dp: a TV crops as much whatever [TV_WIDTH_DP] is.
+ */
+internal val TvWindowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp)
 
 /**
  * What the C# host calls. It forwards every Tizen key-down (EFL key name, e.g. `XF86Back`) to [onKey] before Compose
