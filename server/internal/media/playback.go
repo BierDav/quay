@@ -220,24 +220,30 @@ func (s *Service) openFragmentPlaylist(ctx context.Context, id uuid.UUID, name s
 	if err := json.Unmarshal(upload.Checkpoint, &checkpoint); err != nil {
 		return nil, err
 	}
+	if checkpoint.FallbackDeferred && (name == "master.m3u8" || name == "fallback.m3u8") {
+		progress, err := s.DB.Queries().GetFragmentFallback(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		var made fragmentFallback
+		if err := json.Unmarshal(progress, &made); err != nil {
+			return nil, err
+		}
+		checkpoint.Media["fallback.m3u8"] = made.Playlist
+		// A player that changes to a rendition which ends early stops there, so
+		// one that starts while the worker is far behind does not get to know it.
+		if name == "master.m3u8" && checkpoint.Media["main.m3u8"].Seconds-made.Playlist.Seconds > maxFallbackSeconds {
+			checkpoint.dropFallback()
+		}
+	}
 	text := checkpoint.Master
 	if name != "master.m3u8" {
 		playlist, ok := checkpoint.Media[name]
 		if !ok {
 			return nil, fs.ErrNotExist
 		}
-		if name == "fallback.m3u8" && checkpoint.FallbackDeferred {
-			progress, err := s.DB.Queries().GetFragmentFallback(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			var made fragmentFallback
-			if err := json.Unmarshal(progress, &made); err != nil {
-				return nil, err
-			}
-			playlist = made.Playlist
-		}
-		text = playlist.render(false)
+		// A complete upload ends, but a worker still adds to its small rendition.
+		text = playlist.render(checkpoint.Finished != nil && name != "fallback.m3u8")
 	}
 	return fragmentPlaylistReader{bytes.NewReader([]byte(text))}, nil
 }

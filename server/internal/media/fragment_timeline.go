@@ -202,7 +202,7 @@ func fragmentInitID(init []byte, streams []json.RawMessage) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-// fragmentTrackRanges reads decode times and durations in each output track's
+// fragmentTrackRanges reads the times and durations in each output track's
 // own time base. Ignore the per-batch presentation edits because tfdt and
 // sidx store raw media times. Applying those edits here introduces jitter.
 func fragmentTrackRanges(ctx context.Context, root *os.Root, names []string) (map[uint32]fragmentTrackRange, string, error) {
@@ -211,7 +211,7 @@ func fragmentTrackRanges(ctx context.Context, root *os.Root, names []string) (ma
 	}}
 	defer func() { _ = source.Close() }()
 	command := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_data_hash", "sha256", "-show_entries",
-		"stream=index,id,codec_name,codec_tag_string,time_base,width,height,pix_fmt,sample_rate,channels,channel_layout,extradata_hash:packet=stream_index,dts,duration", "-of", "json", "-ignore_editlist", "1", "-f", "mov", "-i", "pipe:0")
+		"stream=index,id,codec_name,codec_tag_string,time_base,width,height,pix_fmt,sample_rate,channels,channel_layout,extradata_hash:packet=stream_index,pts,dts,duration", "-of", "json", "-ignore_editlist", "1", "-f", "mov", "-i", "pipe:0")
 	command.Stdin = source
 	raw, err := command.Output()
 	if err != nil {
@@ -241,6 +241,7 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 		}
 		Packets []struct {
 			StreamIndex int `json:"stream_index"`
+			PTS         *int64
 			DTS         *int64
 			Duration    *int64
 		}
@@ -261,13 +262,13 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 	steps := make(map[uint32]int64, len(ids))
 	for _, packet := range result.Packets {
 		id := ids[packet.StreamIndex]
-		if id == 0 || packet.DTS == nil {
+		if id == 0 || packet.PTS == nil || packet.DTS == nil {
 			return nil, errFragmentTimeline
 		}
 		dts := *packet.DTS
 		track, seen := ranges[id]
 		if !seen {
-			track = fragmentTrackRange{First: dts, End: math.MinInt64}
+			track = fragmentTrackRange{First: dts, End: math.MinInt64, Shown: math.MaxInt64}
 			latest[id] = dts
 		} else {
 			track.First = min(track.First, dts)
@@ -276,6 +277,7 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 			}
 		}
 		track.Packets++
+		track.Shown = min(track.Shown, *packet.PTS)
 		// FFprobe 5 can omit the first AAC packet's duration. Its DTS
 		// still establishes the start, and a later packet establishes the end.
 		if packet.Duration != nil && *packet.Duration != 0 {
@@ -306,8 +308,9 @@ func parseFragmentTrackRanges(raw []byte) (map[uint32]fragmentTrackRange, error)
 }
 
 type fragmentTrackRange struct {
-	First   int64
-	End     int64
+	First   int64 // decode time
+	End     int64 // decode time
+	Shown   int64 // the earliest presentation time
 	Packets int
 }
 
@@ -320,17 +323,18 @@ const maxPictureOverlap = 0.005
 
 // pictureTimes is when the pictures of a batch play in its source, in seconds.
 type pictureTimes struct {
-	// start is the decode time of the first one.
-	start float64
 	// shown are their presentation times, in order.
 	shown []float64
+	// leading is how many of them play before the one that is decoded first.
+	// They may need the batch before this one to be decoded.
+	leading int
 }
 
 // probePictures reads the pictures of a batch that begin at byte from of its
 // source or later.
 func probePictures(ctx context.Context, input []string, source io.Reader, from int64) (pictureTimes, error) {
 	args := append([]string{"-v", "error", "-ignore_editlist", "1"}, input...)
-	args = append(args, "-select_streams", "V:0", "-show_entries", "packet=pts_time,dts_time,pos", "-of", "json")
+	args = append(args, "-select_streams", "V:0", "-show_entries", "packet=pts_time,pos", "-of", "json")
 	//nolint:gosec // Fixed executable and flags, with stdin or a scratch file.
 	command := exec.CommandContext(ctx, "ffprobe", args...)
 	command.Stdin = source
@@ -341,7 +345,6 @@ func probePictures(ctx context.Context, input []string, source io.Reader, from i
 	var result struct {
 		Packets []struct {
 			PTS string `json:"pts_time"`
-			DTS string `json:"dts_time"`
 			Pos string
 		}
 	}
@@ -351,54 +354,48 @@ func probePictures(ctx context.Context, input []string, source io.Reader, from i
 	var pictures pictureTimes
 	for _, packet := range result.Packets {
 		pts, ptsErr := strconv.ParseFloat(packet.PTS, 64)
-		dts, dtsErr := strconv.ParseFloat(packet.DTS, 64)
 		pos, posErr := strconv.ParseInt(packet.Pos, 10, 64)
-		if ptsErr != nil || dtsErr != nil || posErr != nil {
+		if ptsErr != nil || posErr != nil {
 			return pictureTimes{}, errFragmentTimeline
 		}
-		if pos < from {
-			continue
+		if pos >= from {
+			pictures.shown = append(pictures.shown, pts)
 		}
-		if len(pictures.shown) == 0 {
-			pictures.start = dts
-		}
-		pictures.shown = append(pictures.shown, pts)
 	}
 	if len(pictures.shown) == 0 {
 		return pictureTimes{}, errFragmentTimeline
 	}
+	first := pictures.shown[0]
 	slices.Sort(pictures.shown)
+	pictures.leading, _ = slices.BinarySearch(pictures.shown, first)
 	return pictures, nil
 }
 
-// place says where a rendition's pictures of this batch begin in its decode
-// time, so that each plays when it does in the source, and how far that time
-// is ahead of the source's (see fragmentPlaylist.Lead).
+// place says how far to move a rendition's pictures of this batch, so that each
+// plays when it does in the source, and how far the rendition's times are ahead
+// of the source's (see fragmentPlaylist.Lead).
 //
 // Put right after the batch before it, a batch would pass on every rounding,
-// and also the length of the pictures its encoder never got: those that open a
-// batch may need the one before it to be decoded, and are left out.
-func (p pictureTimes) place(previous fragmentPlaylist, track fragmentTrackRange, scale float64) (at int64, lead float64) {
+// and also the length of the leading pictures its encoder left out. Its decode
+// times are no measure: an encoder reorders the pictures in its own way.
+func (p pictureTimes) place(previous fragmentPlaylist, track fragmentTrackRange, scale float64) (shift int64, lead float64) {
+	first := p.shown[min(max(len(p.shown)-track.Packets, 0), p.leading)]
 	end, continued := previous.DecodeEnds[pictureTrack]
 	switch {
 	case previous.Lead != nil:
 		lead = *previous.Lead
 	case continued: // begun before this was recorded
-		lead = float64(end)/scale - p.start
+		lead = float64(end-track.First+track.Shown)/scale - p.shown[0]
 	default:
-		lead = float64(track.First)/scale - p.start
+		lead = float64(track.Shown)/scale - first
 	}
-	first := p.start
-	if missing := len(p.shown) - track.Packets; missing > 0 && track.Packets > 0 {
-		first += p.shown[missing] - p.shown[0]
-	}
-	at = int64(math.Round((first + lead) * scale))
+	shift = int64(math.Round((first+lead)*scale)) - track.Shown
 	if continued {
 		// Where the last batch ends counts the length of its last picture, which
 		// FFmpeg may have guessed. Waiting for that end would add the guesses up.
-		at = max(at, end-int64(maxPictureOverlap*scale))
+		shift = max(shift, end-int64(maxPictureOverlap*scale)-track.First)
 	}
-	return at, lead
+	return shift, lead
 }
 
 // trackTimescales reads the timescale of each track from its mdhd in init.
