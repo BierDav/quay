@@ -317,7 +317,7 @@ list. On the TV we tested the window, rendering, key input and keyboard while en
 
 | | Quay's use | Without it | Host's source |
 |---|---|---|---|
-| TV's name | the approval question on the phone; later the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else the model |
+| TV's name | the approval question on the phone, and the reports to Sentry; later the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else the model |
 | text input | the server's address; later Search | nothing can be typed | a hidden `TextField`, which brings up the TV's keyboard |
 | hidden, shown, low memory | low memory empties the image cache; the UI's lifecycle goes to CREATED and back, and the player pauses | | `OnPause`, `OnResume`, `OnLowMemory` |
 | time zone, offset from UTC | when an episode stops being announced as coming (`TimeZone.useAsDefault`) | .NET's own lookup, which may give UTC on a TV | `SystemSettings.LocaleTimeZone` |

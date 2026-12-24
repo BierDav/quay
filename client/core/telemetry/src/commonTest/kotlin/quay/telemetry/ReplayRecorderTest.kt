@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 
 class ReplayRecorderTest {
     private val sent = mutableListOf<ReplaySegment>()
-    private val recorder = ReplayRecorder { sent += it }
+    private val recorder = ReplayRecorder(page = "quay://test") { sent += it }
 
     @Test
     fun recordsAPageWithOneImageThatChanges() {

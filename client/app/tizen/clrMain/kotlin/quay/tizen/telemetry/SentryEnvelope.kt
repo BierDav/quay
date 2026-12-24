@@ -8,17 +8,22 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import quay.telemetry.ReplaySegment
 import quay.telemetry.TelemetryAccount
 import quay.telemetry.TelemetryConfig
 import quay.telemetry.redacted
 
 private const val SDK_NAME = "quay.tizen"
+private const val MAKER = "Samsung"
 private const val MAX_TEXT = 1_000
 private const val MAX_CALLS = 60
 private const val MAX_CAUSES = 5
 
 /** Sentry cuts a tag off there. */
 private const val MAX_TAG = 200
+
+/** What the TV says about itself: what its owner calls it, such as "Living room", and its model. Null for what it doesn't say. */
+data class TvDevice(val name: String? = null, val model: String? = null)
 
 /** Where a Sentry project takes reports; [dsn] is `https://key@host/project`. */
 internal class SentryAddress(dsn: String) {
@@ -53,14 +58,18 @@ internal fun reported(error: Throwable): List<ReportedException> = buildList {
 /**
  * Writes reports the way Sentry's own SDKs do: https://develop.sentry.dev/sdk/foundations/transport/envelopes/
  *
- * Whose TV it was is said by the profile's id alone. [names] are those of the profiles signed in here; they are taken out of all texts.
- * It is asked once for each report, also on the thread that draws.
+ * Whose TV it was is said by the profile's id and by what the TV calls itself ([device]). [names] are those of the profiles signed in here;
+ * they are taken out of all other texts. It is asked once for each report, also on the thread that draws.
+ *
+ * @param replay the id of the replay that shows what led to a report, if there is one
  */
 internal class SentryEnvelopes(
     private val config: TelemetryConfig,
     private val version: String,
     private val system: String?,
+    private val device: TvDevice,
     private val names: () -> List<String>,
+    private val replay: () -> String?,
 ) {
     private val release = "quay-tv@$version"
     private val trace = id()
@@ -74,6 +83,9 @@ internal class SentryEnvelopes(
             "sentry.sdk.name" to SDK_NAME,
             "sentry.sdk.version" to version,
             account?.let { "user.id" to it.profileId },
+            device.name?.let { "device.name" to it },
+            device.model?.let { "device.model" to it },
+            replay()?.let { "sentry.replay_id" to it },
         )
         val item = json(
             "timestamp" to JsonPrimitive(at.ToUnixTimeMilliseconds() / 1000.0),
@@ -157,14 +169,54 @@ internal class SentryEnvelopes(
             "release" to text(release),
             "environment" to text(config.environment),
             "sdk" to sdk,
-            "contexts" to json(
-                "trace" to json("trace_id" to text(trace), "span_id" to text(id().take(16))),
-                "os" to json("name" to text("Tizen"), "version" to text(system.orEmpty())),
+            "contexts" to JsonObject(
+                tv() + listOfNotNull(
+                    "trace" to json("trace_id" to text(trace), "span_id" to text(id().take(16))),
+                    replay()?.let { "replay" to json("replay_id" to text(it)) },
+                ),
             ),
         )
         if (account != null) fields["user"] = json("id" to text(account.profileId))
         what.forEach { (name, value) -> fields[name] = value }
         return envelope(json("event_id" to text(id), "sdk" to sdk), json("type" to text("event")), JsonObject(fields))
+    }
+
+    /** A piece of a replay of [account]'s. Much longer than a report ([MAX_REPORT]), so it is never one of those that wait in files. */
+    fun replay(piece: ReplaySegment, account: TelemetryAccount): String {
+        val event = json(
+            "type" to text("replay_event"),
+            "replay_type" to text("session"),
+            "event_id" to text(piece.replayId),
+            "replay_id" to text(piece.replayId),
+            "segment_id" to JsonPrimitive(piece.index),
+            "timestamp" to JsonPrimitive(piece.endedMs / 1000.0),
+            "replay_start_timestamp" to JsonPrimitive(piece.replayStartedMs / 1000.0),
+            "urls" to JsonArray(emptyList()),
+            "error_ids" to JsonArray(emptyList()),
+            "trace_ids" to JsonArray(emptyList()),
+            // It is made as if of a web page.
+            "platform" to text("javascript"),
+            "release" to text(release),
+            "environment" to text(config.environment),
+            "sdk" to sdk,
+            "contexts" to JsonObject(tv()),
+            "user" to json("id" to text(account.profileId)),
+        ).toString()
+        val recording = "{\"segment_id\":${piece.index}}\n${JsonArray(piece.events)}"
+        val header = json("event_id" to text(piece.replayId), "sdk" to sdk)
+        return "$header\n${itemHeader("replay_event", event)}\n$event\n${itemHeader("replay_recording", recording)}\n$recording\n"
+    }
+
+    /** With the length, without which an item ends with its line. */
+    private fun itemHeader(type: String, content: String) =
+        json("type" to text(type), "length" to JsonPrimitive(content.encodeToByteArray().size))
+
+    private fun tv(): Map<String, JsonElement> {
+        val known = listOfNotNull(device.name?.let { "name" to text(it) }, device.model?.let { "model" to text(it) })
+        return mapOf(
+            "os" to json("name" to text("Tizen"), "version" to text(system.orEmpty())),
+            "device" to JsonObject(mapOf("manufacturer" to text(MAKER), "brand" to text(MAKER)) + known),
+        )
     }
 
     /** [envelope] with the time it is sent at, by which Sentry corrects the times of a TV whose clock is wrong. */

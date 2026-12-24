@@ -27,24 +27,27 @@ import quay.test.places
 import quay.tizen.auth.TizenAuthState
 import quay.tizen.telemetry.SendTimes
 import quay.tizen.telemetry.TizenTelemetry
+import quay.tizen.telemetry.TvDevice
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
-private val AT_ONCE = SendTimes(first = 0.milliseconds, again = 200.milliseconds)
+private val AT_ONCE = SendTimes(first = 0.milliseconds, again = 200.milliseconds, replayAgain = 200.milliseconds)
 private val NEVER = SendTimes(first = 60.minutes)
 
 /** Late enough to do something before, and soon enough to wait for that nothing is sent. */
 private val SOON = SendTimes(first = 3_000.milliseconds, again = 200.milliseconds)
 private val AFTER_SOON = 4_000.milliseconds
 
-/** One run of the app: its reports, with whoever [tv] signs in. */
-private suspend fun reporting(dir: String, times: SendTimes = AT_ONCE, tv: Tv? = null, body: suspend (TizenTelemetry) -> Unit) =
+internal val DEVICE = TvDevice("Wohnzimmer Ä", "QE55S90D")
+
+/** One run of the app: its reports, with whoever [tv] signs in. A picture's code is its first byte. */
+internal suspend fun reporting(dir: String, times: SendTimes = AT_ONCE, tv: Tv? = null, body: suspend (TizenTelemetry) -> Unit) =
     reporting(dir, times, tv?.auth?.state, body)
 
-private suspend fun reporting(dir: String, times: SendTimes, states: Flow<TizenAuthState>?, body: suspend (TizenTelemetry) -> Unit) {
+internal suspend fun reporting(dir: String, times: SendTimes, states: Flow<TizenAuthState>?, body: suspend (TizenTelemetry) -> Unit) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val telemetry = TizenTelemetry(dir, "0.4.0", scope, times)
+    val telemetry = TizenTelemetry(dir, "0.4.0", scope, times, DEVICE, encode = { byteArrayOf(it.pixels[0]) })
     try {
         telemetry.startSaved()
         if (states != null) scope.launch { telemetry.follow(states) }
@@ -66,14 +69,14 @@ private suspend fun until(what: String, condition: () -> Boolean) {
 private fun folder(dir: String) = Path.Combine(dir, "reports")
 
 /** Until the server's Sentry is in use, and kept for the next start. */
-private suspend fun untilInUse(dir: String) = until("the server's Sentry is in use") {
+internal suspend fun untilInUse(dir: String) = until("the server's Sentry is in use") {
     Directory.Exists(folder(dir)) && Directory.GetDirectories(folder(dir)).size == 1 && File.Exists(Path.Combine(dir, "telemetry.json"))
 }
 
 private fun files(dir: String, pattern: String = "*"): Array<String> =
     if (Directory.Exists(folder(dir))) Directory.GetFiles(folder(dir), pattern, SearchOption.AllDirectories) else emptyArray()
 
-private fun waiting(dir: String): Int = files(dir).size
+internal fun waiting(dir: String): Int = files(dir).size
 
 /** The one folder in which the reports to the Sentry in use wait. */
 private fun project(dir: String): String = Directory.GetDirectories(folder(dir)).single()
@@ -90,15 +93,15 @@ private fun nextStart(dir: String): String {
     return next
 }
 
-private fun FakeSentry.item(type: String, number: Int = 0): JsonObject = Json.parseToJsonElement(Items(type)[number]).jsonObject
+internal fun FakeSentry.item(type: String, number: Int = 0): JsonObject = Json.parseToJsonElement(Items(type)[number]).jsonObject
 
-private fun JsonObject.at(vararg path: String): String? {
+internal fun JsonObject.at(vararg path: String): String? {
     var next: JsonObject = this
     for (name in path.dropLast(1)) next = next[name]?.jsonObject ?: return null
     return (next[path.last()] as? JsonPrimitive)?.content
 }
 
-private suspend fun withSentry(body: suspend (FakeQuay, FakeSentry) -> Unit) = withQuay { quay ->
+internal suspend fun withSentry(body: suspend (FakeQuay, FakeSentry) -> Unit) = withQuay { quay ->
     val sentry = FakeSentry(0)
     try {
         quay.server.SentryDsn = sentry.Dsn
@@ -111,7 +114,7 @@ private suspend fun withSentry(body: suspend (FakeQuay, FakeSentry) -> Unit) = w
 }
 
 /** Neither the profile's [name], in any way it can be written, nor what the server signs it in with. */
-private fun expectNoName(sentry: FakeSentry, name: String, what: String) {
+internal fun expectNoName(sentry: FakeSentry, name: String, what: String) {
     val all: String = sentry.All
     val inAddress: String = Uri.EscapeDataString(name)
     for (form in listOf(name, inAddress, inAddress.replace("%20", "+"), "LOGIN", "user.name")) {
@@ -119,7 +122,7 @@ private fun expectNoName(sentry: FakeSentry, name: String, what: String) {
     }
 }
 
-private fun lost(): Throwable = try {
+internal fun lost(): Throwable = try {
     error("https://quay.example/stream/SECRET/x.m3u8?token=SECRET failed")
 } catch (e: IllegalStateException) {
     RuntimeException("no picture", e)
@@ -167,6 +170,8 @@ internal fun telemetryTests() {
                     assertEquals("integer", attributes.at("position_s", "type"))
                     assertEquals(ALICE, attributes.at("user.id", "value"))
                     assertEquals("quay-tv@0.4.0", attributes.at("sentry.release", "value"))
+                    assertEquals("Wohnzimmer Ä", attributes.at("device.name", "value"))
+                    assertEquals("QE55S90D", attributes.at("device.model", "value"))
 
                     val events = listOf(sentry.item("event", 0), sentry.item("event", 1))
                     val problem = events.single { "message" in it }
@@ -180,6 +185,9 @@ internal fun telemetryTests() {
                     assertEquals("error", failure.at("level"))
                     assertEquals(ALICE, failure.at("user", "id"))
                     assertEquals(setOf("id"), failure.getValue("user").jsonObject.keys, "what is said about the user")
+                    assertEquals("Wohnzimmer Ä", failure.at("contexts", "device", "name"))
+                    assertEquals("QE55S90D", failure.at("contexts", "device", "model"))
+                    assertEquals(null, failure.at("contexts", "replay", "replay_id"), "a replay, of which there is none")
                     val values = failure.getValue("exception").jsonObject.getValue("values").jsonArray.map { it.jsonObject }
                     assertEquals(2, values.size, "the error and its cause")
                     assertEquals("https://quay.example/stream/[redacted]/x.m3u8?token=[redacted] failed", values[0].at("value"))

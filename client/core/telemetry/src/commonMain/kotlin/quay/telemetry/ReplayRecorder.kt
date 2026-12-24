@@ -9,11 +9,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.util.Base64
-import java.util.UUID
+import kotlin.io.encoding.Base64
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
-/** A picture of the window, [width] × [height] pixels, as WebP. */
-internal class ReplayFrame(val webp: ByteArray, val width: Int, val height: Int)
+/** A picture of the app, [width] × [height] pixels, as WebP. */
+internal class ReplayFrame(val webp: ByteArray, val width: Int, val height: Int) {
+    /** The picture itself, as an address. Made here, so that the recorder's thread doesn't have to. */
+    val url: String = "data:image/webp;base64," + Base64.encode(webp)
+}
 
 /** One piece of a replay, as Sentry takes it. */
 internal class ReplaySegment(
@@ -25,11 +29,12 @@ internal class ReplaySegment(
 )
 
 /**
- * Session replays of the Mac app, which Sentry's Java SDK has none of. A replay is what Sentry records of a web page
- * (rrweb events): a page that holds one image, which each frame replaces, and the pointer over it. Times are wall
- * clock milliseconds. Not thread-safe: call it from one thread.
+ * Session replays of the apps that Sentry has no recorder for: the Mac's and the Samsung TV's. A replay is what Sentry
+ * records of a web page (rrweb events): one that is called [page] and holds one image, which each frame replaces, and
+ * the pointer over it. Times are wall clock milliseconds. Not thread-safe: call it from one thread at a time.
  */
 internal class ReplayRecorder(
+    private val page: String,
     private val window: ReplayWindow = ReplayWindow(),
     private val send: (ReplaySegment) -> Unit,
 ) {
@@ -52,7 +57,7 @@ internal class ReplayRecorder(
 
         ReplayStep.START -> {
             flush(nowMs)
-            replayId = UUID.randomUUID().toString().replace("-", "")
+            replayId = newId()
             startedMs = nowMs
             index = 0
             frame = null
@@ -87,7 +92,7 @@ internal class ReplayRecorder(
                     putJsonArray("attributes") {
                         addJsonObject {
                             put("id", IMAGE_ID)
-                            putJsonObject("attributes") { put("src", next.url()) }
+                            putJsonObject("attributes") { put("src", next.url) }
                         }
                     }
                 }
@@ -138,7 +143,7 @@ internal class ReplayRecorder(
         record(nowMs) {
             put("type", META)
             putJsonObject("data") {
-                put("href", PAGE)
+                put("href", page)
                 put("width", first.width)
                 put("height", first.height)
             }
@@ -164,7 +169,7 @@ internal class ReplayRecorder(
                         element("html", 3) {
                             element("head", 4)
                             element("body", 5, "style" to "margin:0;background:#000") {
-                                element("img", IMAGE_ID, "src" to first.url(), "style" to "display:block;width:100%")
+                                element("img", IMAGE_ID, "src" to first.url, "style" to "display:block;width:100%")
                             }
                         }
                     }
@@ -183,7 +188,6 @@ internal class ReplayRecorder(
 
     // rrweb's names for its events, sources and nodes.
     private companion object {
-        const val PAGE = "quay://mac"
         const val FULL_SNAPSHOT = 2
         const val INCREMENTAL = 3
         const val META = 4
@@ -196,7 +200,8 @@ internal class ReplayRecorder(
         const val SEGMENT_MS = 5_000L
         const val POINTER_MS = 100L
 
-        fun ReplayFrame.url(): String = "data:image/webp;base64," + Base64.getEncoder().encodeToString(webp)
+        @OptIn(ExperimentalUuidApi::class)
+        fun newId(): String = Uuid.random().toHexString()
 
         fun JsonArrayBuilder.element(
             tag: String,
