@@ -170,7 +170,7 @@ core/api
 6. **Typed IDs & localization:**
    - Strongly typed `@JvmInline value class` wrappers (`TitleId`, `EpisodeId`, `VideoId`, `ProfileId`, `PersonId`, `TokenId`) prevent accidentally passing an `EpisodeId` where a `TitleId` is expected.
    - `LocalizedText` provides `resolve(preferredLanguage: String, fallback: String = "")` in one place so every screen applies the exact same DE/EN/original fallback rule.
-7. **Multi-profile isolation:** Each signed-in profile opens its own PowerSync SQLite file (`quay_<profileId>.db`). Switching profiles switches the active Koin profile scope cleanly; signing out a profile revokes its session token, closes and deletes its SQLite database, and purges its offline Media3 downloads.
+7. **Multi-profile isolation:** Each signed-in profile opens its own PowerSync SQLite file (`quay_<profileId>.db`). Switching profiles switches the active Koin profile scope cleanly; signing out a profile revokes its session token, closes and deletes its SQLite database, and purges its offline Media3 downloads. A request of an assistant for a profile that isn't open opens that profile's file beside the open one's, in an `ActiveProfileHost` of its own, and closes it when the request ends. `ProfileLoans` sees to it that no file is open twice.
 
 ### Room's tables
 

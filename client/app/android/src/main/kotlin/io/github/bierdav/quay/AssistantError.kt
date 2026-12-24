@@ -12,7 +12,10 @@ import androidx.appfunctions.AppFunctionPermissionRequiredException
  */
 internal enum class AssistantError(private val type: (String) -> AppFunctionException) {
     NOT_SIGNED_IN(::AppFunctionPermissionRequiredException),
-    PROFILE_NOT_CHOSEN(::AppFunctionPermissionRequiredException),
+    PROFILE_NOT_CHOSEN(::AppFunctionInvalidArgumentException),
+    PROFILE_NOT_FOUND(::AppFunctionElementNotFoundException),
+    SEVERAL_PROFILES(::AppFunctionInvalidArgumentException),
+    PLAYING_FOR_ANOTHER(::AppFunctionInvalidArgumentException),
     STILL_STARTING(::AppFunctionNotSupportedException),
     TITLE_NOT_FOUND(::AppFunctionElementNotFoundException),
     SEVERAL_TITLES(::AppFunctionInvalidArgumentException),

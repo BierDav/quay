@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import kotlinx.coroutines.Job
 import quay.ui.shared.NextEpisodeState
+import quay.ui.shared.screens.displayName
 import quay.ui.shared.tv.tvSnapScroll
 import kotlin.math.exp
 
@@ -155,6 +156,8 @@ internal fun PlayerOptionsDrawer(
 
                     PlayerPanel.SETTINGS -> {
                         VideoSizeOptions(zoom, onZoom = onZoom)
+                        // A Cast device plays the video on its own, and in the resolution it picks.
+                        if (extras.elsewhere?.playing == null) ResolutionOptions(playback)
                         SpeedOptions(playback)
                         if (!playback.trailer) ProfileOptions(next, skips)
                     }
@@ -288,6 +291,20 @@ private fun OptionGroup(label: String, content: @Composable () -> Unit) {
 private fun VideoSizeOptions(zoom: VideoZoom, onZoom: (VideoZoom) -> Unit) {
     OptionGroup("Video size") {
         for (mode in VideoZoom.entries) ChoiceChip(mode.label, mode == zoom, onClick = { onZoom(mode) })
+    }
+}
+
+@Composable
+private fun ResolutionOptions(playback: PlayerPlayback) {
+    val resolutions = playback.resolutions
+    if (resolutions.size < 2) return
+    OptionGroup("Resolution") {
+        ChoiceChip("Auto", playback.resolution == null, onClick = { playback.selectResolution(null) })
+        for (resolution in resolutions) {
+            ChoiceChip(resolution.displayName(), playback.resolution == resolution, onClick = {
+                playback.selectResolution(resolution)
+            })
+        }
     }
 }
 

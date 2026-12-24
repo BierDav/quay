@@ -38,6 +38,7 @@ import org.robolectric.annotation.Config
 import quay.data.download.DownloadHttpException
 import quay.data.download.StreamCache
 import quay.data.download.StreamUrl
+import quay.data.model.Resolution
 import quay.ui.player.PlayerTrackKind
 import java.io.File
 import java.net.InetSocketAddress
@@ -290,17 +291,69 @@ class PhoneExoPlayerTest {
         assertEquals(0, server.requests(ATMOS_SEGMENT) + server.requests(AC3_SEGMENT), "no surround sound loaded")
     }
 
+    @Test
+    fun `a film is held to the chosen resolution with the chosen sound, also in a stream opened again`() {
+        val exo = openSurround(twoResolutions = true)
+        val selection = PhoneTrackSelection(exo) {}
+        // The full picture states no codecs, for which ExoPlayer alone would leave it out.
+        assertEquals(listOf(Resolution.FULL_HD, Resolution.HD), exo.currentTracks.pictures().keys.sortedDescending())
+        selection.selectTrack(exo.audioMenu()[1])
+
+        selection.selectResolution(Resolution.FULL_HD, exo.currentTracks)
+        playAgain(exo) { it }
+        val small = server.requests("segment-fallback-000000.m4s")
+        assertEquals(1, server.requests("segment-main-000000.m4s"), "it plays in Full HD")
+        assertEquals("1920x804", exo.shownPicture())
+
+        selection.selectResolution(Resolution.HD, exo.currentTracks)
+        playAgain(exo) { it }
+        assertEquals("1280x536", exo.shownPicture())
+        assertEquals(small + 1, server.requests("segment-fallback-000000.m4s"))
+        assertEquals(1, server.requests("segment-main-000000.m4s"), "nothing more in Full HD")
+        assertEquals(listOf(false, true), exo.audioMenu().map { it.selected }, "the sound stays")
+
+        // Opened again, the playlist describes the same picture in other words.
+        server.files["master.m3u8"] = TWO_RESOLUTIONS.replace("BANDWIDTH=1500000", "BANDWIDTH=1600000")
+            .encodeToByteArray()
+        selection.selectResolution(Resolution.FULL_HD, exo.currentTracks)
+        exo.setMediaItem(MediaItem.fromUri(server.url("master.m3u8")))
+        exo.prepare()
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_READY)
+        selection.follow(exo.currentTracks)
+        TestPlayerRunHelper.advance(exo).untilState(Player.STATE_ENDED)
+        assertEquals("1920x804", exo.shownPicture())
+
+        selection.selectResolution(null, exo.currentTracks)
+        assertTrue(exo.trackSelectionParameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO })
+        assertNull(exo.playerError)
+    }
+
+    /** The size the playlist states for the picture that plays; the files themselves all hold the same small one. */
+    private fun ExoPlayer.shownPicture() = currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        .flatMap { group -> (0 until group.length).filter(group::isTrackSelected).map(group::getTrackFormat) }
+        .single().run { "${width}x$height" }
+
     /**
      * Opens the film in `hls-surround` until its tracks are known: English in Dolby Atmos and German in AC-3 5.1, each
-     * in stereo too. [dolby] is whether the device decodes the surround sound.
+     * in stereo too. [dolby] is whether the device decodes the surround sound. With [twoResolutions] the playlist has
+     * its picture a second time, as a smaller one.
      */
     private fun openSurround(
         parameters: (TrackSelectionParameters) -> TrackSelectionParameters = { it },
         dolby: Boolean = true,
+        twoResolutions: Boolean = false,
     ): ExoPlayer {
         for (name in SURROUND_FIXTURE) {
             server.files[name] =
                 checkNotNull(javaClass.getResourceAsStream("/hls-surround/$name")) { name }.use { it.readBytes() }
+        }
+        if (twoResolutions) {
+            val main = checkNotNull(server.files["main.m3u8"]).decodeToString()
+            server.files["fallback.m3u8"] = main.replace("-main", "-fallback").encodeToByteArray()
+            for (name in listOf("init-main.mp4", "segment-main-000000.m4s")) {
+                server.files[name.replace("-main", "-fallback")] = checkNotNull(server.files[name])
+            }
+            server.files["master.m3u8"] = TWO_RESOLUTIONS.encodeToByteArray()
         }
         val clock = FakeClock(true)
         val context = RuntimeEnvironment.getApplication()
@@ -461,6 +514,18 @@ class PhoneExoPlayerTest {
         val SURROUND_FIXTURE = listOf("main", "audio-0", "audio-1", "eac3-0", "ac3-1")
             .flatMap { listOf("$it.m3u8", "init-$it.mp4", "segment-$it-000000.m4s") } +
             listOf("master.m3u8", "segment-audio-0-000001.m4s", "segment-audio-1-000001.m4s")
+
+        /** [SURROUND_FIXTURE] as an older package lists it with a smaller picture, the only one to state its codecs. */
+        val TWO_RESOLUTIONS = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",DEFAULT=YES,LANGUAGE="eng",URI="audio-0.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_2",DEFAULT=NO,LANGUAGE="deu",URI="audio-1.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x536,CODECS="avc1.42c00a,mp4a.40.2",AUDIO="group_audio"
+            fallback.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=7000000,RESOLUTION=1920x804,AUDIO="group_audio"
+            main.m3u8
+        """.trimIndent()
 
         /**
          * A package as the server makes one, with the sound in its own playlist: two one-second fMP4 segments of

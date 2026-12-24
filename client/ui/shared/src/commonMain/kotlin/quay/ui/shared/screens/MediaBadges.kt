@@ -30,6 +30,7 @@ import quay.data.model.Resolution
 import quay.data.model.SurroundSound
 import quay.ui.i18n.quayString
 import quay.ui.resources.Res
+import quay.ui.resources.title_full_hd
 import quay.ui.resources.title_quality_2k
 import quay.ui.resources.title_quality_4k
 import quay.ui.resources.title_quality_dolby_atmos
@@ -92,6 +93,11 @@ internal val Resolution.shortName: String
         Resolution.TWO_K -> "2K"
         Resolution.FOUR_K -> "4K"
     }
+
+/** Its name where there is room for words, unlike on a badge. */
+@Composable
+fun Resolution.displayName(): String =
+    if (this == Resolution.FULL_HD) quayString(Res.string.title_full_hd) else shortName
 
 private val Resolution.description
     get() = when (this) {

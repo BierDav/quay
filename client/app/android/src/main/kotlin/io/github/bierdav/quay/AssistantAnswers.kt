@@ -5,10 +5,12 @@ import quay.data.model.TitleKind
 import quay.data.model.TitleSummary
 import quay.player.PlaybackPhase
 import quay.player.PlaybackStatus
+import quay.ui.shared.assistant.AskedProfile
 import quay.ui.shared.assistant.TitleChoice
 import quay.ui.shared.connect.WatchPlace
 import quay.ui.shared.connect.WatchPlaceKind
 import quay.ui.shared.connect.called
+import quay.ui.shared.screens.ProfileChoice
 
 /** The title and episode chosen, or the error that says what the caller has to do, with names in [language]. */
 internal fun TitleChoice.orThrow(asked: String, language: String): TitleChoice.Ready = when (this) {
@@ -43,6 +45,35 @@ internal fun TitleChoice.orThrow(asked: String, language: String): TitleChoice.R
     )
 }
 
+/**
+ * The profile the request is for, or the error that says which there are. [asked] is the profile or device it named,
+ * [all] are the profiles signed in here.
+ */
+internal fun AskedProfile.orThrow(asked: String, all: List<ProfileChoice>): ProfileChoice = when (this) {
+    is AskedProfile.One -> profile
+
+    AskedProfile.NoSuchProfile -> throw AssistantError.PROFILE_NOT_FOUND.because(
+        "No profile is called \"$asked\". There are: ${all.names()}.",
+    )
+
+    is AskedProfile.SeveralProfiles -> throw AssistantError.SEVERAL_PROFILES.because(
+        "\"$asked\" fits several profiles. Call again with the profile of one: ${profiles.names()}.",
+    )
+
+    is AskedProfile.SeveralOwners -> throw AssistantError.SEVERAL_PROFILES.because(
+        "Several profiles have \"$asked\". Ask whose to use and call again with that profile: ${profiles.names()}.",
+    )
+
+    is AskedProfile.NoSuchDevice -> throw noDevice(asked, places)
+
+    AskedProfile.NotChosen -> throw AssistantError.PROFILE_NOT_CHOSEN.because(
+        "Several people use Quay on this phone, and none of their profiles is open or the default. Ask who is " +
+            "watching and call again with that profile: ${all.names()}.",
+    )
+}
+
+private fun List<ProfileChoice>.names() = joinToString { it.name }
+
 private fun List<Int>.asSeasons() = if (size == 1) "season ${first()}" else "the seasons ${joinToString()}"
 
 /** The title by its name and year, which tells it from others of that name. */
@@ -57,13 +88,7 @@ internal fun List<WatchPlace>.oneCalled(asked: String): WatchPlace {
     return when (places.size) {
         1 -> places.single()
 
-        0 -> throw AssistantError.DEVICE_NOT_FOUND.because(
-            if (isEmpty()) {
-                "No device called \"$asked\" is known. Quay has to be open and signed in on it."
-            } else {
-                "No device is called \"$asked\". There are: ${joinToString { it.name }}."
-            },
-        )
+        0 -> throw noDevice(asked, this)
 
         else -> throw AssistantError.SEVERAL_DEVICES.because(
             "\"$asked\" fits several devices. Call again with the deviceId of one: " + places.joinToString("; ") {
@@ -72,6 +97,14 @@ internal fun List<WatchPlace>.oneCalled(asked: String): WatchPlace {
         )
     }
 }
+
+private fun noDevice(asked: String, places: List<WatchPlace>) = AssistantError.DEVICE_NOT_FOUND.because(
+    if (places.isEmpty()) {
+        "No device called \"$asked\" is known. Quay has to be open and signed in on it."
+    } else {
+        "No device is called \"$asked\". There are: ${places.map { it.name }.distinct().joinToString()}."
+    },
+)
 
 /** What to do so that this place can be reached; null when it can. */
 internal fun WatchPlace.whyUnreachable(): String? = when {

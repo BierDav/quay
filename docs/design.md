@@ -120,7 +120,10 @@ kind of token, and signing out a device is deleting a row.
   and asks "Who's watching?" on start, unless one of them is the default
   profile, which then opens at once. Each profile keeps its own progress,
   and adding one goes through the normal sign-in or pairing. The settings
-  pick the default and sign any of them out, open or not.
+  pick the default and sign any of them out, open or not. Only the open
+  profile reaches the server, with one exception: a request of an assistant
+  can be for another one
+  ([Assistants on the phone](#assistants-on-the-phone)).
 - **PowerSync** gets a short-lived JWT (`POST /v1/auth/sync-token`, 15
   minutes, `sub` = profile) signed with Quay's key; the service checks it
   against `/.well-known/jwks.json`.
@@ -562,6 +565,31 @@ yet counts as fast enough.
 
 The audio menu lists a language once: the version is not a choice.
 
+### Choosing the resolution
+
+The playback settings offer "Auto", where the player picks the picture by the
+connection, and each resolution the stream has, once and by the name the title
+page gives it. A video with one, a trailer and a video on a Cast device have no
+such choice. It lasts for the open video, as the speed does, also when the
+stream opens again. A chosen resolution stays on a slow connection too: the
+video then waits for it.
+
+- **Android and Android TV** hold Media3 to the track. The stream cache then
+  fetches only that picture ahead. Where the full picture still states no
+  `CODECS` ([Master playlist](#master-playlist)), as in an older download,
+  Media3 would leave it out; `SurroundPlaylistParserFactory` gives it those
+  of the smaller one.
+- **Browsers and Samsung TVs** hold hls.js to the level, also after a failed
+  request. The player's `<video>` isn't on the page, and Chrome doesn't wait
+  for the picture of such a one while it has sound; `surround.mjs` makes it.
+- **The Mac:** AVPlayer takes only an upper limit, plays what it has loaded
+  first, and never leaves the 720p rendition for a picture without `CODECS`.
+  So the video opens again where it stands, with a master playlist of the
+  chosen resolution alone. `LocalHlsServer` makes that from the server's, with
+  every sound and `EXT-X-START` at the position; the media still comes
+  straight from the server. That playlist's address is the Mac's loopback one,
+  which an AirPlay receiver can't reach, so AirPlay needs "Auto".
+
 A leaked stream URL gives access to that one video until it expires; every
 other route needs a token that only an OIDC sign-in or the owner can
 create.
@@ -623,20 +651,48 @@ older Android and on TVs the service is disabled.
 - **Same logic as the app:** the search is the app's offline one, and a
   series goes on with the episode that Watch now plays. Before choosing, and
   before a search finds nothing, Quay waits up to 3 s for sync, so what was
-  watched or added elsewhere counts.
-- **"Continue"** means what plays or is paused on any device. A player that
-  stands still on the phone gives way to another device that plays: the phone
-  may have been offline when it was told to stop. Out of view, it gives way to
-  one that is paused as well if that was watched last, by when the two
-  positions were saved: the server lets only one device hold playback, which
-  may be one that was paused long before. After an episode that played to its
-  end, the next one plays, on the same device; that follows from what the
-  device reports, since its history may not have synced yet.
+  watched or added elsewhere counts; up to 10 s for a profile that isn't open,
+  which may not have synced for weeks.
+- **Whose request it is:** the profile it names, else the one open in Quay,
+  else the default, else the only one signed in. If that profile doesn't have
+  the device the request names, but exactly one other does, the request is
+  for that one, with its history. If it has one but can't reach it, the
+  request stays with it, since "the television" doesn't mean someone else's,
+  unless that same device is now signed in as the other profile, or the
+  request gives the full name of the other's. If this doesn't settle it, the
+  error lists the profiles, so the assistant can ask and pass the name. Every
+  answer about playback names its profile, and `listDevices` names all
+  profiles and whose each device is.
+- **A profile that isn't open** used to be out of reach: only the open one
+  talked to the server, so with several profiles and none open, no request
+  got through, and a television signed in as someone else couldn't be used.
+  Now such a profile is lent to the request (`PhoneAuth.lend`): its own token,
+  its own database with sync, and its own Connect stream, on which the phone
+  shows as a remote that plays nothing. All of it closes when the request
+  ends, and whatever asks the server as that profile later is refused. The
+  open profile, what it plays on the phone and what Quay shows go on.
+  Opening or signing out the lent profile goes first and stops the request,
+  since a database must not be open twice. To list all devices, or to find one
+  that the request's own profile can't reach, the phone asks for the other
+  profiles' devices once, each with its own token.
+- **Playing on the phone as another profile** opens that profile in Quay,
+  since the player belongs to the open one. This happens once the title is
+  found, so a mistaken name changes nothing. A video open on the phone for
+  someone else closes for it only if the request names the profile; otherwise
+  the answer is an error.
+- **"Continue"** means what the profile plays or has paused on any device. A
+  player that stands still on the phone gives way to another device that
+  plays: the phone may have been offline when it was told to stop. Out of
+  view, it gives way to one that is paused as well if that was watched last,
+  by when the two positions were saved: the server lets only one device hold
+  playback, which may be one that was paused long before. After an episode
+  that played to its end, the next one plays, on the same device; that follows
+  from what the device reports, since its history may not have synced yet.
 - **Small answers:** titles are looked up in the phone's own copy of the
   library, without a request to TMDB. An answer holds a title's Quay ID, name,
   year and kind, season and episode numbers, whether it can be played, the
-  profile's own progress, and devices. It holds no plots, people, ratings,
-  artwork, names of episodes or TMDB IDs.
+  profile's own progress, devices, and the names of profiles. It holds no
+  plots, people, ratings, artwork, names of episodes or TMDB IDs.
 - **On the phone** a background app may not open a window. So a play request
   answers `ready_to_open` with a `PendingIntent` that opens the player, and
   the assistant, which is in front, launches it. If the player already has

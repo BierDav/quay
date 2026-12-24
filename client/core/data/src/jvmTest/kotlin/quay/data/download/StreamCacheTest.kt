@@ -11,6 +11,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
+import quay.data.model.Resolution
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,6 +86,30 @@ class StreamCacheTest {
         // The screen comes on again: the video follows.
         session.fetchVideo(true)
         eventually("the video is cached") { cached("v1", "main").size == 40 }
+    }
+
+    @Test
+    fun fetchesOnlyTheResolutionThePlayerIsHeldToAhead() = runBlocking<Unit> {
+        for ((name, file) in server.files.filterKeys { "main" in it }) {
+            val copy = if (name.endsWith(".m3u8")) file.decodeToString().replace("main", "fallback") else null
+            server.files[name.replace("main", "fallback")] = copy?.encodeToByteArray() ?: file
+        }
+        server.files["master.m3u8"] = (
+            FakeHlsServer.MASTER.replace("BANDWIDTH=2000000", "BANDWIDTH=2000000,RESOLUTION=1920x804") +
+                """#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x536,AUDIO="group_audio"""" + "\nfallback.m3u8\n"
+            ).encodeToByteArray()
+        val session = cache().open("v1", server.masterUrl()) { StreamUrl(server.masterUrl()) }
+        session.fetchResolution(Resolution.HD)
+        assertTrue(session.awaitReady())
+        // The player opened in the other resolution and then switched, so it asked for both playlists.
+        listOf(session.entryName, "main.m3u8", "fallback.m3u8", "audio-0.m3u8").forEach { session.file(it) }
+        session.position(0.0)
+        eventually("the whole small picture is cached") { cached("v1", "fallback").size == 40 }
+        assertEquals(emptyList(), cached("v1", "main"), "the other resolution was fetched ahead too")
+        assertEquals(listOf(0.0..240.0), session.cachedSeconds())
+
+        session.fetchResolution(null)
+        eventually("both are cached for a player that picks") { cached("v1", "main").size == 40 }
     }
 
     @Test
@@ -434,7 +459,8 @@ class StreamCacheTest {
         val previousPlaylistReads = server.requestsOf("main.m3u8")
 
         server.files["master.m3u8"] = (
-            FakeHlsServer.MASTER + "#EXT-X-STREAM-INF:BANDWIDTH=600000\nfallback.m3u8\n"
+            FakeHlsServer.MASTER.replace("BANDWIDTH=2000000", "BANDWIDTH=2000000,RESOLUTION=1920x804") +
+                "#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x536\nfallback.m3u8\n"
             ).encodeToByteArray()
         val stale = server.masterUrl()
         server.token = "token-2"
@@ -445,6 +471,7 @@ class StreamCacheTest {
         assertEquals(fresh, adaptive.directUrl())
         assertEquals(600_000L, adaptive.directFallbackBandwidth)
         assertFalse(adaptive.directSurround)
+        assertEquals(setOf(Resolution.FULL_HD, Resolution.HD), adaptive.directResolutions)
         assertEquals(previousPlaylistReads, server.requestsOf("main.m3u8"))
         assertEquals(0, server.requestsOf("fallback.m3u8"))
         adaptive.close()
