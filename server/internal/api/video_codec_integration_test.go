@@ -31,7 +31,6 @@ func TestStreamInOneVideoCodec(t *testing.T) {
 	}
 	ctx := t.Context()
 	folder := t.TempDir()
-	//nolint:gosec // Fixed synthetic fixture and test-owned path.
 	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-t", "1",
 		"-map", "0:v", "-map", "0:v", "-c:v:0", "libx265", "-tag:v:0", "hvc1", "-x265-params", "log-level=error", "-c:v:1", "libx264",
 		"-f", "hls", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4", "-master_pl_name", "master.m3u8",
