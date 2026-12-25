@@ -290,8 +290,8 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
     }
 
     /**
-     * Opens a page from the rail, whatever has the focus. It comes from another page: opening the one that shows leaves the focus
-     * on the rail, and from there Right doesn't lead into Home, because its first picture runs under the rail (on the JVM too).
+     * Opens a page from the rail, whatever has the focus. It comes from another page: OK on the one that shows leads back to where
+     * the remote was on it, not to where it starts.
      * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
@@ -429,6 +429,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
         tv.waitForText("2 h 16 min") // the film's length, beside the first picture
         tv.waitForText("Low tide") // the row below, which may come later: until then the remote goes on to the next one
+        tv.picture("9-home")
         tv.goTo("Harbour", down)
         // Its rows come through Dispatchers.Main, which is another one for each scene, and this isn't the first.
         tv.waitForText("Your library")
@@ -449,7 +450,10 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     page(tv, "a series opens with its episodes", "Home") {
         openSeries(tv)
         tv.picture("13-series")
+        tv.goTo("Trailer", listOf(Key.DirectionUp))
+        tv.picture("13-series-trailer")
         tv.goTo("S01E01", down)
+        tv.picture("14-episode")
         tv.goTo("S01E02", listOf(Key.DirectionRight))
         tv.picture("14-episodes")
         tv.back()
@@ -462,11 +466,14 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.type("matrix")
         tv.waitForText("Results")
         tv.picture("16-results")
+        tv.goTo("1999", down)
+        tv.picture("16-result")
     }
     page(tv, "Account and Settings open", "Account") {
         tv.waitForText("Alice Ö.")
         tv.picture("17-account")
         tv.goTo("Settings", listOf(Key.DirectionRight, Key.DirectionUp))
+        tv.picture("17-account-button")
         tv.press(Key.Enter)
         tv.waitForText("The profile with the star opens")
         tv.picture("18-settings")

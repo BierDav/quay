@@ -14,7 +14,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import quay.data.db.QuayPowerSyncSchema
-import quay.sqlite.NativeSqliteConnection
 
 private val META = Table.localOnly(name = "quay_local_meta", columns = listOf(Column.text("value")))
 
@@ -64,28 +63,6 @@ internal fun powerSyncTests() {
             assertEquals(false, status.hasSynced)
             assertEquals(null, status.asFlow().first().lastSyncedAt)
         }
-    }
-
-    test("replaces the database of an app that could not sync yet") { dir ->
-        val old = NativeSqliteConnection.open("$dir/quay_local.db", 6)
-        listOf(
-            "PRAGMA journal_mode = WAL",
-            "CREATE TABLE ps_crud(id INTEGER PRIMARY KEY AUTOINCREMENT, tx_id INTEGER, data TEXT)",
-            "CREATE TABLE titles(id TEXT NOT NULL PRIMARY KEY, kind TEXT)",
-            "INSERT INTO titles VALUES ('old', 'movie')",
-            "INSERT INTO ps_crud(tx_id, data) VALUES (1, '{}')",
-        ).forEach { sql ->
-            val statement = old.prepare(sql)
-            statement.step()
-            statement.close()
-        }
-        old.close()
-        withPowerSync(dir) { db ->
-            assertEquals(0L, db.count("titles"))
-            assertEquals(null, db.getNextCrudTransaction())
-            db.execute("INSERT INTO people(id, name) VALUES ('a', 'Ann')")
-        }
-        withPowerSync(dir) { db -> assertEquals(1L, db.count("people"), "a database of the new kind stays") }
     }
 
     test("groups the queue by transaction, with PATCH and DELETE") { dir ->

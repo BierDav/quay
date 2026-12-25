@@ -103,11 +103,12 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     page(tv, "Android TV: the player opens, docks and comes back", null) {
         val player = tv.player
         tv.press(Key.Enter)
-        tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
+        tv.waitFor("playing film") { player.playing && player.positionMs > 5_000 }
         tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
         tv.press(Key.Enter)
         expect(false, player.playing, "playing after OK")
         tv.picture("a11-player")
+        check(tv.texts().any { " / 2:00:00" in it && !it.startsWith("00:00") }) { "The clock stands still: ${tv.texts()}" }
         tv.media("XF86AudioPlay")
         tv.waitFor("hidden controls") { "Video" in tv.focused() && "Pause" !in tv.focused() && tv.isHole(50, 50) }
         tv.back()

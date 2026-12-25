@@ -134,8 +134,10 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   item and glides to the next one; rows jump (in one frame, rather than gliding) to keep it in view, since every
   frame of a glide is a whole screen the TV has to draw. Up and down also leave a text field.
 - **Back** (key code 10009; Escape in a browser): closes the player's side card, takes focus from the player's
-  controls back to the video, closes the player, a title page or a list, returns from Search or Account to Home,
-  and on Home leaves the app.
+  controls back to the video, closes the player, a title page or a list, and returns from Search or Account to Home.
+  On Home it goes to the top of the page, then to the rail, and only then leaves the app, as on Android TV.
+- **Rail:** the remote enters it on the page that is open, and Right returns to the item it came from. OK on the page
+  that is open leads into it.
 - **Coming back** to a page gives focus to the item that opened the page above it; a title page opens on its
   watch button.
 - **Player:** OK plays and pauses, up or down bring up the controls with focus on the play button (from where the
@@ -185,7 +187,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   - `{action: 'open', url}` opens an http(s) URL in the TV's browser with `tizen.application.launchAppControl`
     (operation `http://tizen.org/appcontrol/operation/view`), naming the browser (`org.tizen.browser`) so no other
     app that claims the URL opens instead; only if the browser can't be launched does any app that takes the view
-    operation get it. `{action: 'exit'}` closes the app (Back on Home). The launcher acts only on messages from
+    operation get it. `{action: 'exit'}` closes the app (Back on Home, from the rail). The launcher acts only on messages from
     its frame's window at the web app's origin, and opens only http and https URLs (`tizen/launcher/bridge.js`).
   - A web app that doesn't answer within 3 seconds of loading (one from before the bridge) is opened as the whole
     page instead, as launchers before the bridge did: Back on its Home goes back through the history to the
@@ -197,7 +199,7 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   `X-Frame-Options`.)
 - `client/app/web/.../TvWeb.kt` detects TV mode, catches the remote's Back and media keys before Compose (on the
   window, while capturing), keeps the keyboard on Compose's canvas, and scales the density. In the TV app
-  (`isTizenApp`) it sends every link (`openLink`, also Compose's `LocalUriHandler`) and Back on Home (`exitTvApp`)
+  (`isTizenApp`) it sends every link (`openLink`, also Compose's `LocalUriHandler`) and Back on Home, from the rail (`exitTvApp`)
   over the bridge when the launcher answered (`hasTvBridge`); its pairing sign-in offers no identity provider's
   page (`tvInAppSignIn`) and opens the pairing page in the TV's browser (`tvExternalOpener`).
 - `client/ui/shared/.../tv/` holds TV mode itself, for every platform: `TvRemoteScope` (D-pad focus, the focus
