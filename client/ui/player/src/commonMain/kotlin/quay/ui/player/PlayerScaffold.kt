@@ -374,14 +374,16 @@ fun PlayerScaffold(
     ) {
         // A TV's web engine can't afford the HUD's live blur: its controls sit on their plain tint there. Picture in
         // picture shows none of the HUD.
-        Box(Modifier.fillMaxSize().hazeSourceUnless(tv || videoOnly, haze)) {
+        // A native view clears its slot through to the window. An offscreen blur layer would hide it.
+        val plainControls = tv || extras.nativeVideo
+        Box(Modifier.fillMaxSize().hazeSourceUnless(plainControls || videoOnly, haze)) {
             // The spring that lowers the subtitles swings past its target, which is 0 as the player docks.
             video(PlayerVideoFrame(hud.zoom, subtitleBottom.coerceAtLeast(0.dp)), Modifier.fillMaxSize())
             PlayerCover(preview.coverUrl, extras.elsewhere != null, playback.showsVideo, Modifier.matchParentSize())
         }
         if (videoOnly) return@Box
         PlayerTapLayer(playback, hud, window, fullscreen, Modifier.matchParentSize(), gestureModifier, videoActions)
-        CompositionLocalProvider(LocalPlayerBackdrop provides haze.takeUnless { tv }) {
+        CompositionLocalProvider(LocalPlayerBackdrop provides haze.takeUnless { plainControls }) {
             PlayerChrome(
                 playback = playback,
                 hud = hud,

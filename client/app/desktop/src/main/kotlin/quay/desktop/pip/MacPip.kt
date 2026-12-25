@@ -26,6 +26,13 @@ internal object MacPip {
     /** Whether Nucleus session [sessionId] is known and has an AVPlayer. */
     external fun hasPlayer(sessionId: Long): Boolean
 
+    /** A retained NSView backed by the session's AVPlayerLayer, or zero if unavailable. */
+    external fun createVideoView(sessionId: Long): Long
+
+    external fun setVideoFill(handle: Long, fill: Boolean)
+
+    external fun releaseVideoView(handle: Long)
+
     /** Temporarily prefers the smaller HLS rendition while seeking to [positionMs]. */
     external fun prepareSeek(sessionId: Long, bandwidth: Double, positionMs: Long)
 
