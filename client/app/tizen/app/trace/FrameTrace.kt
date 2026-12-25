@@ -16,7 +16,7 @@ private const val NO_PICTURES = 4
  */
 object FrameTrace {
     // A frame's row. The times are when that part ended.
-    const val KIND = 0 // 1 a frame, 2 a key: START, its end in WORK, its number in ASKED
+    const val KIND = 0 // 1 a frame, 2 a key: START, its end in WORK, its number in ASKED; 3 TracePrefetch: START, WORK, how many it did, in BLOCKS those left
     const val START = 1
     const val SETUP = 2 // freed Skia objects, GL state
     const val WORK = 3 // effects and coroutines that waited for the thread
@@ -43,11 +43,18 @@ object FrameTrace {
     private var switches = 0
     private var blocks = 0
 
+    /** The last frame's row, or -1, its start, and what ran since it ended that isn't part of it. */
+    private var lastFrame = -1
+    private var aside = 0L
+
     val waitsForGpu: Boolean get() = switches and WAIT_FOR_GPU != 0
     val takesPictures: Boolean get() = switches and NO_PICTURES == 0
 
     fun set(new: Int) {
-        if (new and RECORD != 0 && switches and RECORD == 0) count = 0
+        if (new and RECORD != 0 && switches and RECORD == 0) {
+            count = 0
+            lastFrame = -1
+        }
         switches = new
         TvExperiment.switches = new
     }
@@ -79,14 +86,27 @@ object FrameTrace {
         now[BLOCKS] = blocks.toLong()
         if (!drawn) now[SUBMIT] = Stopwatch.GetTimestamp()
         now[PICTURE] = now[SUBMIT]
-        write()
+        lastFrame = if (write()) count - 1 else -1
+        aside = 0L
     }
 
     /** After [end], when the picture for the replays is done. */
     fun picture() {
-        val last = count - 1
-        if (switches and RECORD == 0 || last < 0 || rows[last * FIELDS + START] != now[START]) return
-        rows[last * FIELDS + PICTURE] = Stopwatch.GetTimestamp()
+        if (switches and RECORD == 0 || lastFrame < 0) return
+        rows[lastFrame * FIELDS + PICTURE] = Stopwatch.GetTimestamp() - aside
+        lastFrame = -1
+    }
+
+    fun prefetched(start: Long, done: Int, left: Int) {
+        val end = Stopwatch.GetTimestamp()
+        aside += end - start
+        for (i in 0 until FIELDS) now[i] = 0L
+        now[KIND] = 3L
+        now[START] = start
+        now[WORK] = end
+        now[ASKED] = done.toLong()
+        now[BLOCKS] = left.toLong()
+        write()
     }
 
     fun key(number: Int, action: Int, start: Long) {
@@ -98,14 +118,15 @@ object FrameTrace {
         write()
     }
 
-    private fun write() {
+    private fun write(): Boolean {
         val at = count
-        if (switches and RECORD == 0 || at >= ROWS) return
+        if (switches and RECORD == 0 || at >= ROWS) return false
         now[COLLECTIONS] = (GC.CollectionCount(2) % 1000).toLong() * 1_000_000L + (GC.CollectionCount(1) % 1000).toLong() * 1_000L + (GC.CollectionCount(0) % 1000).toLong()
         now[PAUSES] = GC.GetTotalPauseDuration().Ticks
         now[ALLOCATED] = GC.GetAllocatedBytesForCurrentThread()
         for (i in 0 until FIELDS) rows[at * FIELDS + i] = now[i]
         count = at + 1
+        return true
     }
 
     /** All since [set] switched it on. */
