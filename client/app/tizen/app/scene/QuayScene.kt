@@ -181,6 +181,8 @@ private class QuayContent(env: SceneEnvironment, content: @Composable (QuayTizen
 
     override fun draw(canvas: Canvas, timeNanos: Long): Boolean = compose.draw(canvas, timeNanos)
 
+    override fun spareTime() = compose.spareTime()
+
     override fun key(event: SceneKey): Boolean {
         val name = KEY_NAMES[event.key] ?: return compose.key(event)
         // Once a press, when it begins, as the browser app does. The host must not see the release as unused: it would leave.

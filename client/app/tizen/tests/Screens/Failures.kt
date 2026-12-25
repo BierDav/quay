@@ -86,6 +86,7 @@ private class Breaking(private val how: String, private val reportBreaks: Boolea
         for (i in 1..count) {
             time += 16_000_000L
             content.draw(surface.canvas, time)
+            content.spareTime()
             Thread.Sleep(2)
         }
     }

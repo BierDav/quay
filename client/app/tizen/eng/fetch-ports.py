@@ -29,8 +29,8 @@ REPOS = ["dotktx.compose", "dotktx.compose.tizen", "skiko", "ktor", "koin", "coi
 # Repositories whose packages come from these releases only, and of them from the build that a name ends in. The rolling release of
 # dotktx.compose is published even when its tests fail, and keeps only the newest build.
 PINNED = {"dotktx.compose": {"ci-clr-compose-ui-94": "", "ci-clr-room": "-bierdav.2"}}
-# BierDav/dotktx.compose.tizen, branch clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
-TIZEN_HOST = "e1f9635540a10f739dcb68289aec5011bab1009e"
+# BierDav/dotktx.compose.tizen, branch t3/prepare-rows on clr/scene-v3: the TV host in C#, the library's C functions and the scene that draws Compose.
+TIZEN_HOST = "a04d04cc2e5cc520128ac88828038a59c10ec351"
 # The same, branch clr/aotroots-constructors: the tool that lists what NativeAOT must keep. Used until the branch above has it.
 AOT_ROOTS = "9c15b8bb5004f76f75e7184e3796375952db73f0"
 # Mozilla's certificates, for a TV whose own the app can't read.
