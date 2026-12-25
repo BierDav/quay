@@ -4,6 +4,9 @@ plugins {
 
 android {
     namespace = "io.github.bierdav.quay.ui.tv"
+
+    // Robolectric unit tests (src/test) read the merged manifest and resources.
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {
@@ -18,4 +21,7 @@ dependencies {
     implementation(libs.androidx.tv.material)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.lifecycle.runtime.compose)
+    testImplementation(kotlin("test-junit"))
+    testImplementation(libs.compose.ui.test)
+    testImplementation(libs.robolectric)
 }

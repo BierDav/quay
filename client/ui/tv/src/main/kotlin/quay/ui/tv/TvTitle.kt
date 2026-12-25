@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +49,7 @@ import quay.ui.i18n.quayString
 import quay.ui.resources.Res
 import quay.ui.resources.title_trailer
 import quay.ui.shared.PlaybackRequest
+import quay.ui.shared.restore.PageItemKeys
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.restore.rememberPageSeason
 import quay.ui.shared.screens.MediaBadges
@@ -134,7 +134,9 @@ internal fun TvTitleScreen(
     }
 
     // Scrolled back to where it was in the last run; focus follows to the item that had it.
-    val listState = rememberPageListState()
+    // Rows by key: the episodes and the titles like it load in later, above and below the row it was at.
+    val itemKeys = remember { PageItemKeys() }
+    val listState = rememberPageListState(itemKeys)
     // Past the header the artwork only distracts from the episode and recommendation rows, so it dims.
     val scrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160 }
@@ -150,13 +152,8 @@ internal fun TvTitleScreen(
             modifier = Modifier.fillMaxSize(),
         )
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(background))
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = TvSafeVertical),
-        ) {
-            item(key = "header") {
+        TvRowPage(focus, itemKeys, listState) {
+            item(key = TITLE_INITIAL_FOCUS) {
                 TvTitleHeader(
                     name = name,
                     logoPath = summary?.logo?.resolve(language)?.takeIf { it.isNotBlank() },
