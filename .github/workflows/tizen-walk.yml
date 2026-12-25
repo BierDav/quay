@@ -12,7 +12,7 @@ permissions:
   actions: read
 
 env:
-  RUN: 51781607794 # 32943d92
+  RUN: 51784319639 # 7ee82708
 
 jobs:
   walk:
@@ -39,7 +39,8 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
           grep -m1 "model name" /proc/cpuinfo; nproc; mkdir out
-          sudo -E env "PATH=$PATH" LIBGL_ALWAYS_SOFTWARE=1 unshare -n -m app/trace/walk-linux.sh lib programs out \
+          # With nothing but 127.0.0.1, the resolver finds no name at all, also not in /etc/hosts.
+          sudo -E env "PATH=$PATH" LIBGL_ALWAYS_SOFTWARE=1 unshare -n -m sh -c 'ip addr add 10.9.9.1/32 dev lo; exec app/trace/walk-linux.sh "$@"' walk lib programs out \
             shared:0 android:0 shared:128 android:128 shared:4 shared:8 shared:0:DOTNET_GCgen0size=4000000 || failed=1
           sudo chown -R "$USER" out
           python3 -B app/trace/walk.py report out | tee out/table.md | cut -c1-400
