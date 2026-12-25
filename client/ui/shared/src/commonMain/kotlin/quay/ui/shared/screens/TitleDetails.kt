@@ -70,6 +70,7 @@ import quay.ui.resources.title_technical_sound
 import quay.ui.resources.title_technical_subtitles
 import quay.ui.resources.title_up_to
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvRememberFocus
 import quay.ui.shared.tv.tvRingShape
 import kotlin.math.roundToInt
 
@@ -116,7 +117,7 @@ private fun About(facts: List<Pair<String, String>>, columns: Int) {
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val remote = if (LocalTvMode.current) {
-        Modifier.tvRingShape(12.dp, TextRingPadding).focusable(interactionSource = interactions)
+        Modifier.tvRememberFocus().tvRingShape(12.dp, TextRingPadding).focusable(interactionSource = interactions)
     } else {
         Modifier
     }
