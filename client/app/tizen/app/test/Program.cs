@@ -460,7 +460,7 @@ internal static class Program
         Step(2, RemoteKey.Down, 10, 600);
         See("walk-1-down");
         Step(3, RemoteKey.Up, 10, 600);
-        Step(4, RemoteKey.Down, 2, 500);
+        Step(4, RemoteKey.Down, 3, 500);
         Step(5, RemoteKey.Right, 15, 400);
         See("walk-2-right");
         Step(8, RemoteKey.Enter, 1, 2500);

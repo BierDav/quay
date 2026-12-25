@@ -874,6 +874,7 @@ fun main(args: Array<String>) {
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
     if (args.size > 2 && args[2] == "walk") {
+        server.HomeRows = 10
         withTv(server.Url, data, pictures) { tv -> walk(tv, sync) }
         end()
     }

@@ -6,7 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using Quay.FakeServer;
 using Quay.FakeSync;
 
-// QuayTestServer <folder>: runs until its folder has a file "stop". In the folder it writes
+// QuayTestServer <folder> [many]: runs until its folder has a file "stop"; "many" has a Home full of titles with pictures. In the folder it writes
 //   address.txt        its HTTPS address
 //   certificates/      the authority that signed its certificate
 //   polls.txt          how often an app has asked whether its code was approved
@@ -43,6 +43,13 @@ File.WriteAllText(Path.Combine(folder, "certificates", "authority.pem"), authori
 
 quay.SyncAddress = WithTls(sync.Url);
 File.WriteAllText(Path.Combine(folder, "address.txt"), WithTls(quay.Url));
+
+if (args.Contains("many"))
+{
+    quay.HomeRows = 10;
+    quay.Picture = Poster(342, 513);
+    quay.PictureAddress = File.ReadAllText(Path.Combine(folder, "address.txt")) + "/images/";
+}
 
 int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, reports = -1, written = 0;
 var replays = Directory.CreateDirectory(Path.Combine(folder, "replays")).FullName;
@@ -126,5 +133,47 @@ async Task Relay(TcpClient client, int port)
         }
         // An app that doesn't trust the certificate, or closes.
         catch (Exception e) when (e is IOException or System.Security.Authentication.AuthenticationException or SocketException) { }
+    }
+}
+
+// A PNG as large as a poster comes, with enough in it that it doesn't decode faster than a photo.
+static byte[] Poster(int width, int height)
+{
+    var rows = new byte[(width * 3 + 1) * height];
+    var random = new Random(1);
+    for (int y = 0, at = 0; y < height; y++)
+    {
+        rows[at++] = 0;
+        for (var x = 0; x < width; x++, at += 3)
+            (rows[at], rows[at + 1], rows[at + 2]) = ((byte)(x * 200 / width + random.Next(8)), (byte)(y * 200 / height + random.Next(8)), (byte)(120 + random.Next(8)));
+    }
+    using var packed = new MemoryStream();
+    using (var zlib = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Fastest, true)) zlib.Write(rows);
+    using var png = new MemoryStream();
+    png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    var header = new byte[13];
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, width);
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+    (header[8], header[9]) = (8, 2);
+    Chunk("IHDR", header);
+    Chunk("IDAT", packed.ToArray());
+    Chunk("IEND", []);
+    return png.ToArray();
+
+    void Chunk(string name, byte[] data)
+    {
+        var all = System.Text.Encoding.ASCII.GetBytes(name).Concat(data).ToArray();
+        var number = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(number, data.Length);
+        png.Write(number);
+        png.Write(all);
+        var crc = 0xFFFFFFFF;
+        foreach (var b in all)
+        {
+            crc ^= b;
+            for (var k = 0; k < 8; k++) crc = (crc & 1) != 0 ? 0xEDB88320 ^ (crc >> 1) : crc >> 1;
+        }
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(number, ~crc);
+        png.Write(number);
     }
 }

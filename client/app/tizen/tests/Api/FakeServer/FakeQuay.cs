@@ -106,6 +106,12 @@ public sealed class FakeQuay : IDisposable
     /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
     public byte[] Picture { get; set; }
 
+    /// <summary>Where the app finds what it takes from https://image.example.test/, when there is a <see cref="Picture"/>.</summary>
+    public string PictureAddress { get; set; } = "/";
+
+    /// <summary>How many rows of 20 titles Home has, each title with a picture of its own address. With 0 it is the example's.</summary>
+    public int HomeRows { get; set; }
+
     /// <summary>Closes every open Connect socket as the server does when it shuts down.</summary>
     public void CloseSockets()
     {
@@ -225,6 +231,25 @@ public sealed class FakeQuay : IDisposable
             case "getTitle" when !path.EndsWith("000000000101"):
                 await Problem(context, 404);
                 break;
+            case "listHomeFeed" when HomeRows > 0:
+                var feed = JsonNode.Parse(Response("listHomeFeed"))!.AsObject();
+                var rows = new JsonArray();
+                for (var r = 1; r <= HomeRows; r++)
+                {
+                    var row = feed["rows"]![0]!.DeepClone();
+                    (row["title"], row["style"]) = ($"Row {r}", r == 1 ? "top10" : "poster");
+                    row["items"] = Many(row["items"]![0]!, r * 100, 20);
+                    rows.Add(row);
+                }
+                feed["rows"] = rows;
+                feed.Remove("nextPage");
+                await Reply(context, 200, feed.ToJsonString());
+                break;
+            case "listTrendingCatalog" when HomeRows > 0:
+                var trending = JsonNode.Parse(Response("searchCatalog"))!;
+                trending["items"] = Many(trending["items"]![0]!, 5000, 60);
+                await Reply(context, 200, trending.ToJsonString());
+                break;
             case "listTitleRecommendations":
             case "listTrendingCatalog":
                 await Reply(context, 200, Response("searchCatalog")); // the same schema
@@ -239,6 +264,14 @@ public sealed class FakeQuay : IDisposable
                 break;
         }
     }
+
+    /// <summary>So many titles like <paramref name="one"/>, each with a picture of its own address.</summary>
+    JsonArray Many(JsonNode one, int from, int count) => new(Enumerable.Range(from + 1, count).Select(number =>
+    {
+        var item = one.DeepClone();
+        (item["tmdbId"], item["name"], item["poster"]) = (90_000 + number, $"Film {number}", $"{(Picture == null ? "https://image.example.test/" : PictureAddress)}{number}.jpg");
+        return item;
+    }).ToArray());
 
     /// <summary>As server/internal/api/connect.go does it: the first message is the token, then events follow.</summary>
     async Task Socket(HttpListenerContext context)
@@ -271,7 +304,7 @@ public sealed class FakeQuay : IDisposable
     string Response(string name)
     {
         var response = File.ReadAllText(Path.Combine(responses, name + ".json"));
-        return Picture == null ? response : response.Replace("https://image.example.test/", "/");
+        return Picture == null ? response : response.Replace("https://image.example.test/", PictureAddress);
     }
 
     string NewSession(string response)
