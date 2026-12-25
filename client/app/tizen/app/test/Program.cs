@@ -103,11 +103,13 @@ internal static class Program
         Remote("Return");
         Check("OK does", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go } });
         Check("... with nothing typed", Host.Field!.Opened!.Text == (AndroidTv ? "https://" : ""));
-        Host.Field!.Type("http://quay.example.test");
+        if (AndroidTv) Host.Field!.SetText("http://quay.example.test", 24, 24);
+        else Host.Field!.Type("http://quay.example.test");
         Remote("Return");
         Check("Go closes it", !Host.TextInput.IsOpen);
         Rest(5);
         See("ask-2-refused");
+        if (AndroidTv) Press(RemoteKey.Up); // The button has the focus now.
         Remote("Return");
         Check("the address is still there", Host.Field.Opened is { Text: "http://quay.example.test" });
         Remote("XF86Back");
@@ -122,7 +124,9 @@ internal static class Program
         Rest(5);
         Remote("Return");
         Check("OK on the address opens the keyboard", Host.Field is { Shown: true });
-        Host.Field!.Type(File.ReadAllText(Path.Combine(_server, "address.txt")));
+        // Android TV's field has "https://" already, and the cursor behind it.
+        var address = File.ReadAllText(Path.Combine(_server, "address.txt"));
+        Host.Field!.Type(AndroidTv ? address.Replace("https://", "") : address);
         for (var i = 0; i < 6; i++) Frame();
         See("sign-in-0-address");
         Remote("Return");

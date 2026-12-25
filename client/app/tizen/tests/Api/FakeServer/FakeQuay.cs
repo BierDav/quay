@@ -37,6 +37,7 @@ public sealed class FakeQuay : IDisposable
         ("GET", "/v1/catalog/search", "searchCatalog", false),
         ("GET", "/v1/catalog/trending", "listTrendingCatalog", false),
         ("GET", "/v1/catalog/list", "listCatalogSource", false),
+        ("POST", "/v1/catalog/import", "importTMDBTitle", false),
         ("POST", "/v1/videos/{videoId}/playback", "startPlayback", false),
         ("GET", "/v1/progress", "listProgress", false),
         ("PUT", "/v1/progress", "putProgress", false),

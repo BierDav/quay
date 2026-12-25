@@ -17,8 +17,7 @@ internal fun androidTv(pictures: String, server: FakeQuay, sync: FakeSync) {
             tv.waitForText("Sign in")
             tv.waitFor("focus on the address") { tv.focused() == "[https://]" }
             tv.picture("a1-address")
-            for (i in "https://") tv.press(Key.DirectionRight) // The cursor is before it.
-            tv.type("127.0.0.1:1")
+            tv.type("127.0.0.1:1") // behind it
             tv.waitForText("[https://127.0.0.1:1]")
             tv.press(Key.Enter)
             tv.waitForText("Can’t reach Quay")
@@ -105,6 +104,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         val player = tv.player
         tv.press(Key.Enter)
         tv.waitFor("playing film") { player.playing && player.positionMs > 1_000 }
+        tv.waitFor("hidden controls") { tv.isHole(50, 50) && tv.isHole(50, 93) }
         tv.press(Key.Enter)
         expect(false, player.playing, "playing after OK")
         tv.picture("a11-player")
@@ -120,12 +120,15 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("full screen") { tv.isHole(50, 50) && "Video" in tv.focused() }
         tv.media("XF86AudioStop")
         tv.waitFor("closed player") { !player.isOpen }
-        tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
+        // On Android TV too: the pages only know that one of them had the focus, not which item.
+        tv.waitFor("focus on the sidebar") { tv.focused() in SIDEBAR }
+        tv.press(Key.DirectionRight)
+        toTop(tv)
     }
     page(tv, "Android TV: a series and its episodes", null) {
         tv.goTo("Harbour", down)
         tv.press(Key.Enter)
-        tv.waitFor("focus on the next episode") { "S1" in tv.focused() || "S01" in tv.focused() }
+        tv.waitFor("focus on the next episode") { "S01E02" in tv.focused() }
         tv.picture("a13-series")
         // Beside the first button, not below it: Down leads to the seasons.
         tv.goTo("Trailer", listOf(Key.DirectionRight))
@@ -138,7 +141,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("a14-episodes")
         check("Trailer" !in tv.focused()) { "Down stays on ${tv.focused()}" }
         tv.press(Key.DirectionUp)
-        tv.waitFor("focus on the button left before") { "Trailer" in tv.focused() || "S1" in tv.focused() }
+        tv.waitFor("focus on the button above") { "S01E02" in tv.focused() }
         tv.back()
         tv.waitFor("focus on the card") { "Harbour" in tv.focused() }
         tv.back()
@@ -151,10 +154,16 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("a15-search")
         tv.type("matrix")
         tv.waitForText("Results")
+        tv.frames(60) // The search only starts a moment after the last letter, and until then the cards are the old ones.
+        tv.waitForText("Matrix")
         tv.press(Key.DirectionDown)
         tv.picture("a16-results")
-        tv.press(Key.DirectionRight)
-        tv.picture("a16-results-right")
+        check("Matrix" in tv.focused()) { "Down leads to ${tv.focused()}" }
+        tv.press(Key.Enter)
+        tv.waitForText("A hacker learns the truth.")
+        tv.picture("a16-opened")
+        tv.back()
+        tv.waitFor("focus on the result") { "Matrix" in tv.focused() }
     }
     page(tv, "Android TV: Account and its settings", null) {
         rail(tv, "Account")
@@ -171,7 +180,8 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         check(tv.focused() != first) { "Down stays on $first" }
         tv.back()
         tv.waitForText("Who’s watching?")
-        tv.waitFor("focus on the button") { "Settings" in tv.focused() }
+        tv.waitFor("focus on the open profile") { "Bob" in tv.focused() } // as on Android TV
+        tv.goTo("Settings", listOf(Key.DirectionUp))
         tv.atOnce(listOf(Key.Enter, Key.DirectionDown, Key.DirectionDown, Key.DirectionDown))
         tv.waitForText("The profile with the star opens")
         tv.picture("a19-settings-at-once")
@@ -193,6 +203,8 @@ private val SIDEBAR = listOf("Search", "Home", "Account")
 
 /** Opens a destination of the sidebar from a page without anything open over it, and presses [then] while it is still opening. */
 private fun rail(tv: Tv, name: String, then: List<Key> = emptyList()) {
+    // A title's page, which a test that failed may have left open, has no sidebar.
+    for (i in 0..3) if ("Account" !in tv.texts()) tv.back()
     for (i in 0..11) {
         if (tv.focused() in SIDEBAR) break
         tv.press(if (tv.focused().startsWith("[")) Key.DirectionDown else Key.DirectionLeft)
