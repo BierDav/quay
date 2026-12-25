@@ -165,7 +165,8 @@ jobs:
     name: Pages (linux-armel)
     needs: tools
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Under QEMU the shared screens alone can take over 50 minutes. Leave room for both layouts and the build.
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -200,12 +201,12 @@ jobs:
           artifacts/tizen-host/tools/tizen9-armel/fetch.sh /tmp/tizen9
           python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 # the app brings its own
           chmod +x qemu-arm && mkdir pictures
-          timeout 3000 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
+          timeout 4200 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
       - name: Test Android TV's own screens
         if: always()
         run: |
           mkdir -p pictures/android-tv
-          timeout 1500 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/android-tv 540 android
+          timeout 2100 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/android-tv 540 android
       - name: Test the fonts again with Tizen's own
         # Until here there is no font but Quay's.
         if: always()
