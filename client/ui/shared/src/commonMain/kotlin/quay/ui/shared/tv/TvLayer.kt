@@ -1,7 +1,6 @@
 package quay.ui.shared.tv
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,7 +41,7 @@ internal fun TvLayer(content: @Composable (layer: Modifier) -> Unit) {
     CompositionLocalProvider(
         LocalTvFocusHost provides pages?.let { layer },
         // A menu taller than the screen scrolls by itself, not as [tvSnapScroll] does.
-        LocalBringIntoViewSpec provides if (pages == null) LocalBringIntoViewSpec.current else TvLayerScroll,
+        LocalBringIntoViewSpec provides if (pages == null) LocalBringIntoViewSpec.current else ComposesOwnScroll,
     ) { content(if (pages == null) Modifier else TvLayerElement(pages, layer)) }
 }
 
@@ -61,9 +60,6 @@ internal fun Modifier.tvLayerStart(enabled: Boolean = true): Modifier {
 /** An item of a menu in a [TvLayer]: as wide as the menu, it has the ring inside. [start] as [tvLayerStart] has it. */
 @Composable
 internal fun Modifier.tvMenuItem(start: Boolean): Modifier = tvLayerStart(start).tvRingShape(8.dp, padding = -RingReach)
-
-/** Compose's own scrolling to the focused item, which [TvSnapScrolling] turns off. */
-private object TvLayerScroll : BringIntoViewSpec
 
 private class TvLayerElement(private val pages: TvFocusHost, private val layer: TvFocusHost) :
     ModifierNodeElement<TvLayerNode>() {
