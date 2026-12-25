@@ -19,6 +19,7 @@ on:
       - "client/core/api/**"
       - "client/core/data/**"
       - "client/ui/shared/src/commonMain/kotlin/quay/ui/shared/pairing/TvPairing.kt"
+      - "client/ui/tv/src/main/**"
       - ".github/workflows/tizen-dotnet.yml"
 
 concurrency:
@@ -244,6 +245,9 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 libfontconfig1 >/dev/null
           mkdir pictures && timeout 1200 dotnet artifacts/screens/Screens.dll pictures
+      - name: Test Android TV's own screens
+        if: always()
+        run: mkdir -p pictures/android-tv && timeout 600 dotnet artifacts/screens/Screens.dll pictures/android-tv 1080 android
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens-linux-arm64, path: client/app/tizen/pictures }

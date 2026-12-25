@@ -6,6 +6,11 @@ name: Tizen TV app
 
 on:
   workflow_dispatch:
+    inputs:
+      screens:
+        description: Whose pages the app shows (QuayTvScreens)
+        type: choice
+        options: [shared, android]
   push:
     branches: [t3/tizen-dotnet, t3/tizen-test-port]
     paths:
@@ -13,10 +18,11 @@ on:
       - "client/core/*/src/commonMain/**"
       - "client/core/*/src/nonWebMain/**"
       - "client/ui/*/src/commonMain/**"
+      - "client/ui/tv/src/main/**"
       - ".github/workflows/tizen-app.yml"
 
 concurrency:
-  group: tizen-app-${{ github.ref }}
+  group: tizen-app-${{ github.ref }}-${{ inputs.screens || 'shared' }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +34,8 @@ env:
   # As in eng/NativeAotVersion.targets of BierDav/dotktx.compose.tizen, whose release has the static libraries for the TV.
   DOTNET_AOT: 11.0.1
   GH_TOKEN: ${{ github.token }}
+  # Android TV's own screens, or the desktop's in TV mode: Quay.Tizen.ktproj. Both are in the app and tested; this is what it shows.
+  QuayTvScreens: ${{ inputs.screens || 'shared' }}
 
 defaults:
   run:
@@ -204,6 +212,11 @@ jobs:
           said=$(timeout 300 tests/Faults/qemu-count.sh -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot null-access 2>&1) && code=0 || code=$?
           grep -a -E '^(faults|caught|memory)' <<< "$said"
           [ $code = 99 ] && grep -qx 'faults counted: 1' <<< "$said" && grep -qx caught <<< "$said"
+      - name: Test Android TV's own screens
+        if: always()
+        run: |
+          mkdir -p pictures/android-tv
+          timeout 1500 tests/Faults/qemu-count.sh -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/android-tv 540 android
       - name: Test the fonts again with Tizen's own
         # Until here there is no font but Quay's.
         if: always()
