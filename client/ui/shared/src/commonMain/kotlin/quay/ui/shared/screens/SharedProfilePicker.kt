@@ -47,6 +47,7 @@ import quay.ui.resources.profiles_title
 import quay.ui.resources.settings_title
 import quay.ui.shared.pagePadding
 import quay.ui.shared.tv.tvInitialFocus
+import quay.ui.shared.tv.tvRow
 import quay.ui.shared.tv.tvSnapScroll
 
 /** The tag of [profile]'s tile in [SharedProfilePickerScreen]. */
@@ -147,7 +148,7 @@ fun SharedProfilePickerScreen(
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
             }
             // After the tiles, so it stays on top of them as they scroll.
-            FilledTonalIconButton(onClick = onSettings, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+            FilledTonalIconButton(onSettings, Modifier.align(Alignment.TopEnd).padding(16.dp).tvRow()) {
                 Icon(Icons.Rounded.Settings, contentDescription = quayString(Res.string.settings_title))
             }
         }

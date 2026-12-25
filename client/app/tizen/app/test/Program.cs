@@ -36,6 +36,8 @@ internal static class Program
     private static int _drawn;
     private static string _pictures = "", _server = "";
 
+    private static bool Older => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER"));
+
     private static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -177,7 +179,7 @@ internal static class Program
         Rest();
         See("sign-in-6-picked");
         // The versions up to 0.4.0 take none.
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER")))
+        if (!Older)
         {
             Check("the server's Sentry gets pictures of the pages", Wait(() => Pictures().Length > 0));
             For(10); // the last of them
@@ -185,20 +187,30 @@ internal static class Program
             Check($"... of which none was taken while the code showed: {string.Join(" ", Pictures().Select(p => p.Time - codeFrom))}, of {codeTo - codeFrom} ms",
                 !Pictures().Any(p => p.Time >= codeFrom && p.Time <= codeTo));
         }
-        Press(RemoteKey.Back);
+        LeaveHome();
         Check("Back leaves the app from Home", Host.Exited);
     }
 
     /// <summary>
-    /// From Home, where the remote is on "Start watching": Account is beside it in the rail. The first Left goes to a button of the
-    /// title before, which can't be seen (docs/tizen-dotnet.md). On the page, the open profile has the focus.
+    /// From the top of Home, where the remote is on "Start watching": Back leads to Home in the rail, and Account is below Search there.
+    /// The versions up to 0.4.0 have Account beside "Start watching", and their first Left goes to a button of the title before, which
+    /// can't be seen (docs/tizen-dotnet.md). On the page, the open profile has the focus.
     /// </summary>
     private static void OpenAccount()
     {
-        Press(RemoteKey.Left);
-        Press(RemoteKey.Left);
+        Press(Older ? RemoteKey.Left : RemoteKey.Back);
+        Press(Older ? RemoteKey.Left : RemoteKey.Down);
+        if (!Older) Press(RemoteKey.Down);
         Press(RemoteKey.Enter);
         Rest();
+    }
+
+    /// <summary>From the top of Home, Back leads to the rail first. The versions up to 0.4.0 leave the app at once.</summary>
+    private static void LeaveHome()
+    {
+        if (!Older) Press(RemoteKey.Back);
+        Check("the app is still there", !Host.Exited);
+        Press(RemoteKey.Back);
     }
 
     private static void Library()
@@ -248,7 +260,7 @@ internal static class Program
         Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);
         Press(RemoteKey.Back);
         Rest();
-        Press(RemoteKey.Back);
+        LeaveHome();
         Check("Back leaves the film, then the app", Host.Exited);
     }
 
@@ -328,7 +340,7 @@ internal static class Program
         See("leave-3-stopped");
         Press(RemoteKey.Back);
         Rest();
-        Press(RemoteKey.Back);
+        LeaveHome();
         Check("Back leaves the film, then the app", Host.Exited);
         Check("the server has nothing of the last two", !Uploaded(700) && !Uploaded(750));
     }

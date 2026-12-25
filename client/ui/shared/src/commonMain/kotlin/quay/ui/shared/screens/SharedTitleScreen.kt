@@ -183,9 +183,11 @@ import quay.ui.shared.tv.pageFocusRoom
 import quay.ui.shared.tv.tvInitialFocus
 import quay.ui.shared.tv.tvMenuItem
 import quay.ui.shared.tv.tvPageTop
+import quay.ui.shared.tv.tvRememberFocus
 import quay.ui.shared.tv.tvRingAround
 import quay.ui.shared.tv.tvRingFrame
 import quay.ui.shared.tv.tvRingShape
+import quay.ui.shared.tv.tvRow
 import quay.ui.shared.tv.tvSnapScroll
 
 /** How many episodes, from the one playing on, a show with keep next on keeps downloaded. */
@@ -584,6 +586,7 @@ fun SharedTitleScreen(
                                     scope.launch { importCatalogItem(platform, item)?.let(onOpenTitle) }
                                 },
                                 modifier = Modifier.padding(vertical = 8.dp),
+                                remembersCard = true,
                             )
                         }
                     }
@@ -627,7 +630,8 @@ fun SharedTitleScreen(
                     IconButton(
                         onClick = onBack,
                         // It lies over the page, where a remote finds nothing below it: Down goes to the first item.
-                        modifier = Modifier.tvRingAround(backRing).focusProperties { if (tv) down = content }
+                        modifier = Modifier.tvRow().tvRememberFocus().tvRingAround(backRing)
+                            .focusProperties { if (tv) down = content }
                             .tvPageTop(under = listState),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, quayString(Res.string.action_back))
@@ -763,7 +767,7 @@ private fun TitleHero(
 
 @Composable
 private fun TrailerButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    HeroPillButton(quayString(Res.string.title_trailer), Icons.Rounded.PlayArrow, onClick, modifier)
+    HeroPillButton(quayString(Res.string.title_trailer), Icons.Rounded.PlayArrow, onClick, modifier.tvRow())
 }
 
 @Suppress("LongParameterList")
@@ -914,7 +918,7 @@ private fun ActionIconRow(
     val liked = localRating == 1
     val disliked = localRating == -1
     Row(
-        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(vertical = 8.dp).tvRow(),
         horizontalArrangement = arrangement,
     ) {
         ActionIconButton(
@@ -987,7 +991,7 @@ private fun ActionIconButton(
         verticalArrangement = Arrangement.spacedBy(gap),
     ) {
         Box(
-            modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
+            modifier = Modifier.size(48.dp).clip(CircleShape).tvRememberFocus().clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
             if (progress != null) {
@@ -1049,7 +1053,7 @@ private fun SeasonEpisodes(
             Box {
                 Surface(
                     onClick = { menuOpen = true },
-                    modifier = Modifier.tvRingShape(12.dp),
+                    modifier = Modifier.tvRow().tvRememberFocus().tvRingShape(12.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.primary,
@@ -1092,6 +1096,7 @@ private fun SeasonEpisodes(
             state = rowState,
             contentPadding = gutters(20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            remembersCard = true,
         ) {
             items(seasonEpisodes, key = { it.id.value }) { episode ->
                 EpisodeCard(
