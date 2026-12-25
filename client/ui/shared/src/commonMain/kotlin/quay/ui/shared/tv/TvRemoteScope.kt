@@ -111,7 +111,18 @@ internal class TvFocusHost {
 
     /** What the ring goes around while the item it belongs to has focus ([tvRingAround]), instead of that item. */
     var ringFrame: TvRingFrame? = null
+
+    /** How many pages there are ([TvPageFocus]), the covered ones included. */
+    var pages = 0
+
+    /** Gives focus back to the page on top; there while that page is at rest. */
     var restorePage: (() -> Boolean)? = null
+
+    /**
+     * Whether a page is on its way in or out. Until it is at rest no page can take focus, and the first thing that
+     * could is the rail's Home, which would be no answer to opening a page.
+     */
+    val pageMoves: Boolean get() = pages > 0 && restorePage == null
 
     /** Whether OK is down: a menu that a long press opens ([TvLayer]) waits until it is up again. */
     var okDown = false
@@ -201,8 +212,11 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
     LaunchedEffect(focus) {
         snapshotFlow { focus.onRoot }.collect { onRoot ->
             if (onRoot) {
-                withFrameNanos {}
-                if (focus.onRoot && host.restorePage?.invoke() != true) focusManager.moveFocus(FocusDirection.Enter)
+                // A page on its way in takes the focus itself once it is at rest.
+                do {
+                    withFrameNanos {}
+                } while (focus.onRoot && host.pageMoves)
+                if (focus.onRoot) host.passFocusOn(focusManager)
             }
         }
     }
@@ -221,20 +235,40 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
             // Up and down leave a text field too, as on Android TV; left and right stay with the field's cursor
             // and the player's seeking first, and move focus only when nothing under focus takes them.
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    host.keyPresses++
-                    host.goesUp = event.key == Key.DirectionUp
-                    ring.wake(glide = true)
-                }
-                if (event.isOk()) host.okDown = event.type == KeyEventType.KeyDown
-                event.isVertical() &&
-                    (host.verticalFirst?.invoke(event) == true || host.moveFocus(focusManager, event.direction()))
+                if (event.type == KeyEventType.KeyDown) ring.wake(glide = true)
+                host.takeKey(event, focusManager, focus.onRoot)
             }
             .onKeyEvent { event -> event.isHorizontal() && focusManager.moveFocus(event.direction()) },
     ) {
         CompositionLocalProvider(LocalTvFocusHost provides host) { content() }
         Box(Modifier.matchParentSize().graphicsLayer().drawBehind { ring.draw(this) })
     }
+}
+
+/** Gives focus from the whole screen to the page on top, or where that has nothing for it to the first item. */
+private fun TvFocusHost.passFocusOn(focusManager: FocusManager) {
+    if (restorePage?.invoke() != true) focusManager.moveFocus(FocusDirection.Enter)
+}
+
+/**
+ * What the TV does with a key before anything under focus sees it; true when nothing else is to see it. A direction
+ * that comes while the screens still place focus themselves moves nothing: from the whole screen, which has the focus
+ * then ([onRoot]), each one would lead to the rail, and on a page that is being covered to an item nobody sees.
+ */
+private fun TvFocusHost.takeKey(event: KeyEvent, focusManager: FocusManager, onRoot: Boolean): Boolean {
+    val down = event.type == KeyEventType.KeyDown
+    if (event.isOk()) okDown = down
+    val taken = event.isVertical() && verticalFirst?.invoke(event) == true
+    val placing = pageMoves || onRoot
+    if (placing && !taken && event.isDirection()) {
+        if (!pageMoves) passFocusOn(focusManager)
+        return true
+    }
+    if (down) {
+        keyPresses++
+        goesUp = event.key == Key.DirectionUp
+    }
+    return taken || (event.isVertical() && moveFocus(focusManager, event.direction()))
 }
 
 /** Moves focus up or down. Up shows the page's top instead where nothing above takes focus. */
@@ -261,6 +295,8 @@ internal fun KeyEvent.isVertical(): Boolean =
 
 internal fun KeyEvent.isHorizontal(): Boolean =
     type == KeyEventType.KeyDown && (key == Key.DirectionLeft || key == Key.DirectionRight)
+
+internal fun KeyEvent.isDirection(): Boolean = isVertical() || isHorizontal()
 
 internal fun KeyEvent.direction(): FocusDirection = when (key) {
     Key.DirectionUp -> FocusDirection.Up
