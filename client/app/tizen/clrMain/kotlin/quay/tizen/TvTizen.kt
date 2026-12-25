@@ -104,16 +104,19 @@ private fun FallbackFont() {
     }
 }
 
+/** How wide Android TV lays its pages out, whatever the screen's pixels. */
+internal const val ANDROID_TV_WIDTH_DP = 960f
+
 /**
- * [content] as the TV shows it: [TvRemoteScope] for the remote (LocalTvMode, focus root, Back), laid out [TV_WIDTH_DP]
+ * [content] as the TV shows it: [TvRemoteScope] for the remote (LocalTvMode, focus root, Back), laid out [widthDp]
  * wide. Back at the app's root leaves the app, and links open in the TV's browser.
  */
 @Composable
-fun TvHost(tizen: QuayTizenRemote, content: @Composable () -> Unit) {
+fun TvHost(tizen: QuayTizenRemote, widthDp: Float = TV_WIDTH_DP, content: @Composable () -> Unit) {
     FallbackFont()
     val width = LocalWindowInfo.current.containerSize.width
     val fontScale = LocalDensity.current.fontScale
-    val density = remember(width, fontScale) { Density(width.coerceAtLeast(1) / TV_WIDTH_DP, fontScale) }
+    val density = remember(width, fontScale, widthDp) { Density(width.coerceAtLeast(1) / widthDp, fontScale) }
     CompositionLocalProvider(LocalDensity provides density, LocalUriHandler provides tizen.uriHandler) {
         TvRemoteScope(tizen.remote, onExit = tizen::exit) { content() }
     }

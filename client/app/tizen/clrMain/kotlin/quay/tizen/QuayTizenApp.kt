@@ -29,6 +29,7 @@ import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.ProfileActions
 import quay.ui.shared.screens.ProfileGate
 import quay.ui.shared.screens.SharedLoadingScreen
+import quay.ui.shared.tv.TV_WIDTH_DP
 import quay.ui.shared.tv.TvPlayerDockHost
 
 /**
@@ -36,6 +37,8 @@ import quay.ui.shared.tv.TvPlayerDockHost
  * screens and runs off the thread that draws, which must not wait for files or the network.
  *
  * @param onPages hears whose pages show, before they are drawn; null for the screens that sign in
+ * @param androidTvScreens shows Android TV's own screens (ui/tv) instead of the shared ones in TV mode. The build decides
+ * (`-p:QuayTvScreens`); the tests have both.
  */
 @Composable
 fun QuayTizenApp(
@@ -44,6 +47,7 @@ fun QuayTizenApp(
     uiStates: UiStateStorage,
     scope: CoroutineScope,
     onPages: (profile: String?) -> Unit = {},
+    androidTvScreens: Boolean = ANDROID_TV_SCREENS,
 ) {
     remember { followSceneWithMain() } // before anything asks for Dispatchers.Main
     // TODO(quay-integration): keep the choice in Tizen's Preference store instead of memory.
@@ -54,7 +58,12 @@ fun QuayTizenApp(
     LaunchedEffect(auth) { withContext(IoDispatcher) { auth.keepAvatars() } }
     val authState by auth.state.collectAsStateWithLifecycle()
     LocalizedQuayTheme(languageSettings) {
-        TvHost(tizen) {
+        TvHost(tizen, if (androidTvScreens) ANDROID_TV_WIDTH_DP else TV_WIDTH_DP) {
+            TellWhosePages((authState as? TizenAuthState.SignedIn)?.store?.profileId?.value, onPages)
+            if (androidTvScreens) {
+                AndroidTvScreens(tizen, auth, authState, uiStates, pairings, profileActions, scope)
+                return@TvHost
+            }
             // Signing in has two pages, and the one with the address disables all it has while it saves: that loses the focus.
             FocusEachScreen(authState as? TizenAuthState.SignedOut ?: authState::class)
             when (val state = authState) {
@@ -63,17 +72,19 @@ fun QuayTizenApp(
                 is TizenAuthState.SignedOut ->
                     TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
 
-                is TizenAuthState.SignedIn -> {
-                    val profile = state.store.profileId.value
-                    // It runs with the change of the screen, in the frame that draws the pages first, or no longer.
-                    DisposableEffect(profile) {
-                        onPages(profile)
-                        onDispose { onPages(null) }
-                    }
-                    Pages(tizen, auth, state, uiStates, profileActions, scope)
-                }
+                is TizenAuthState.SignedIn -> Pages(tizen, auth, state, uiStates, profileActions, scope)
             }
         }
+    }
+}
+
+/** Tells [onPages] while the pages of [profile] show. It runs with the change of the screen, in the frame that draws them first, or no longer. */
+@Composable
+private fun TellWhosePages(profile: String?, onPages: (String?) -> Unit) {
+    if (profile == null) return
+    DisposableEffect(profile) {
+        onPages(profile)
+        onDispose { onPages(null) }
     }
 }
 

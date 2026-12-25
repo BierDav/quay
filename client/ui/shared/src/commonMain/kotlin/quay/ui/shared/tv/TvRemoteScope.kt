@@ -1,7 +1,9 @@
 package quay.ui.shared.tv
 
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -22,6 +24,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.FocusTargetModifierNode
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -127,6 +130,10 @@ internal class TvFocusHost {
      */
     val pageMoves: Boolean get() = pages > 0 && restorePage == null
 
+    /** Whether what shows are pages that place focus themselves ([TvOwnPages]), and whether one of them has it now. */
+    var ownPages by mutableStateOf(false)
+    var inOwnPages = false
+
     /** Whether OK is down: a menu that a long press opens ([TvLayer]) waits until it is up again. */
     var okDown = false
     var verticalFirst: ((KeyEvent) -> Boolean)? = null
@@ -154,7 +161,14 @@ fun TvVerticalKeys(onKey: (KeyEvent) -> Boolean) {
  * off a TV.
  */
 @Composable
-fun Modifier.tvShowsOwnFocus(): Modifier {
+fun Modifier.tvShowsOwnFocus(): Modifier = tvShowsOwnFocus { it.isFocused }
+
+/** The same for a group whose items all show focus themselves. */
+@Composable
+private fun Modifier.tvShowsOwnFocusInside(): Modifier = tvShowsOwnFocus { it.hasFocus }
+
+@Composable
+private fun Modifier.tvShowsOwnFocus(isFocused: (FocusState) -> Boolean): Modifier {
     val host = LocalTvFocusHost.current ?: return this
     var focused by remember { mutableStateOf(false) }
     if (focused) {
@@ -167,8 +181,36 @@ fun Modifier.tvShowsOwnFocus(): Modifier {
             }
         }
     }
-    return onFocusChanged { focused = it.isFocused }
+    return onFocusChanged { focused = isFocused(it) }
 }
+
+/**
+ * Pages under a [TvRemoteScope] that were made for a TV and need nothing from it but the remote's Back: Android TV's
+ * (`ui/tv`), when they run elsewhere. For them the remote is as it is on Android TV: a key comes to what has focus
+ * first and moves focus only if nothing took it, no ring is drawn, and focus goes where the pages put it. When
+ * nothing has it, the next arrow key leads into them. The shared screens they show aren't in TV mode either.
+ */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec
+@Composable
+fun TvOwnPages(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val host = checkNotNull(LocalTvFocusHost.current) { "TvOwnPages needs a TvRemoteScope" }
+    DisposableEffect(host) {
+        host.ownPages = true
+        onDispose { host.ownPages = false }
+    }
+    Box(modifier.tvShowsOwnFocusInside().onFocusChanged { host.inOwnPages = it.hasFocus }) {
+        CompositionLocalProvider(
+            LocalTvMode provides false,
+            LocalTvRemote provides null,
+            LocalTvFocusHost provides null,
+            LocalBringIntoViewSpec provides ComposesOwnScroll,
+            content = content,
+        )
+    }
+}
+
+/** Compose's own scrolling to the focused item, which [TvSnapScrolling] turns off. */
+internal object ComposesOwnScroll : BringIntoViewSpec
 
 @Suppress("CompositionLocalAllowlist") // Pages on a TV and the focus root above them coordinate who takes focus.
 internal val LocalTvFocusHost = staticCompositionLocalOf<TvFocusHost?> { null }
@@ -219,7 +261,7 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
                 do {
                     withFrameNanos {}
                 } while (focus.onRoot && host.pageMoves)
-                if (focus.onRoot) host.passFocusOn(focusManager)
+                if (focus.onRoot && !host.ownPages) host.passFocusOn(focusManager)
             }
         }
     }
@@ -241,7 +283,10 @@ private fun TvFocusRoot(active: Boolean, modifier: Modifier = Modifier, content:
                 if (event.type == KeyEventType.KeyDown) ring.wake(glide = true)
                 host.takeKey(event, focusManager, focus.onRoot)
             }
-            .onKeyEvent { event -> event.isHorizontal() && focusManager.moveFocus(event.direction()) },
+            .onKeyEvent { event ->
+                (if (host.inOwnPages) event.isDirection() else event.isHorizontal()) &&
+                    focusManager.moveFocus(event.direction())
+            },
     ) {
         CompositionLocalProvider(LocalTvFocusHost provides host) { content() }
         Box(Modifier.matchParentSize().graphicsLayer().drawBehind { ring.draw(this) })
@@ -261,6 +306,7 @@ private fun TvFocusHost.passFocusOn(focusManager: FocusManager) {
 private fun TvFocusHost.takeKey(event: KeyEvent, focusManager: FocusManager, onRoot: Boolean): Boolean {
     val down = event.type == KeyEventType.KeyDown
     if (event.isOk()) okDown = down
+    if (inOwnPages) return false
     val taken = event.isVertical() && verticalFirst?.invoke(event) == true
     val placing = pageMoves || onRoot
     if (placing && !taken && event.isDirection()) {

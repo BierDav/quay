@@ -24,6 +24,7 @@ using static Screen;
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
+/// QuayTvScreens=shared: the library was built with the shared pages instead of Android TV's own, and the remote takes other ways there.
 /// </summary>
 internal static class Program
 {
@@ -37,6 +38,9 @@ internal static class Program
     private static string _pictures = "", _server = "";
 
     private static bool Older => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER"));
+
+    /// <summary>Whether the library shows Android TV's own pages. An older version's doesn't have them.</summary>
+    private static bool AndroidTv => Environment.GetEnvironmentVariable("QuayTvScreens") != "shared" && !Older;
 
     private static int Main(string[] args)
     {
@@ -97,12 +101,15 @@ internal static class Program
         for (var i = 0; i < 3; i++) Press(RemoteKey.Up);
         Check("moving to the field does not open the keyboard", !Host.TextInput.IsOpen);
         Remote("Return");
-        Check("OK does", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go, Text: "" } });
-        Host.Field!.Type("http://quay.example.test");
+        Check("OK does", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go } });
+        Check("... with nothing typed", Host.Field!.Opened!.Text == (AndroidTv ? "https://" : ""));
+        if (AndroidTv) Host.Field!.SetText("http://quay.example.test", 24, 24);
+        else Host.Field!.Type("http://quay.example.test");
         Remote("Return");
         Check("Go closes it", !Host.TextInput.IsOpen);
         Rest(5);
         See("ask-2-refused");
+        if (AndroidTv) Press(RemoteKey.Up); // The button has the focus now.
         Remote("Return");
         Check("the address is still there", Host.Field.Opened is { Text: "http://quay.example.test" });
         Remote("XF86Back");
@@ -117,7 +124,9 @@ internal static class Program
         Rest(5);
         Remote("Return");
         Check("OK on the address opens the keyboard", Host.Field is { Shown: true });
-        Host.Field!.Type(File.ReadAllText(Path.Combine(_server, "address.txt")));
+        // Android TV's field has "https://" already, and the cursor behind it.
+        var address = File.ReadAllText(Path.Combine(_server, "address.txt"));
+        Host.Field!.Type(AndroidTv ? address.Replace("https://", "") : address);
         for (var i = 0; i < 6; i++) Frame();
         See("sign-in-0-address");
         Remote("Return");
@@ -126,7 +135,7 @@ internal static class Program
         Check("... and is told the TV's name", File.ReadAllText(Path.Combine(_server, "pairing.txt")).Contains("Test TV"));
         Rest();
         See("sign-in-1-code");
-        Press(RemoteKey.Up);
+        for (var i = 0; i < (AndroidTv ? 2 : 1); i++) Press(AndroidTv ? RemoteKey.Down : RemoteKey.Up);
         Press(RemoteKey.Enter);
         Check($"\"Sign in on this TV\" opens the page in the TV's browser: {Host.Opened}", Host.Opened == "https://quay.example.test/pair");
 
@@ -198,14 +207,31 @@ internal static class Program
     /// </summary>
     private static void OpenAccount()
     {
-        Press(Older ? RemoteKey.Left : RemoteKey.Back);
-        Press(Older ? RemoteKey.Left : RemoteKey.Down);
-        if (!Older) Press(RemoteKey.Down);
+        if (Older)
+        {
+            Press(RemoteKey.Left);
+            Press(RemoteKey.Left);
+        }
+        else
+        {
+            // Back leads to the menu, onto Home. Android TV has Account right below it, the shared rail one further.
+            Press(RemoteKey.Back);
+            Press(RemoteKey.Down);
+            if (!AndroidTv) Press(RemoteKey.Down);
+        }
         Press(RemoteKey.Enter);
         Rest();
     }
 
-    /// <summary>From the top of Home, Back leads to the rail first. The versions up to 0.4.0 leave the app at once.</summary>
+    /// <summary>From the button of Home's first picture to its title's page.</summary>
+    private static void OpenFirst()
+    {
+        if (!AndroidTv) Press(RemoteKey.Right); // "More", beside "Start watching". Android TV has only "Explore".
+        Press(RemoteKey.Enter);
+        Rest(100);
+    }
+
+    /// <summary>From the top of Home, Back leads to the menu first. The versions up to 0.4.0 leave the app at once.</summary>
     private static void LeaveHome()
     {
         if (!Older) Press(RemoteKey.Back);
@@ -227,9 +253,7 @@ internal static class Program
         Check("Home changes when the library comes", Wait(() => _drawn > before));
         Rest(200);
         See("library-2-home");
-        Press(RemoteKey.Right); // "More", beside "Start watching"
-        Press(RemoteKey.Enter);
-        Rest(100);
+        OpenFirst();
         See("library-3-film");
 
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
@@ -257,7 +281,7 @@ internal static class Program
         foreach (Match m in Regex.Matches(Reports(), "\"replay\\.capture\".*")) Console.WriteLine("     " + m.Value[..Math.Min(m.Length, 900)]);
         Rest(100);
         See("library-5-stopped");
-        Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);
+        Check("the film's page has the text that came meanwhile", AndroidTv ? Ink(48, 158, 170, 18) > 1 : Ink(260, 236, 190, 15) > 1);
         Press(RemoteKey.Back);
         Rest();
         LeaveHome();
@@ -379,9 +403,7 @@ internal static class Program
             Rest(200);
         }
         See($"{pictures}-1-home");
-        Press(RemoteKey.Right); // "More", beside "Start watching"
-        Press(RemoteKey.Enter);
-        Rest(100);
+        OpenFirst();
         See($"{pictures}-2-film");
     }
 
