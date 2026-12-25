@@ -9,7 +9,7 @@
   --screens android  with Android TV's own pages (QuayTvScreens): the same rows, but there a row's title takes no focus, so one press is a row
 A key's handling scrolls, which composes and lays out what comes in: that is in no frame's time. Only keys, so that all is the same for both
 kinds of pages. QUAY_PORT is where the test port is forwarded to (tv.py forward), else 18811. Switches: 4: no pictures for the session replays,
-128: the lists prepare what comes next between the frames, 2: wait for the GPU; only in the shared pages 8: no focus ring, 16: it jumps,
+256: the lists prepare nothing between the frames, as before, 2: wait for the GPU; only in the shared pages 8: no focus ring, 16: it jumps,
 32: cards stay, 64: the big picture stays (Timeline.cs, TvExperiment.kt).
 """
 import json

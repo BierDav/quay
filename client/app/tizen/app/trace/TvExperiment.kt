@@ -9,8 +9,8 @@ object TvExperiment {
     const val CARDS_STAY = 32
     const val HERO_STAYS = 64
 
-    /** Next rows and cards are composed in the time that frames leave (TracePrefetch), not when a key scrolls to them. */
-    const val PREFETCH = 128
+    /** Next rows and cards are composed when a key scrolls to them, not in the time that frames leave (the TV host's RowPreparation). */
+    const val NOT_PREPARED = 256
 
     /** The ring looked where the focus is, and the ring moved: why there was a frame. */
     const val RING_LOOKED = 1
