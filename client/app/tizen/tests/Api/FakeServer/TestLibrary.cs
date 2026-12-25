@@ -36,6 +36,31 @@ public static class TestLibrary
         Title(sync, Film, "movie", 603, "The Matrix", "A hacker learns the truth.", artwork);
     }
 
+    /// <summary>As much as a household has: films, series, and one of them with three seasons of twelve episodes.</summary>
+    public static void FillMany(FakeSync.FakeSync sync, int titles)
+    {
+        for (var i = 1; i <= titles; i++)
+        {
+            var id = $"01950000-0000-7000-8000-0000000{10000 + i}";
+            var show = i % 3 == 0;
+            Title(sync, id, show ? "show" : "movie", 5000 + i, $"{(show ? "Series" : "Film")} number {i}", $"What {i} is about, in a sentence that is long enough for two lines on the page.", artwork: true);
+            if (!show) Video(sync, $"w{i}", id, null!, surround: false);
+            else for (var e = 1; e <= 4; e++) Episode(sync, id, 1, e);
+        }
+        for (var season = 1; season <= 3; season++) for (var e = 4; e <= 12; e++) Episode(sync, Series, season, e);
+    }
+
+    static void Episode(FakeSync.FakeSync sync, string series, int season, int number)
+    {
+        var s = series == Series && season == 1 ? "s1" : $"{series}-s{season}";
+        if (s != "s1") Put(sync, "library", "seasons", s, new() { ["title_id"] = series, ["number"] = season, ["name"] = Text($"Season {season}"), ["overview"] = "{}" });
+        Put(sync, "library", "episodes", $"{s}-e{number}", new()
+        {
+            ["season_id"] = s, ["title_id"] = series, ["number"] = number, ["name"] = Text($"Episode {number}"), ["overview"] = Text("Somebody does something, and it has consequences for everybody in the town."), ["runtime_minutes"] = 45,
+        });
+        Video(sync, $"v-{s}-{number}", series, $"{s}-e{number}", surround: true);
+    }
+
     /// <summary>The film gets a text that is much longer.</summary>
     public static void ChangeOverview(FakeSync.FakeSync sync) => Title(sync, Film, "movie", 603, "The Matrix",
         "A hacker learns the truth, and then that there is a good deal more of it than anybody would have thought.", artwork: false);

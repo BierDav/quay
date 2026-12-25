@@ -54,6 +54,11 @@ while (!File.Exists(Path.Combine(folder, "stop")))
     foreach (var answer in lines.Skip(answered))
     {
         if (answer == "library") TestLibrary.Fill(sync, artwork: false);
+        else if (answer == "many")
+        {
+            TestLibrary.Fill(sync, artwork: false);
+            TestLibrary.FillMany(sync, 60);
+        }
         else if (answer == "overview") TestLibrary.ChangeOverview(sync);
         else if (answer is "refuse" or "accept") quay.RefusesUploads = answer == "refuse";
         else quay.AnswerNextPoll(answer);
