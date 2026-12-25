@@ -36,6 +36,7 @@ using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 var request = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256);
 var names = new SubjectAlternativeNameBuilder();
 names.AddIpAddress(IPAddress.Loopback);
+names.AddDnsName("image.tmdb.org");
 request.CertificateExtensions.Add(names.Build());
 using var signed = request.Create(authority, now.AddDays(-1), now.AddDays(1), [1, 2, 3]);
 using var certificate = signed.CopyWithPrivateKey(key);
@@ -48,7 +49,8 @@ if (args.Contains("many"))
 {
     quay.HomeRows = 10;
     quay.Picture = Poster(342, 513);
-    quay.PictureAddress = File.ReadAllText(Path.Combine(folder, "address.txt")) + "/images/";
+    // The app takes its pictures from TMDB: the test runs in a network of its own, where that name is this server.
+    WithTls(quay.Url, 443);
 }
 
 int answered = 0, polls = -1, uploads = -1, refused = -1, streams = -1, reports = -1, written = 0;
@@ -104,9 +106,9 @@ void Write(string file, string text)
 }
 
 // HttpListener has no TLS on Linux.
-string WithTls(string address)
+string WithTls(string address, int port = 0)
 {
-    var listener = new TcpListener(IPAddress.Loopback, 0);
+    var listener = new TcpListener(IPAddress.Loopback, port);
     listener.Start();
     _ = Task.Run(async () =>
     {
