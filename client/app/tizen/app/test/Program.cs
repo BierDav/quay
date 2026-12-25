@@ -314,7 +314,7 @@ internal static class Program
     private static void Leave()
     {
         OpenFilm("leave", library: true);
-        Play("film.m3u8"); // 0.3.0 asks for neither surround sound nor one kind of picture.
+        Play("film.m3u8?surround=only&video=hevc");
         Plays(650);
         // It saves every ten seconds, and when the player closes.
         Check("the server gets how far it was watched", Wait(() => Uploaded(650)));

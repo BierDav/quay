@@ -199,13 +199,9 @@ upstream's library beside the program (`eng/PowerSyncCore.targets`). In a native
 - The core and the SDK are under the Apache License 2.0 (core: "Copyright 2023 Journey Mobile, Inc."). The TPK has the core's licence
   and notice in `res/powersync-license.txt`.
 
-**An update keeps the database of 0.3.0 and later,** which SQLDelight made: Room adds its tables beside PowerSync's. `tizen-app.yml` tests
-that with the published 0.3.0. It syncs a library, plays a film while the server refuses what it uploads, and ends. Then this version starts
-without the server, `app/test/compare-databases.py` compares every table row by row, and with the server back it uploads what waited.
-
-**Only 0.2.0's database is replaced.** Before the sync, this app kept plain tables in the same file, which PowerSync can't take
-over. Such a file is deleted and a new one made when it opens. Progress saved only there is lost; no such build could play anything. The
-sign-in and the profiles are in other files and stay, which `tizen-app.yml` tests as well.
+**An update keeps the database of 0.4.0 and later,** the first version with Room. `tizen-app.yml` tests that with the published 0.4.0. It
+syncs a library, plays a film while the server refuses what it uploads, and ends. Then this version starts without the server,
+`app/test/compare-databases.py` compares every table row by row, and with the server back it uploads what waited.
 
 Two others were considered. PowerSync's .NET SDK uses Newtonsoft.Json and reflection throughout, and NativeAOT removes what only
 reflection reaches. A client of our own on the core would repeat what the Kotlin SDK does.
