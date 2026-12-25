@@ -134,15 +134,12 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         // Beside the first button, not below it: Down leads to the seasons.
         tv.goTo("Trailer", listOf(Key.DirectionRight))
         tv.picture("a13-trailer")
-        tv.opened.clear()
-        tv.press(Key.Enter)
-        expect(listOf("https://www.youtube.com/watch?v=test-trailer"), tv.opened, "opened in the TV's browser")
-        expect(true, "Trailer" in tv.focused(), "focus on Trailer after the browser")
+        tv.playTrailer(server)
         tv.press(Key.DirectionDown)
         tv.picture("a14-episodes")
         check("Trailer" !in tv.focused()) { "Down stays on ${tv.focused()}" }
         tv.press(Key.DirectionUp)
-        tv.waitFor("focus on the button above") { "S01E02" in tv.focused() }
+        tv.waitFor("focus on the last title button used") { "Trailer" in tv.focused() }
         tv.back()
         tv.waitFor("focus on the card") { "Harbour" in tv.focused() }
         tv.back()

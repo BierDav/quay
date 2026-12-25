@@ -59,6 +59,9 @@ public sealed class FakeQuay : IDisposable
 
     public string Url { get; }
 
+    public bool ProgressiveTrailer { get; set; }
+    public bool RefuseTrailer { get; set; }
+
     public FakeQuay(string responses, string recordFile)
     {
         this.responses = responses;
@@ -153,6 +156,11 @@ public sealed class FakeQuay : IDisposable
     async Task Handle(HttpListenerContext context)
     {
         var path = context.Request.Url!.AbsolutePath;
+        if (path == "/sw.js_data" || path == "/youtubei/v1/player")
+        {
+            await Trailer(context, path);
+            return;
+        }
         if (path == "/v1/connect/socket") { await Socket(context); return; }
         if (Picture != null && path.StartsWith("/images/")) { await Reply(context, 200, Picture, "image/png"); return; }
 
@@ -281,6 +289,38 @@ public sealed class FakeQuay : IDisposable
         var token = $"session-{Interlocked.Increment(ref sessionCount)}";
         sessions[token] = response.EndsWith("-bob") ? "bob" : "alice";
         return Response(response).Replace("session-token", token);
+    }
+
+    // Stand in for YouTube on loopback. These requests are outside Quay's OpenAPI contract.
+    async Task Trailer(HttpListenerContext context, string path)
+    {
+        var request = context.Request;
+        if (request.Headers["Authorization"] != null || request.Headers["Cookie"] != null)
+        {
+            await Problem(context, 403);
+            return;
+        }
+        if (path == "/sw.js_data" && request.HttpMethod == "GET")
+        {
+            await Reply(context, 200, ")]}'\n[[null,null,[[[" + string.Concat(Enumerable.Repeat("null,", 13)) + "\"visitor\"]]]]]");
+            return;
+        }
+        var body = JsonNode.Parse(await new StreamReader(request.InputStream).ReadToEndAsync());
+        var client = (string)body?["context"]?["client"]?["clientName"];
+        if (request.HttpMethod != "POST" || (string)body?["videoId"] != "testTrailer")
+        {
+            await Problem(context, 400);
+            return;
+        }
+        var response = client switch
+        {
+            "VISIONOS" when !RefuseTrailer && !ProgressiveTrailer && request.Headers["X-Goog-Visitor-Id"] == "visitor" =>
+                """{"playabilityStatus":{"status":"OK"},"streamingData":{"hlsManifestUrl":"https://media.test/master.m3u8?sig=a%2Fb"}}""",
+            "IOS_PRODUCER" when !RefuseTrailer =>
+                """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[{"mimeType":"video/mp4","url":"https://media.test/videoplayback?sig=c%2Fd"}]}}""",
+            _ => """{"playabilityStatus":{"status":"UNPLAYABLE"}}""",
+        };
+        await Reply(context, 200, response);
     }
 
     async Task Record(HttpListenerContext context, string operation)
