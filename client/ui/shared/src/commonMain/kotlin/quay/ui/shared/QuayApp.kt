@@ -60,9 +60,6 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.savedstate.serialization.SavedStateConfiguration
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -104,8 +101,15 @@ import quay.ui.shared.screens.SharedProfilePickerScreen
 import quay.ui.shared.screens.SharedSearchScreen
 import quay.ui.shared.screens.SharedSettingsScreen
 import quay.ui.shared.screens.SharedTitleScreen
+import quay.ui.shared.tv.LocalTvFocusHost
+import quay.ui.shared.tv.LocalTvFocusMemory
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.LocalTvPlayerDock
+import quay.ui.shared.tv.TvFocusHost
+import quay.ui.shared.tv.TvRail
+import quay.ui.shared.tv.TvSidebarBackHandler
 import quay.ui.shared.tv.tvRailFocus
+import quay.ui.shared.tv.tvRailItem
 import quay.ui.theme.QuayTheme
 
 private val QuayRouteSavedStateConfig = SavedStateConfiguration {
@@ -235,11 +239,8 @@ private fun QuayAppContent(
             searchFocusRequest++
         }
     }
-    if (LocalTvMode.current) {
-        TvBackToHome(enabled = backStack.size == 1 && backStack.firstOrNull() != QuayRoute.Home) {
-            switchTab(backStack, QuayRoute.Home)
-        }
-    }
+    val tv = LocalTvFocusHost.current
+    if (tv != null) TvBackToRail(backStack, tv.rail)
     val activeDestination = when (backStack.firstOrNull()) {
         QuayRoute.Search -> TopLevelDestination.SEARCH
         QuayRoute.Downloads -> TopLevelDestination.DOWNLOADS
@@ -249,7 +250,15 @@ private fun QuayAppContent(
     val avatarUrl = rememberAccountAvatar(session.store.profileId, platform)
     // Kept across back stack changes, so moving between pages leaves the rail's items alone.
     val items = remember(platform.supportsDownloads, avatarUrl) { navItems(platform.supportsDownloads, avatarUrl) }
-    val onSelect: (NavItem) -> Unit = remember(backStack) { { switchTab(backStack, it.route) } }
+    val onSelect: (NavItem) -> Unit = remember(backStack, tv) {
+        { item ->
+            if (tv != null && backStack.singleOrNull() == item.route) {
+                tv.enterPage(item.route) { searchFocusRequest++ }
+            } else {
+                switchTab(backStack, item.route)
+            }
+        }
+    }
     // Each page wears its own colours and keeps them; only the bar or rail takes on the top page's as you move.
     val titleThemes = remember { TitleThemes() }
     val neutral = MaterialTheme.colorScheme
@@ -365,6 +374,7 @@ internal fun RailShell(
                 selected = active == item.destination,
                 onClick = { onSelect(item) },
                 icon = item.icon,
+                modifier = Modifier.tvRailItem(open = active == item.destination),
                 label = { Text(quayString(item.label)) },
                 colors = itemColors,
             )
@@ -632,13 +642,7 @@ private fun QuayNavHost(
             }
             entry<QuayRoute.Account> { route ->
                 PageMemoryOf(uiState, route) {
-                    SharedProfilePickerScreen(
-                        profiles = session.profiles.choices,
-                        open = session.open,
-                        onPick = { if (it == session.open) goHome() else session.profiles.actions.pick(it) },
-                        onAdd = session.profiles.actions::add,
-                        onSettings = { openPage(backStack, QuayRoute.Settings) },
-                    )
+                    AccountPage(session, goHome) { openPage(backStack, QuayRoute.Settings) }
                 }
             }
             entry<QuayRoute.Settings> { route ->
@@ -671,14 +675,35 @@ private fun QuayNavHost(
     )
 }
 
-/**
- * On a TV, Back on the first page of Search, Downloads or Account returns to Home, as on Android TV, so only Back on
- * Home leaves the app.
- */
+/** Back on a TV where no page is over a destination: to Home, on Home to the [rail], and only there out of the app. */
 @Composable
-private fun TvBackToHome(enabled: Boolean, toHome: () -> Unit) {
-    val state = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(state, isBackEnabled = enabled, onBackCompleted = toHome)
+private fun TvBackToRail(backStack: NavBackStack<NavKey>, rail: TvRail) {
+    val atHome = backStack.firstOrNull() == QuayRoute.Home
+    TvSidebarBackHandler(backStack.size == 1, atHome, rail.hasFocus, LocalTvPlayerDock.current) {
+        if (atHome) rail.enter() else switchTab(backStack, QuayRoute.Home)
+    }
+}
+
+/**
+ * OK in the rail on the destination that is open leads into its [page], as on Android TV: to Search's field
+ * ([onSearch]), or else to the item that last had focus.
+ */
+private fun TvFocusHost.enterPage(page: QuayRoute, onSearch: () -> Unit) {
+    if (page == QuayRoute.Search) onSearch() else restorePage?.invoke()
+}
+
+/** Who is watching. A TV's remote always comes back to the open profile, not to the tile it was on last. */
+@Composable
+private fun AccountPage(session: QuaySession, goHome: () -> Unit, onSettings: () -> Unit) {
+    CompositionLocalProvider(LocalTvFocusMemory provides null) {
+        SharedProfilePickerScreen(
+            profiles = session.profiles.choices,
+            open = session.open,
+            onPick = { if (it == session.open) goHome() else session.profiles.actions.pick(it) },
+            onAdd = session.profiles.actions::add,
+            onSettings = onSettings,
+        )
+    }
 }
 
 @Composable

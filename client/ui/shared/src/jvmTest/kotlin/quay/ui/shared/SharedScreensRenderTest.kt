@@ -1959,7 +1959,13 @@ class TvRemoteRenderTest {
             assertEquals(cardBounds, focusedBounds(), "Back gives focus to the card that opened the title")
             assertEquals(0, exits)
 
-            // On Home itself there is nowhere left to go back to: Back leaves the app.
+            // On Home itself Back leads to its top, then to the rail. From there it leaves the app.
+            for (place in listOf("Continue watching", "Home")) {
+                runOnIdle { remote.back() }
+                waitForIdle()
+                waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith(place) }
+                assertEquals(0, exits)
+            }
             runOnIdle { remote.back() }
             waitForIdle()
             assertEquals(1, exits)
@@ -1995,9 +2001,8 @@ class TvRemoteRenderTest {
             }
         }) {
             waitUntil(timeoutMillis = 5_000) { focusedLabel().startsWith("Continue watching") }
-            // Left from the hero reaches the rail (its nearest item), and up and down move along it.
+            // Left from the hero reaches the rail on the open page, and up and down move along it.
             press(Key.DirectionLeft)
-            repeat(3) { if (focusedLabel() != "Home") press(Key.DirectionUp) }
             assertEquals("Home", focusedLabel())
             press(Key.DirectionDown)
             assertEquals("Search", focusedLabel())
