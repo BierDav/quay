@@ -129,7 +129,7 @@ private class SlowAddress(dir: String) : ServerAddress(dir, "") {
 }
 
 /** One run of the app on a TV whose data folder is [dir], with the server's [address]. */
-private class Tv(address: ServerAddress, dir: String, private val pictures: String) {
+internal class Tv(address: ServerAddress, dir: String, private val pictures: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val profiles = ActiveProfileHost()
     private val work = Work()
@@ -160,6 +160,9 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         }
     }
 
+    /** Gets every frame before it is drawn; see Walk.kt. */
+    var watched: ((ClrComposeHost) -> Unit)? = null
+
     fun frames(count: Int) {
         for (i in 1..count) {
             work.run()
@@ -169,6 +172,7 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
             Snapshot.sendApplyNotifications()
             if (changed) {
                 changed = false
+                watched?.invoke(host)
                 surface.canvas.clear(0)
                 host.render(surface.canvas, time)
             }
@@ -237,7 +241,7 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         frames(12)
     }
 
-    private fun send(key: Key, codePoint: Int = 0) {
+    fun send(key: Key, codePoint: Int = 0) {
         host.sendKey(key.keyCode, down = true, codePoint = codePoint)
         host.sendKey(key.keyCode, down = false, codePoint = codePoint)
     }
@@ -788,7 +792,8 @@ fun main(args: Array<String>) {
         installImageLoader(Path.Combine(data, "images"))
         expect(1000L, NativeReleaseQueue.minPixelCollectIntervalMillis, "least time between collections for bitmaps")
     }
-    screen("which failures end surround sound, and for which videos") { surround() }
+    val onlyWalk = args.size > 2 && args[2] == "walk"
+    if (!onlyWalk) screen("which failures end surround sound, and for which videos") { surround() }
     screen("without an address the app asks for one, and Back leaves it") {
         withTv("", typing, pictures) { tv ->
             tv.waitForText("Server address")
@@ -868,6 +873,10 @@ fun main(args: Array<String>) {
     }
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
+    if (args.size > 2 && args[2] == "walk") {
+        withTv(server.Url, data, pictures) { tv -> walk(tv, sync) }
+        end()
+    }
     withTv(server.Url, data, pictures) { tv -> pages(tv, sync, server) }
     server.Dispose()
     sync.Dispose()

@@ -23,6 +23,8 @@ using static Screen;
 ///   updated    after leave and restart, by this version: uploads that, and goes on with the film where the older version stopped
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
+///   walk       after sign-in, with a library that measures itself (app/trace): the walk of app/trace/walk.py, 60 frames a second, into
+///              trace.txt. QUAY_SWITCHES as in TvExperiment.kt
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
 /// </summary>
 internal static class Program
@@ -69,6 +71,7 @@ internal static class Program
             case "updated": Updated(); break;
             case "untrusted": Untrusted(); break;
             case "website": Website(); break;
+            case "walk": Walk(); break;
             default: throw new ArgumentException(args[1]);
         }
         Check($"no GL error", HeadlessGl.Error() == 0);
@@ -402,6 +405,76 @@ internal static class Program
         Wait(() => clock.Elapsed.TotalSeconds > 20 || Host.Said("network: "));
         Check("no network or certificate problem", !Host.Said("network: "));
         See("website");
+    }
+
+    private static readonly List<string> Trace = new();
+
+    /// <summary>As the TV's screen: a frame every 16.7 ms, and a key only when one begins.</summary>
+    private static void AtSixty(int milliseconds, Func<bool>? done = null)
+    {
+        for (var end = Stopwatch.GetTimestamp() + milliseconds * 1_000_000L; Stopwatch.GetTimestamp() < end && done?.Invoke() != true;)
+        {
+            var start = Stopwatch.GetTimestamp();
+            _time = start;
+            var drew = _scene.Render(_surface, start);
+            Trace.Add($"H 4 {start} {Stopwatch.GetTimestamp()} {(drew ? 1 : 0)}");
+            Host.RunWork();
+            while (Stopwatch.GetTimestamp() - start < 16_600_000) Thread.Sleep(1);
+        }
+    }
+
+    private static unsafe void Walk()
+    {
+        var library = NativeLibrary.Load(Path.GetFullPath(Environment.GetCommandLineArgs()[1]));
+        var set = (delegate* unmanaged[Cdecl]<int, void>)NativeLibrary.GetExport(library, "quay_trace_set");
+        var read = (delegate* unmanaged[Cdecl]<long*, int, int>)NativeLibrary.GetExport(library, "quay_trace_read");
+        var switches = int.Parse(Environment.GetEnvironmentVariable("QUAY_SWITCHES") ?? "0");
+        set(switches);
+        Shows("choosing a profile");
+        Rest();
+        Press(RemoteKey.Enter);
+        Shows("signed in");
+        Answer("many");
+        AtSixty(15_000);
+        See("walk-0-home");
+        set(switches | 1);
+        void Step(int number, RemoteKey? key, int times, int gap)
+        {
+            Trace.Add($"H 5 {Stopwatch.GetTimestamp()} {number} 0");
+            for (var i = 0; i < times; i++)
+            {
+                if (key is { } k)
+                {
+                    var start = Stopwatch.GetTimestamp();
+                    Trace.Add($"H 1 {start} {(int)k} 1");
+                    Trace.Add($"H 2 {start} {(int)k * 10 + 1} 0");
+                    _scene.OnKey(new RemoteKeyEvent(k, RemoteKeyAction.Down, false, k.ToString(), 0, 0));
+                    Trace.Add($"H 3 {start} {(int)k * 10 + 1} {Stopwatch.GetTimestamp()}");
+                    AtSixty(80);
+                    _scene.OnKey(new RemoteKeyEvent(k, RemoteKeyAction.Up, false, k.ToString(), 0, 0));
+                }
+                AtSixty(gap - (key == null ? 0 : 80));
+            }
+        }
+        Step(1, null, 1, 3000);
+        Step(2, RemoteKey.Down, 10, 600);
+        See("walk-1-down");
+        Step(3, RemoteKey.Up, 10, 600);
+        Step(4, RemoteKey.Down, 2, 500);
+        Step(5, RemoteKey.Right, 15, 400);
+        See("walk-2-right");
+        Step(8, RemoteKey.Enter, 1, 2500);
+        See("walk-3-page");
+        Step(9, RemoteKey.Down, 10, 500);
+        See("walk-4-page-down");
+        Step(10, RemoteKey.Up, 10, 500);
+        Step(11, RemoteKey.Back, 1, 2000);
+        var rows = new long[200_000];
+        int length;
+        fixed (long* to = rows) length = Math.Min(read(to, rows.Length), rows.Length);
+        Check($"the library wrote down its frames: {length / 14}", length > 14 * 100);
+        for (var at = 0; at + 14 <= length; at += 14) Trace.Add("L " + string.Join(" ", rows[at..(at + 14)]));
+        File.WriteAllLines(Path.Combine(_pictures, "trace.txt"), Trace);
     }
 
     // ---- the host ----
