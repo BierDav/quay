@@ -26,6 +26,7 @@ internal fun androidTv(pictures: String, server: FakeQuay, sync: FakeSync) {
             expect(true, tv.left, "left the app")
         }
     }
+    var deviceId = ""
     screen("Android TV: the code shows, and an approval signs in") {
         withTv(server.Url, data, pictures, android = true) { tv ->
             tv.waitForText("ABCD-EFGH")
@@ -36,10 +37,22 @@ internal fun androidTv(pictures: String, server: FakeQuay, sync: FakeSync) {
             server.AnswerNextPoll("approved")
             tv.waitFor("signed-in profile") { tv.auth.state.value is TizenAuthState.SignedIn }
             tv.waitForText("Explore")
+            tv.waitFor("one signed-in TV on Connect") { server.ConnectedDevices == 1 }
+            deviceId = checkNotNull(server.Last("connectSocket", "query", "id"))
+            check(deviceId.startsWith("tizen-"))
+            expect("tv", server.Last("connectSocket", "query", "kind"), "device kind")
+            expect("Wohnzimmer", server.Last("connectSocket", "query", "name"), "device name")
             tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
         }
     }
-    withTv(server.Url, data, pictures, android = true) { tv -> androidPages(tv, sync, server) }
+    val previous = server.RequestCount("connectSocket")
+    withTv(server.Url, data, pictures, android = true) { tv ->
+        tv.waitFor("same TV after reopening") {
+            server.RequestCount("connectSocket") > previous && server.ConnectedDevices == 1
+        }
+        expect(deviceId, server.Last("connectSocket", "query", "id"), "persistent TV identity")
+        androidPages(tv, sync, server)
+    }
 }
 
 @Suppress("LongMethod")
@@ -52,6 +65,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Add profile", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Back to profiles")
+        tv.waitFor("previous profile disconnected") { server.ConnectedDevices == 0 }
         tv.picture("a3-second-profile")
         tv.back()
         tv.waitForText("Who’s watching?")
@@ -60,6 +74,7 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitForText("Back to profiles")
         server.AnswerNextPoll("approved-bob")
         tv.waitFor("second profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
+        tv.waitFor("new profile online") { server.ConnectedDevices == 1 }
         TestLibrary.Fill(sync, true)
         tv.waitForText("Low tide") // the first row; the others are below the screen's edge
         tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
@@ -99,6 +114,38 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("focus on the card") { "Noel Winter" in tv.focused() }
         // Trailer is right above the card, and Play beside it.
         tv.goTo("Play", listOf(Key.DirectionUp, Key.DirectionLeft))
+    }
+    page(tv, "Android TV: an unfinished film becomes playable through Connect", null) {
+        val film = "01950000-0000-7000-8000-000000000101"
+        val ready = "01950000-0000-7000-8000-000000000201"
+        val live = "01950000-0000-7000-8000-000000000299"
+        sync.Remove("library", "videos", ready)
+        tv.waitForText("Not available yet")
+        fun processing(seconds: Int) {
+            val row = """{"id":"$live","titleId":"$film","state":"packaging","stage":"packaging","progress":0.5,"durationSeconds":7200,"playableSeconds":$seconds,"createdAt":"2026-12-22T09:00:00Z"}"""
+            server.SendConnectEvent("""{"event":"processing","data":[$row]}""")
+        }
+        processing(0)
+        tv.waitForText("Packaging")
+        val before = server.RequestCount("startPlayback")
+        tv.press(Key.Enter)
+        expect(before, server.RequestCount("startPlayback"), "no playable segments yet")
+        processing(120)
+        tv.waitFor("playable unfinished film") { "Play" in tv.focused() }
+        server.LiveVideo = live
+        try {
+            tv.press(Key.Enter)
+            tv.waitFor("playing unfinished film") { tv.player.playing }
+            expect("/v1/videos/$live/playback", server.LastPath("startPlayback"), "live video selected")
+            tv.media("XF86AudioStop")
+            tv.waitFor("closed unfinished film") { !tv.player.isOpen }
+        } finally {
+            server.LiveVideo = null
+            TestLibrary.Fill(sync, true)
+            server.SendConnectEvent("""{"event":"processing","data":[]}""")
+        }
+        tv.waitForNo("Packaging")
+        tv.waitFor("ready film restored") { "Play" in tv.focused() || "Resume" in tv.focused() }
     }
     page(tv, "Android TV: the player opens, docks and comes back", null) {
         val player = tv.player
@@ -193,6 +240,33 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.back()
         tv.waitFor("focus on Home") { "Explore" in tv.focused() }
         expect(false, tv.left, "left the app")
+    }
+    page(tv, "Android TV: Connect reconnects and a phone operates the player", null) {
+        val before = server.RequestCount("connectSocket")
+        server.CloseSockets()
+        tv.waitFor("Connect after server restart") {
+            server.RequestCount("connectSocket") > before && server.ConnectedDevices == 1
+        }
+        val device = server.Last("connectSocket", "query", "id")
+        val film = "01950000-0000-7000-8000-000000000101"
+        val video = "01950000-0000-7000-8000-000000000201"
+        val media = """{"title":"The Matrix","titleId":"$film","videoId":"$video"}"""
+        fun command(action: String, fields: String = "") {
+            server.SendConnectEvent("""{"event":"command","data":{"id":"test-$action","from":"phone","action":"$action"$fields}}""")
+        }
+        command("play", ""","media":$media,"positionSeconds":12.5""")
+        tv.waitFor("phone started playback") { tv.player.playing && tv.player.positionMs >= 12_500 }
+        tv.waitFor("reported video") { video in server.Last("reportConnectPlayback", "body", "").orEmpty() }
+        expect("/v1/connect/devices/$device/playback", server.LastPath("reportConnectPlayback"), "report device")
+        command("pause")
+        tv.waitFor("phone paused playback") { !tv.player.playing && tv.player.isOpen }
+        command("seek", ""","positionSeconds":90""")
+        tv.waitFor("phone sought to 90 seconds") { tv.player.positionMs == 90_000L }
+        command("resume")
+        tv.waitFor("phone resumed playback") { tv.player.playing }
+        command("stop")
+        tv.waitFor("phone stopped playback") { !tv.player.isOpen }
+        tv.waitFor("cleared playback report") { video !in server.Last("reportConnectPlayback", "body", "").orEmpty() }
     }
 }
 

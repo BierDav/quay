@@ -5,9 +5,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nucleusframework.mediaplayer.VideoPlayerError
 import kotlinx.coroutines.CoroutineScope
@@ -19,9 +21,12 @@ import quay.data.download.masterAddress
 import quay.data.model.TitleId
 import quay.data.model.Track
 import quay.data.sync.ProfileSyncStore
+import quay.tizen.auth.TizenAuth
+import quay.ui.player.ConnectPlayerEffect
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
+import quay.ui.player.PlayerConnect
 import quay.ui.player.PlayerExtras
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerSession
@@ -29,6 +34,7 @@ import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
+import quay.ui.shared.restore.restorePlayback
 import quay.ui.shared.tv.TvPlayerDock
 
 /**
@@ -108,9 +114,38 @@ private class TizenPlayerExtras(private val session: PlayerSession, private val 
     }
 }
 
+/** Both TV layouts use the same receiver. Commands run on the scene thread, like remote key presses. */
+@Composable
+internal fun rememberTvConnect(
+    auth: TizenAuth,
+    platform: TizenPlatformBridge,
+    store: ProfileSyncStore,
+    uiState: UiStateKeeper,
+): PlayerConnect {
+    val scope = rememberCoroutineScope()
+    val player = remember(platform) { PlayerConnect(platform, auth.connectIdentity, scope, alwaysPlayHere = true) }
+    // A hidden Tizen app cannot bring its player to the front. Rejoin when the TV shows Quay again.
+    LifecycleResumeEffect(player) {
+        player.connect.start()
+        onPauseOrDispose { player.connect.stop() }
+    }
+    LaunchedEffect(uiState) {
+        val restored = uiState.restorePlayback(store, platform) ?: return@LaunchedEffect
+        // A phone or the remote may have started another title during the server check.
+        if (platform.nowPlaying.value == null) platform.play(restored.request)
+    }
+    return player
+}
+
 /** The player over the app while the bridge has something to play; what it plays is kept in [uiState]. As NowPlaying in app/web. */
 @Composable
-internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, scope: CoroutineScope, uiState: UiStateKeeper) {
+internal fun NowPlaying(
+    platform: TizenPlatformBridge,
+    store: ProfileSyncStore,
+    scope: CoroutineScope,
+    uiState: UiStateKeeper,
+    player: PlayerConnect,
+) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
     val backend = remember(platform) { TizenPlayerBackend(platform) }
     val current = request ?: return
@@ -118,6 +153,7 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
     key(current.titleId, current.trailer) {
         PlayerScreen(
             request = current,
+            processing = player.connect.processing,
             store = store,
             backend = backend,
             hostScope = scope,
@@ -126,6 +162,7 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             playNext = platform::play,
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
+                ConnectPlayerEffect(player.connect, player.receiver, current, session, platform::closePlayer)
                 LaunchedEffect(session) {
                     val stored = store.session.database.watch { titles().storedVideos(TitleId(current.titleId)) }.first()
                     val has = stored.any { video -> video.audio.any { it.group == Track.SURROUND } }
