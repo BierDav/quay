@@ -9,7 +9,8 @@
   walk.py report <folder> [<name>...]               a table of what the runs took
 In the pages of both kinds a key's handling scrolls, which composes and lays out what comes in: that is in no frame's time.
 Only keys, so that it is the same for both kinds of pages (QuayTvScreens). QUAY_PORT is where the test port is forwarded to (tv.py forward), else
-18811. Switches: Timeline.cs and TvExperiment.kt.
+18811. Switches: Timeline.cs and TvExperiment.kt. 4: no pictures for the session replays, 8: no focus ring, 16: it jumps, 32: cards stay, 64: the
+big picture stays, 128: the lists prepare what comes next between the frames, 2: wait for the GPU.
 """
 import os
 import statistics
@@ -103,16 +104,17 @@ def steps(host, library):
         fed = [r[1] for r in host if r[0] == FED and r[3] == 1 and inside(r[1])]
         came = [r[1] for r in host if r[0] == CAME and r[2] % 10 == 1 and inside(r[1])]
         calls = [r for r in host if r[0] == FRAME and inside(r[1])]
-        yield number, fed, came, keys, frames, presses
+        ahead = [r for r in library if r[0] == 3 and inside(r[1])]
+        yield number, fed, came, keys, frames, presses, ahead
 
 
 def report(folder, names):
     for name in names or sorted(p.stem for p in folder.glob("*.trace")):
         host, library = load(folder / f"{name}.trace")
         print(f"\n## {name}\n")
-        print("| step | frames drawn | frame's work: median / 95 % / worst ms | from frame to frame: median / 95 % / worst ms | over 33 ms | key to window / to scene / to picture: median ms | worst key to picture | handling the key: median / worst ms | GC in that: median / worst ms | MB in that: median / worst | frames until rest, ms | " + " | ".join(PHASES) + " | GC: pauses, ms | KB per frame | ring asked |")
-        print("|" + "---|" * (15 + len(PHASES)))
-        for number, fed, came, keys, frames, presses in steps(host, library):
+        print("| step | frames drawn | frame's work: median / 95 % / worst ms | from frame to frame: median / 95 % / worst ms | over 33 ms | key to window / to scene / to picture: median ms | worst key to picture | handling the key: median / worst ms | GC in that: median / worst ms | MB in that: median / worst | frames until rest, ms | " + " | ".join(PHASES) + " | GC: pauses, ms | KB per frame | ring asked | prepared ahead: times, median / worst ms |")
+        print("|" + "---|" * (16 + len(PHASES)))
+        for number, fed, came, keys, frames, presses, ahead in steps(host, library):
             drawn = [f for f in frames if f[9] & 8]
             work = [ms(f[8] - f[1]) for f in frames]
             gaps = [ms(b[1] - a[1]) for a, b in zip(drawn, drawn[1:]) if b[1] - a[1] < 1e9]
@@ -148,10 +150,10 @@ def report(folder, names):
                   f"{med(window)} / {med(scene)} / {med(to_picture)} | {max(to_picture, default=0):.0f} | {both(handling)} | {both(collecting)} | {both(allocated)} | "
                   f"{statistics.mean(counts) if counts else 0:.0f}, {med(until_rest)} | "
                   + " | ".join(f"{sum(p) / total:.0%} ({at(p, .5):.1f}, worst {max(p, default=0):.0f})" for p in parts)
-                  + f" | {collections[0]}+{collections[1]}+{collections[2]}, {pauses:.0f} | {memory:.0f} | {ring[0]}, moved {ring[1]} |")
+                  + f" | {collections[0]}+{collections[1]}+{collections[2]}, {pauses:.0f} | {memory:.0f} | {ring[0]}, moved {ring[1]} | {len(ahead)}, {both([ms(r[3] - r[1]) for r in ahead])} |")
         print("\nThe slowest frames, ms: " + ", ".join(PHASES))
         for f in sorted((f for f in library if f[0] == 1), key=lambda f: f[1] - f[8])[:8]:
-            step = [STEPS[n][0] for n, _, _, _, frames, _ in steps(host, library) if f in frames]
+            step = [STEPS[n][0] for n, _, _, _, frames, _, _ in steps(host, library) if f in frames]
             times, last = [], f[1]
             for t in f[2:9]:
                 times.append(ms(t - last) if t else 0)
