@@ -425,6 +425,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         TestLibrary.Fill(sync, true) // what an admin adds and Bob watches elsewhere, meanwhile
         tv.waitForText("2 h 16 min") // the film's length, beside the first picture
         tv.waitForText("Low tide") // the row below, which may come later: until then the remote goes on to the next one
+        tv.picture("9-home")
         tv.goTo("Harbour", down)
         // Its rows come through Dispatchers.Main, which is another one for each scene, and this isn't the first.
         tv.waitForText("Your library")
@@ -448,6 +449,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.goTo("Trailer", listOf(Key.DirectionUp))
         tv.picture("13-series-trailer")
         tv.goTo("S01E01", down)
+        tv.picture("14-episode")
         tv.goTo("S01E02", listOf(Key.DirectionRight))
         tv.picture("14-episodes")
         tv.back()

@@ -140,12 +140,21 @@ The property also works as an environment variable, and `tizen-app.yml` asks for
   default arguments in the assembly that calls, where the library's internal ones can't be reached (tmyt/dotkt#2723).
 - **`TvOwnPages`** (ui/shared) switches off what `TvRemoteScope` does for the shared pages: a key comes to what has focus first, there is no
   ring and no scrolling of its own. Only the remote's Back and the player's controls stay as they are.
-- **`eng/adapt-sources.py`** changes two things in the TV build's copy: one line for a DotKt bug, and the text that tells people without a
-  server's address to fill in the sign-in page with the remote.
+- **`eng/adapt-sources.py`** changes three things in the TV build's copy: one line for a DotKt bug, the text that tells people without a
+  server's address to fill in the sign-in page with the remote, and where the address is typed. The field has "https://" in it and Compose
+  starts with the cursor before that, so a typed address came first. On Android TV it still does.
 
-What the shared pages have and Android TV's don't: the watchlist, like and dislike, and marking as watched on a title's page, a page for each
-row of the feed, and translations of several texts (they are English in `ui/tv`). What Android TV has and a Samsung TV doesn't: trailers inside Quay (they open in the TV's
-browser), and films that play in Home's first picture.
+What the shared pages have and Android TV's don't:
+
+- on a title's page the watchlist, like and dislike, marking as watched, the ratings and the age limit;
+- on Home the button that plays the first picture's title at once, its ratings, and a page for each row of the feed;
+- translations of several texts, which are English in `ui/tv`.
+
+What Android TV has and a Samsung TV doesn't: trailers inside Quay (they open in the TV's browser), and films that play in Home's first
+picture, which stays a still one.
+
+Two things look like faults of the port and are the same on Android TV: when the player closes or docks over Home, the focus is on the
+sidebar, and Back from Settings leads to the open profile, not to the button that opened them.
 
 ## Dependency matrix
 
