@@ -1,5 +1,6 @@
 package quay.tizen.auth
 
+import System.Guid
 import System.IO.File
 import System.IO.Path
 import System.IO.UnixFileMode
@@ -12,6 +13,17 @@ import quay.data.profiles.SavedProfiles
  */
 class ProfileStore(dataDirectory: String) {
     private val file = Path.Combine(dataDirectory, "profiles.json")
+    private val deviceFile = Path.Combine(dataDirectory, "connect-device")
+
+    /** One random ID for this installation, independent of the profile and the TV's name. */
+    internal fun connectDeviceId(): String {
+        val saved = runCatching { File.ReadAllText(deviceFile) }.getOrNull()
+        if (saved != null && Regex("tizen-[0-9a-f]{32}").matches(saved)) return saved
+        val id = "tizen-" + Guid.NewGuid().ToString("N")
+        // A full disk must not prevent sign-in. The ID still lasts for this process.
+        runCatching { replacePrivately(deviceFile, id) }
+        return id
+    }
 
     /** The profiles kept here; none when there are none yet or the file can't be read as such. */
     fun load(): SavedProfiles = SavedProfiles.decode(if (File.Exists(file)) File.ReadAllText(file) else null)

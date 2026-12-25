@@ -28,18 +28,15 @@ import quay.data.model.VideoId
 import quay.data.sync.ProfileSyncStore
 import quay.player.UnsupportedVideoException
 import quay.ui.player.ConnectPlayerEffect
-import quay.ui.player.ConnectPlayerReceiver
 import quay.ui.player.FullscreenTransition
 import quay.ui.player.KeepPlayerState
 import quay.ui.player.PlayerBackend
+import quay.ui.player.PlayerConnect
 import quay.ui.player.PlayerIconButton
 import quay.ui.player.PlayerScreen
 import quay.ui.player.PlayerStream
 import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
-import quay.ui.shared.connect.ApiConnectServer
-import quay.ui.shared.connect.ConnectHost
-import quay.ui.shared.connect.QuayConnect
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.LocalTvMode
 import quay.web.cast.WebCastTargets
@@ -265,8 +262,10 @@ private fun installPlayerHistory(active: Boolean, onBack: () -> Unit): JsAny = j
 private fun removePlayerHistory(dispose: JsAny): Unit = js("dispose()")
 
 /** The tab's Quay Connect: online while signed in, its commands carried out by the shared player. */
-internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerReceiver) {
-    val host = ConnectHost(connect)
+internal class WebConnect(player: PlayerConnect) {
+    val connect = player.connect
+    val receiver = player.receiver
+    val host = player.host
 
     /** Google Cast, for the Connect bar and the player's Connect card alike. */
     val cast = WebCastTargets()
@@ -275,18 +274,15 @@ internal class WebConnect(val connect: QuayConnect, val receiver: ConnectPlayerR
 @Composable
 internal fun rememberWebConnect(platform: WebPlatformBridge, scope: CoroutineScope, tv: Boolean): WebConnect {
     val connect = remember(platform, tv) {
-        val receiver = ConnectPlayerReceiver(open = platform::play)
-        val quayConnect = QuayConnect(
-            webConnectIdentity(tv),
-            ApiConnectServer(platform),
-            scope,
-            // A TV is the screen in front of whoever presses Play on its remote.
-            alwaysPlayHere = tv,
-            store = WebWatchOn(platform.profile),
+        WebConnect(
+            PlayerConnect(
+                platform,
+                webConnectIdentity(tv),
+                scope,
+                alwaysPlayHere = tv,
+                store = WebWatchOn(platform.profile),
+            ),
         )
-        WebConnect(quayConnect, receiver).also {
-            it.connect.receiver = receiver
-        }
     }
     DisposableEffect(connect) {
         connect.connect.start()

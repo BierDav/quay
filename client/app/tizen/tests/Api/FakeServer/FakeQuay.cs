@@ -42,6 +42,7 @@ public sealed class FakeQuay : IDisposable
         ("GET", "/v1/progress", "listProgress", false),
         ("PUT", "/v1/progress", "putProgress", false),
         ("POST", "/v1/sync/upload", "uploadSyncTransaction", false),
+        ("PUT", "/v1/connect/devices/{deviceId}/playback", "reportConnectPlayback", false),
         ("POST", "/v1/connect/devices/{deviceId}/commands", "sendConnectCommand", false),
     ];
 
@@ -218,6 +219,12 @@ public sealed class FakeQuay : IDisposable
                 if (Sync != null) TestLibrary.Profile(Sync, user, kept.Autoplay, kept.SkipTools);
                 await Reply(context, 204, null);
                 break;
+            case "startPlayback" when LiveVideo != null && path == $"/v1/videos/{LiveVideo}/playback":
+                var live = JsonNode.Parse(Response("startPlayback"))!.AsObject();
+                live["live"] = true;
+                await Reply(context, 200, live.ToJsonString());
+                break;
+            case "reportConnectPlayback":
             case "putProgress":
                 await Reply(context, 204, null);
                 break;
@@ -256,18 +263,44 @@ public sealed class FakeQuay : IDisposable
             await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "authentication failed", stop.Token);
             return;
         }
-        sockets[socket] = true;
-        foreach (var line in File.ReadLines(Path.Combine(responses, "connectSocket.jsonl")))
-            await socket.SendAsync(Encoding.UTF8.GetBytes(line), WebSocketMessageType.Text, true, stop.Token);
-        while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+        using (socket)
         {
-            var message = await socket.ReceiveAsync(buffer, stop.Token);
-            if (message.MessageType != WebSocketMessageType.Close) continue;
-            if (socket.State == WebSocketState.CloseReceived)
-                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop.Token);
-            break;
+            // Only the API parser tests want the scripted commands. App tests drive the socket themselves.
+            if (ReplayConnectEvents)
+            {
+                foreach (var line in File.ReadLines(Path.Combine(responses, "connectSocket.jsonl")))
+                    await socket.SendAsync(Encoding.UTF8.GetBytes(line), WebSocketMessageType.Text, true, stop.Token);
+            }
+            else
+            {
+                var hello = new JsonObject { ["event"] = "hello", ["data"] = new JsonObject { ["deviceId"] = context.Request.QueryString["id"] } };
+                await socket.SendAsync(Encoding.UTF8.GetBytes(hello.ToJsonString()), WebSocketMessageType.Text, true, stop.Token);
+            }
+            sockets[socket] = true;
+            try
+            {
+                while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+                {
+                    var message = await socket.ReceiveAsync(buffer, stop.Token);
+                    if (message.MessageType != WebSocketMessageType.Close) continue;
+                    if (socket.State == WebSocketState.CloseReceived)
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop.Token);
+                    break;
+                }
+            }
+            finally { sockets.TryRemove(socket, out _); }
         }
-        sockets.TryRemove(socket, out _);
+    }
+
+    public string LiveVideo { get; set; }
+    public bool ReplayConnectEvents { get; set; }
+    public int ConnectedDevices => sockets.Count;
+
+    public void SendConnectEvent(string json)
+    {
+        var socket = sockets.Keys.Single();
+        socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(json)), WebSocketMessageType.Text, true, stop.Token)
+            .GetAwaiter().GetResult();
     }
 
     string Response(string name)

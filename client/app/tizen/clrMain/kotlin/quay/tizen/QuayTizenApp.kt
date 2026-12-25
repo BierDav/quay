@@ -104,7 +104,8 @@ private fun Pages(
     }
     val home = homeViewModel(remember(auth, scope) { ReportingLibrary(auth.library, scope) })
     val uiState = remember(state.store) { UiStateKeeper(uiStates, uiStateKey(state.server, state.store.profileId.value)) }
-    TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState) }) {
+    val player = rememberTvConnect(auth, platform, state.store, uiState)
+    TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState, player) }) {
         QuayApp(
             homeViewModel = home,
             session = QuaySession(
@@ -116,6 +117,7 @@ private fun Pages(
                 profiles = DeviceProfiles(profiles, actions),
             ),
             platform = platform,
+            connect = player.host,
             applyTheme = false,
             // The same gap above the rail's first item as below the last, as in the browser.
             railTopPadding = 19.5.dp,
