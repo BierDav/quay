@@ -37,6 +37,7 @@ internal sealed partial class Program
     private ITextField? _testField;
     private string? _problem;
     private readonly RemoteUse _remote = new();
+    private Timeline? _trace;
     private TestNetwork? _network;
     private bool _shown = true;
     private Clips? _clips;
@@ -51,6 +52,7 @@ internal sealed partial class Program
             _sinceStart.Start();
             TestLog.Open(Current.DirectoryInfo.Data);
             WatchCrashes();
+            _trace = new Timeline(Current.DirectoryInfo.Data);
             _server = new TestServer(TestPortNumber, Handle);
             TestLog.Write('I', $"test port {TestPortNumber}");
             GoThroughTestNetwork();
@@ -164,8 +166,12 @@ internal sealed partial class Program
     partial void Observe(ref IComposeSceneHost scene)
     {
         Reached("libraryLoaded");
-        Window.Default.KeyEvent += (_, e) => _remote.Came(e.Key.KeyPressedName, e.Key.State == Key.StateType.Down, Environment.TickCount64);
-        scene = _testScene = new TestScene(scene, ReadPixels);
+        Window.Default.KeyEvent += (_, e) =>
+        {
+            _trace?.Came(Number(e.Key.KeyPressedName), e.Key.State == Key.StateType.Down, e.Key.Time);
+            _remote.Came(e.Key.KeyPressedName, e.Key.State == Key.StateType.Down, Environment.TickCount64);
+        };
+        scene = _testScene = new TestScene(scene, ReadPixels, _trace);
         _testScene.Reached += Reached;
     }
 
@@ -204,10 +210,27 @@ internal sealed partial class Program
         ("GET", "/handlers") => Answer.Text(Handlers("asked").Replace("; ", "\n")),
         ("POST", "/key") => PressKey(request),
         ("POST", "/text") => TypeText(request),
+        ("GET", "/trace") => Answer.Text(Traced.Read()),
+        ("POST", "/trace") => Answer.Text(Traces(request)),
+        ("GET", "/profile") => Answer.Text(Traced.ReadProfile()),
+        ("POST", "/profile") => Answer.Text(Traced.Profile(request["on"] == "1")),
+        ("GET", "/machine") => Answer.Text(Timeline.Machine()),
         ("POST", "/network") => Network(request),
         ("POST", "/opening") => TimeOpening(request),
-        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1], /clip?name=eac3[&slow=1 or &instead=1] or ?stop=1", 404),
+        _ => Answer.Text("GET /state[?reset=1], /log[?lines=200&previous=1], /shot[?width=960&video=0], /video; POST /key?name=Down[&hold=ms], /text, /play, /faults?part=11&times=100, /network?use=1 or ?cut=60[&refuse=1], /opening[?at=ms&buffer=ms&inexact=1], /clip?name=eac3[&slow=1 or &instead=1] or ?stop=1, /trace[?switches=1 or ?mark=2], /profile[?on=1], /machine", 404),
     };
+
+    private Timeline Traced => _trace ?? throw new CannotException("no trace");
+
+    private string Traces(Request request)
+    {
+        if (request["mark"] is null) return Traced.Set(request.Int("switches", 1));
+        Traced.Mark(request.Int("mark", 0));
+        return "marked";
+    }
+
+    /// <summary>The remote's key as RemoteKey numbers it, or -1.</summary>
+    private static int Number(string? name) => name != null && RemoteKeys.ByName.TryGetValue(name, out var key) ? (int)key : -1;
 
     private string Report(bool reset)
     {
@@ -420,6 +443,7 @@ internal sealed partial class Program
     private void Feed(string name, Key.StateType state) => OnUiThread(() =>
     {
         _remote.Pressing(name, state == Key.StateType.Down, Environment.TickCount64);
+        _trace?.Fed(Number(name), state == Key.StateType.Down);
         // TizenFX has it, but not in public.
         using var key = (Key)Activator.CreateInstance(typeof(Key), BindingFlags.NonPublic | BindingFlags.Instance, null,
             new object[] { name, "", 0, 0, (uint)Environment.TickCount, state }, null)!;
