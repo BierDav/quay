@@ -33,6 +33,7 @@ public sealed class FakeQuay : IDisposable
         ("GET", "/v1/catalog/titles/{titleId}/ratings", "getTitleRatings", false),
         ("GET", "/v1/catalog/titles/{titleId}/recommendations", "listTitleRecommendations", false),
         ("GET", "/v1/catalog/titles/{titleId}/reviews", "listTitleReviews", false),
+        ("GET", "/v1/catalog/titles/{titleId}/trailer", "getTitleTrailer", false),
         ("GET", "/v1/catalog/search", "searchCatalog", false),
         ("GET", "/v1/catalog/trending", "listTrendingCatalog", false),
         ("GET", "/v1/catalog/list", "listCatalogSource", false),

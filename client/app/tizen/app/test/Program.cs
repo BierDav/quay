@@ -26,6 +26,7 @@ using static Screen;
 ///   walk       after sign-in, with a library that measures itself (app/trace): the walk of app/trace/walk.py, 60 frames a second, into
 ///              trace.txt. QUAY_SWITCHES as in TvExperiment.kt
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
+/// QuayTvScreens=android: the library was built with Android TV's own pages, where the remote takes other ways.
 /// </summary>
 internal static class Program
 {
@@ -37,6 +38,11 @@ internal static class Program
     private static long _time = 1_000_000_000;
     private static int _drawn;
     private static string _pictures = "", _server = "";
+
+    private static bool Older => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER"));
+
+    /// <summary>Whether the library shows Android TV's own pages. An older version's doesn't have them.</summary>
+    private static bool AndroidTv => Environment.GetEnvironmentVariable("QuayTvScreens") == "android" && !Older;
 
     private static int Main(string[] args)
     {
@@ -98,7 +104,8 @@ internal static class Program
         for (var i = 0; i < 3; i++) Press(RemoteKey.Up);
         Check("moving to the field does not open the keyboard", !Host.TextInput.IsOpen);
         Remote("Return");
-        Check("OK does", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go, Text: "" } });
+        Check("OK does", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go } });
+        Check("... with nothing typed", Host.Field!.Opened!.Text == (AndroidTv ? "https://" : ""));
         Host.Field!.Type("http://quay.example.test");
         Remote("Return");
         Check("Go closes it", !Host.TextInput.IsOpen);
@@ -127,7 +134,7 @@ internal static class Program
         Check("... and is told the TV's name", File.ReadAllText(Path.Combine(_server, "pairing.txt")).Contains("Test TV"));
         Rest();
         See("sign-in-1-code");
-        Press(RemoteKey.Up);
+        for (var i = 0; i < (AndroidTv ? 2 : 1); i++) Press(AndroidTv ? RemoteKey.Down : RemoteKey.Up);
         Press(RemoteKey.Enter);
         Check($"\"Sign in on this TV\" opens the page in the TV's browser: {Host.Opened}", Host.Opened == "https://quay.example.test/pair");
 
@@ -180,7 +187,7 @@ internal static class Program
         Rest();
         See("sign-in-6-picked");
         // The versions up to 0.4.0 take none.
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER")))
+        if (!Older)
         {
             Check("the server's Sentry gets pictures of the pages", Wait(() => Pictures().Length > 0));
             For(10); // the last of them
@@ -188,7 +195,7 @@ internal static class Program
             Check($"... of which none was taken while the code showed: {string.Join(" ", Pictures().Select(p => p.Time - codeFrom))}, of {codeTo - codeFrom} ms",
                 !Pictures().Any(p => p.Time >= codeFrom && p.Time <= codeTo));
         }
-        Press(RemoteKey.Back);
+        LeaveHome();
         Check("Back leaves the app from Home", Host.Exited);
     }
 
@@ -198,10 +205,27 @@ internal static class Program
     /// </summary>
     private static void OpenAccount()
     {
-        Press(RemoteKey.Left);
-        Press(RemoteKey.Left);
+        // Android TV's first picture turns with Left. Back leads to the sidebar, where Account is below Home.
+        Press(AndroidTv ? RemoteKey.Back : RemoteKey.Left);
+        Press(AndroidTv ? RemoteKey.Down : RemoteKey.Left);
         Press(RemoteKey.Enter);
         Rest();
+    }
+
+    /// <summary>From the button of Home's first picture to its title's page.</summary>
+    private static void OpenFirst()
+    {
+        if (!AndroidTv) Press(RemoteKey.Right); // "More", beside "Start watching". Android TV has only "Explore".
+        Press(RemoteKey.Enter);
+        Rest(100);
+    }
+
+    /// <summary>Android TV's Back leads to the sidebar first.</summary>
+    private static void LeaveHome()
+    {
+        if (AndroidTv) Press(RemoteKey.Back);
+        Check("the app is still there", !Host.Exited);
+        Press(RemoteKey.Back);
     }
 
     private static void Library()
@@ -218,9 +242,7 @@ internal static class Program
         Check("Home changes when the library comes", Wait(() => _drawn > before));
         Rest(200);
         See("library-2-home");
-        Press(RemoteKey.Right); // "More", beside "Start watching"
-        Press(RemoteKey.Enter);
-        Rest(100);
+        OpenFirst();
         See("library-3-film");
 
         Press(RemoteKey.Enter); // "Watch now", which only a title with a video has
@@ -248,10 +270,10 @@ internal static class Program
         foreach (Match m in Regex.Matches(Reports(), "\"replay\\.capture\".*")) Console.WriteLine("     " + m.Value[..Math.Min(m.Length, 900)]);
         Rest(100);
         See("library-5-stopped");
-        Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);
+        Check("the film's page has the text that came meanwhile", AndroidTv ? Ink(48, 158, 170, 18) > 1 : Ink(260, 236, 190, 15) > 1);
         Press(RemoteKey.Back);
         Rest();
-        Press(RemoteKey.Back);
+        LeaveHome();
         Check("Back leaves the film, then the app", Host.Exited);
     }
 
@@ -331,7 +353,7 @@ internal static class Program
         See("leave-3-stopped");
         Press(RemoteKey.Back);
         Rest();
-        Press(RemoteKey.Back);
+        LeaveHome();
         Check("Back leaves the film, then the app", Host.Exited);
         Check("the server has nothing of the last two", !Uploaded(700) && !Uploaded(750));
     }
@@ -370,9 +392,7 @@ internal static class Program
             Rest(200);
         }
         See($"{pictures}-1-home");
-        Press(RemoteKey.Right); // "More", beside "Start watching"
-        Press(RemoteKey.Enter);
-        Rest(100);
+        OpenFirst();
         See($"{pictures}-2-film");
     }
 
