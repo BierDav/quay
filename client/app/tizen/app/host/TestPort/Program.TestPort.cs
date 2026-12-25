@@ -56,6 +56,7 @@ internal sealed partial class Program
             _server = new TestServer(TestPortNumber, Handle);
             TestLog.Write('I', $"test port {TestPortNumber}");
             GoThroughTestNetwork();
+            UseSettings();
         }
         catch (Exception e) { TestLog.Write('E', $"no test port: {e}"); }
     }
@@ -70,6 +71,30 @@ internal sealed partial class Program
         _network = network;
         TestLog.Write('I', "everything goes through the test network");
     }
+
+    /// <summary>
+    /// Of the environment, for the library's .NET, which reads them as it starts: DOTNET_GCgen0size=2000000 and the like, in hexadecimal.
+    /// From POST /settings?all=NAME=VALUE,NAME=VALUE, for every start from the next one on until it is asked for with none.
+    /// </summary>
+    private static void UseSettings()
+    {
+        if (!File.Exists(SettingsFile)) return;
+        foreach (var setting in File.ReadAllLines(SettingsFile).Select(l => l.Split('=', 2)).Where(s => s.Length == 2))
+        {
+            if (setenv(setting[0], setting[1], 1) != 0) throw new InvalidOperationException("setenv");
+            TestLog.Write('I', $"setting {setting[0]}={setting[1]}");
+        }
+    }
+
+    private static string Settings(Request request)
+    {
+        var all = (request["all"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        if (all.Any(s => !s.StartsWith("DOTNET_", StringComparison.Ordinal) || !s.Contains('='))) throw new CannotException("only DOTNET_NAME=VALUE");
+        File.WriteAllLines(SettingsFile, all);
+        return $"from the next start on: {(all.Length == 0 ? "none" : string.Join(" ", all))}";
+    }
+
+    private static string SettingsFile => System.IO.Path.Combine(Current.DirectoryInfo.Data, "test-settings");
 
     private static string NetworkFile => System.IO.Path.Combine(Current.DirectoryInfo.Data, "test-network");
 
@@ -214,6 +239,7 @@ internal sealed partial class Program
         ("POST", "/trace") => Answer.Text(Traces(request)),
         ("GET", "/profile") => Answer.Text(Traced.ReadProfile()),
         ("POST", "/profile") => Answer.Text(Traced.Profile(request["on"] == "1")),
+        ("POST", "/settings") => Answer.Text(Settings(request)),
         ("GET", "/machine") => Answer.Text(Timeline.Machine()),
         ("POST", "/network") => Network(request),
         ("POST", "/opening") => TimeOpening(request),

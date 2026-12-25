@@ -7,6 +7,7 @@
   walk.py run <folder> <name> search [--switches 4] with the focus on the sidebar's Search (Left, then Up or Down: LOOK): opens it, down to its
                                                     cards and on, up, and Back
   walk.py report <folder> [<name>...]               a table of what the runs took
+In the pages of both kinds a key's handling scrolls, which composes and lays out what comes in: that is in no frame's time.
 Only keys, so that it is the same for both kinds of pages (QuayTvScreens). QUAY_PORT is where the test port is forwarded to (tv.py forward), else
 18811. Switches: Timeline.cs and TvExperiment.kt.
 """
@@ -97,19 +98,21 @@ def steps(host, library):
         inside = lambda t: start <= t < end
         frames = [r for r in library if r[0] == 1 and inside(r[1])]
         keys = [r for r in host if r[0] == GOT and r[2] % 10 == 1 and inside(r[1])]
+        # In the library: a press's row, and the row before it, for what was allocated and collected meanwhile.
+        presses = [(r, library[i - 1] if i else r) for i, r in enumerate(library) if r[0] == 2 and r[9] % 10 == 0 and inside(r[1])]
         fed = [r[1] for r in host if r[0] == FED and r[3] == 1 and inside(r[1])]
         came = [r[1] for r in host if r[0] == CAME and r[2] % 10 == 1 and inside(r[1])]
         calls = [r for r in host if r[0] == FRAME and inside(r[1])]
-        yield number, end - start, fed, came, keys, frames, calls
+        yield number, fed, came, keys, frames, presses
 
 
 def report(folder, names):
     for name in names or sorted(p.stem for p in folder.glob("*.trace")):
         host, library = load(folder / f"{name}.trace")
         print(f"\n## {name}\n")
-        print("| step | frames drawn | frame's work: median / 95 % / worst ms | from frame to frame: median / 95 % / worst ms | over 33 ms | key to window / to scene / to picture: median ms | worst key to picture | frames until rest, ms | " + " | ".join(PHASES) + " | GC: pauses, ms | KB per frame | ring asked |")
-        print("|" + "---|" * (12 + len(PHASES)))
-        for number, length, fed, came, keys, frames, calls in steps(host, library):
+        print("| step | frames drawn | frame's work: median / 95 % / worst ms | from frame to frame: median / 95 % / worst ms | over 33 ms | key to window / to scene / to picture: median ms | worst key to picture | handling the key: median / worst ms | GC in that: median / worst ms | MB in that: median / worst | frames until rest, ms | " + " | ".join(PHASES) + " | GC: pauses, ms | KB per frame | ring asked |")
+        print("|" + "---|" * (15 + len(PHASES)))
+        for number, fed, came, keys, frames, presses in steps(host, library):
             drawn = [f for f in frames if f[9] & 8]
             work = [ms(f[8] - f[1]) for f in frames]
             gaps = [ms(b[1] - a[1]) for a, b in zip(drawn, drawn[1:]) if b[1] - a[1] < 1e9]
@@ -135,16 +138,20 @@ def report(folder, names):
             collections = [(frames[-1][11] // d - frames[0][11] // d) % 1000 for d in (1, 1000, 1000000)] if frames else [0, 0, 0]
             memory = (drawn[-1][13] - drawn[0][13]) / 1024 / max(1, len(drawn) - 1) if len(drawn) > 1 else 0
             ring = sum(1 for f in drawn if f[9] >> 8 & 1), sum(1 for f in drawn if f[9] >> 8 & 2)
+            handling = [ms(k[3] - k[1]) for k, _ in presses]
+            collecting = [(k[12] - before[12]) / 1e4 for k, before in presses]
+            allocated = [(k[13] - before[13]) / 1048576 for k, before in presses]
+            both = lambda v: f"{at(v, .5):.0f} / {max(v):.0f}" if v else "?"
             med = lambda v: f"{at(v, .5):.0f}" if v else "?"
             print(f"| {STEPS[number][0]} | {len(drawn)} | {at(work, .5):.1f} / {at(work, .95):.1f} / {max(work, default=0):.0f} | "
                   f"{at(gaps, .5):.1f} / {at(gaps, .95):.1f} / {max(gaps, default=0):.0f} | {sum(g > 33.4 for g in gaps)} | "
-                  f"{med(window)} / {med(scene)} / {med(to_picture)} | {max(to_picture, default=0):.0f} | "
+                  f"{med(window)} / {med(scene)} / {med(to_picture)} | {max(to_picture, default=0):.0f} | {both(handling)} | {both(collecting)} | {both(allocated)} | "
                   f"{statistics.mean(counts) if counts else 0:.0f}, {med(until_rest)} | "
                   + " | ".join(f"{sum(p) / total:.0%} ({at(p, .5):.1f}, worst {max(p, default=0):.0f})" for p in parts)
                   + f" | {collections[0]}+{collections[1]}+{collections[2]}, {pauses:.0f} | {memory:.0f} | {ring[0]}, moved {ring[1]} |")
         print("\nThe slowest frames, ms: " + ", ".join(PHASES))
         for f in sorted((f for f in library if f[0] == 1), key=lambda f: f[1] - f[8])[:8]:
-            step = [STEPS[n][0] for n, _, _, _, _, frames, _ in steps(host, library) if f in frames]
+            step = [STEPS[n][0] for n, _, _, _, frames, _ in steps(host, library) if f in frames]
             times, last = [], f[1]
             for t in f[2:9]:
                 times.append(ms(t - last) if t else 0)

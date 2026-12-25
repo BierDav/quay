@@ -103,11 +103,8 @@ public sealed class FakeQuay : IDisposable
     /// <summary>Whether TVs are to send no replays. Only with <see cref="SentryDsn"/>.</summary>
     public bool NoReplays { get; set; }
 
-    /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
+    /// <summary>A PNG that every image under /images/ and /t/p/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
     public byte[] Picture { get; set; }
-
-    /// <summary>Where the app finds what it takes from https://image.example.test/, when there is a <see cref="Picture"/>.</summary>
-    public string PictureAddress { get; set; } = "/";
 
     /// <summary>How many rows of 20 titles Home has, each title with a picture of its own address. With 0 it is the example's.</summary>
     public int HomeRows { get; set; }
@@ -158,7 +155,7 @@ public sealed class FakeQuay : IDisposable
     {
         var path = context.Request.Url!.AbsolutePath;
         if (path == "/v1/connect/socket") { await Socket(context); return; }
-        if (Picture != null && path.StartsWith("/images/")) { await Reply(context, 200, Picture, "image/png"); return; }
+        if (Picture != null && (path.StartsWith("/images/") || path.StartsWith("/t/p/"))) { await Reply(context, 200, Picture, "image/png"); return; }
 
         var route = Routes.FirstOrDefault(r => r.Method == context.Request.HttpMethod && Matches(r.Path, path));
         var token = context.Request.Headers["Authorization"];
@@ -269,7 +266,7 @@ public sealed class FakeQuay : IDisposable
     JsonArray Many(JsonNode one, int from, int count) => new(Enumerable.Range(from + 1, count).Select(number =>
     {
         var item = one.DeepClone();
-        (item["tmdbId"], item["name"], item["poster"]) = (90_000 + number, $"Film {number}", $"{(Picture == null ? "https://image.example.test/" : PictureAddress)}{number}.jpg");
+        (item["tmdbId"], item["name"], item["poster"]) = (90_000 + number, $"Film {number}", $"/{number}.jpg");
         return item;
     }).ToArray());
 
@@ -304,7 +301,7 @@ public sealed class FakeQuay : IDisposable
     string Response(string name)
     {
         var response = File.ReadAllText(Path.Combine(responses, name + ".json"));
-        return Picture == null ? response : response.Replace("https://image.example.test/", PictureAddress);
+        return Picture == null ? response : response.Replace("https://image.example.test/", "/");
     }
 
     string NewSession(string response)
