@@ -21,6 +21,7 @@
     <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/player/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/ui/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)ui/shared/src/commonMain/kotlin/**/*.kt" />
+    <DotKtCommon Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)core/youtube/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)ui/player/src/commonMain/kotlin/**/*.kt" />
     <!-- Signing in, which ui/shared does without Compose. -->
     <DotKtCommon Condition="'$(QuayModules)' != 'all'"
