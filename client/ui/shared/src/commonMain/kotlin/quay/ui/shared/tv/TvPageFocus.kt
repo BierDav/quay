@@ -39,6 +39,9 @@ private const val ARRIVAL_FRAMES = 180
 internal class TvInitialFocus {
     val requester = FocusRequester()
     var marked = 0
+
+    /** Gives the marked item focus; false while there is none. */
+    fun enter(): Boolean = marked > 0 && requester.enter()
 }
 
 @Suppress("CompositionLocalAllowlist") // Each page's screen marks its main action for the page around it.
@@ -90,8 +93,10 @@ internal fun Modifier.tvRememberFocus(): Modifier {
 }
 
 /**
- * A text field on a page: on a TV, Up and Down leave the page from it when it has nothing else above or below, since
- * Left and Right only move the field's cursor. Every text field on a page needs it. Nothing outside TV mode.
+ * A text field that can be all there is on its page: on a TV, Up and Down leave the page from it when it has nothing
+ * else above or below, since Left and Right only move the field's cursor. A field among other items goes without: the
+ * remote gets to the rail from those, and Down from the page's last field leads nowhere, as from any last item. Nothing
+ * outside TV mode.
  */
 @Composable
 internal fun Modifier.tvTextField(): Modifier {
@@ -139,7 +144,7 @@ internal fun TvPageFocus(
         {
             // The page places the focus now, not the remote.
             host?.goesUp = false
-            memory.last?.enter() == true || group.enter()
+            memory.last?.enter() == true || initial.enter() || group.enter()
         }
     }
     LaunchedEffect(settled) {
@@ -156,6 +161,10 @@ internal fun TvPageFocus(
                 arrive(initial, group, host) { holds }
             }
         }
+    }
+    DisposableEffect(host) {
+        host?.let { it.pages++ }
+        onDispose { host?.let { it.pages-- } }
     }
     // While on top, this page is where focus goes back to when it falls out of the app.
     DisposableEffect(host, settled) {
@@ -187,7 +196,7 @@ private suspend fun arrive(initial: TvInitialFocus, group: FocusRequester, host:
     repeat(ARRIVAL_FRAMES) {
         withFrameNanos {}
         if ((host?.keyPresses ?: 0) != pressed) return
-        if (initial.marked > 0 && initial.requester.enter()) return
+        if (initial.enter()) return
         if (!holds()) group.enter()
     }
 }
