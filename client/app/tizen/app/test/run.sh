@@ -3,8 +3,8 @@
 # All parts of QuaySceneTest against QuayTestServer. linux-armel runs in Tizen 9.0's own .NET 6.0.9 under QEMU (/tmp/tizen9 or
 # $TIZEN_ROOT, from tools/tizen9-armel/fetch.sh of BierDav/dotktx.compose.tizen); softpipe is slow there, so its frames are smaller.
 # QUAY_FROM=<folder with an older version's libtvscene.so>: only an update from it. That version signs in, this one goes on.
-# If that version syncs already, it also leaves a library and watch progress that the server has not got, and this one must have
-# all of that: first without the server, when the databases are compared row by row, and then with it.
+# It also leaves a library and watch progress that the server has not got, and this one must have all of that: first without the
+# server, when the databases are compared row by row, and then with it.
 set -uo pipefail
 rid=$1 lib=$(realpath "$2") programs=$(realpath "$3"); mkdir -p "$4"; pictures=$(realpath "$4")
 work=$(mktemp -d); height=1080
@@ -33,19 +33,18 @@ part() { # <name> <data folder> [NAME=value]...
 }
 trust="SSL_CERT_DIR=$work/server/certificates"
 pages() { # one after the other, with the same data
-  part sign-in data "$trust" "lib=${from:-$lib}" "QUAY_OLDER=$from" && part library data "$trust" && part restart data || failed=1
+  part sign-in data "$trust" && part library data "$trust" && part restart data || failed=1
 }
 finish() {
   for name in "$@"; do echo "== $name"; cut -c1-1500 "$work/$name.txt" 2>/dev/null || echo "did not run"; done
   exit $failed
 }
-if [ -n "$from" ] && grep -qa powersync_replace_schema "$from/libtvscene.so"; then
+if [ -n "$from" ]; then
   part sign-in data "$trust" "lib=$from" "QUAY_OLDER=$from" && part leave data "$trust" "lib=$from" && cp -r "$work/data" "$work/before" &&
     part restart data && { python3 "$(dirname "$0")/compare-databases.py" "$work/before" "$work/data" > "$work/databases.txt" 2>&1 || failed=1; } &&
     part updated data "$trust" || failed=1
   finish sign-in leave restart databases updated
 fi
-[ -z "$from" ] || { pages; finish sign-in library restart; }
 mkdir "$work/website" && echo -n https://example.com > "$work/website/server.txt"
 part ask empty & ask=$!
 # Before the others sign in: it checks that the server hears nothing.
