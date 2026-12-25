@@ -18,9 +18,13 @@ object TracePrefetch : PlatformPrefetchScheduler, PlatformPrefetchRequestScope {
 
     /** After a frame that took long: else a long run of them would leave no time at all. */
     private const val AT_LEAST_NS = 3_000_000L
+    private const val NOTHING_NS = 500_000L
     private val urgent = ArrayDeque<PlatformPrefetchRequest>()
     private val others = ArrayDeque<PlatformPrefetchRequest>()
     private var deadline = 0L
+
+    /** How many frames in a row the first request found the time too short and did nothing. It gets twice as much each time: else it waits forever, and all behind it. */
+    private var refused = 0
 
     /** Makes this thread Compose's while the work runs. */
     private var turn: (() -> Unit) -> Unit = { it() }
@@ -29,6 +33,7 @@ object TracePrefetch : PlatformPrefetchScheduler, PlatformPrefetchRequestScope {
     fun begin(turn: (() -> Unit) -> Unit) {
         urgent.clear()
         others.clear()
+        refused = 0
         this.turn = turn
     }
 
@@ -46,13 +51,16 @@ object TracePrefetch : PlatformPrefetchScheduler, PlatformPrefetchRequestScope {
     fun run(frame: Long) {
         if (urgent.isEmpty() && others.isEmpty()) return
         val start = Stopwatch.GetTimestamp()
-        deadline = maxOf(frame + FRAME_NS, start + AT_LEAST_NS)
+        deadline = if (refused == 0) maxOf(frame + FRAME_NS, start + AT_LEAST_NS) else start + (FRAME_NS shl minOf(refused, 5))
         var done = 0
         turn {
             while (availableTimeNanos() > 0L) {
                 val queue = if (urgent.isNotEmpty()) urgent else others
                 val request = queue.firstOrNull() ?: break
-                if (execute(request)) break // the rest in the next frame
+                val begun = Stopwatch.GetTimestamp()
+                val more = execute(request)
+                refused = if (more && Stopwatch.GetTimestamp() - begun < NOTHING_NS) refused + 1 else 0
+                if (more) break // the rest in the next frame
                 queue.removeFirst()
                 done++
             }

@@ -8,7 +8,7 @@ import androidx.compose.ui.input.key.Key
  * are frames: "Screens <folder> 1080 walk [android]". For each step the frames until all is at rest, and who waited for them.
  */
 internal fun walk(tv: Tv, sync: FakeSync, android: Boolean) {
-    tv.waitForText("Bob")
+    tv.waitForText("Who’s watching?")
     tv.goTo("Bob", listOf(Key.DirectionRight))
     tv.press(Key.Enter)
     tv.waitForText(if (android) "Explore" else "Start watching")
@@ -22,7 +22,7 @@ internal fun walk(tv: Tv, sync: FakeSync, android: Boolean) {
     step(tv, "Home, Down", Key.DirectionDown, 10 * perRow, 60)
     tv.picture("walk-1-down")
     step(tv, "Home, Up", Key.DirectionUp, 10 * perRow, 40)
-    expect(true, "Explore" in tv.focused(), "back at the top")
+    atTop(tv)
     step(tv, "Home, to the second row", Key.DirectionDown, if (android) 2 else 3, 40)
     step(tv, "Home, Right in a row", Key.DirectionRight, 15, 60)
     tv.picture("walk-2-right")
@@ -39,8 +39,10 @@ internal fun walk(tv: Tv, sync: FakeSync, android: Boolean) {
     expect(card, tv.focused(), "the card")
     println("== to the sidebar's Search")
     for (i in 1..if (android) 4 else 6) tv.press(Key.DirectionUp)
-    expect(true, "Explore" in tv.focused(), "back at the top")
+    atTop(tv)
     if (android) tv.back() else for (i in 1..2) tv.press(Key.DirectionLeft)
+    // Home is above Search in the shared pages, and below it in Android TV's.
+    if (!android) for (i in 1..2) tv.press(Key.DirectionUp)
     tv.press(if (android) Key.DirectionUp else Key.DirectionDown)
     expect("Search", tv.focused(), "in the sidebar")
     step(tv, "Search opens", Key.Enter, 1, 90)
@@ -52,6 +54,9 @@ internal fun walk(tv: Tv, sync: FakeSync, android: Boolean) {
     tv.picture("walk-7-end")
     expect(false, tv.left, "left the app")
 }
+
+/** The first picture's button, which says what its title offers. */
+private fun atTop(tv: Tv) = check("Explore" in tv.focused() || "Start watching" in tv.focused()) { "Not at the top, but on ${tv.focused()}" }
 
 private fun step(tv: Tv, name: String, key: Key?, times: Int, frames: Int) {
     println("== $name")

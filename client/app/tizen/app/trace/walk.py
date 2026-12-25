@@ -41,7 +41,7 @@ STEPS = {
 # How often a step presses its key, where the pages differ; and the ways.
 TIMES = {"shared": {2: 20, 3: 20, 4: 3}, "android": {}}
 TOP = {"shared": ["Up"] * 6, "android": ["Up"] * 4}
-SEARCH = {"shared": TOP["shared"] + ["Left", "Left", "Down"], "android": TOP["android"] + ["Back", "Up"]}
+SEARCH = {"shared": TOP["shared"] + ["Left", "Left", "Up", "Up", "Down"], "android": TOP["android"] + ["Back", "Up"]}
 PARTS = {"home": (1, 2, 3, 4, 5), "page": (8, 9, 10, 11), "search": (12, 14, 15, 16)}
 FED, CAME, GOT, FRAME, MARK = 1, 2, 3, 4, 5
 PHASES = ("setup", "effects", "compose", "draw", "Skia", "submit", "picture")
