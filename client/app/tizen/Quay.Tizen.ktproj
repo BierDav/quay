@@ -50,6 +50,8 @@
     <_QuayTvAdapted Condition="'$(QuayModules)' == 'all'" Include="artifacts/adapted/shared/ui/tv/**/*.kt" />
     <KotlinCompile Remove="@(_QuayTvAdapted->'$(QuayClientDir)ui/tv/%(RecursiveDir)%(Filename)%(Extension)')" />
     <KotlinCompile Include="@(_QuayTvAdapted)" />
+    <!-- Schmäh's catalogue of the English texts, whose digest the TV asks for translations of. From the same Gradle run as well. -->
+    <KotlinCompile Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/ui/build/generated/schmaeh/kotlin/**/*.kt" />
     <!-- The JVM's resource collectors are plain Kotlin: they serve as the CLR actuals. -->
     <KotlinCompile Condition="'$(QuayModules)' != 'data'"
                    Include="$(QuayClientDir)core/ui/build/generated/compose/resourceGenerator/kotlin/jvmMain*/**/*.kt" />
@@ -67,6 +69,7 @@
     <ProjectReference Condition="'$(QuayModules)' == 'all'" Include="clrLib/DateTime/DateTime.ktproj" />
     <ProjectReference Include="clrLib/Sqlite/Sqlite.ktproj" />
     <ProjectReference Include="clrLib/PowerSync/PowerSync.ktproj" />
+    <ProjectReference Condition="'$(QuayModules)' != 'data'" Include="clrLib/Schmaeh/Schmaeh.ktproj" />
     <!-- The Compose and serialization packages bring their compiler plugins along. -->
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.Serialization.Core" Version="$(DotKtXSerializationVersion)" />

@@ -6,6 +6,7 @@
     are compiled as well when Actuals names their source set. QuayMavenExclude leaves files out. DotKt only knows common code and the
     platform's, not source sets between them: QuayMavenCommon names files with an expect outside commonMain, and QuayMavenPlatform
     files in commonMain that use what is not in commonMain. A jar's Patch is applied to its sources, for a bug of DotKt.
+    A jar that is on disk already is named by File instead of Url.
   -->
   <PropertyGroup>
     <QuayMavenSourcesDir>$(MSBuildThisFileDirectory)../artifacts/maven-sources/</QuayMavenSourcesDir>
@@ -21,7 +22,8 @@
     </PropertyGroup>
     <RemoveDir Directories="$(_QuayJarDir)" />
     <!-- CI's many jobs share addresses, and Maven Central then answers 429. Google's mirror has the same files; the checksum decides. -->
-    <DownloadFile Condition="!Exists('$(_QuayJar)')" SourceUrl="%(QuayMavenSources.Url)" DestinationFolder="$(_QuayJarDir)"
+    <Copy Condition="'%(QuayMavenSources.File)' != '' and !Exists('$(_QuayJar)')" SourceFiles="%(QuayMavenSources.File)" DestinationFiles="$(_QuayJarDir)sources.zip" />
+    <DownloadFile Condition="'%(QuayMavenSources.Url)' != '' and !Exists('$(_QuayJar)')" SourceUrl="%(QuayMavenSources.Url)" DestinationFolder="$(_QuayJarDir)"
                   DestinationFileName="sources.zip" Retries="1" RetryDelayMilliseconds="5000" ContinueOnError="WarnAndContinue" />
     <DownloadFile Condition="!Exists('$(_QuayJar)') and !Exists('$(_QuayJarDir)sources.zip')" DestinationFolder="$(_QuayJarDir)"
                   SourceUrl="$([System.String]::Copy('%(QuayMavenSources.Url)').Replace('https://repo1.maven.org/maven2/', 'https://maven-central.storage-download.googleapis.com/maven2/'))"
