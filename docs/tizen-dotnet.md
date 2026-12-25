@@ -543,10 +543,17 @@ Search with the remote's keys: on GitHub's machines with a software renderer, fo
 - **What a key costs is the row it brings into view.** Compose composes and lays that out while it handles the key, before any frame. A
   press that brings a new row to Home takes 49 ms in the middle (the shared pages) or 32 ms (Android TV's), most of it for the row's
   cards, 14 % of it collecting garbage; one that moves along a row takes 6 to 9 ms.
-- **With the next row prepared between the frames** it was 5 and 4 ms, and the picture followed after 13 and 15 ms instead of 62 and
-  45. The work is the same, only earlier: about 13 ms at a time, up to 66. That was a trial, with a key every 0.6 s. What the app has
-  now, `RowPreparation` in the TV host (BierDav/dotktx.compose.tizen#16), holds back more: a step that takes longer than a frame
-  waits until no key has come for 0.3 s. So it helps whoever looks before pressing again, not a held key.
+- **`RowPreparation` in the TV host** (BierDav/dotktx.compose.tizen#16) does that work before the key, in the time that frames leave. The
+  same walk with and without it, a key every 0.6 s, twenty times Down on Home in Android TV's pages:
+
+  | ms, median and worst | without | with |
+  |---|---|---|
+  | handling the key | 27, 33 | 3, 8 |
+  | from the key to the picture | 38, 55 | 13, 17 |
+
+  A step that takes longer than a frame waits until no key has come for 0.3 s and nothing is drawn. So it helps whoever looks before
+  pressing again, not a held key, and little where every key starts a long animation: in the shared pages, whose ring glides for 36
+  frames, one press in twenty still takes as long as before.
 - **Compose's lists only ask for a next row if the host's `PlatformContext` has a `prefetchScheduler`,** and only once they have been
   scrolled. The default one forgets every request, so without ours nothing fails, it is only slow.
 - **Frames that show nothing new:** in the shared pages a press draws about 36 frames, 20 of them without the focus ring's gliding; in
