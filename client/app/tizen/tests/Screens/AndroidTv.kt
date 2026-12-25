@@ -98,7 +98,8 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.back()
         tv.waitForNo("Scan to read it on TMDB")
         tv.waitFor("focus on the card") { "Noel Winter" in tv.focused() }
-        tv.goTo("Play", listOf(Key.DirectionUp))
+        // Trailer is right above the card, and Play beside it.
+        tv.goTo("Play", listOf(Key.DirectionUp, Key.DirectionLeft))
     }
     page(tv, "Android TV: the player opens, docks and comes back", null) {
         val player = tv.player
@@ -143,8 +144,10 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.back()
     }
     page(tv, "Android TV: Search finds something and opens it", null) {
-        rail(tv, "Search")
-        tv.waitFor("focus on the field") { tv.focused().startsWith("[") }
+        rail(tv, "Search", listOf(Key.DirectionDown, Key.DirectionRight))
+        tv.picture("a15-search-at-once")
+        check(tv.focused() !in SIDEBAR && tv.focused() != "nothing") { "The arrows after opening it lead to ${tv.focused()}" }
+        tv.goTo("[]", listOf(Key.DirectionUp))
         tv.picture("a15-search")
         tv.type("matrix")
         tv.waitForText("Results")
@@ -162,8 +165,19 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.press(Key.Enter)
         tv.waitForText("The profile with the star opens")
         tv.picture("a19-settings")
+        val first = tv.focused()
         for (i in 1..3) tv.press(Key.DirectionDown)
         tv.picture("a19-settings-down")
+        check(tv.focused() != first) { "Down stays on $first" }
+        tv.back()
+        tv.waitForText("Who’s watching?")
+        tv.waitFor("focus on the button") { "Settings" in tv.focused() }
+        tv.atOnce(listOf(Key.Enter, Key.DirectionDown, Key.DirectionDown, Key.DirectionDown))
+        tv.waitForText("The profile with the star opens")
+        tv.picture("a19-settings-at-once")
+        val soon = tv.focused()
+        tv.press(Key.DirectionDown)
+        check(soon !in SIDEBAR && tv.focused() != soon) { "Down after the first ones stays on $soon" }
         tv.back()
         tv.waitForText("Who’s watching?")
         tv.back()
@@ -175,15 +189,17 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
 /** On Home, to the first picture's button. */
 private fun toTop(tv: Tv) = tv.goTo("Explore", listOf(Key.DirectionUp))
 
-/** Opens a destination of the sidebar from a page without anything open over it. */
-private fun rail(tv: Tv, name: String) {
+private val SIDEBAR = listOf("Search", "Home", "Account")
+
+/** Opens a destination of the sidebar from a page without anything open over it, and presses [then] while it is still opening. */
+private fun rail(tv: Tv, name: String, then: List<Key> = emptyList()) {
     for (i in 0..11) {
-        if (tv.focused() in listOf("Search", "Home", "Account")) break
+        if (tv.focused() in SIDEBAR) break
         tv.press(if (tv.focused().startsWith("[")) Key.DirectionDown else Key.DirectionLeft)
         // On Home's first picture, Left turns the slides. Back leads to the sidebar.
         if ("Explore" in tv.focused()) tv.back()
     }
     for (i in 1..2) tv.press(Key.DirectionUp)
     tv.goTo(name, listOf(Key.DirectionDown))
-    tv.press(Key.Enter)
+    tv.atOnce(listOf(Key.Enter) + then)
 }
