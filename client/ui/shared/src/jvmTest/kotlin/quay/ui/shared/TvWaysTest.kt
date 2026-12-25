@@ -39,7 +39,7 @@ class TvWaysTest : TvAppTest() {
     fun `Down from Home's last row stays there`() = tvTest(WIDTH) { assertStaysInPage() }
 
     @Test
-    fun `Up and Down leave the search field when there is nothing else on the page`() {
+    fun `Down leaves the search field when there is nothing else on the page`() {
         val online = platform
         var answer: suspend () -> Unit = {}
         platform = object : QuayPlatformBridge by online {
@@ -55,21 +55,33 @@ class TvWaysTest : TvAppTest() {
             )
             for ((what, then) in answers) {
                 answer = then
-                for (key in listOf(Key.DirectionUp, Key.DirectionDown)) {
-                    openFromRail("Home")
-                    openFromRail("Search")
-                    waitUntil("the field has focus", TIMEOUT_MS) { inField() }
-                    onNode(hasSetTextAction()).performTextInput("zzzz")
-                    mainClock.advanceTimeBy(1_000)
-                    waitForIdle()
-                    press(Key.DirectionRight)
-                    press(Key.DirectionLeft)
-                    assertTrue(inField(), "$what: Left and Right move the cursor")
-                    press(key)
-                    assertTrue(focusedLabel() in Rail, "$what: $key leads to '${focusedLabel()}'")
-                }
+                openFromRail("Home")
+                openFromRail("Search")
+                waitUntil("the field has focus", TIMEOUT_MS) { inField() }
+                onNode(hasSetTextAction()).performTextInput("zzzz")
+                mainClock.advanceTimeBy(1_000)
+                waitForIdle()
+                press(Key.DirectionRight)
+                press(Key.DirectionLeft)
+                assertTrue(inField(), "$what: Left and Right move the cursor")
+                press(Key.DirectionUp)
+                assertTrue(inField(), "$what: all of the rail is further down than the field")
+                press(Key.DirectionDown)
+                assertTrue(focusedLabel() in Rail, "$what: Down leads to '${focusedLabel()}'")
             }
         }
+    }
+
+    @Test
+    fun `Down from the settings' last text field stays there`() = tvTest(WIDTH) {
+        openFromRail("Account")
+        waitUntil("Account is open", TIMEOUT_MS) { focusedLabel() !in Rail }
+        pressUntil(Key.DirectionUp, "Settings")
+        press(Key.Enter)
+        waitUntil("the settings are open", TIMEOUT_MS) { focusedLabel() !in setOf("Settings", "") }
+        pressUntil(Key.DirectionDown) { inField() }
+        assertStaysInPage()
+        assertTrue(inField(), "the last item is a text field")
     }
 
     @Test

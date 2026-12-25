@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -119,6 +122,33 @@ class TvRemoteScopeTest {
             assertEquals("Second", focusedDescription(), "the item let Down go, so focus moves")
             mainClock.advanceTimeBy(1_000)
             assertEquals(false, ringBesideFocus())
+        }
+
+    @Test
+    fun `a shared page inside pages of their own takes arrow keys while it is on its way in`() =
+        runDesktopComposeUiTest(480, 270) {
+            var settled by mutableStateOf(false)
+            setContent {
+                TvRemoteScope(TvRemote(), onExit = {}) {
+                    TvOwnPages {
+                        TvPageFocus(settled = settled, holdsFocus = true) {
+                            Column {
+                                Button(onClick = {}) { Text("Above") }
+                                Button(onClick = {}) { Text("Below") }
+                            }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+            press(Key.DirectionDown)
+            assertEquals("Above", focusedLabel(), "an arrow key leads in, although the page is not at rest")
+            press(Key.DirectionDown)
+            assertEquals("Below", focusedLabel())
+            settled = true
+            waitForIdle()
+            press(Key.DirectionUp)
+            assertEquals("Above", focusedLabel(), "and nothing changes once it is")
         }
 
     /** Whether the ring's line runs just left of the focused item. */
