@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """The same way through the TV app each time, and what every frame of it took. Needs a test build whose library measures itself (patch.py).
 
-  walk.py run <folder> <name> home [--switches 4]   from Home with the focus on the big picture's button: rows down, up, and along one. Stops on a card
+  walk.py run <folder> <name> home [--switches 4] [--downs 3]  from Home with the focus on the big picture's button: rows down, up, and along one.
+                                                    Stops on a card
   walk.py run <folder> <name> page [--switches 4]   opens that card's page (LOOK first: a card can also start a video), down, up, and Back
+  walk.py run <folder> <name> search [--switches 4] with the focus on the sidebar's Search (Left, then Up or Down: LOOK): opens it, down to its
+                                                    cards and on, up, and Back
   walk.py report <folder> [<name>...]               a table of what the runs took
-QUAY_PORT is where the test port is forwarded to (tv.py forward), else 18811. Switches: Timeline.cs and TvExperiment.kt.
+Only keys, so that it is the same for both kinds of pages (QuayTvScreens). QUAY_PORT is where the test port is forwarded to (tv.py forward), else
+18811. Switches: Timeline.cs and TvExperiment.kt.
 """
 import os
 import statistics
@@ -19,15 +23,19 @@ STEPS = {
     1: ("at rest, 3 s", None, 1, 3000),
     2: ("Home: 10 x Down", "Down", 10, 600),
     3: ("Home: 10 x Up", "Up", 10, 600),
-    4: ("Home: to a row", "Down", 2, 500),
+    4: ("Home: to a row", "Down", 3, 500), # --downs: in the shared pages a row's title takes the focus too
     5: ("Home: 15 x Right in a row", "Right", 15, 400),
     6: ("Home: Left held", "Left", 1, 0),
     8: ("a page opens", "Enter", 1, 2500),
     9: ("page: 10 x Down", "Down", 10, 500),
     10: ("page: 10 x Up", "Up", 10, 500),
     11: ("the page closes", "Back", 1, 2000),
+    12: ("Search opens", "Enter", 1, 2500),
+    14: ("Search: 7 x Down", "Down", 7, 500),
+    15: ("Search: 7 x Up", "Up", 7, 500),
+    16: ("Search closes", "Back", 1, 2000),
 }
-PARTS = {"home": (1, 2, 3, 4, 5), "page": (8, 9, 10, 11)}
+PARTS = {"home": (1, 2, 3, 4, 5), "page": (8, 9, 10, 11), "search": (12, 14, 15, 16)}
 FED, CAME, GOT, FRAME, MARK = 1, 2, 3, 4, 5
 PHASES = ("setup", "effects", "compose", "draw", "Skia", "submit", "picture")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -39,7 +47,7 @@ def ask(path, post=False, **query):
     return opener.open(request, timeout=30).read()
 
 
-def run(folder, name, part, switches):
+def run(folder, name, part, switches, downs):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{name}-{part}-machine.txt").write_bytes(ask("/machine"))
     print(ask("/trace", True, switches=switches | 1).decode())
@@ -47,6 +55,8 @@ def run(folder, name, part, switches):
     start = time.monotonic()
     for number in PARTS[part]:
         what, key, times, gap = STEPS[number]
+        if number == 4:
+            times = downs
         ask("/trace", True, mark=number)
         for _ in range(times):
             next_one = time.monotonic() + gap / 1000
@@ -144,13 +154,14 @@ def report(folder, names):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    flags = 0
-    if "--switches" in args:
-        i = args.index("--switches")
-        flags = int(args[i + 1])
-        del args[i:i + 2]
+    options = {"--switches": 0, "--downs": 3}
+    for option in options:
+        if option in args:
+            i = args.index(option)
+            options[option] = int(args[i + 1])
+            del args[i:i + 2]
     if len(args) == 4 and args[0] == "run" and args[3] in PARTS:
-        run(Path(args[1]), args[2], args[3], flags)
+        run(Path(args[1]), args[2], args[3], options["--switches"], options["--downs"])
     elif len(args) > 1 and args[0] == "report":
         report(Path(args[1]), args[2:])
     else:
