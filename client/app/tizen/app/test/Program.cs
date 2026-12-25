@@ -26,7 +26,7 @@ using static Screen;
 ///   walk       after sign-in, with a library that measures itself (app/trace): the walk of app/trace/walk.py, 60 frames a second, into
 ///              trace.txt. QUAY_SWITCHES as in TvExperiment.kt
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
-/// QuayTvScreens=android: the library was built with Android TV's own pages, where the remote takes other ways.
+/// QuayTvScreens=shared: the library was built with the shared pages instead of Android TV's own, and the remote takes other ways there.
 /// </summary>
 internal static class Program
 {
@@ -42,7 +42,7 @@ internal static class Program
     private static bool Older => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER"));
 
     /// <summary>Whether the library shows Android TV's own pages. An older version's doesn't have them.</summary>
-    private static bool AndroidTv => Environment.GetEnvironmentVariable("QuayTvScreens") == "android" && !Older;
+    private static bool AndroidTv => Environment.GetEnvironmentVariable("QuayTvScreens") != "shared" && !Older;
 
     private static int Main(string[] args)
     {
@@ -204,14 +204,24 @@ internal static class Program
     }
 
     /// <summary>
-    /// From Home, where the remote is on "Start watching": Account is beside it in the rail. The first Left goes to a button of the
-    /// title before, which can't be seen (docs/tizen-dotnet.md). On the page, the open profile has the focus.
+    /// From the top of Home, where the remote is on "Start watching": Back leads to Home in the rail, and Account is below Search there.
+    /// The versions up to 0.4.0 have Account beside "Start watching", and their first Left goes to a button of the title before, which
+    /// can't be seen (docs/tizen-dotnet.md). On the page, the open profile has the focus.
     /// </summary>
     private static void OpenAccount()
     {
-        // Android TV's first picture turns with Left. Back leads to the sidebar, where Account is below Home.
-        Press(AndroidTv ? RemoteKey.Back : RemoteKey.Left);
-        Press(AndroidTv ? RemoteKey.Down : RemoteKey.Left);
+        if (Older)
+        {
+            Press(RemoteKey.Left);
+            Press(RemoteKey.Left);
+        }
+        else
+        {
+            // Back leads to the menu, onto Home. Android TV has Account right below it, the shared rail one further.
+            Press(RemoteKey.Back);
+            Press(RemoteKey.Down);
+            if (!AndroidTv) Press(RemoteKey.Down);
+        }
         Press(RemoteKey.Enter);
         Rest();
     }
@@ -224,10 +234,10 @@ internal static class Program
         Rest(100);
     }
 
-    /// <summary>Android TV's Back leads to the sidebar first.</summary>
+    /// <summary>From the top of Home, Back leads to the menu first. The versions up to 0.4.0 leave the app at once.</summary>
     private static void LeaveHome()
     {
-        if (AndroidTv) Press(RemoteKey.Back);
+        if (!Older) Press(RemoteKey.Back);
         Check("the app is still there", !Host.Exited);
         Press(RemoteKey.Back);
     }
@@ -343,7 +353,7 @@ internal static class Program
     private static void Leave()
     {
         OpenFilm("leave", library: true);
-        Play("film.m3u8"); // 0.3.0 asks for neither surround sound nor one kind of picture.
+        Play("film.m3u8?surround=only&video=hevc");
         Plays(650);
         // It saves every ten seconds, and when the player closes.
         Check("the server gets how far it was watched", Wait(() => Uploaded(650)));

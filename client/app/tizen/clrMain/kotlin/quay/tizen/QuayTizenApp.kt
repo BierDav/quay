@@ -38,7 +38,7 @@ import quay.ui.shared.tv.TvPlayerDockHost
  *
  * @param onPages hears whose pages show, before they are drawn; null for the screens that sign in
  * @param androidTvScreens shows Android TV's own screens (ui/tv) instead of the shared ones in TV mode. The build decides
- * (`-p:QuayTvScreens=android`); the tests have both.
+ * (`-p:QuayTvScreens`); the tests have both.
  */
 @Composable
 fun QuayTizenApp(

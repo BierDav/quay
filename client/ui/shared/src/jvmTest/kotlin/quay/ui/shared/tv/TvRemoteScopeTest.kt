@@ -102,7 +102,10 @@ class TvRemoteScopeTest {
                             for (name in listOf("First", "Second")) {
                                 Box(
                                     Modifier.size(80.dp, 40.dp)
-                                        .onKeyEvent { if (it.type == KeyEventType.KeyDown) seen += it.key; claim }
+                                        .onKeyEvent {
+                                            if (it.type == KeyEventType.KeyDown) seen += it.key
+                                            claim
+                                        }
                                         .semantics { contentDescription = name }.focusable(),
                                 )
                             }

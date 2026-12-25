@@ -55,10 +55,10 @@ internal object TvNoFocusScroll : BringIntoViewSpec {
 /**
  * Runs [content] as a TV app driven by [remote]: the D-pad moves focus between whatever the screens make focusable,
  * a ring shows from across the room which item has it, and OK presses it. The remote's Back goes back one step
- * (closing the player, a page, then returning to Home) and calls [onExit] once there is nowhere left to go back to.
- * Something always holds focus, so the remote never presses keys into nothing: when the focused item goes away,
- * focus returns to the screen's first item. While not [active] (a player docked in a corner of the TV's pages, say),
- * it neither takes focus nor answers Back, and leaves both to the screens around it.
+ * (closing the player, a page, then returning to Home, to its top and to the rail) and calls [onExit] once there is
+ * nowhere left to go back to. Something always holds focus, so the remote never presses keys into nothing: when the
+ * focused item goes away, focus returns to the screen's first item. While not [active] (a player docked in a corner of
+ * the TV's pages, say), it neither takes focus nor answers Back, and leaves both to the screens around it.
  */
 @Composable
 fun TvRemoteScope(
@@ -117,6 +117,9 @@ internal class TvFocusHost {
 
     /** How many pages there are ([TvPageFocus]), the covered ones included. */
     var pages = 0
+
+    /** The rail beside the pages. */
+    val rail = TvRail()
 
     /** Gives focus back to the page on top; there while that page is at rest. */
     var restorePage: (() -> Boolean)? = null

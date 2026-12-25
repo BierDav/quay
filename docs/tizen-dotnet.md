@@ -109,7 +109,7 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
     It closes the player, then a page, then returns Home; at the root it calls `onExit`, which runs the host's
     `exitApp`.
   - Media keys become `RemoteMediaKey`s. The D-pad and OK reach Compose as ordinary key events.
-  - This is for the shared pages. The app can show [Android TV's own screens](#android-tvs-screens) instead.
+  - This is for the shared pages. The app shows [Android TV's own screens](#android-tvs-screens) unless the build asks for these.
 - **Build.** The project is a `DotKt.Sdk.Mpp` `.ktproj` that reads Quay's `commonMain` sources in place and
   compiles them in one kotc call:
   - Each module's `src/commonMain/kotlin/**/*.kt` goes into `DotKtCommon`, which becomes `-Xcommon-sources`.
@@ -130,8 +130,8 @@ The app has two sets of pages, and the build chooses the one it shows; both are 
 
 | `-p:QuayTvScreens=` | Pages | Width | Focus |
 |---|---|---|---|
-| `shared` (default) | the desktop's (`ui/shared`) in TV mode | 1280 dp | `TvRemoteScope` moves it, draws the ring and scrolls |
-| `android` | Android TV's own (`ui/tv`) | 960 dp, as on Android TV | the pages', as on Android TV |
+| `android` (default) | Android TV's own (`ui/tv`) | 960 dp, as on Android TV | the pages', as on Android TV |
+| `shared` | the desktop's (`ui/shared`) in TV mode | 1280 dp | `TvRemoteScope` moves it, draws the ring and scrolls |
 
 The property also works as an environment variable, and `tizen-app.yml` asks for it when it is started by hand.
 
@@ -142,12 +142,21 @@ The property also works as an environment variable, and `tizen-app.yml` asks for
   default arguments in the assembly that calls, where the library's internal ones can't be reached (tmyt/dotkt#2723).
 - **`TvOwnPages`** (ui/shared) switches off what `TvRemoteScope` does for the shared pages: a key comes to what has focus first, there is no
   ring and no scrolling of its own. Only the remote's Back and the player's controls stay as they are.
-- **`eng/adapt-sources.py`** changes two things in the TV build's copy: one line for a DotKt bug, and the text that tells people without a
-  server's address to fill in the sign-in page with the remote.
+- **`eng/adapt-sources.py`** changes three things in the TV build's copy: one line for a DotKt bug, the text that tells people without a
+  server's address to fill in the sign-in page with the remote, and where the address is typed. The field has "https://" in it and Compose
+  starts with the cursor before that, so a typed address came first. On Android TV it still does.
 
-What the shared pages have and Android TV's don't: the watchlist, like and dislike, and marking as watched on a title's page, a page for each
-row of the feed, and translations of several texts (they are English in `ui/tv`). What Android TV has and a Samsung TV doesn't: trailers inside Quay (they open in the TV's
-browser), and films that play in Home's first picture.
+What the shared pages have and Android TV's don't:
+
+- on a title's page the watchlist, like and dislike, marking as watched, the ratings and the age limit;
+- on Home the button that plays the first picture's title at once, its ratings, and a page for each row of the feed;
+- translations of several texts, which are English in `ui/tv`.
+
+What Android TV has and a Samsung TV doesn't: trailers inside Quay (they open in the TV's browser), and films that play in Home's first
+picture, which stays a still one.
+
+Two things look like faults of the port and are the same on Android TV: when the player closes or docks over Home, the focus is on the
+sidebar, and Back from Settings leads to the open profile, not to the button that opened them.
 
 ## Dependency matrix
 
@@ -228,13 +237,9 @@ upstream's library beside the program (`eng/PowerSyncCore.targets`). In a native
 - The core and the SDK are under the Apache License 2.0 (core: "Copyright 2023 Journey Mobile, Inc."). The TPK has the core's licence
   and notice in `res/powersync-license.txt`.
 
-**An update keeps the database of 0.3.0 and later,** which SQLDelight made: Room adds its tables beside PowerSync's. `tizen-app.yml` tests
-that with the published 0.3.0. It syncs a library, plays a film while the server refuses what it uploads, and ends. Then this version starts
-without the server, `app/test/compare-databases.py` compares every table row by row, and with the server back it uploads what waited.
-
-**Only 0.2.0's database is replaced.** Before the sync, this app kept plain tables in the same file, which PowerSync can't take
-over. Such a file is deleted and a new one made when it opens. Progress saved only there is lost; no such build could play anything. The
-sign-in and the profiles are in other files and stay, which `tizen-app.yml` tests as well.
+**An update keeps the database of 0.4.0 and later,** the first version with Room. `tizen-app.yml` tests that with the published 0.4.0. It
+syncs a library, plays a film while the server refuses what it uploads, and ends. Then this version starts without the server,
+`app/test/compare-databases.py` compares every table row by row, and with the server back it uploads what waited.
 
 Two others were considered. PowerSync's .NET SDK uses Newtonsoft.Json and reflection throughout, and NativeAOT removes what only
 reflection reaches. A client of our own on the core would repeat what the Kotlin SDK does.
@@ -607,7 +612,7 @@ shared code:
 client/app/tizen/
   Quay.Tizen.ktproj        DotKt.Sdk.Mpp; Quay's commonMain + generated sources + clrMain.
                            -p:QuayModules=data builds core/api and core/data only, core adds core/telemetry, core/player and core/ui
-                           -p:QuayTvScreens=android shows Android TV's own screens
+                           -p:QuayTvScreens=shared shows the desktop's pages in TV mode instead of Android TV's own
   Directory.Build.props    versions, and the ports Quay needs (QuayClrPackage)
   global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins: the patched DotKt, from eng/fetch-ports.py --sdk
   NuGet.config             artifacts/feed (the patched DotKt and the ports from the forks), dotkt.utatane.dev, nuget.org
