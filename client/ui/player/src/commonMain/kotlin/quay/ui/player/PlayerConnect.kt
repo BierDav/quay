@@ -18,7 +18,8 @@ class PlayerConnect(
     store: ConnectDeviceStore = InMemoryConnectDeviceStore(),
 ) {
     val receiver = ConnectPlayerReceiver(open = platform::play)
-    val connect = QuayConnect(identity, ApiConnectServer(platform), scope, alwaysPlayHere = alwaysPlayHere, store = store)
+    val connect =
+        QuayConnect(identity, ApiConnectServer(platform), scope, alwaysPlayHere = alwaysPlayHere, store = store)
     val host = ConnectHost(connect)
 
     init {
