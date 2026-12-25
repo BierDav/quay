@@ -27,6 +27,10 @@ internal class FakePlayer : SceneHost {
         private set
     var positionMs = 0L
         private set
+    var openPosition = 0L
+        private set
+    var openHeaders: String? = null
+        private set
     var playing = false
         private set
 
@@ -49,6 +53,8 @@ internal class FakePlayer : SceneHost {
         this.command = command.commandId
         when (command.type) {
             1 -> {
+                openPosition = command.positionMs
+                openHeaders = command.headers
                 asked += "open ${command.url}"
                 request = command.requestId
                 positionMs = command.positionMs
