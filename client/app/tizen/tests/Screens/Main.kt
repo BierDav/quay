@@ -286,8 +286,8 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
     }
 
     /**
-     * Opens a page from the rail, whatever has the focus. It comes from another page: opening the one that shows leaves the focus
-     * on the rail, and from there Right doesn't lead into Home, because its first picture runs under the rail (on the JVM too).
+     * Opens a page from the rail, whatever has the focus. It comes from another page: OK on the one that shows leads back to where
+     * the remote was on it, not to where it starts.
      * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
