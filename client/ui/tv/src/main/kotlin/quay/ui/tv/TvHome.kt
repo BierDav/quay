@@ -1,17 +1,13 @@
 package quay.ui.tv
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,7 +35,6 @@ import quay.ui.shared.home.HomeLibrary
 import quay.ui.shared.home.at
 import quay.ui.shared.home.loadingFirstPage
 import quay.ui.shared.restore.PageItemKeys
-import quay.ui.shared.restore.pageItems
 import quay.ui.shared.restore.rememberPageListState
 import quay.ui.shared.screens.ContinueWatchingItem
 import quay.ui.shared.screens.HomeFeedState
@@ -112,25 +107,18 @@ internal fun TvHomeScreen(
             runCatching { platform.withApi { it.videos.startPlayback(videoId).body().streamUrl } }.getOrNull()
         },
     )
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = TvSafeVertical),
-    ) {
-        pageItems(itemKeys) {
-            item(key = HOME_HERO_KEY) {
-                TvHomeHeader(
-                    heroes = feed.heroes,
-                    loading = feed.heroesLoading,
-                    focus = focus,
-                    listState = listState,
-                    callbacks = callbacks,
-                )
-            }
-            homeRows(library, continueWatching, watchlisted, session.store, language, focus, callbacks)
-            feedRows(feed, focus, callbacks)
+    TvRowPage(focus, itemKeys, listState, modifier) {
+        item(key = HOME_HERO_KEY) {
+            TvHomeHeader(
+                heroes = feed.heroes,
+                loading = feed.heroesLoading,
+                focus = focus,
+                listState = listState,
+                callbacks = callbacks,
+            )
         }
+        homeRows(library, continueWatching, watchlisted, session.store, language, focus, callbacks)
+        feedRows(feed, focus, callbacks)
     }
 }
 
