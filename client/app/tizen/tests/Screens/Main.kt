@@ -54,7 +54,7 @@ import quay.tizen.auth.TizenAuthState
 /** Of the pictures; smaller under QEMU, where drawing is slow. */
 private var height = 1080
 private val width get() = height * 16 / 9
-private const val FRAME_MS = 16
+internal const val FRAME_MS = 16
 private val RAIL = listOf("Home", "Search", "Account")
 private const val PATIENCE_MS = 10_000
 
@@ -128,8 +128,8 @@ private class SlowAddress(dir: String) : ServerAddress(dir, "") {
     }
 }
 
-/** One run of the app on a TV whose data folder is [dir], with the server's [address]. */
-private class Tv(address: ServerAddress, dir: String, private val pictures: String) {
+/** One run of the app on a TV whose data folder is [dir], with the server's [address] and, if [android], Android TV's screens. */
+internal class Tv(address: ServerAddress, dir: String, private val pictures: String, android: Boolean) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val profiles = ActiveProfileHost()
     private val work = Work()
@@ -156,7 +156,7 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         TvPlayers.attach(player)
         host.setContent {
             ReportFailure { failure = it }
-            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope)
+            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, androidTvScreens = android)
         }
     }
 
@@ -203,9 +203,10 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
         return icons
     }
 
-    /** The texts of the element the remote is on, and the names of its icons. */
+    /** The texts of the element the remote is on, and the names of its icons. An Android TV card's are under its frame, which has the focus. */
     fun focused(): String {
-        val node = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true } ?: return "nothing"
+        val all = nodes()
+        val node = all.lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true } ?: return "nothing"
         val texts = ArrayList<String>()
         fun add(part: SemanticsNode) {
             for (text in part.config.getOrNull(SemanticsProperties.Text) ?: emptyList()) texts.add(text.text)
@@ -215,6 +216,12 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
             for (child in part.children) add(child)
         }
         add(node)
+        if (texts.isEmpty()) {
+            val frame = node.boundsInRoot
+            // It has grown a little.
+            all.filter { it.boundsInRoot.top in frame.bottom - 12..frame.bottom + 70 && it.boundsInRoot.left in frame.left - 2..frame.left + 12 }
+                .forEach { for (text in it.config.getOrNull(SemanticsProperties.Text) ?: emptyList()) texts.add(text.text) }
+        }
         return if (texts.isEmpty()) "something at ${node.boundsInRoot}" else texts.joinToString(" ")
     }
 
@@ -351,11 +358,11 @@ internal fun screen(name: String, body: () -> Unit) {
     }
 }
 
-private fun withTv(builtIn: String, dir: String, pictures: String, body: (Tv) -> Unit) =
-    withTv(ServerAddress(dir, builtIn), dir, pictures, body)
+internal fun withTv(builtIn: String, dir: String, pictures: String, android: Boolean = false, body: (Tv) -> Unit) =
+    withTv(ServerAddress(dir, builtIn), dir, pictures, android, body)
 
-private fun withTv(address: ServerAddress, dir: String, pictures: String, body: (Tv) -> Unit) {
-    val tv = Tv(address, dir, pictures)
+private fun withTv(address: ServerAddress, dir: String, pictures: String, android: Boolean = false, body: (Tv) -> Unit) {
+    val tv = Tv(address, dir, pictures, android)
     try {
         body(tv)
     } finally {
@@ -367,7 +374,7 @@ internal fun expect(expected: Any?, actual: Any?, what: String) =
     check(expected == actual) { "$what: expected $expected, was $actual" }
 
 /** A page of Quay, reached with the remote from the rail. When something is missing, the picture shows what was there. */
-private fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen(name) {
+internal fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = screen(name) {
     try {
         if (rail != null) tv.open(rail)
         body()
@@ -728,7 +735,7 @@ private fun surround() {
 }
 
 /** Artwork comes from [server] instead of TMDB, which the tests must never ask. The parts are those of TizenImages.kt. */
-private fun artworkFrom(server: String) {
+internal fun artworkFrom(server: String) {
     val redirect = object : Interceptor {
         override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
             val url = chain.request.data.toString()
@@ -747,7 +754,7 @@ private fun artworkFrom(server: String) {
 }
 
 /** Red, green and blue from left to right, darker towards the bottom: shows a swapped colour or a stretched picture. */
-private fun testPicture(): UByteArray {
+internal fun testPicture(): UByteArray {
     val surface = Surface.makeRasterN32Premul(600, 900)
     val paint = Paint()
     for ((column, color) in listOf(0xE05040, 0x40A060, 0x4060D0).withIndex()) {
@@ -776,6 +783,10 @@ fun main(args: Array<String>) {
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
 
     homesLibrary()
+    if (args.size > 2 && args[2] == "android") {
+        androidTv(pictures, server, sync)
+        end()
+    }
     if (args.size > 2 && args[2] == "errors") {
         failures(pictures)
         end()

@@ -15,6 +15,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
@@ -76,6 +80,45 @@ class TvRemoteScopeTest {
             press(Key.DirectionDown)
             assertEquals("Own", focusedDescription())
             waitUntil(timeoutMillis = 5_000) { !ringBesideFocus() }
+        }
+
+    @Test
+    fun `pages of their own get the keys first, keep focus where they put it, and have no ring`() =
+        runDesktopComposeUiTest(480, 270) {
+            val seen = mutableListOf<Key>()
+            var claim = true
+            setContent {
+                TvRemoteScope(TvRemote(), onExit = {}) {
+                    TvOwnPages {
+                        assertEquals(false, LocalTvMode.current)
+                        assertEquals(null, LocalTvRemote.current)
+                        Column(
+                            Modifier.fillMaxSize().background(Color.Black).padding(40.dp),
+                            verticalArrangement = Arrangement.spacedBy(40.dp),
+                        ) {
+                            for (name in listOf("First", "Second")) {
+                                Box(
+                                    Modifier.size(80.dp, 40.dp)
+                                        .onKeyEvent { if (it.type == KeyEventType.KeyDown) seen += it.key; claim }
+                                        .semantics { contentDescription = name }.focusable(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            mainClock.advanceTimeBy(1_000)
+            assertEquals("", focusedDescription(), "nothing takes focus by itself")
+            press(Key.DirectionDown)
+            assertEquals("First", focusedDescription(), "an arrow key leads in")
+            press(Key.DirectionDown)
+            assertEquals(listOf(Key.DirectionDown), seen.toList())
+            assertEquals("First", focusedDescription(), "the item took Down, so focus stays")
+            claim = false
+            press(Key.DirectionDown)
+            assertEquals("Second", focusedDescription(), "the item let Down go, so focus moves")
+            mainClock.advanceTimeBy(1_000)
+            assertEquals(false, ringBesideFocus())
         }
 
     /** Whether the ring's line runs just left of the focused item. */

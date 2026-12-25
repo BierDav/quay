@@ -34,6 +34,7 @@
     <_QuayAdapted Include="artifacts/adapted/shared/**/*.kt" />
     <_QuayAdapted Remove="artifacts/adapted/shared/core/data/**" />
     <_QuayAdapted Condition="'$(QuayModules)' != 'all'" Remove="artifacts/adapted/shared/ui/**" />
+    <_QuayAdapted Remove="artifacts/adapted/shared/ui/tv/**" />
     <_QuayAdapted Condition="'$(QuayModules)' == 'data'" Remove="artifacts/adapted/shared/core/player/**" />
     <DotKtCommon Remove="@(_QuayAdapted->'$(QuayClientDir)%(RecursiveDir)%(Filename)%(Extension)')" />
     <DotKtCommon Include="@(_QuayAdapted)" />
@@ -44,6 +45,11 @@
     <KotlinCompile Condition="'$(QuayModules)' != 'all'" Include="clrMain/kotlin/quay/data/**/*.kt;clrMain/kotlin/quay/tizen/auth/**/*.kt;clrMain/kotlin/quay/tizen/telemetry/**/*.kt" />
     <KotlinCompile Condition="'$(QuayModules)' == 'core'" Include="clrMain/kotlin/quay/player/**/*.kt;clrMain/kotlin/quay/ui/i18n/**/*.kt" />
     <KotlinCompile Include="@(DotKtCommon)" />
+    <!-- Android TV's own screens, as its app compiles them. Not common: what they take from Android is clrLib/TvMaterial and clrMain/kotlin/androidx here. -->
+    <KotlinCompile Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)ui/tv/src/main/kotlin/**/*.kt" />
+    <_QuayTvAdapted Condition="'$(QuayModules)' == 'all'" Include="artifacts/adapted/shared/ui/tv/**/*.kt" />
+    <KotlinCompile Remove="@(_QuayTvAdapted->'$(QuayClientDir)ui/tv/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <KotlinCompile Include="@(_QuayTvAdapted)" />
     <!-- The JVM's resource collectors are plain Kotlin: they serve as the CLR actuals. -->
     <KotlinCompile Condition="'$(QuayModules)' != 'data'"
                    Include="$(QuayClientDir)core/ui/build/generated/compose/resourceGenerator/kotlin/jvmMain*/**/*.kt" />
@@ -55,6 +61,7 @@
   </ItemGroup>
 
   <Import Project="eng/QuayData.targets" />
+  <Import Project="clrLib/TvMaterial/TvMaterial.targets" Condition="'$(QuayModules)' == 'all'" />
 
   <ItemGroup>
     <ProjectReference Condition="'$(QuayModules)' == 'all'" Include="clrLib/DateTime/DateTime.ktproj" />
@@ -83,6 +90,24 @@
                       Lines="package quay.tizen.auth;;/** The build's quayServerUrl, or empty. */;const val BUILT_IN_SERVER: String = &quot;$(quayServerUrl.TrimEnd('/'))&quot;" />
     <ItemGroup>
       <KotlinCompile Include="$(_BuiltInServerFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- QuayTvScreens=android shows Android TV's own screens (ui/tv), shared the desktop's pages in TV mode. Both are compiled. -->
+  <PropertyGroup>
+    <QuayTvScreens Condition="'$(QuayTvScreens)' == ''">shared</QuayTvScreens>
+  </PropertyGroup>
+  <Target Name="WriteTvScreens" BeforeTargets="DotKtComputeCompileOptions" DependsOnTargets="PrepareForBuild" Condition="'$(QuayModules)' == 'all'">
+    <Error Condition="'$(QuayTvScreens)' != 'android' and '$(QuayTvScreens)' != 'shared'" Text="QuayTvScreens must be android or shared." />
+    <PropertyGroup>
+      <_TvScreensFile>$(IntermediateOutputPath)TvScreens.kt</_TvScreensFile>
+      <_AndroidTvScreens>false</_AndroidTvScreens>
+      <_AndroidTvScreens Condition="'$(QuayTvScreens)' == 'android'">true</_AndroidTvScreens>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_TvScreensFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="package quay.tizen;;/** The build's QuayTvScreens. */;const val ANDROID_TV_SCREENS: Boolean = $(_AndroidTvScreens)" />
+    <ItemGroup>
+      <KotlinCompile Include="$(_TvScreensFile)" />
     </ItemGroup>
   </Target>
 </Project>

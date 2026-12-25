@@ -6,6 +6,11 @@ name: Tizen TV app
 
 on:
   workflow_dispatch:
+    inputs:
+      screens:
+        description: Whose pages the app shows (QuayTvScreens)
+        type: choice
+        options: [shared, android]
   push:
     branches: [t3/tizen-dotnet]
     paths:
@@ -13,10 +18,11 @@ on:
       - "client/core/*/src/commonMain/**"
       - "client/core/*/src/nonWebMain/**"
       - "client/ui/*/src/commonMain/**"
+      - "client/ui/tv/src/main/**"
       - ".github/workflows/tizen-app.yml"
 
 concurrency:
-  group: tizen-app-${{ github.ref }}
+  group: tizen-app-${{ github.ref }}-${{ inputs.screens || 'shared' }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +34,8 @@ env:
   # As in eng/NativeAotVersion.targets of BierDav/dotktx.compose.tizen, whose release has the static libraries for the TV.
   DOTNET_AOT: 11.0.1
   GH_TOKEN: ${{ github.token }}
+  # Android TV's own screens, or the desktop's in TV mode: Quay.Tizen.ktproj. Both are in the app and tested; this is what it shows.
+  QuayTvScreens: ${{ inputs.screens || 'shared' }}
 
 defaults:
   run:
@@ -193,6 +201,11 @@ jobs:
           python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 /tmp/tizen9 libopenssl3 # the app brings its own
           chmod +x qemu-arm && mkdir pictures
           timeout 3000 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures 540
+      - name: Test Android TV's own screens
+        if: always()
+        run: |
+          mkdir -p pictures/android-tv
+          timeout 1500 ./qemu-arm -L /tmp/tizen9 -E LD_LIBRARY_PATH=$PWD/screens screens/ScreensAot pictures/android-tv 540 android
       - name: Test the fonts again with Tizen's own
         # Until here there is no font but Quay's.
         if: always()
