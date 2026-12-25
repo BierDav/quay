@@ -477,10 +477,12 @@ internal static class Program
             }
         }
         Step(1, null, 1, 3000);
-        Step(2, RemoteKey.Down, 10, 600);
+        // As walk.py: a row's title takes the focus only in the shared pages.
+        var perRow = AndroidTv ? 1 : 2;
+        Step(2, RemoteKey.Down, 10 * perRow, 600);
         See("walk-1-down");
-        Step(3, RemoteKey.Up, 10, 600);
-        Step(4, RemoteKey.Down, 2, 500); // this Home has no "Continue watching"
+        Step(3, RemoteKey.Up, 10 * perRow, 600);
+        Step(4, RemoteKey.Down, perRow, 500); // this Home has no "Continue watching"
         Step(5, RemoteKey.Right, 15, 400);
         See("walk-2-right");
         Step(8, RemoteKey.Enter, 1, 2500);
