@@ -257,6 +257,18 @@ internal fun syncTests() {
                     runBlocking {
                         until("a pause in the stream") { delay(300.milliseconds); (sync.SentBytes == sent).also { sent = sync.SentBytes } }
                     }
+                    println("TMP sent $sent of $total; ${sync.Kernel()}")
+                    runBlocking {
+                        var before = ""
+                        for (i in 1..14) {
+                            delay(700.milliseconds)
+                            val now = "${sync.SentBytes} ${sync.Kernel()}"
+                            val same = now.substringBefore(", managed") == before.substringBefore(", managed")
+                            before = now
+                            if (same) break
+                        }
+                        println("TMP settled $before")
+                    }
                     assertEquals(true, sent < total / 2, "$sent of $total bytes left the service")
                 }
                 until("everything") { db.count("people") == 160L }

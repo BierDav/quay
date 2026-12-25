@@ -9,6 +9,7 @@ namespace Quay.FakeSync;
 /// </summary>
 sealed class Network : IDisposable
 {
+    public static long ToClient;
     readonly object gate = new();
     readonly HashSet<Socket> sockets = [];
     readonly IPEndPoint service;
@@ -98,6 +99,7 @@ sealed class Network : IDisposable
         {
             while (silent) await Task.Delay(20);
             await to.SendAsync(buffer.AsMemory(0, count));
+            if (to.LocalEndPoint is IPEndPoint l && l.Port == port) Interlocked.Add(ref ToClient, count);
         }
     }
 
