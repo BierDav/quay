@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Quay.Tizen.ktproj" />
+    <ProjectReference Include="../../clrLib/Schmaeh/Schmaeh.ktproj" />
     <ProjectReference Include="../../app/scene/QuayScene.ktproj" />
     <ProjectReference Include="../Api/FakeServer/FakeServer.csproj" />
     <ProjectReference Include="../../clrLib/tests/FakeSync/FakeSync.csproj" />

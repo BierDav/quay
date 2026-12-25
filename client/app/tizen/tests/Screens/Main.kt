@@ -28,6 +28,7 @@ import dotktx.compose.tizen.player.ERROR_NETWORK
 import dotktx.compose.tizen.player.ERROR_UNKNOWN
 import dotktx.compose.tizen.player.TvPlayers
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +51,9 @@ import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
+import quay.ui.i18n.FileLanguageStore
+import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.TvTranslations
 
 /** Of the pictures; smaller under QEMU, where drawing is slow. */
 private var height = 1080
@@ -129,7 +133,7 @@ private class SlowAddress(dir: String) : ServerAddress(dir, "") {
 }
 
 /** One run of the app on a TV whose data folder is [dir], with the server's [address] and, if [android], Android TV's screens. */
-internal class Tv(address: ServerAddress, dir: String, private val pictures: String, android: Boolean) {
+internal class Tv(address: ServerAddress, dir: String, private val pictures: String, android: Boolean, schmaeh: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val profiles = ActiveProfileHost()
     private val work = Work()
@@ -149,6 +153,8 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
 
     val opened = ArrayList<String>()
     val auth = TizenAuth(profiles, QuayConnectionFactory(dir), ProfileStore(dir), address, "Wohnzimmer")
+    val language = LanguageSettings(FileLanguageStore(dir, scope))
+    private val translations = TvTranslations(Path.Combine(dir, "translations"), scope, schmaeh, checkEvery = 200.milliseconds, retryEvery = 200.milliseconds)
     private val tizen = QuayTizenRemote({ left = true }, { opened.add(it) })
     private val host = ClrComposeHost({ work.post(it) }, width, height, 1f, platform) { changed = true }
 
@@ -156,7 +162,7 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
         TvPlayers.attach(player)
         host.setContent {
             ReportFailure { failure = it }
-            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, androidTvScreens = android)
+            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, language, translations, androidTvScreens = android)
         }
     }
 
@@ -367,11 +373,24 @@ internal fun screen(name: String, body: () -> Unit) {
     }
 }
 
-internal fun withTv(builtIn: String, dir: String, pictures: String, android: Boolean = false, body: (Tv) -> Unit) =
-    withTv(ServerAddress(dir, builtIn), dir, pictures, android, body)
+internal fun withTv(
+    builtIn: String,
+    dir: String,
+    pictures: String,
+    android: Boolean = false,
+    schmaeh: String = NO_SCHMAEH,
+    body: (Tv) -> Unit,
+) = withTv(ServerAddress(dir, builtIn), dir, pictures, android, schmaeh, body)
 
-private fun withTv(address: ServerAddress, dir: String, pictures: String, android: Boolean = false, body: (Tv) -> Unit) {
-    val tv = Tv(address, dir, pictures, android)
+private fun withTv(
+    address: ServerAddress,
+    dir: String,
+    pictures: String,
+    android: Boolean = false,
+    schmaeh: String = NO_SCHMAEH,
+    body: (Tv) -> Unit,
+) {
+    val tv = Tv(address, dir, pictures, android, schmaeh)
     try {
         body(tv)
     } finally {
@@ -803,6 +822,10 @@ fun main(args: Array<String>) {
         androidTv(pictures, server, sync)
         end()
     }
+    if (args.size > 2 && args[2] == "translations") {
+        translations(pictures, server)
+        end()
+    }
     if (args.size > 2 && args[2] == "errors") {
         failures(pictures)
         end()
@@ -896,12 +919,13 @@ fun main(args: Array<String>) {
     server.Picture = testPicture()
     artworkFrom(server.Url + "/images")
     withTv(server.Url, data, pictures) { tv -> pages(tv, sync, server) }
-    server.Dispose()
-    sync.Dispose()
     if (args.size < 3) {
         failures(pictures)
+        translations(pictures, server)
         fonts(pictures)
     }
+    server.Dispose()
+    sync.Dispose()
     end()
 }
 

@@ -1,6 +1,7 @@
 package quay.tizen
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,9 +15,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
-import quay.ui.i18n.InMemoryLanguageStore
 import quay.ui.i18n.LanguageSettings
+import quay.ui.i18n.LocalTvTranslations
 import quay.ui.i18n.LocalizedQuayTheme
+import quay.ui.i18n.TvTranslations
 import quay.ui.shared.IoDispatcher
 import quay.ui.shared.QuayApp
 import quay.ui.shared.QuaySession
@@ -36,6 +38,7 @@ import quay.ui.shared.tv.TvPlayerDockHost
  * The root the Tizen host composes into its window: signing in, picking a profile, and Quay's pages. [scope] outlives the
  * screens and runs off the thread that draws, which must not wait for files or the network.
  *
+ * @param language the language chosen on this TV, and [translations] what the texts are in it
  * @param onPages hears whose pages show, before they are drawn; null for the screens that sign in
  * @param androidTvScreens shows Android TV's own screens (ui/tv) instead of the shared ones in TV mode. The build decides
  * (`-p:QuayTvScreens`); the tests have both.
@@ -46,33 +49,35 @@ fun QuayTizenApp(
     auth: TizenAuth,
     uiStates: UiStateStorage,
     scope: CoroutineScope,
+    language: LanguageSettings,
+    translations: TvTranslations,
     onPages: (profile: String?) -> Unit = {},
     androidTvScreens: Boolean = ANDROID_TV_SCREENS,
 ) {
     remember { followSceneWithMain() } // before anything asks for Dispatchers.Main
-    // TODO(quay-integration): keep the choice in Tizen's Preference store instead of memory.
-    val languageSettings = remember { LanguageSettings(InMemoryLanguageStore()) }
     val pairings = remember(scope) { TvPairingRunner(scope) }
     val profileActions = remember(auth, scope) { auth.actions(scope) }
     LaunchedEffect(auth) { withContext(IoDispatcher) { auth.start() } }
     LaunchedEffect(auth) { withContext(IoDispatcher) { auth.keepAvatars() } }
     val authState by auth.state.collectAsStateWithLifecycle()
-    LocalizedQuayTheme(languageSettings) {
-        TvHost(tizen, if (androidTvScreens) ANDROID_TV_WIDTH_DP else TV_WIDTH_DP) {
-            TellWhosePages((authState as? TizenAuthState.SignedIn)?.store?.profileId?.value, onPages)
-            if (androidTvScreens) {
-                AndroidTvScreens(tizen, auth, authState, uiStates, pairings, profileActions, scope)
-                return@TvHost
-            }
-            // Signing in has two pages, and the one with the address disables all it has while it saves: that loses the focus.
-            FocusEachScreen(authState as? TizenAuthState.SignedOut ?: authState::class)
-            when (val state = authState) {
-                TizenAuthState.Starting -> SharedLoadingScreen()
-                is TizenAuthState.ChoosingProfile -> ProfileGate(DeviceProfiles(state.profiles, profileActions), state.error)
-                is TizenAuthState.SignedOut ->
-                    TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
+    CompositionLocalProvider(LocalTvTranslations provides translations) {
+        LocalizedQuayTheme(language) {
+            TvHost(tizen, if (androidTvScreens) ANDROID_TV_WIDTH_DP else TV_WIDTH_DP) {
+                TellWhosePages((authState as? TizenAuthState.SignedIn)?.store?.profileId?.value, onPages)
+                if (androidTvScreens) {
+                    AndroidTvScreens(tizen, auth, authState, uiStates, pairings, profileActions, scope)
+                    return@TvHost
+                }
+                // Signing in has two pages, and the one with the address disables all it has while it saves: that loses the focus.
+                FocusEachScreen(authState as? TizenAuthState.SignedOut ?: authState::class)
+                when (val state = authState) {
+                    TizenAuthState.Starting -> SharedLoadingScreen()
+                    is TizenAuthState.ChoosingProfile -> ProfileGate(DeviceProfiles(state.profiles, profileActions), state.error)
+                    is TizenAuthState.SignedOut ->
+                        TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
 
-                is TizenAuthState.SignedIn -> Pages(tizen, auth, state, uiStates, profileActions, scope)
+                    is TizenAuthState.SignedIn -> Pages(tizen, auth, state, uiStates, profileActions, scope)
+                }
             }
         }
     }

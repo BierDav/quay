@@ -19,6 +19,8 @@ else
   # The TV's .NET, if it is there.
   run() { DOTNET_ROLL_FORWARD=${QUAY_ROLL_FORWARD:-LatestPatch} timeout 300 dotnet "$programs/test/QuaySceneTest.dll" "$lib/libtvscene.so" "$@"; }
 fi
+# Not the real Schmäh: tests/Screens has the translations.
+export QUAY_TRANSLATIONS_URL=http://127.0.0.1:1
 mkdir "$work/server"
 dotnet "$programs/server/QuayTestServer.dll" "$work/server" > "$work/server.txt" 2>&1 &
 trap 'touch "$work/server/stop"; wait' EXIT
