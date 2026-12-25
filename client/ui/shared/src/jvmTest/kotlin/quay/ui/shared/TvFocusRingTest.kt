@@ -39,6 +39,24 @@ class TvFocusRingTest {
     }
 
     @Test
+    fun `a key asks for no frame while what it moves to shows focus itself`() = runTest {
+        val pages = TvFocusHost()
+        val frames = follow(pages)
+        pages.menus(+1)
+        advanceTimeBy(5_000)
+        val before = frames.asked
+        repeat(PRESSES) {
+            pages.onOwnFocusChanged?.invoke() // wakes the ring as a key does
+            advanceTimeBy(5 * SLOW_FRAME_MS)
+        }
+        assertEquals(before, frames.asked, "frames for a ring that can't show")
+
+        pages.menus(-1)
+        advanceTimeBy(5 * SLOW_FRAME_MS)
+        assertTrue(frames.asked > before, "it looks again once the ring is needed")
+    }
+
+    @Test
     fun `an open menu leaves a slow TV pauses`() = runTest {
         val page = TvFocusHost()
         val ofPage = follow(page)
@@ -86,5 +104,6 @@ class TvFocusRingTest {
         const val SLOW_FRAME_MS = 100L
         const val SETTLED = 6
         const val CHECKS = 200
+        const val PRESSES = 10
     }
 }
