@@ -2,10 +2,12 @@ package quay.ui.shared
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import com.powersync.DatabaseDriverFactory
@@ -95,29 +98,40 @@ abstract class TvAppTest {
 
     /**
      * The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. [uiState] is from the last run, whose
-     * page can begin [at] another item.
+     * page can begin [at] another item. The app is laid out as on the TV; [density] gives it that many pixels for each
+     * dp, and with [motion] pages move.
      */
     internal fun tvTest(
         width: Int,
         profiles: DeviceProfiles? = null,
         uiState: UiStateKeeper? = null,
         at: String = "Continue watching",
+        density: Float = 1f,
+        motion: Boolean = false,
         body: ComposeUiTest.() -> Unit,
-    ) = runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
+    ) = runDesktopComposeUiTest(
+        (width * density).toInt(),
+        (width * density).toInt() * 9 / 16,
+        effectContext = TestMotion(if (motion) 1f else 0f),
+        testTimeout = 6.minutes,
+    ) {
         val library = OfflineFirstLibraryRepository(store.session.database)
         val session = QuaySession("Ada", "https://quay.test", store, library)
         setContent {
-            QuayTheme {
-                Surface {
-                    TvRemoteScope(remote, onExit = {}) {
-                        QuayApp(
-                            remember { HomeViewModel(library) },
-                            if (profiles == null) session else session.copy(profiles = profiles),
-                            platform,
-                            applyTheme = false,
-                            uiState = uiState,
-                            windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
-                        )
+            CompositionLocalProvider(LocalDensity provides Density(density)) {
+                QuayTheme {
+                    Surface {
+                        TvRemoteScope(remote, onExit = {}) {
+                            QuayApp(
+                                remember { HomeViewModel(library) },
+                                if (profiles == null) session else session.copy(profiles = profiles),
+                                platform,
+                                applyTheme = false,
+                                uiState = uiState,
+                                windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
+                                railTopPadding = RAIL_TOP,
+                            )
+                        }
                     }
                 }
             }
@@ -206,6 +220,9 @@ abstract class TvAppTest {
         const val TIMEOUT_MS = 15_000L
         const val MAX_KEYS = 40
         val WIDTH = TV_WIDTH_DP.toInt()
+
+        /** How far down the TV app starts the rail. Its first item is then the nearest thing below a page's Back. */
+        val RAIL_TOP = 19.5.dp
         val Rail = setOf("Home", "Search", "Downloads", "Account")
     }
 }
