@@ -174,6 +174,7 @@ internal fun CatalogShelf(
     onSelect: (CatalogItemDTO) -> Unit,
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
+    remembersCard: Boolean = false,
 ) {
     if (items.isEmpty()) return
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -181,6 +182,7 @@ internal fun CatalogShelf(
         ShelfRow(
             contentPadding = gutters(horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            remembersCard = remembersCard,
         ) {
             items(items, key = { "${it.kind}-${it.tmdbId}" }) { item ->
                 CatalogPosterCard(
