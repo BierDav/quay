@@ -445,6 +445,8 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
     page(tv, "a series opens with its episodes", "Home") {
         openSeries(tv)
         tv.picture("13-series")
+        tv.goTo("Trailer", listOf(Key.DirectionUp))
+        tv.picture("13-series-trailer")
         tv.goTo("S01E01", down)
         tv.goTo("S01E02", listOf(Key.DirectionRight))
         tv.picture("14-episodes")
@@ -458,11 +460,14 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.type("matrix")
         tv.waitForText("Results")
         tv.picture("16-results")
+        tv.goTo("1999", down)
+        tv.picture("16-result")
     }
     page(tv, "Account and Settings open", "Account") {
         tv.waitForText("Alice Ö.")
         tv.picture("17-account")
         tv.goTo("Settings", listOf(Key.DirectionRight, Key.DirectionUp))
+        tv.picture("17-account-button")
         tv.press(Key.Enter)
         tv.waitForText("The profile with the star opens")
         tv.picture("18-settings")
