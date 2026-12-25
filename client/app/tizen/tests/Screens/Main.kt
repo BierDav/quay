@@ -396,7 +396,7 @@ internal fun page(tv: Tv, name: String, rail: String?, body: () -> Unit) = scree
     } catch (
         @Suppress("TooGenericExceptionCaught") e: Throwable,
     ) {
-        tv.picture("failed-" + name.replace(" ", "-"))
+        tv.picture("failed-" + name.replace(Regex("[^A-Za-z0-9._-]+"), "-"))
         throw e
     }
 }

@@ -32,6 +32,7 @@ import quay.data.sync.newCheckpointSyncClient
 import quay.data.withTempDir
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -127,8 +128,8 @@ class ProfileLoansTest {
 
     /** Counts the sync streams each profile opens and notes with which token it calls the server. */
     private inner class Device(val dir: Path) {
-        val streams: MutableList<String> = Collections.synchronizedList(mutableListOf())
-        val tokens: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+        val streams = ConcurrentLinkedQueue<String>()
+        val tokens = ConcurrentLinkedQueue<String>()
         private val clients = mutableListOf<HttpClient>()
 
         suspend fun open(host: ActiveProfileHost, profile: SavedProfile) = host.connectSession(
@@ -190,7 +191,7 @@ class ProfileLoansTest {
                         val progress = lent.progressRepository.watchProfileProgress(ProfileId(sam.profileId)).first()
                         assertEquals(listOf(film), progress.map { it.titleId })
                         withTimeout(10.seconds) {
-                            while (device.tokens.none { it.startsWith("Sam") }) delay(20.milliseconds)
+                            while (device.tokens.toList().none { it.startsWith("Sam") }) delay(20.milliseconds)
                         }
                     } finally {
                         lent.close()
@@ -205,11 +206,11 @@ class ProfileLoansTest {
                 // Alex's stream comes back every time it ends, and Sam's no more.
                 val before = device.streams.toList()
                 withTimeout(10.seconds) {
-                    while (device.streams.size < before.size + 3) delay(20.milliseconds)
+                    while (device.streams.toList().size < before.size + 3) delay(20.milliseconds)
                 }
-                assertEquals(setOf("Alex: Token token-a"), device.streams.drop(before.size).toSet())
-                assertEquals(setOf("Alex: Token token-a", "Sam: Token token-b"), device.streams.toSet())
-                assertEquals(setOf("Sam: Bearer token-b"), device.tokens.toSet(), "what Sam watched, as Sam")
+                assertEquals(setOf("Alex: Token token-a"), device.streams.toList().drop(before.size).toSet())
+                assertEquals(setOf("Alex: Token token-a", "Sam: Token token-b"), device.streams.toList().toSet())
+                assertEquals(setOf("Sam: Bearer token-b"), device.tokens.toList().toSet(), "what Sam watched, as Sam")
             } finally {
                 host.close()
                 device.close()

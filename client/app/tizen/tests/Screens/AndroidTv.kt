@@ -253,10 +253,12 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         }
         command("play", ""","media":$media,"positionSeconds":12.5""")
         tv.waitFor("phone started playback") { tv.player.playing && tv.player.positionMs >= 12_500 }
-        tv.waitFor("reported video") { video in server.Last("reportConnectPlayback", "body", "").orEmpty() }
+        tv.waitFor("reported playing video with duration") { server.ReportedPlayback(video, false) }
         expect("/v1/connect/devices/$device/playback", server.LastPath("reportConnectPlayback"), "report device")
         command("pause")
-        tv.waitFor("phone paused playback") { !tv.player.playing && tv.player.isOpen }
+        tv.waitFor("phone paused playback and received confirmation") {
+            !tv.player.playing && tv.player.isOpen && server.ReportedPlayback(video, true)
+        }
         command("seek", ""","positionSeconds":90""")
         tv.waitFor("phone sought to 90 seconds") { tv.player.positionMs == 90_000L }
         command("resume")

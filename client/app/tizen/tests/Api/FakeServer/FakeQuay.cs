@@ -60,8 +60,11 @@ public sealed class FakeQuay : IDisposable
 
     public string Url { get; }
 
-    public bool ProgressiveTrailer { get; set; }
-    public bool RefuseTrailer { get; set; }
+    public volatile bool ProgressiveTrailer;
+    public volatile bool RefuseTrailer;
+    // A retry can begin while the test is still inspecting the error card. Keep the
+    // fallback refused for that entire attempt, even if the test enables HLS meanwhile.
+    volatile bool refusedPrimary;
 
     public FakeQuay(string responses, string recordFile)
     {
@@ -300,6 +303,15 @@ public sealed class FakeQuay : IDisposable
         }
     }
 
+    public bool ReportedPlayback(string videoId, bool paused)
+    {
+        var body = Last("reportConnectPlayback", "body", "");
+        if (string.IsNullOrEmpty(body)) return false;
+        var playback = JsonNode.Parse(body)?["playback"];
+        return (string)playback?["videoId"] == videoId && (double?)playback?["durationSeconds"] > 0
+            && (bool?)playback?["paused"] == paused;
+    }
+
     public string LiveVideo { get; set; }
     public bool ReplayConnectEvents { get; set; }
     public int ConnectedDevices => sockets.Count;
@@ -345,11 +357,12 @@ public sealed class FakeQuay : IDisposable
             await Problem(context, 400);
             return;
         }
+        if (client == "VISIONOS") refusedPrimary = RefuseTrailer;
         var response = client switch
         {
-            "VISIONOS" when !RefuseTrailer && !ProgressiveTrailer && request.Headers["X-Goog-Visitor-Id"] == "visitor" =>
+            "VISIONOS" when !refusedPrimary && !ProgressiveTrailer && request.Headers["X-Goog-Visitor-Id"] == "visitor" =>
                 """{"playabilityStatus":{"status":"OK"},"streamingData":{"hlsManifestUrl":"https://media.test/master.m3u8?sig=a%2Fb"}}""",
-            "IOS_PRODUCER" when !RefuseTrailer =>
+            "IOS_PRODUCER" when !RefuseTrailer && !refusedPrimary =>
                 """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[{"mimeType":"video/mp4","url":"https://media.test/videoplayback?sig=c%2Fd"}]}}""",
             _ => """{"playabilityStatus":{"status":"UNPLAYABLE"}}""",
         };
