@@ -30,7 +30,7 @@ internal fun androidTv(pictures: String, server: FakeQuay, sync: FakeSync) {
     screen("Android TV: the code shows, and an approval signs in") {
         withTv(server.Url, data, pictures, android = true) { tv ->
             tv.waitForText("ABCD-EFGH")
-            tv.waitFor("focus on the button") { "Sign in on this TV" in tv.focused() }
+            tv.waitFor("focus on the button") { "Use the sign-in page here" in tv.focused() }
             tv.picture("a2-code")
             tv.press(Key.Enter)
             expect(listOf("https://quay.example.test/pair"), tv.opened, "opened in the TV's browser")
@@ -55,14 +55,14 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitForText("Back to profiles")
         tv.picture("a3-second-profile")
         tv.back()
-        tv.waitForText("Alice Ö.")
+        tv.waitForText("Who’s watching?")
         tv.goTo("Add profile", listOf(Key.DirectionRight))
         tv.press(Key.Enter)
         tv.waitForText("Back to profiles")
         server.AnswerNextPoll("approved-bob")
         tv.waitFor("second profile") { (tv.auth.state.value as? TizenAuthState.SignedIn)?.name == "Bob" }
         TestLibrary.Fill(sync, true)
-        tv.waitForText("Your library")
+        tv.waitForText("Low tide") // the first row; the others are below the screen's edge
         tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
         tv.picture("a4-home")
     }
@@ -80,7 +80,8 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("focus on the sidebar") { "Home" in tv.focused() }
         tv.picture("a7-sidebar")
         tv.press(Key.DirectionRight)
-        tv.waitFor("focus on Explore") { "Explore" in tv.focused() }
+        tv.waitFor("focus on the page") { "Home" !in tv.focused() }
+        toTop(tv)
     }
     page(tv, "Android TV: a film's page, its reviews and the way back", null) {
         tv.press(Key.Enter)
@@ -170,6 +171,9 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         expect(false, tv.left, "left the app")
     }
 }
+
+/** On Home, to the first picture's button. */
+private fun toTop(tv: Tv) = tv.goTo("Explore", listOf(Key.DirectionUp))
 
 /** Opens a destination of the sidebar from a page without anything open over it. */
 private fun rail(tv: Tv, name: String) {
