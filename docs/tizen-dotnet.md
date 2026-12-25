@@ -107,6 +107,7 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
     It closes the player, then a page, then returns Home; at the root it calls `onExit`, which runs the host's
     `exitApp`.
   - Media keys become `RemoteMediaKey`s. The D-pad and OK reach Compose as ordinary key events.
+  - This is for the shared pages. The app shows [Android TV's own screens](#android-tvs-screens) unless the build asks for these.
 - **Build.** The project is a `DotKt.Sdk.Mpp` `.ktproj` that reads Quay's `commonMain` sources in place and
   compiles them in one kotc call:
   - Each module's `src/commonMain/kotlin/**/*.kt` goes into `DotKtCommon`, which becomes `-Xcommon-sources`.
@@ -120,6 +121,40 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
     declare the same top-level file-facade class (same package and file name). None do today.
   - DotKt has no stable binary interface: every library in the app must be built with the same DotKt version, now
     0.9.42-bierdav.6, and `eng/fetch-ports.py` skips packages built with another one.
+
+### Android TV's screens
+
+The app has two sets of pages, and the build chooses the one it shows; both are always compiled and tested:
+
+| `-p:QuayTvScreens=` | Pages | Width | Focus |
+|---|---|---|---|
+| `android` (default) | Android TV's own (`ui/tv`) | 960 dp, as on Android TV | the pages', as on Android TV |
+| `shared` | the desktop's (`ui/shared`) in TV mode | 1280 dp | `TvRemoteScope` moves it, draws the ring and scrolls |
+
+The property also works as an environment variable, and `tizen-app.yml` asks for it when it is started by hand.
+
+- **`ui/tv` stays an Android library.** `Quay.Tizen.ktproj` compiles its sources where they are, without a change; what they take from
+  Android has a stand-in of the same name. `AndroidTvScreens.kt` does here what `TvActivity` does there.
+- **tv-material** is `clrLib/TvMaterial`: eighteen files unchanged from Google's source archive, which the build downloads,
+  and `Surface.kt` and `CarouselDefaults.kt` cut from longer ones. It is compiled into `Quay.Tizen.dll`, not beside it: DotKt evaluates
+  default arguments in the assembly that calls, where the library's internal ones can't be reached (tmyt/dotkt#2723).
+- **`TvOwnPages`** (ui/shared) switches off what `TvRemoteScope` does for the shared pages: a key comes to what has focus first, there is no
+  ring and no scrolling of its own. Only the remote's Back and the player's controls stay as they are.
+- **`eng/adapt-sources.py`** changes three things in the TV build's copy: one line for a DotKt bug, the text that tells people without a
+  server's address to fill in the sign-in page with the remote, and where the address is typed. The field has "https://" in it and Compose
+  starts with the cursor before that, so a typed address came first. On Android TV it still does.
+
+What the shared pages have and Android TV's don't:
+
+- on a title's page the watchlist, like and dislike, marking as watched, the ratings and the age limit;
+- on Home the button that plays the first picture's title at once, its ratings, and a page for each row of the feed;
+- translations of several texts, which are English in `ui/tv`.
+
+What Android TV has and a Samsung TV doesn't: trailers inside Quay (they open in the TV's browser), and films that play in Home's first
+picture, which stays a still one.
+
+Two things look like faults of the port and are the same on Android TV: when the player closes or docks over Home, the focus is on the
+sidebar, and Back from Settings leads to the open profile, not to the button that opened them.
 
 ## Dependency matrix
 
@@ -163,7 +198,8 @@ another version counts as missing until it is rebuilt.
 | media3 exoplayer/-hls/-ui/-session/-cast (1.11.1), mediarouter | Android actuals only | replaced | the Tizen player (**tizen-host**) |
 | hls.js (1.7.4, npm) | browser actuals only | replaced | the Tizen player plays HLS natively |
 | Schmäh compose SDK | core/ui (Gradle plugin and `quayString` actuals) | no CLR SDK | bundled strings: Compose resources' `strings.xml`, exactly as the Wasm app does (`clrMain/.../QuayStrings.clr.kt`) |
-| androidx activity-compose, appcompat, tv-material | Android apps (`ui/tv` is Android-only) | not needed | `ui/shared`'s TV mode (`TvRemoteScope`) replaces tv-material |
+| tv-material (1.1.0) | `ui/tv` | ✅ `clrLib/TvMaterial`: the files `ui/tv` needs, from Google's sources (Apache 2.0) | none; compiled into the app ([why](#android-tvs-screens)) |
+| androidx activity-compose, appcompat | Android apps; of activity-compose, `ui/tv` uses `BackHandler` | ✅ `BackHandler` in `clrMain/kotlin/androidx`, over navigationevent; the rest isn't needed | none |
 | Kermit 2.2.0 (transitive through PowerSync) | wasm actual only | ✅ compiled into `clrLib/PowerSync`, with a writer for the console | — |
 | androidx.sqlite, sqlite-async (2.7.1) | core/data (nonWebMain) | ✅ the same branch (2.7.1-dotkt.0.2.0-bierdav.2); `clrLib/Sqlite` has the driver, over SQLitePCLRaw | `DotKtX.AndroidX.Sqlite`, `….Async` |
 
@@ -548,6 +584,7 @@ comes through the sync while Home shows, from a fake sync service (`clrLib/tests
 dotnet build tests/Screens -o artifacts/screens
 # libskiko from the release ci-clr-native-desktop of BierDav/skiko, as libskiko.so or libskiko.dylib beside Screens.dll
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
+dotnet artifacts/screens/Screens.dll <folder for the pictures> 1080 android # Android TV's own screens
 ```
 
 What the pages showed about the shared code. All six are the same on the JVM, so they were not the port's. #123 fixed them in the
@@ -573,11 +610,12 @@ shared code:
 client/app/tizen/
   Quay.Tizen.ktproj        DotKt.Sdk.Mpp; Quay's commonMain + generated sources + clrMain.
                            -p:QuayModules=data builds core/api and core/data only, core adds core/telemetry, core/player and core/ui
+                           -p:QuayTvScreens=shared shows the desktop's pages in TV mode instead of Android TV's own
   Directory.Build.props    versions, and the ports Quay needs (QuayClrPackage)
   global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins: the patched DotKt, from eng/fetch-ports.py --sdk
   NuGet.config             artifacts/feed (the patched DotKt and the ports from the forks), dotkt.utatane.dev, nuget.org
   clrMain/kotlin/quay/…    CLR actuals (table above); quay/tizen/ is the TV wiring
-  clrLib/                  Sqlite, PowerSync, DateTime, and tests/, also with core/data's own tests (tests/Aot compiles them ahead of time)
+  clrLib/                  Sqlite, PowerSync, DateTime, TvMaterial, and tests/, also with core/data's own tests (tests/Aot compiles them ahead of time)
   tests/Api/               core/api, core/data and signing in against a fake server (Aot/ compiles them ahead of time)
   app/                     the TV app: library, C# host, TPK, and its tests (app/README.md)
   tests/Screens/           draws and operates signing in and all pages (Aot/ compiles them ahead of time)

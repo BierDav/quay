@@ -65,6 +65,7 @@ def used():
     """Each imported icon ("rounded.Tv") and a file that imports it."""
     icons, problems = {}, []
     files = [f for m in MODULES for f in sorted((CLIENT / m / "src/commonMain/kotlin").rglob("*.kt"))]
+    files += sorted((CLIENT / "ui/tv/src/main/kotlin").rglob("*.kt"))
     for file in files + sorted((HERE / "clrMain").rglob("*.kt")):
         for number, line in enumerate(file.read_text().splitlines(), 1):
             if PACKAGE not in line:

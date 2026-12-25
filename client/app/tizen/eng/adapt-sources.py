@@ -6,6 +6,7 @@ other apps stays as it is.
    "false". Fails when a Boolean or a floating-point number becomes text another way, so a new API can't bring that back.
 2. WORKAROUNDS: shared files DotKt can't compile yet, each with the bug's name, and one that ends the app on every platform.
    Only for bugs that stop the build or the app. Delete an entry once its bug is fixed; a changed source line fails here instead of being skipped.
+3. TEXTS: what Android TV's screens say, or do with text, that isn't right on a Samsung TV.
 """
 import re
 import shutil
@@ -40,6 +41,8 @@ WORKAROUNDS = [
      ".collect(meter::update)", ".collect { meter.update(it) }"),
     ("ui/shared/src/commonMain/kotlin/quay/ui/shared/restore/UiStateKeeper.kt", FUN_INTERFACE,
      ".collect(keeper::setStack)", ".collect { keeper.setStack(it) }"),
+    ("ui/tv/src/main/kotlin/quay/ui/tv/TvNavigation.kt", FUN_INTERFACE,
+     ".collect(keeper::setStack)", ".collect { keeper.setStack(it) }"),
     ("ui/player/src/commonMain/kotlin/quay/ui/player/ConnectPlayerReceiver.kt", FUN_INTERFACE,
      ".collect(connect::report)", ".collect { connect.report(it) }"),
     ("ui/player/src/commonMain/kotlin/quay/ui/player/PlayerRestore.kt", FUN_INTERFACE,
@@ -57,6 +60,32 @@ WORKAROUNDS = [
         fun apiOf(platform: QuayPlatformBridge): suspend (suspend (QuayApiClient) -> Unit) -> Unit =
             { block -> platform.withApi(block) }
     }
+"""),
+]
+
+# (file, why, old, new)
+TEXTS = [
+    ("ui/tv/src/main/kotlin/quay/ui/tv/TvSignIn.kt", "without an address no page can open yet, and then a code shows",
+     """                    "Sign in with your Quay account. The server's sign-in page opens here; " +
+                        "use the remote to fill it in.",
+""",
+     """                    "Sign in with your Quay account. Enter your server's address; " +
+                        "this screen then shows a code to approve on your phone or computer.",
+"""),
+    ("ui/tv/src/main/kotlin/quay/ui/tv/TvSignIn.kt", "the TV's keyboard types at the cursor, which would be before \"https://\"",
+     """    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+""",
+     """    fun atEnd(text: String) =
+        androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+    var typed by remember { mutableStateOf(atEnd(value)) }
+    BasicTextField(
+        value = typed.takeIf { it.text == value } ?: atEnd(value),
+        onValueChange = { new ->
+            typed = new
+            if (new.text != value) onValueChange(new.text)
+        },
 """),
 ]
 
@@ -88,17 +117,18 @@ def adapt_client():
         sys.exit("Still become text the .NET way: " + ", ".join(problems))
 
 
-def apply_workarounds():
-    for path, bug, old, new in WORKAROUNDS:
+def apply(what, replacements):
+    for path, why, old, new in replacements:
         target = TARGET / "shared" / path
         text = (target if target.exists() else CLIENT / path).read_text()
         if text.count(old) != 1:
-            sys.exit(f"{path} no longer has the code the workaround for \"{bug}\" replaces")
+            sys.exit(f"{path} no longer has what is replaced because of \"{why}\"")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text.replace(old, new))
-        print(f"Workaround in {path}: {bug}")
+        print(f"{what} in {path}: {why}")
 
 
 shutil.rmtree(TARGET, ignore_errors=True)
 adapt_client()
-apply_workarounds()
+apply("Workaround", WORKAROUNDS)
+apply("Text", TEXTS)

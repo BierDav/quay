@@ -1,0 +1,33 @@
+<Project>
+  <!--
+    The parts of androidx.tv.material3 (Compose for TV) that ui/tv, Android TV's screens, uses: the theme, texts, icons, the plain
+    Surface and the carousel's dots. Most are Google's own files, unchanged, from the sources it publishes for the version that the
+    Android app uses. Surface.kt and CarouselDefaults.kt here are cut from bigger files that need Android. The library is Copyright
+    The Android Open Source Project, under the Apache License 2.0. See docs/tizen-dotnet.md#android-tvs-screens.
+
+    Compiled into the app, not as an assembly of its own: DotKt puts a function's default arguments where it is called, and those of
+    darkColorScheme are internal to the library.
+  -->
+  <PropertyGroup>
+    <!-- tv-material in gradle/libs.versions.toml -->
+    <TvMaterialVersion>1.1.0</TvMaterialVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <QuayMavenSources Include="tv-material" Version="$(TvMaterialVersion)"
+                      Url="https://dl.google.com/dl/android/maven2/androidx/tv/tv-material/$(TvMaterialVersion)/tv-material-$(TvMaterialVersion)-sources.jar"
+                      Sha256="89D965260C2635F7A58B1381EC071DED2031B49F64189CC38B73B38C22DAA184" />
+    <KotlinCompile Include="$(MSBuildThisFileDirectory)androidx/**/*.kt" />
+  </ItemGroup>
+  <Import Project="../../eng/MavenSources.targets" />
+  <Target Name="AddTvMaterial" DependsOnTargets="QuayFetchMavenSources" BeforeTargets="DotKtComputeCompileOptions">
+    <PropertyGroup>
+      <_TvMaterial>$(QuayMavenSourcesDir)tv-material-$(TvMaterialVersion)/src/androidx/tv/material3/</_TvMaterial>
+    </PropertyGroup>
+    <ItemGroup>
+      <_TvMaterialFile Include="ColorScheme;ContentColor;ExperimentalTvMaterial3Api;Icon;MaterialTheme;Shapes;Text;Typography" />
+      <_TvMaterialFile Include="tokens/ColorDarkTokens;tokens/ColorLightTokens;tokens/ColorSchemeKeyTokens;tokens/PaletteTokens" />
+      <_TvMaterialFile Include="tokens/ShapeKeyTokens;tokens/ShapeTokens;tokens/TypefaceTokens;tokens/TypeScaleTokens;tokens/TypographyKeyTokens;tokens/TypographyTokens" />
+      <KotlinCompile Include="@(_TvMaterialFile->'$(_TvMaterial)%(Identity).kt')" />
+    </ItemGroup>
+  </Target>
+</Project>
