@@ -20,16 +20,10 @@ def patch(path, *changes):
 
 
 shutil.copy(HERE / "FrameTrace.kt", TIZEN / "app/scene")
-shutil.copy(HERE / "TracePrefetch.kt", TIZEN / "app/scene")
 shutil.copy(HERE / "TraceExports.cs", TIZEN / "app/library")
 shutil.copy(HERE / "TvExperiment.kt", SHARED / "tv")
 patch(KOTLIN / "ComposeScene/ComposeContent.kt",
-      ("import kotlinx.coroutines.Runnable\n", "import kotlinx.coroutines.Runnable\nimport quay.tizen.scene.FrameTrace\nimport quay.tizen.scene.TracePrefetch\n"),
-      ("        TvPlayers.attach(env.host)\n",
-       "        TvPlayers.attach(env.host)\n        TracePrefetch.begin { work ->\n            val before = enter()\n            try { if (!disposed) work() } finally { leave(before) }\n        }\n"),
-      ("    override val textInputService: PlatformTextInputService get() = textInput\n",
-       "    override val textInputService: PlatformTextInputService get() = textInput\n\n"
-       "    override val prefetchScheduler: androidx.compose.ui.platform.PlatformPrefetchScheduler get() = TracePrefetch\n"),
+      ("import kotlinx.coroutines.Runnable\n", "import kotlinx.coroutines.Runnable\nimport quay.tizen.scene.FrameTrace\n"),
       ("        if (!work.run() && !invalid && !redraw) return false\n",
        "        val ran = work.run()\n        FrameTrace.mark(FrameTrace.WORK)\n        FrameTrace.asked(ran, invalid, redraw)\n"
        "        if (!ran && !invalid && !redraw) return false\n"),
@@ -39,13 +33,21 @@ patch(KOTLIN / "ComposeScene/ComposeContent.kt",
       ("            block()\n            block = next() ?: return true\n",
        "            block()\n            FrameTrace.block()\n            block = next() ?: return true\n"))
 patch(KOTLIN / "SkiaScene/SkiaTvScene.kt",
-      ("import tvscene.TvScene\n", "import tvscene.TvScene\nimport quay.tizen.scene.FrameTrace\nimport quay.tizen.scene.TracePrefetch\n"),
-      ("        NativeReleaseQueue.drain()\n        // The host draws", "        val start = System.Diagnostics.Stopwatch.GetTimestamp()\n        FrameTrace.begin()\n        NativeReleaseQueue.drain()\n        // The host draws"),
-      ("        if (!content.draw(surface.canvas, timeNanos)) return false\n        context.flushAndSubmit(surface, false)\n",
-       "        FrameTrace.mark(FrameTrace.SETUP)\n"
-       "        if (!content.draw(surface.canvas, timeNanos)) {\n            FrameTrace.end(false)\n            TracePrefetch.run(start)\n            return false\n        }\n"
-       "        context.flush(surface)\n        FrameTrace.mark(FrameTrace.FLUSH)\n"
-       "        context.submit(FrameTrace.waitsForGpu)\n        FrameTrace.mark(FrameTrace.SUBMIT)\n        FrameTrace.end(true)\n        TracePrefetch.run(start)\n"))
+      ("import tvscene.TvScene\n", "import tvscene.TvScene\nimport quay.tizen.scene.FrameTrace\n"),
+      ("        NativeReleaseQueue.drain()\n        // The host draws", "        FrameTrace.begin()\n        NativeReleaseQueue.drain()\n        // The host draws"),
+      ("        val drawn = content.draw(surface.canvas, timeNanos)\n        if (drawn) context.flushAndSubmit(surface, false)\n",
+       "        FrameTrace.mark(FrameTrace.SETUP)\n        val drawn = content.draw(surface.canvas, timeNanos)\n        if (drawn) {\n"
+       "            context.flush(surface)\n            FrameTrace.mark(FrameTrace.FLUSH)\n"
+       "            context.submit(FrameTrace.waitsForGpu)\n            FrameTrace.mark(FrameTrace.SUBMIT)\n        }\n        FrameTrace.end(drawn)\n"))
+patch(KOTLIN / "ComposeScene/RowPreparation.kt",
+      ("import androidx.compose.ui.platform.PlatformPrefetchScheduler\n",
+       "import androidx.compose.ui.platform.PlatformPrefetchScheduler\nimport quay.tizen.scene.FrameTrace\nimport quay.ui.shared.tv.TvExperiment\n"),
+      ("PlatformPrefetchRequest) = urgent.addLast(request)\n",
+       "PlatformPrefetchRequest) {\n        if (!TvExperiment.has(TvExperiment.NOT_PREPARED)) urgent.addLast(request)\n    }\n"),
+      ("PlatformPrefetchRequest) = others.addLast(request)\n",
+       "PlatformPrefetchRequest) {\n        if (!TvExperiment.has(TvExperiment.NOT_PREPARED)) others.addLast(request)\n    }\n"),
+      ("        work(urgent)\n", "        val before = finished\n        work(urgent)\n"),
+      ("        runs++\n", "        if (end - start > 100_000L) FrameTrace.prefetched(start, finished - before, urgent.size + others.size)\n        runs++\n"))
 patch(TIZEN / "app/scene/QuayScene.kt",
       ("    override fun key(event: SceneKey): Boolean {\n",
        "    override fun key(event: SceneKey): Boolean {\n        val start = System.Diagnostics.Stopwatch.GetTimestamp()\n"

@@ -16,7 +16,7 @@ private const val NO_PICTURES = 4
  */
 object FrameTrace {
     // A frame's row. The times are when that part ended.
-    const val KIND = 0 // 1 a frame, 2 a key: START, its end in WORK, its number in ASKED; 3 TracePrefetch: START, WORK, how many it did, in BLOCKS those left
+    const val KIND = 0 // 1 a frame, 2 a key: START, its end in WORK, its number in ASKED; 3 RowPreparation: START, WORK, how many it did, in BLOCKS those left
     const val START = 1
     const val SETUP = 2 // freed Skia objects, GL state
     const val WORK = 3 // effects and coroutines that waited for the thread
