@@ -42,6 +42,7 @@ import quay.data.download.StreamHold
 import quay.data.download.StreamSession
 import quay.data.download.StreamUrl
 import quay.data.model.EpisodeId
+import quay.data.model.Resolution
 import quay.data.model.TitleId
 import quay.data.model.VideoDetail
 import quay.data.model.VideoId
@@ -165,6 +166,10 @@ internal class PhonePlayback(
     private var playerTracks by mutableStateOf(Tracks.EMPTY)
     private val selection = PhoneTrackSelection(player) { reports.asked(StallCause.TRACK) }
 
+    override var resolutions by mutableStateOf(emptyList<Resolution>())
+        private set
+    override val resolution: Resolution? get() = selection.resolution
+
     /** Where a seek asked for before the video could seek goes, once it can. */
     private var pendingSeekMs: Long? = null
 
@@ -253,6 +258,7 @@ internal class PhonePlayback(
         set(value) {
             field = value
             value?.fetchVideo(!soundOnly)
+            value?.fetchResolution(resolution)
         }
 
     /** Whether only the sound plays, as with the screen off; see [playSoundOnly]. */
@@ -273,6 +279,9 @@ internal class PhonePlayback(
     val canSavePlayer: Boolean get() = loaded || recovery.resumeMs != null
 
     init {
+        // Asked to play from the start, not only once the stream is open: a media control's pause meanwhile changes it
+        // and so isn't lost.
+        if (handedOver == null) localPlayer.playWhenReady = wantsPlay
         app.appScope.launch {
             val repository = OfflineFirstProgressRepository(store.session.database)
             for (position in sends) {
@@ -445,7 +454,7 @@ internal class PhonePlayback(
         opening = false
         // What it learned while it waited came before this session listened.
         flags = PlayerFlags(player)
-        playerTracks = player.currentTracks
+        follow(player.currentTracks)
         videoSize = player.videoSize
         rendered = player.videoSize.width > 0
         sample()
@@ -689,8 +698,23 @@ internal class PhonePlayback(
         if (!isPlaying) savePosition()
     }
 
-    override fun onTracksChanged(tracks: Tracks) {
+    override fun onTracksChanged(tracks: Tracks) = follow(tracks)
+
+    override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) = follow(player.currentTracks)
+
+    private fun follow(tracks: Tracks) {
         playerTracks = tracks
+        resolutions = when {
+            // A Cast device picks the resolution itself.
+            trailer || isCasting -> emptyList()
+
+            // For a moment, while the stream opens again.
+            tracks.isEmpty -> resolutions
+
+            else -> tracks.pictures().keys.sortedDescending()
+        }
+        if (!isCasting) selection.follow(tracks)
+        cacheSession?.fetchResolution(resolution)
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -715,6 +739,11 @@ internal class PhonePlayback(
     override fun automaticTrack(kind: PlayerTrackKind) = selection.automaticTrack(kind)
 
     override fun selectAutomaticTrack(kind: PlayerTrackKind) = selection.selectAutomaticTrack(kind)
+
+    override fun selectResolution(resolution: Resolution?) {
+        selection.selectResolution(resolution, playerTracks)
+        cacheSession?.fetchResolution(resolution)
+    }
 
     /**
      * Plays only the sound, or the picture again. With the screen off the player drops its video track, so it
@@ -868,7 +897,7 @@ internal class PhonePreload(
 
 /** Keeps the profile's track choices while the picture or surround sound is temporarily off. */
 @androidx.annotation.OptIn(UnstableApi::class)
-private class PhoneTrackSelection(private val player: Player, private val changed: () -> Unit) {
+internal class PhoneTrackSelection(private val player: Player, private val changed: () -> Unit) {
     var preferred by mutableStateOf(player.trackSelectionParameters)
         private set
 
@@ -903,6 +932,24 @@ private class PhoneTrackSelection(private val player: Player, private val change
     }
 
     fun selectAutomaticTrack(kind: PlayerTrackKind) = choose(kind.mediaType()) {}
+
+    /** The resolution the profile chose; null while the player picks it by the connection. */
+    var resolution by mutableStateOf<Resolution?>(null)
+        private set
+
+    fun selectResolution(resolution: Resolution?, tracks: Tracks) {
+        this.resolution = resolution
+        choose(C.TRACK_TYPE_VIDEO) { tracks.pictures()[resolution]?.let(::setOverrideForType) }
+    }
+
+    /** Keeps to the chosen resolution in [tracks]: a stream opened again may describe its picture differently. */
+    fun follow(tracks: Tracks) {
+        val pictures = tracks.pictures()
+        if (resolution == null || pictures.isEmpty()) return
+        val choice = pictures[resolution]
+        if (choice != null && preferred.overrides[choice.mediaTrackGroup] == choice) return
+        selectResolution(resolution.takeIf { choice != null }, tracks)
+    }
 
     /** Chooses [type]'s track afresh: none of the profile's, on unless [off], then whatever [choice] sets. */
     private fun choose(type: Int, off: Boolean = false, choice: TrackSelectionParameters.Builder.() -> Unit) {
@@ -939,6 +986,19 @@ internal fun Tracks.playable(selection: TrackSelectionParameters): List<PlayerTr
         else -> emptyList()
     }
 }
+
+/** How to choose each resolution of the picture the player can play. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun Tracks.pictures(): Map<Resolution, TrackSelectionOverride> =
+    groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
+        (0 until group.length).filter { group.isTrackSupported(it) && group.getTrackFormat(it).height > 0 }
+            // The sharpest of those with the same name comes last, and wins.
+            .sortedBy { group.getTrackFormat(it).run { width * height } }
+            .map { index ->
+                val format = group.getTrackFormat(index)
+                Resolution.of(format.width, format.height) to TrackSelectionOverride(group.mediaTrackGroup, index)
+            }
+    }.toMap()
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private fun Tracks.Group.playerTrack(kind: PlayerTrackKind, choice: TrackSelectionOverride, selected: Boolean) =

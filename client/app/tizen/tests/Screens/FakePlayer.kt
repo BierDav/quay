@@ -1,5 +1,6 @@
 import dotktx.compose.tizen.player.ERROR_CODEC
 import dotktx.compose.tizen.player.TvPlayers
+import kotlin.concurrent.Volatile
 import tvscene.SceneHost
 import tvscene.ScenePlayerCommand
 import tvscene.ScenePlayerState
@@ -11,8 +12,13 @@ internal const val DURATION_MS = 7_200_000L
 
 /** The TV host with a player that has no video: a clock which runs while it plays, two audio and two subtitle tracks. */
 internal class FakePlayer : SceneHost {
-    /** What the app asked for, such as "seek 90000". */
-    val asked = ArrayList<String>()
+    /**
+     * What the app asked for, such as "seek 90000". The app's player asks from a thread of its own while a test reads this, so each new entry
+     * makes a new list. The TV's host has a queue for that.
+     */
+    @Volatile
+    var asked: List<String> = emptyList()
+        private set
 
     /** Where the video shows: "x y width height", or "" while it is hidden. */
     var place = ""
@@ -43,7 +49,7 @@ internal class FakePlayer : SceneHost {
         this.command = command.commandId
         when (command.type) {
             1 -> {
-                asked.add("open ${command.url}")
+                asked += "open ${command.url}"
                 request = command.requestId
                 positionMs = command.positionMs
                 playing = command.flag
@@ -53,20 +59,20 @@ internal class FakePlayer : SceneHost {
                 refuses = stereoOnly && "surround=" in command.url.orEmpty()
             }
             2 -> {
-                asked.add("close")
+                asked += "close"
                 request = 0
                 playing = false
             }
             3 -> {
-                asked.add("play")
+                asked += "play"
                 playing = true
             }
             4 -> {
-                asked.add("pause")
+                asked += "pause"
                 playing = false
             }
             5 -> {
-                asked.add("seek ${command.positionMs}")
+                asked += "seek ${command.positionMs}"
                 positionMs = command.positionMs
                 seek = command.commandId
             }

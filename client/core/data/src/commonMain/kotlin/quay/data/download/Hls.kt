@@ -1,5 +1,7 @@
 package quay.data.download
 
+import quay.data.model.Resolution
+
 /** One media segment of an HLS media playlist, with where it sits on the video's timeline. */
 internal data class HlsSegment(val uri: String, val startSeconds: Double, val durationSeconds: Double) {
     val endSeconds: Double get() = startSeconds + durationSeconds
@@ -23,6 +25,8 @@ internal data class HlsVariant(
     val subtitlesGroup: String?,
     /** The variant's average bits per second over the whole video, if the playlist says. */
     val averageBandwidth: Long? = null,
+    /** How sharp its picture is, if the playlist says. */
+    val resolution: Resolution? = null,
 )
 
 /** An alternative rendition of a master playlist (`#EXT-X-MEDIA`): an audio track or subtitles. */
@@ -68,6 +72,7 @@ internal object Hls {
                             audioGroup = attribute(line, "AUDIO"),
                             subtitlesGroup = attribute(line, "SUBTITLES"),
                             averageBandwidth = attribute(line, "AVERAGE-BANDWIDTH")?.toLongOrNull(),
+                            resolution = attribute(line, "RESOLUTION")?.let(::resolution),
                         )
                     }
                 }
@@ -79,6 +84,12 @@ internal object Hls {
             }
         }
         return HlsMaster(variants, renditions)
+    }
+
+    /** The name of a picture of [size], such as `1920x804`. */
+    private fun resolution(size: String): Resolution? {
+        val sides = size.split('x').mapNotNull(String::toIntOrNull).filter { it > 0 }
+        return if (sides.size == 2) Resolution.of(sides[0], sides[1]) else null
     }
 
     fun parseMedia(text: String): HlsMediaPlaylist {
@@ -190,6 +201,19 @@ fun masterAddress(url: String, sound: String, failover: Boolean = false): String
     val query = listOfNotNull("surround=$sound".takeIf { sound.isNotEmpty() }, "failover=true".takeIf { failover })
     val clean = url.substringBefore('#')
     return if (query.isEmpty()) url else clean + (if ('?' in clean) '&' else '?') + query.joinToString("&")
+}
+
+/**
+ * The master playlist at [url] with every sound but only the picture in [resolution], for a player that can't be held
+ * to one of several. It opens [startMs] in, so the player loads nothing before that. Its addresses are whole, so it
+ * can be served from anywhere.
+ */
+suspend fun HlsHttp.masterAlone(url: String, resolution: Resolution, startMs: Long): String {
+    val text = text(url)
+    val others = Hls.parseMaster(text).variants.filter { it.resolution != resolution }.map { it.uri }
+    val start = "${startMs / 1_000}.${(startMs % 1_000).toString().padStart(3, '0')}"
+    return Hls.rewrite(text) { uri -> if (uri in others) null else resolveUrl(url, uri) }
+        .replaceFirst("#EXTM3U", "#EXTM3U\n#EXT-X-START:TIME-OFFSET=$start,PRECISE=YES")
 }
 
 /** [ref] resolved against [base] the way a player resolves a playlist's URIs. */

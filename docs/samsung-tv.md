@@ -202,7 +202,8 @@ browser says Tizen too, and shows the normal web app, for its pointer (the pairi
   page (`tvInAppSignIn`) and opens the pairing page in the TV's browser (`tvExternalOpener`).
 - `client/ui/shared/.../tv/` holds TV mode itself, for every platform: `TvRemoteScope` (D-pad focus, the focus
   ring, Back as a `NavigationEventInput`, leaving the app at the root), `TvPageFocus` (each page's first and
-  remembered focus, after Android TV's `TvFocusMemory`). The shared screens read `LocalTvMode` where TV mode
+  remembered focus, after Android TV's `TvFocusMemory`), `TvLayer` (the same ring and keys in a menu or a dialog, which
+  lies in a layer of its own over the page: put each one that a TV can open into it). The shared screens read `LocalTvMode` where TV mode
   changes them; the player reads `LocalTvRemote` for the media keys.
 
 ## Troubleshooting

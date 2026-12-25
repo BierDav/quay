@@ -18,13 +18,25 @@ private const val LOGGED_CALLS = 12
  * @param pages gets the function to call with an error that no call of the host sees, from any thread
  * @param sorry gets the error, and the function that shows [pages] again
  * @param heard gets every event of the app, whatever shows
+ * @param report gets every error, on the thread it happened on
  */
 class GuardedContent(
     private val host: SceneHost,
     private val pages: (failed: (Throwable) -> Unit) -> SkiaContent,
     private val sorry: (error: Throwable, again: () -> Unit) -> SkiaContent,
     private val heard: (event: Int) -> Unit = {},
+    report: (Throwable) -> Unit = {},
 ) : SkiaContent {
+    /** An error in the report itself must not reach the host in place of the error page. */
+    private val report: (Throwable) -> Unit = { error ->
+        try {
+            report(error)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Throwable,
+        ) {
+            host.log(LOG_ERROR, "quay: ${e::class.simpleName} while reporting an error")
+        }
+    }
     private var width = 0
     private var height = 0
     private var density = 1f
@@ -52,8 +64,11 @@ class GuardedContent(
     }
 
     private fun fail(error: Throwable) {
-        if (failure != null) return
-        failure = error
+        val first = failure == null
+        // Before the report, which takes its time: the error page can show meanwhile.
+        if (first) failure = error
+        report(error)
+        if (!first) return
         // Without the message, which may have an address in it.
         val calls = error.stackTraceToString().lines().map { it.trim() }.filter { it.startsWith("at ") }.take(LOGGED_CALLS)
         host.log(LOG_ERROR, "quay: stopped by ${error::class.simpleName}\n" + calls.joinToString("\n"))
@@ -67,6 +82,7 @@ class GuardedContent(
     ) {
         if (apologized) {
             gaveUp = true
+            report(e)
             throw e
         }
         fail(e)
@@ -80,6 +96,7 @@ class GuardedContent(
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Throwable,
         ) {
+            report(e)
             host.log(LOG_ERROR, "quay: ${e::class.simpleName} while closing what failed")
         }
         shown = null

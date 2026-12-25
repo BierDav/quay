@@ -58,39 +58,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /** The pages at the size a TV shows them at, a pixel for each dp: their layout, and the ring on a title's button. */
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
-class TvSizeTest {
-    private lateinit var dbDir: File
-    private lateinit var scope: CoroutineScope
-    private lateinit var store: ProfileSyncStore
-    private lateinit var platform: FakePlatform
-    private val screenshots = File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
-
-    @BeforeTest
-    fun setUp() = runBlocking {
-        // Navigation 3's entry lifecycle owners assert they run on Main;
-        // an unconfined Main makes the test thread count as Main.
-        Dispatchers.setMain(UnconfinedTestDispatcher())
-        dbDir = Files.createTempDirectory("quay-tv-size").toFile()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        store = ProfileSyncStore.openLocal(
-            ProfileId(PROFILE),
-            DatabaseDriverFactory(),
-            scope,
-            ProfileSyncStoreOptions(dbDirectory = dbDir.absolutePath),
-        )
-        seed(store)
-        platform = FakePlatform(mockApi())
-    }
-
-    @AfterTest
-    fun tearDown() = runBlocking {
-        SingletonImageLoader.reset()
-        store.close()
-        scope.cancel()
-        dbDir.deleteRecursively()
-        Dispatchers.resetMain()
-    }
-
+class TvSizeTest : TvAppTest() {
     @Test
     fun `Home and a title's page have their desktop layouts on a TV`() = tvTest(TV_WIDTH_DP.toInt()) {
         // Only the wide hero has arrows beside its dots.
@@ -127,18 +95,8 @@ class TvSizeTest {
             assertEquals("Test Movie, 2023", focusedLabel())
             assertEquals(card.left, focusedBounds()?.left, "the first card, below the one before")
             press(Key.DirectionLeft)
-            val rail = setOf("Home", "Search", "Downloads", "Account")
-            assertTrue(focusedLabel() in rail, "Left leads to the rail, not to ${focusedLabel()} above")
+            assertTrue(focusedLabel() in Rail, "Left leads to the rail, not to ${focusedLabel()} above")
         }
-
-    private fun ComposeUiTest.openTitle() {
-        press(Key.DirectionRight)
-        assertEquals("More", focusedLabel())
-        press(Key.Enter)
-        waitUntil("the button has focus", TIMEOUT_MS) {
-            onAllNodesWithTag(TITLE_WATCH_TAG).fetchSemanticsNodes().isNotEmpty() && focusedBounds() == watchBounds()
-        }
-    }
 
     private fun ComposeUiTest.assertRingAroundWatch(name: String) {
         runCatching { waitUntil(timeoutMillis = TIMEOUT_MS) { gaps(watchBounds()) == EvenGaps } }
@@ -149,8 +107,6 @@ class TvSizeTest {
         )
         assertEquals(EvenGaps, gaps(watchBounds()), "gaps left, above, right and below ${watchBounds()}")
     }
-
-    private fun ComposeUiTest.watchBounds() = onNodeWithTag(TITLE_WATCH_TAG).fetchSemanticsNode().boundsInRoot
 
     /** How far the ring's line starts from [item] on the left, above, on the right and below; null where none is. */
     private fun ComposeUiTest.gaps(item: Rect): List<Int?> {
@@ -168,43 +124,7 @@ class TvSizeTest {
         x.toInt() in 0 until width && y.toInt() in 0 until height &&
             this[x.toInt(), y.toInt()].luminance() > 0.8f
 
-    private fun ComposeUiTest.press(key: Key) {
-        onRoot().performKeyInput { pressKey(key) }
-        waitForIdle()
-    }
-
-    private fun ComposeUiTest.focusedLabel(): String = onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()
-        ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()
-
-    private fun ComposeUiTest.focusedBounds(): Rect? =
-        onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
-
-    /** The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. */
-    private fun tvTest(width: Int, body: ComposeUiTest.() -> Unit) =
-        runDesktopComposeUiTest(width, width * 9 / 16, effectContext = TestMotion(), testTimeout = 6.minutes) {
-            val library = OfflineFirstLibraryRepository(store.session.database)
-            setContent {
-                QuayTheme {
-                    Surface {
-                        TvRemoteScope(TvRemote(), onExit = {}) {
-                            QuayApp(
-                                remember { HomeViewModel(library) },
-                                QuaySession("Ada", "https://quay.test", store, library),
-                                platform,
-                                applyTheme = false,
-                                windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
-                            )
-                        }
-                    }
-                }
-            }
-            waitUntil("Home's button has focus", TIMEOUT_MS) { focusedLabel().startsWith("Continue watching") }
-            waitForIdle()
-            body()
-        }
-
     private companion object {
-        const val TIMEOUT_MS = 15_000L
         const val SEARCH = 12
         val EvenGaps = List<Int?>(4) { 4 }
     }

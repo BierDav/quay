@@ -49,6 +49,7 @@ import quay.ui.shared.QuayPlatformBridge
 import quay.ui.shared.gutters
 import quay.ui.shared.tmdbArtworkUrl
 import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.tvRememberFocus
 import quay.ui.shared.tv.tvRingShape
 
 internal const val LOCAL_LIBRARY_SOURCE = "local:library"
@@ -119,7 +120,7 @@ internal fun CategoryRowHeader(
         // On a TV the ring is enough: the highlight would end right at the letters.
         val indication = LocalIndication.current.takeUnless { tv }
         // Beside the name is nothing to go to, and the remote would end up on a card of the row above or below.
-        Modifier.tvRingShape(Dp.Infinity, padding = 0.dp, horizontalPadding = 10.dp)
+        Modifier.tvRememberFocus().tvRingShape(Dp.Infinity, padding = 0.dp, horizontalPadding = 10.dp)
             .focusProperties { if (tv) end = FocusRequester.Cancel }
             .clickable(interactionSource = null, indication = indication, onClick = onSeeAll)
     } else {

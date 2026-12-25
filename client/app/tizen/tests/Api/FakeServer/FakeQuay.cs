@@ -18,6 +18,7 @@ public sealed class FakeQuay : IDisposable
     static readonly (string Method, string Path, string Operation, bool Public)[] Routes =
     [
         ("GET", "/livez", "getLivez", true),
+        ("GET", "/v1/client-config", "getClientConfig", true),
         ("POST", "/v1/auth/pairings", "startPairing", true),
         ("POST", "/v1/auth/pairings/poll", "pollPairing", true),
         ("POST", "/v1/auth/token", "exchangeLoginCode", true),
@@ -31,6 +32,7 @@ public sealed class FakeQuay : IDisposable
         ("GET", "/v1/titles/{titleId}", "getTitle", false),
         ("GET", "/v1/catalog/titles/{titleId}/ratings", "getTitleRatings", false),
         ("GET", "/v1/catalog/titles/{titleId}/recommendations", "listTitleRecommendations", false),
+        ("GET", "/v1/catalog/titles/{titleId}/reviews", "listTitleReviews", false),
         ("GET", "/v1/catalog/search", "searchCatalog", false),
         ("GET", "/v1/catalog/trending", "listTrendingCatalog", false),
         ("GET", "/v1/catalog/list", "listCatalogSource", false),
@@ -94,6 +96,12 @@ public sealed class FakeQuay : IDisposable
 
     /// <summary>The address that sync tokens name instead of <see cref="Sync"/>'s own, such as one with HTTPS in front of it.</summary>
     public string SyncAddress { get; set; }
+
+    /// <summary>The Sentry project for the TV app (<see cref="FakeSentry"/>); without one the server has none, as by default.</summary>
+    public string SentryDsn { get; set; }
+
+    /// <summary>Whether TVs are to send no replays. Only with <see cref="SentryDsn"/>.</summary>
+    public bool NoReplays { get; set; }
 
     /// <summary>A PNG that every image under /images/ is, for tests that draw. Artwork is then named by its path, as TMDB's is.</summary>
     public byte[] Picture { get; set; }
@@ -161,6 +169,13 @@ public sealed class FakeQuay : IDisposable
 
         switch (route.Operation)
         {
+            case "getClientConfig":
+                var config = JsonNode.Parse(Response("getClientConfig"))!.AsObject();
+                if (SentryDsn == null) config.Remove("telemetry");
+                else config["telemetry"]!["tizenDsn"] = SentryDsn;
+                if (NoReplays) config["telemetry"]!["tizenNoReplays"] = true;
+                await Reply(context, 200, config.ToJsonString());
+                break;
             case "startPairing":
                 await Reply(context, 201, Response("startPairing"));
                 break;

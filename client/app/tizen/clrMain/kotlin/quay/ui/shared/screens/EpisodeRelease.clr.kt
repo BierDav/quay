@@ -17,3 +17,6 @@ internal actual fun formatEpisodeDate(date: LocalDate, tag: String): String {
         else -> "${ENGLISH[month]} ${date.day}"
     }
 }
+
+internal actual fun formatFullDate(date: LocalDate, tag: String): String =
+    formatEpisodeDate(date, tag) + if (tag == "de" || tag.startsWith("de-")) " ${date.year}" else ", ${date.year}"

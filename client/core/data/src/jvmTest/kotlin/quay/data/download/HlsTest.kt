@@ -2,6 +2,8 @@
 
 package quay.data.download
 
+import kotlinx.coroutines.runBlocking
+import quay.data.model.Resolution
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +28,22 @@ class HlsTest {
         assertTrue(Hls.continues(original, backfilled))
         assertFalse(Hls.continues(backfilled, original))
         assertFalse(Hls.continues(original, backfilled.replace("main.m3u8", "other.m3u8")))
+    }
+
+    @Test
+    fun keepsCachedMediaWhenAnUploadOffersItsSmallPictureOnceItIsReady() {
+        // The server lists the small picture first, with either group of tracks.
+        val ready = FakeHlsServer.SURROUND_MASTER.lines().joinToString("\n") { line ->
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                "${line.replace("BANDWIDTH=2", "BANDWIDTH=1")}\nfallback.m3u8\n$line"
+            } else {
+                line
+            }
+        }
+
+        val pictures = Hls.parseMaster(ready).variants.map { it.uri }
+        assertEquals(listOf("fallback.m3u8", "main.m3u8", "fallback.m3u8", "main.m3u8"), pictures)
+        assertTrue(Hls.continues(FakeHlsServer.SURROUND_MASTER, ready))
     }
 
     @Test
@@ -69,6 +87,39 @@ class HlsTest {
             listOf("AUDIO" to "audio-0.m3u8", "AUDIO" to "audio-1.m3u8", "SUBTITLES" to "subtitles-0.m3u8"),
             master.renditions.map { it.type to it.uri },
         )
+    }
+
+    @Test
+    fun listsOneResolutionAloneWithEverySoundAndWholeAddresses() = runBlocking<Unit> {
+        val server = FakeHlsServer()
+        // As the server lists a package for the Mac: either sound, the small picture twice, no codecs for the full one.
+        server.files["master.m3u8"] = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_audio",NAME="audio_1",URI="audio-0.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="group_surround",NAME="audio_1",URI="eac3-0.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x536,CODECS="avc1.64001f,mp4a.40.2",AUDIO="group_audio"
+            fallback.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x536,CODECS="avc1.64001f,mp4a.40.2",AUDIO="group_audio_retry"
+            fallback.m3u8?retry=1
+            #EXT-X-STREAM-INF:BANDWIDTH=7000,RESOLUTION=1920x804,AUDIO="group_audio"
+            main.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=7600,RESOLUTION=1920x804,AUDIO="group_surround"
+            main.m3u8
+        """.trimIndent().encodeToByteArray()
+        val http = HlsHttp(server.client)
+        val at = "https://quay.test/stream/token-1"
+
+        val full = http.masterAlone("$at/master.m3u8?failover=true", Resolution.FULL_HD, startMs = 90_050)
+        val sound = listOf("$at/audio-0.m3u8", "$at/eac3-0.m3u8")
+        assertEquals(listOf("$at/main.m3u8", "$at/main.m3u8"), Hls.parseMaster(full).variants.map { it.uri })
+        assertEquals(sound, Hls.parseMaster(full).renditions.map { it.uri })
+        assertFalse("1280x536" in full)
+        assertEquals("#EXT-X-START:TIME-OFFSET=90.050,PRECISE=YES", full.lines()[1])
+
+        val small = Hls.parseMaster(http.masterAlone("$at/master.m3u8", Resolution.HD, startMs = 0))
+        assertEquals(listOf("$at/fallback.m3u8", "$at/fallback.m3u8?retry=1"), small.variants.map { it.uri })
+        assertEquals(listOf(Resolution.HD, Resolution.HD), small.variants.map { it.resolution })
+        assertEquals(sound, small.renditions.map { it.uri })
     }
 
     @Test

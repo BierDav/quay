@@ -6,15 +6,20 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
@@ -24,6 +29,7 @@ import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.launch
 import quay.ui.shared.pagePadding
 import kotlin.math.abs
 
@@ -75,6 +81,69 @@ internal fun pageFocusRoom(header: Dp = 0.dp): PaddingValues {
  */
 fun Modifier.tvShowWhole(): Modifier = this then TvShowWholeElement
 
+/**
+ * Marks what a page begins with when the remote can't get to the top of that, such as a big picture over its button:
+ * when Up leads to an item in here, the page goes back to its very beginning, as long as the item shows there too.
+ * [tvSnapScroll] alone would leave the page where the item has just come into view, and no key would lead further up.
+ * Only Up does this: a page that opens somewhere further down, or that focus returns to, stays there until Up, which
+ * then leads to the top also when nothing above the item takes focus. An item that doesn't scroll but lies over the
+ * page's top, such as a Back button, has the page [under] it. Nothing off a TV.
+ */
+@Composable
+internal fun Modifier.tvPageTop(under: LazyListState? = null): Modifier {
+    val host = LocalTvFocusHost.current ?: return this
+    return this then TvPageTopElement(host, under)
+}
+
+private data class TvPageTopElement(private val host: TvFocusHost, private val under: LazyListState?) :
+    ModifierNodeElement<TvPageTopNode>() {
+    override fun create() = TvPageTopNode(host, under)
+
+    override fun update(node: TvPageTopNode) {
+        node.host = host
+        node.under = under
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tvPageTop"
+    }
+}
+
+private class TvPageTopNode(var host: TvFocusHost, var under: LazyListState?) :
+    Modifier.Node(),
+    BringIntoViewModifierNode,
+    FocusEventModifierNode {
+    /** Shows the item that has focus in here once more, as it asked for when it got it. */
+    private var showFocused: (suspend () -> Unit)? = null
+    private val showTop: () -> Unit = { coroutineScope.launch { under?.scrollToItem(0) ?: showFocused?.invoke() } }
+
+    override fun onFocusEvent(focusState: FocusState) {
+        if (focusState.hasFocus) host.showPageTop = showTop else leave()
+    }
+
+    override fun onDetach() = leave()
+
+    private fun leave() {
+        if (host.showPageTop === showTop) host.showPageTop = null
+    }
+
+    override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
+        showFocused = { show(childCoordinates, boundsProvider) }
+        show(childCoordinates, boundsProvider)
+    }
+
+    private suspend fun show(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
+        if (!isAttached) return
+        val child = boundsProvider() ?: return
+        if (!childCoordinates.isAttached) return
+        val item = Rect(requireLayoutCoordinates().localPositionOf(childCoordinates, child.topLeft), child.size)
+        val fromTop = Rect(item.left, 0f, item.right, item.bottom)
+        val page = findNearestAncestor(TvSnapScrollKey) as? TvSnapScrollNode
+        val shown = if (host.goesUp && page?.fits(fromTop.height) == true) fromTop else item
+        bringIntoView { shown }
+    }
+}
+
 private object TvShowWholeElement : ModifierNodeElement<TvShowWholeNode>() {
     override fun create() = TvShowWholeNode()
 
@@ -124,10 +193,21 @@ private class TvSnapScrollElement(
     override fun hashCode() = 31 * (31 * state.hashCode() + orientation.hashCode()) + room.hashCode()
 }
 
+/** Finds the [TvSnapScrollNode] around a node. */
+private object TvSnapScrollKey
+
 private class TvSnapScrollNode(var state: ScrollableState, var orientation: Orientation, var room: PaddingValues) :
     Modifier.Node(),
     BringIntoViewModifierNode,
-    CompositionLocalConsumerModifierNode {
+    CompositionLocalConsumerModifierNode,
+    TraversableNode {
+    override val traverseKey: Any get() = TvSnapScrollKey
+
+    /** Whether the first [height] pixels of what scrolls here, up and down, show at once with the room under them. */
+    fun fits(height: Float): Boolean = isAttached && orientation == Orientation.Vertical &&
+        height + with(currentValueOf(LocalDensity)) { room.calculateBottomPadding().toPx() } <=
+        requireLayoutCoordinates().size.height
+
     override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
         if (!isAttached) return
         val own = requireLayoutCoordinates()

@@ -1,6 +1,7 @@
 package quay.ui.player
 
 import androidx.compose.runtime.Stable
+import quay.data.model.Resolution
 import quay.data.video.VideoThumbnails
 import quay.player.PlaybackStatus
 
@@ -61,6 +62,18 @@ interface PlayerPlayback {
 
     /** Leaves [kind]'s track to the player again, subtitles turned back on; see [automaticTrack]. */
     fun selectAutomaticTrack(kind: PlayerTrackKind) {}
+
+    /**
+     * The resolutions the video can be held to, best first; fewer than two where there is nothing to choose or the
+     * player can't be held to one.
+     */
+    val resolutions: List<Resolution> get() = emptyList()
+
+    /** The one of [resolutions] chosen to play whatever the connection; null while the player picks it by itself. */
+    val resolution: Resolution? get() = null
+
+    /** Plays the video in [resolution] from where it is, or leaves it to the player again with null. */
+    fun selectResolution(resolution: Resolution?) {}
 
     var speed: Float
     var volume: Float

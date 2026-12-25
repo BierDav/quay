@@ -319,7 +319,7 @@ list. On the TV we tested the window, rendering, key input and keyboard while en
 
 | | Quay's use | Without it | Host's source |
 |---|---|---|---|
-| TV's name | the approval question on the phone; later the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else the model |
+| TV's name | the approval question on the phone, and the reports to Sentry; later the device list of Quay Connect | "Samsung TV" | `SystemSettings.DeviceName`, else the model |
 | text input | the server's address; later Search | nothing can be typed | a hidden `TextField`, which brings up the TV's keyboard |
 | hidden, shown, low memory | low memory empties the image cache; the UI's lifecycle goes to CREATED and back, and the player pauses | | `OnPause`, `OnResume`, `OnLowMemory` |
 | time zone, offset from UTC | when an episode stops being announced as coming (`TimeZone.useAsDefault`) | .NET's own lookup, which may give UTC on a TV | `SystemSettings.LocaleTimeZone` |
@@ -344,8 +344,11 @@ each, in which one speaker after the other says its name, and a film in HEVC wit
   surround sound, the stream opens again in stereo, and so does every later one while the profile is open. After any other error, and
   after standing still for 15 seconds, just that video goes on in stereo: then it is more often the network, or another app that took
   the player. A lost connection changes nothing. The library knows only which titles have surround sound, not which stream of a series.
-- **A picture the TV can't decode** says "Playback stopped" and is tried again without end: `PlayerSession.kind()` (ui/player) turns
-  only a lost connection into a message of its own.
+- **A picture the TV can't decode** is tried again without end. After the second such error in a row the player says "This device can't
+  play the video's format" (`PlayerSession`, ui/player).
+- **The player's settings have no choice of resolution on a TV.** The TV's player reports its audio and subtitle tracks only, so there is
+  nothing to choose from, and `tests/Screens` checks that the menu stays away. Offering it would take a server that lists one resolution
+  only, as `?video=hevc` does for the codec.
 
 **The player on a TV** <a id="the-player-on-a-tv"></a>was tried on a 2024 TV with Tizen 9.0 on 24 December 2026, with a build that also
 had the test port and surround sound. A person in front of it said what it showed and played: the app can't see the video.
@@ -363,8 +366,15 @@ had the test port and surround sound. A person in front of it said what it showe
   the only picture there is, that can go on without end. It doesn't notice a frozen picture while the position runs on.
 - **HDR10 showed no picture.** Two test clips (Main 10, PQ, 1080p and 4K) played with sound, and the position ran on. The cause isn't
   known; the clips didn't go through Quay's own player page.
-- **A film opens in 5 to 8 seconds.** Much of it is the player's own buffer: with one second of it (`Player.BufferingTime`) a clip opened
-  in 1.9 seconds instead of 4.9. The app doesn't set that yet.
+- **A film opens in 5 to 8 seconds, and at other times in 11 to 15,** probably because of the connection. Of 14 seconds, about 5 went by
+  until the server's list was there, and 8 while the player filled its buffer with the 720p version. With one second of buffer
+  (`Player.BufferingTime`) a clip opened in 1.9 seconds instead of 4.9. The app doesn't set that yet.
+- **`?video=hevc` leaves one codec in the list:** 720p and 1080p in HEVC, both with AC-3. The TV began with 720p and went to 1080p within
+  two minutes, without standing still.
+- **Down in the credits puts the focus on "Next episode".** The player's buttons show focus by their fill, without the ring.
+- **After a restart the app opens where it was,** at the page and the scroll position. Going back up to the big picture's button with the
+  arrow keys left Home scrolled: the picture's upper half stayed off the screen. Since then Up leads to the very top, on the pages of
+  titles as well, and also when the button has the focus from the start (`tvPageTop` in `TvSnapScroll.kt`).
 
 **The screen stays on while a video plays,** also while it waits for more of the stream, as Android's app asks for. The host knows the
 player's state itself (`app/host/AwakePlayer.cs`) and lets go on pause, at the end, on an error, when the video closes and when the app
@@ -546,29 +556,22 @@ dotnet build tests/Screens -o artifacts/screens
 dotnet artifacts/screens/Screens.dll <folder for the pictures>
 ```
 
-What the pages showed about the shared code. All seven are the same on the JVM, so they are not the port's. All but the first stay as they
-are here:
+What the pages showed about the shared code. All six are the same on the JVM, so they were not the port's. #123 fixed them in the
+shared code:
 
-- **Docking the player ended the app** ("Padding must be non-negative") while its controls show or a moment after: the gap under the
-  subtitles goes to 0 on a springy animation, which first goes below. The shared `PlayerScaffold` now stops it at 0 (#123).
-- **A key can get lost while a film plays,** if it comes just as the player hides its controls, three seconds after the last key: the
-  controls stay away, and only the next key brings them. `ui/player` `PlayerHud.kt:165`: `reveal()` shows them at once, but the old
-  countdown stops only with the next frame, and can still hide them before that. So the gap is one frame, longer where drawing is slow.
-  On the JVM a Down was lost at 11 of 81 moments a millisecond apart around the third second. None was with one more condition: the
-  effect keeps `hud.touch` from when it starts, and hides only `if (hud.touch == touch)`.
-- **Right doesn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
-  of it. Beside the rail it works. `QuayApp.kt:367`: a `focusProperties` around the rail's `focusGroup` could send Right (`onExit`) to
-  the page on top, with `TvFocusHost.restorePage`.
-- **Left from "Start watching" goes to a button that can't be seen,** that of the title before. OK opens that title. Only the next Left
-  reaches the rail. `screens/HomeHero.kt:452`: a page that isn't `leading` should let no focus in on a TV (`onEnter` with
-  `cancelFocusChange()`, on a `focusGroup`); now only the page itself can't have it, but its buttons can.
-- **When the player closes over a page, the rail gets the focus,** not the button that opened it. `tv/TvPlayerDock.kt:189`
-  (`ReturnFocusToPages`) asks the group of all pages, which includes the rail. It could ask the page on top first
-  (`TvFocusHost.restorePage`), which remembers its button.
-- **On a title without a video, only Back and the rail can be reached.** The page's own buttons are not where Down looks first, and
-  its line "No video is available yet." is below the screen. With a video,
-  "Watch now" gets the focus, and from there everything can be reached.
-- **The Account icon is black, not grey, when a profile's photo can't be loaded:** the picture that replaces it has no tint.
+- **Docking the player ended the app** ("Padding must be non-negative") while its controls showed or a moment after: the gap under the
+  subtitles goes to 0 on a springy animation, which first goes below. `PlayerScaffold` now stops it at 0.
+- **A key could get lost while a film played,** if it came just as the player hid its controls, three seconds after the last key: the old
+  countdown stopped only with the next frame, and could still hide the controls that the key had brought. It now hides them only if no key
+  has come since it began (`PlayerHud`).
+- **Right didn't lead from the rail into Home.** Home's first picture runs under the rail, and Compose then finds nothing to the right
+  of it. The rail now sends Right to the page on top (`tvRailFocus`).
+- **Left from "Start watching" went to a button that couldn't be seen,** that of the title before. On a TV, only the title on show now
+  takes the focus (`HomeHero`).
+- **When the player closed over a page, the rail got the focus,** not the button that opened it. `TvPlayerDock` now asks the page on top
+  first, which remembers its button.
+- **The Account icon was black, not grey, when a profile's photo couldn't be loaded:** the picture that replaces it had no tint. It now has
+  the other icons' colour.
 
 ## Layout
 
@@ -638,5 +641,9 @@ files of each run.
    seconds without progress Quay opens the stream anew, which doesn't make it choose the smaller one. If it happens on a TV, the host
    can hold the player to 720p with TizenFX's `Player.AdaptiveVariants.SetMaxLimit(bandwidth, width, height)`.
 2. **Quay Connect,** so that a phone can operate the TV.
-3. **Reports to Sentry** ([telemetry.md](telemetry.md)): core/telemetry does nothing without a sink, and the TV build has none, so
-   the TV reports nothing. It needs a sink, and a project of its own: `TelemetryApp` has no TV.
+3. **Reports to Sentry** ([telemetry.md](telemetry.md#samsung-tv-app)): one from the same code on a Mac arrived in a real Sentry, without
+   the secrets and the name in it. Still to try is one from a TV: its own library has only met a fake Sentry, under QEMU. Missing are crashes
+   outside .NET and null dereferences on a TV, which end the app before any of its code runs.
+4. **What a replay's pictures cost on a TV:** scroll with them and without (`QUAY_SENTRY_TIZEN_NO_REPLAYS` on the server; the app hears of
+   it at its next start), and read the metric `replay.capture` afterwards. The app gives up on them by itself, but measures only the CPU's
+   time for that, not the GPU's for the extra copy.

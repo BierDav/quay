@@ -191,9 +191,14 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	waitFor("the package is evicted", func() bool { s, _ := state(video.ID); return s.evicted })
 	// Its files go once evicted, through the media cleanup queue.
 	waitFor("the evicted files are removed", func() bool { objects, _ := bucket.List(ctx, prefix); return len(objects) == 0 })
+	waitFor("the master playlist is checked", func() bool {
+		_, masterErr := q.GetMaster(ctx, sqlcgen.GetMasterParams{VideoID: video.ID, PackagePrefix: prefix})
+		return masterErr == nil
+	})
 	stop()
 
-	// Evicted, it still plays: every file comes from Drive, ranges included.
+	// Evicted, it still plays: every file comes from Drive, ranges included,
+	// but the master playlist, which the worker keeps in the database.
 	play := request(http.MethodPost, "/v1/videos/"+video.ID.String()+"/playback", nil, nil, http.StatusOK)
 	var playback struct{ StreamURL string }
 	if decodeErr := json.Unmarshal(play.Body.Bytes(), &playback); decodeErr != nil {
@@ -218,8 +223,8 @@ func TestArchivedPackageStreamsFromDriveAndIsRestored(t *testing.T) {
 	if reads := fake.Reads.Load() - readsBeforeRange; reads != 1 {
 		t.Fatalf("a ranged request read Drive %d times, want once at its start", reads)
 	}
-	if fake.Reads.Load() < readsBefore+4 {
-		t.Fatal("evicted files were not read from Drive")
+	if reads := fake.Reads.Load() - readsBefore; reads != 3 {
+		t.Fatalf("playing evicted files read Drive %d times, want once for each but the master playlist", reads)
 	}
 	request(http.MethodGet, base+"missing-000000.m4s", nil, nil, http.StatusNotFound)
 	fake.HideFiles.Store(true) // a pack missing from Drive is an error, not a truncated 200

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Whether assistants can call Quay's functions: Android 16 (values-v36) brought them. A TV withdraws them
+         as it starts (withdrawAppFunctions). -->
+    <bool name="app_functions">false</bool>
+</resources>

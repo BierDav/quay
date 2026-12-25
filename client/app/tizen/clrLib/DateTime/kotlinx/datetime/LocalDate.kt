@@ -62,3 +62,6 @@ class LocalDate(val year: Int, month: Int, val day: Int) : Comparable<LocalDate>
         }
     }
 }
+
+/** A day and what a clock shows on it, in no particular time zone. Only to the minute here. */
+class LocalDateTime internal constructor(val date: LocalDate, val hour: Int, val minute: Int)

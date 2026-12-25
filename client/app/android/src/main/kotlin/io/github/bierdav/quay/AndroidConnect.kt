@@ -15,14 +15,17 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import quay.api.connect.ConnectIdentity
 import quay.api.generated.models.ConnectDevice
 import quay.data.sync.ProfileSyncStore
@@ -31,9 +34,13 @@ import quay.ui.shared.connect.ApiConnectServer
 import quay.ui.shared.connect.ConnectDeviceStore
 import quay.ui.shared.connect.ConnectHost
 import quay.ui.shared.connect.ConnectReceiver
+import quay.ui.shared.connect.KnownWatchPlaces
 import quay.ui.shared.connect.QuayConnect
+import quay.ui.shared.connect.WatchPlace
 import quay.ui.shared.connect.connectDeviceName
 import quay.ui.shared.connect.toConnectPlayback
+import quay.ui.shared.connect.watchPlaces
+import quay.ui.shared.screens.ProfileChoice
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -58,8 +65,9 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     private val inUseState = MutableStateFlow(isTv)
 
     /**
-     * Whether Quay is in use: on a phone, while one of its activities is in front or a player is open (also playing
-     * in the background); a TV, which stays a Connect target in the background, always is.
+     * Whether Quay is in use: on a phone, while one of its activities is in front, a player is open (also playing in
+     * the background) or an assistant asks it something; a TV, which stays a Connect target in the background, always
+     * is.
      */
     val inUse: StateFlow<Boolean> = inUseState.asStateFlow()
 
@@ -67,7 +75,15 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     private var started = 0
     private var playing: PhonePlayback? = null
     private var closePlayer: () -> Unit = {}
+    private var inView: () -> Boolean = { false }
     private var idle: Job? = null
+
+    /** How many questions of assistants are being answered ([whileAsked]). */
+    private var asked = 0
+    private var knowing: Job? = null
+
+    /** A profile that isn't open and its Connect, while an assistant's request for it runs ([lent]). */
+    private var lent: Pair<ProfileSyncStore, QuayConnect>? = null
 
     /** Whether the screen is on (a screensaver counts as on); only a TV watches it. */
     private var screenOn = true
@@ -114,16 +130,91 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
             return
         }
         closePlayer()
-        val player = PhonePlaybackActivity.intent(
-            context = app,
-            slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
-            title = request.title,
-            episodeTitle = request.subtitle,
-            startPositionSeconds = request.startPositionSeconds,
-        )
+        val player = playerIntent(profile, request)
         // A TV plays in its app's own window, which docks the player and goes into picture in picture with it.
         if (isTv) player.setClass(app, TvActivity::class.java).addFlags(TvActivity.PLAY_FLAGS)
         app.startActivity(player.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Opens a phone's player with [request] for [profile], which has to be the open one by then. */
+    fun playerIntent(profile: String, request: PlaybackRequest): Intent = PhonePlaybackActivity.intent(
+        context = app,
+        slot = PlaybackSlot(profile, request.titleId, request.episodeId, request.videoId, request.trailer),
+        title = request.title,
+        episodeTitle = request.subtitle,
+        startPositionSeconds = request.startPositionSeconds,
+    )
+
+    /** The player of [profile], while one is open: only the open profile can have one. */
+    fun player(profile: ProfileSyncStore): PhonePlayback? =
+        playing?.takeIf { it.slot.profileId == profile.profileId.value }
+
+    /** Whether the open player is on this device's screen, picture in picture included. */
+    fun playerInView(): Boolean = playing != null && inView()
+
+    /** Closes the open player, if any. */
+    fun closeOpenPlayer() = closePlayer()
+
+    /** The Connect of [profile], once it is the open one or the one [lent]. On the main thread, as everything here. */
+    suspend fun connectOf(profile: ProfileSyncStore): QuayConnect =
+        lent?.takeIf { (store, _) -> store === profile }?.second
+            ?: hostState.first { it != null && store === profile }!!.connect
+
+    /**
+     * Runs [block] with a Connect for [profile], which is lent and not open, to see and control its other devices:
+     * nothing plays here for it. It is offline again when [block] ends, and what is open here goes on.
+     */
+    suspend fun <T> lent(profile: ProfileSyncStore, block: suspend () -> T): T {
+        val connect = connectFor(profile.profileId.value, identity().copy(canPlay = false))
+        lent = profile to connect
+        connect.start()
+        try {
+            return block()
+        } finally {
+            connect.stop()
+            lent = null
+        }
+    }
+
+    /** Where else the profile with the ID [profile] can watch, or could lately. */
+    fun known(profile: String): KnownWatchPlaces = KnownWatchPlaces.decode(prefs.getString("$KEY_KNOWN-$profile", null))
+
+    private fun know(profile: String, online: List<WatchPlace>) {
+        val known = known(profile)
+        val seen = known.seen(online)
+        if (seen != known) prefs.edit().putString("$KEY_KNOWN-$profile", seen.encode()).apply()
+    }
+
+    /** Where else [profile], open or not, can watch now; null if its server doesn't say. */
+    @Suppress("TooGenericExceptionCaught") // Offline, signed out elsewhere or an odd answer: nothing is known now.
+    suspend fun placesNow(profile: ProfileChoice): List<WatchPlace>? = try {
+        withTimeoutOrNull(ASK_TIMEOUT) {
+            app.phoneAuth.askAs(profile) { client ->
+                val response = client.connect.listConnectDevices()
+                if (response.success) response.body().devices else null
+            }
+        }?.let { watchPlaces(identity().id, it) }?.also { know(profile.id, it) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Keeps Quay in use while [block] answers an assistant, which asks while Quay is in the background, so that sync
+     * and Connect run for it and for a while after.
+     */
+    suspend fun <T> whileAsked(block: suspend () -> T): T = withContext(Dispatchers.Main) {
+        asked++
+        updateOnline()
+        updateInUse()
+        try {
+            block()
+        } finally {
+            asked--
+            updateOnline()
+            updateInUse()
+        }
     }
 
     fun init() {
@@ -161,26 +252,39 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         hostState.value?.connect?.stop()
         store = next
         hostState.value = next?.let {
-            // Bound to this profile: once another one opens, nothing of this Connect reaches the server.
-            val profile = it.profileId.value
-            val connect = QuayConnect(
-                identity(),
-                ApiConnectServer { block -> app.phoneAuth.withSignedInApi(profile, block) },
-                app.appScope,
-                alwaysPlayHere = isTv,
-                store = watchOn(profile),
-            )
+            val connect = connectFor(it.profileId.value, identity())
             connect.receiver = receiverFor(it)
             ConnectHost(connect)
         }
+        keepKnown(next?.profileId?.value)
         updatePresence()
         updateOnline()
     }
 
-    /** Makes [playback] the player commands act on; [close] closes it. */
-    fun bind(playback: PhonePlayback, close: () -> Unit) {
+    /** Bound to [profile]: once another one opens or the loan ends, nothing of this Connect reaches the server. */
+    private fun connectFor(profile: String, identity: ConnectIdentity) = QuayConnect(
+        identity,
+        ApiConnectServer { block -> app.phoneAuth.withSignedInApi(profile, block) },
+        app.appScope,
+        alwaysPlayHere = isTv,
+        store = watchOn(profile),
+    )
+
+    /** Keeps the places [profile]'s devices offer, so one that is offline later is still known by its name. */
+    private fun keepKnown(profile: String?) {
+        knowing?.cancel()
+        val connect = hostState.value?.connect
+        if (isTv || profile == null || connect == null) return
+        knowing = app.appScope.launch(Dispatchers.Main) {
+            connect.devices.collect { know(profile, watchPlaces(connect.identity.id, it)) }
+        }
+    }
+
+    /** Makes [playback] the player commands act on; [close] closes it, and [inView] says whether it can be seen. */
+    fun bind(playback: PhonePlayback, close: () -> Unit, inView: () -> Boolean = { true }) {
         playing = playback
         closePlayer = close
+        this.inView = inView
         updateOnline()
         updateInUse()
     }
@@ -189,6 +293,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         if (playing !== playback) return
         playing = null
         closePlayer = {}
+        inView = { false }
         if (ofOpenProfile(playback)) hostState.value?.connect?.report(null)
         updateOnline()
         updateInUse()
@@ -225,13 +330,13 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     }
 
     /**
-     * A phone: online while an activity is in front or something plays, offline a while after. A TV: online while
-     * its screen is on and Quay is in front or kept running, offline at once otherwise.
+     * A phone: online while an activity is in front, something plays or an assistant asks, offline a while after. A
+     * TV: online while its screen is on and Quay is in front or kept running, offline at once otherwise.
      */
     private fun updateOnline() {
         val connect = hostState.value?.connect ?: return
         idle?.cancel()
-        val inUse = started > 0 || playing != null
+        val inUse = started > 0 || playing != null || asked > 0
         when {
             isTv -> {
                 val online = screenOn && (started > 0 || presence)
@@ -252,15 +357,15 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
 
     /** The device [profile] last watched on from this phone, kept beside its Connect ID: each profile has its own. */
     private fun watchOn(profile: String) = object : ConnectDeviceStore {
-        private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
         override fun load(): String? = prefs.getString("$KEY_WATCH_ON-$profile", null)
 
         override fun save(deviceId: String) = prefs.edit().putString("$KEY_WATCH_ON-$profile", deviceId).apply()
     }
 
-    private fun identity(): ConnectIdentity {
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** What this device is to the others, whichever profile it is. */
+    fun identity(): ConnectIdentity {
         val id = prefs.getString(KEY_DEVICE, null) ?: "android-${UUID.randomUUID()}".also {
             prefs.edit().putString(KEY_DEVICE, it).apply()
         }
@@ -288,7 +393,7 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
     }
 
     private fun updateInUse() {
-        inUseState.value = isTv || started > 0 || playing != null
+        inUseState.value = isTv || started > 0 || playing != null || asked > 0
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -302,7 +407,9 @@ internal class AndroidConnect(private val app: QuayApplication) : Application.Ac
         const val PREFS = "quay_connect"
         const val KEY_DEVICE = "device_id"
         const val KEY_WATCH_ON = "watch_on"
+        const val KEY_KNOWN = "known_places"
         const val MILLIS = 1_000.0
         val OFFLINE_AFTER = 60.seconds
+        val ASK_TIMEOUT = 5.seconds
     }
 }

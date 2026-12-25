@@ -283,39 +283,6 @@ func surroundMaster(root *os.Root, plan audioPlan, variants []masterVariant) ([]
 	return []byte(master.String()), nil
 }
 
-// finalSurroundMaster is surroundMaster of a finished package, with the
-// bandwidths its files have.
-func finalSurroundMaster(root *os.Root, plan audioPlan, video, fallback *model.VideoInfo) ([]byte, error) {
-	peaks := map[string]int64{}
-	for _, rendition := range plan {
-		peak, err := peakSegmentBitrate(root, rendition.stem()+".m3u8")
-		if err != nil {
-			return nil, err
-		}
-		group := *rendition.Track.Group
-		peaks[group] = max(peaks[group], peak)
-		// Only the stereo tracks without a surround counterpart are in both groups.
-		if _, ok := plan.surroundOf(rendition.Source); !ok {
-			peaks[surroundGroup] = max(peaks[surroundGroup], peak)
-		}
-	}
-	var variants []masterVariant
-	add := func(stem string, info *model.VideoInfo) error {
-		peak, err := peakSegmentBitrate(root, stem+".m3u8")
-		variants = append(variants, masterVariant{stem: stem, video: info, bandwidth: func(group string) int64 { return peak + peaks[group] }})
-		return err
-	}
-	if fallback != nil {
-		if err := add("fallback", fallback); err != nil {
-			return nil, err
-		}
-	}
-	if err := add("main", video); err != nil {
-		return nil, err
-	}
-	return surroundMaster(root, plan, variants)
-}
-
 // Sound is the sound a player asks a master playlist for.
 type Sound string
 

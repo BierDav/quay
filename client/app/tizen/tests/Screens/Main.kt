@@ -272,8 +272,13 @@ private class Tv(address: ServerAddress, dir: String, private val pictures: Stri
     /**
      * Opens a page from the rail, whatever has the focus. It comes from another page: opening the one that shows leaves the focus
      * on the rail, and from there Right doesn't lead into Home, because its first picture runs under the rail (on the JVM too).
+     * A test that failed may have left the player open, which would keep the remote's keys from this test too.
      */
     fun open(page: String) {
+        if (failed > 0 && player.isOpen) {
+            media("XF86AudioStop")
+            waitFor("closed player after a failed test") { !player.isOpen }
+        }
         press(if (page == "Account") "Home" else "Account")
         press(page)
     }
@@ -419,6 +424,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.waitFor("focus on Watch now") { "Watch now" in tv.focused() }
         tv.picture("11-film")
     }
+    reviews(tv)
     playing(tv)
     page(tv, "a series opens with its episodes", "Home") {
         openSeries(tv)
@@ -454,6 +460,25 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("19-category")
         tv.back()
         tv.goTo("Im Trend", down)
+    }
+}
+
+/** What others wrote about the film whose page is open. */
+private fun reviews(tv: Tv) {
+    page(tv, "a review opens from the film's page, scrolls, and Back returns to its card", null) {
+        tv.goTo("Noel Winter", listOf(Key.DirectionDown))
+        check("Noel Winter" in tv.focused() && "Dec 24, 2023" in tv.focused() && "8.5/10" in tv.focused()) { "The card: ${tv.focused()}" }
+        tv.picture("11-reviews")
+        tv.press(Key.Enter)
+        tv.waitForText("Scan to read it on TMDB")
+        tv.waitFor("focus on the text") { "The end of it." in tv.focused() }
+        tv.picture("11-review-open")
+        for (i in 1..3) tv.press(Key.DirectionDown)
+        tv.picture("11-review-scrolled")
+        tv.back()
+        tv.waitForNo("Scan to read it on TMDB")
+        tv.waitFor("focus on the card") { "Noel Winter" in tv.focused() }
+        tv.goTo("Watch now", listOf(Key.DirectionUp))
     }
 }
 
@@ -592,6 +617,15 @@ private fun playing(tv: Tv) {
         tv.waitForText("in two lines")
         tv.back()
         tv.waitFor("focus back on the button") { tv.focused() == "Audio and subtitles" }
+        // The TV's player reports no video tracks, so the settings must not offer a choice of resolution, which would do nothing.
+        tv.goTo("Playback settings", listOf(Key.DirectionRight))
+        tv.press(Key.Enter)
+        tv.waitForText("Video size")
+        tv.waitForText("Speed")
+        check(tv.texts().none { it == "Resolution" || it == "Auto" }) { "The settings: ${tv.texts()}" }
+        tv.picture("12-player-settings")
+        tv.back()
+        tv.waitFor("focus back on the settings' button") { tv.focused() == "Playback settings" }
         tv.media("XF86AudioPlay")
         tv.waitFor("controls that hide while it plays, and the focus back on the video") {
             "Video" in tv.focused() && "Pause" !in tv.focused() && tv.isHole(50, 50)
@@ -741,6 +775,7 @@ fun main(args: Array<String>) {
     val typing = Directory.CreateTempSubdirectory("quay-typing").FullName
     val data = Directory.CreateTempSubdirectory("quay-screens").FullName
 
+    homesLibrary()
     if (args.size > 2 && args[2] == "errors") {
         failures(pictures)
         end()

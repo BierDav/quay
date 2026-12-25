@@ -13,6 +13,9 @@ type ClientTelemetry struct {
 	AndroidDSN  string `json:"androidDsn,omitempty" doc:"Sentry DSN of the Android phone and TV app."`
 	MacosDSN    string `json:"macosDsn,omitempty" doc:"Sentry DSN of the macOS app."`
 	WebDSN      string `json:"webDsn,omitempty" doc:"Sentry DSN of the browser app."`
+	TizenDSN    string `json:"tizenDsn,omitempty" doc:"Sentry DSN of the app for Samsung TVs."`
+	// Negative, so that a server from before it has the replays on.
+	TizenNoReplays bool `json:"tizenNoReplays,omitempty" doc:"Whether the app for Samsung TVs is to send no session replays."`
 }
 
 type clientConfigOutput struct {
