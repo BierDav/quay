@@ -165,6 +165,29 @@ public sealed class FakeSync : IDisposable
         }
     }
 
+    /// TMP: what lies in the kernel: "hop: unread / unacknowledged"
+    public string Kernel()
+    {
+        if (!System.IO.File.Exists("/proc/net/tcp")) return "no /proc";
+        long unread = 0, unacked = 0, clientUnread = 0; var each = new List<string>();
+        foreach (var line in System.IO.File.ReadAllLines("/proc/net/tcp").Skip(1).Concat(System.IO.File.ReadAllLines("/proc/net/tcp6").Skip(1)))
+        {
+            var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            int Port(string s) => Convert.ToInt32(s.Split(':')[1], 16);
+            var service = int.Parse(listener.Prefixes.First().Split(':')[2].TrimEnd('/'));
+            if (f[3] != "01") continue;
+            var hop = Port(f[1]) == service || Port(f[2]) == service ? "service-proxy" : Port(f[1]) == network.Port || Port(f[2]) == network.Port ? "proxy-client" : null;
+            if (hop == null) continue;
+            var q = f[4].Split(':'); long tx = Convert.ToInt64(q[0], 16), rx = Convert.ToInt64(q[1], 16);
+            unacked += tx; unread += rx;
+            if (hop == "proxy-client" && Port(f[2]) == network.Port) clientUnread += rx;
+            if (hop == "proxy-client" && Port(f[1]) == network.Port) clientUnread += tx;
+            if (tx + rx > 0) each.Add($"{hop} unread {rx} unsent {tx}");
+        }
+        return $"READ BY CLIENT {Interlocked.Read(ref Network.ToClient) - clientUnread}, passed to its socket {Interlocked.Read(ref Network.ToClient)}, in kernel {unread + unacked} ({string.Join(", ", each)}), managed heap {GC.GetTotalMemory(false) / 1048576} MB";
+    }
+    static readonly bool Trace = Environment.GetEnvironmentVariable("TMP_TRACE") != null;
+    static readonly int Late = int.Parse(Environment.GetEnvironmentVariable("TMP_LATE") ?? "0");
     async Task Sync(Stream stream, JsonObject request)
     {
         var user = stream.Token.Split('-')[0];
@@ -186,6 +209,7 @@ public sealed class FakeSync : IDisposable
                 await response.OutputStream.WriteAsync(bytes, stop.Token);
                 await response.OutputStream.FlushAsync(stop.Token);
                 Interlocked.Add(ref sentBytes, bytes.Length);
+                if (bytes.Length > 200000 || Trace) Console.WriteLine($"TMP line {bytes.Length} {Encoding.UTF8.GetString(bytes, 0, 24)}");
             }
 
             (long Operation, long? Written) announced = (-1, null);
@@ -193,6 +217,7 @@ public sealed class FakeSync : IDisposable
             {
                 // Without news, the service also sends how long the token is valid. Twice a second, to notice clients that leave.
                 if (!await stream.Changed.WaitAsync(500, stop.Token)) await Line(new JsonObject { ["token_expires_in"] = 3600 });
+                if (Late > 0) await Task.Delay(Late);
                 while (true)
                 {
                     string own;
