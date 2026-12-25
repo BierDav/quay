@@ -244,6 +244,15 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
         frames(12)
     }
 
+    /** The keys one frame after the other, as somebody in a hurry presses them. */
+    fun atOnce(keys: List<Key>) {
+        for (key in keys) {
+            send(key)
+            frames(1)
+        }
+        frames(12)
+    }
+
     private fun send(key: Key, codePoint: Int = 0) {
         host.sendKey(key.keyCode, down = true, codePoint = codePoint)
         host.sendKey(key.keyCode, down = false, codePoint = codePoint)
