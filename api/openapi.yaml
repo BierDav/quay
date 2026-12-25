@@ -181,6 +181,12 @@ components:
         macosDsn:
           description: Sentry DSN of the macOS app.
           type: string
+        tizenDsn:
+          description: Sentry DSN of the app for Samsung TVs.
+          type: string
+        tizenNoReplays:
+          description: Whether the app for Samsung TVs is to send no session replays.
+          type: boolean
         webDsn:
           description: Sentry DSN of the browser app.
           type: string
@@ -1637,6 +1643,61 @@ components:
           minimum: 0
           type: integer
       type: object
+    TitleReviewDTO:
+      additionalProperties: false
+      properties:
+        author:
+          description: Name of the TMDB member who wrote it.
+          type: string
+        createdAt:
+          description: When it was written.
+          format: date-time
+          type: string
+        id:
+          description: The review's TMDB ID.
+          type: string
+        rating:
+          description: The author's own rating out of 10, when they gave one.
+          format: double
+          maximum: 10
+          minimum: 0
+          type: number
+        spoilers:
+          description: Whether the author mentions spoilers; apps hide the text until the reader opens it.
+          type: boolean
+        text:
+          description: "The review as written by a stranger: show it as plain text, never as Markdown or HTML."
+          type: string
+        url:
+          description: The review on TMDB.
+          format: uri
+          type: string
+      required:
+        - id
+        - author
+        - createdAt
+        - text
+        - spoilers
+        - url
+      type: object
+    TitleReviewsOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/TitleReviewsOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          description: The newest reviews, at most 20; empty when nobody wrote one.
+          items:
+            $ref: "#/components/schemas/TitleReviewDTO"
+          type: array
+      required:
+        - items
+      type: object
     TitleSummaryDTO:
       additionalProperties: false
       properties:
@@ -2044,6 +2105,16 @@ paths:
               - only
               - ac3
               - eac3
+            type: string
+        - description: "For the master playlist: lists only the renditions with this codec, for players that cannot change to another one while they play. A package without any lists all it has."
+          explode: false
+          in: query
+          name: video
+          schema:
+            description: "For the master playlist: lists only the renditions with this codec, for players that cannot change to another one while they play. A package without any lists all it has."
+            enum:
+              - hevc
+              - h264
             type: string
         - description: "For the master playlist: lists the smaller rendition a second time, for AVPlayer to fail over to when a request times out."
           explode: false
@@ -2926,6 +2997,68 @@ paths:
       security:
         - bearer: []
       summary: List TMDB recommendations for a title
+      tags:
+        - catalog
+  /v1/catalog/titles/{titleId}/reviews:
+    get:
+      operationId: listTitleReviews
+      parameters:
+        - description: Title UUID.
+          in: path
+          name: titleId
+          required: true
+          schema:
+            description: Title UUID.
+            format: uuid
+            type: string
+        - description: TMDB language tag; reviews in it come before the English ones.
+          explode: false
+          in: query
+          name: lang
+          schema:
+            default: en-US
+            description: TMDB language tag; reviews in it come before the English ones.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitleReviewsOutputBody"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Service Unavailable
+      security:
+        - bearer: []
+      summary: List TMDB members' reviews of a title
       tags:
         - catalog
   /v1/catalog/titles/{titleId}/sync-seasons:

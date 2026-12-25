@@ -48,6 +48,12 @@ it has no public API, so these were compared (December 2026):
   Clients start loading the full image immediately, even when a preview has
   yet to arrive. Transparent wordmarks keep their existing treatment because
   BlurHash cannot represent transparency.
+- **Reviews** are read on demand and never stored, only kept in the server's
+  memory for half an hour like every TMDB list. TMDB's members write them,
+  mostly in English: a title's page gets the newest 20, the ones in the
+  viewer's language first and English ones after. TMDB's terms forbid
+  derivatives, so the text shows as its author wrote it, Markdown and all,
+  and each review links to its page on TMDB.
 - **Attribution:** every client shows TMDB's logo and the notice "This
   product uses the TMDB API but is not endorsed or certified by TMDB" in its
   About screen.

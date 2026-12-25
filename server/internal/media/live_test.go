@@ -691,7 +691,7 @@ func TestPlaybackURLIsBoundToItsPackage(t *testing.T) {
 
 // ffmpeg may take a failed or stalled read for the end of its source, so the
 // playlists published while it runs never end: only finishing does that.
-func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
+func TestCompletePackageRestoresOriginalVariant(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
@@ -713,7 +713,7 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 		Audio: model.TrackList{{Language: "eng"}},
 	}
 	for range 2 {
-		if err := completeAdaptiveMaster(dir, out); err != nil {
+		if err := completePackage(t.Context(), dir, out, nil, &model.VideoInfo{Width: 1280, Height: 720}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -724,8 +724,8 @@ func TestCompleteAdaptiveMasterRestoresOriginalVariant(t *testing.T) {
 	text := string(master)
 	if strings.Count(text, "\nmain.m3u8\n") != 1 ||
 		strings.Index(text, "\nfallback.m3u8\n") > strings.Index(text, "\nmain.m3u8\n") ||
-		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=4128000,RESOLUTION=1920x1080,AUDIO=\"group_audio\"\nmain.m3u8\n") ||
-		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n") {
+		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=4128000,AVERAGE-BANDWIDTH=4128000,RESOLUTION=1920x1080,AUDIO=\"group_audio\"\nmain.m3u8\n") ||
+		!strings.Contains(text, "#EXT-X-STREAM-INF:BANDWIDTH=2200000,AVERAGE-BANDWIDTH=2200000,AUDIO=\"group_audio\"\nfallback.m3u8\n") {
 		t.Fatalf("unexpected repaired master playlist:\n%s", text)
 	}
 }

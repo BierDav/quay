@@ -40,10 +40,12 @@ class TimeZone internal constructor(internal val info: TimeZoneInfo) {
 }
 
 /** The day it is now in [timeZone]. */
-fun Clock.todayIn(timeZone: TimeZone): LocalDate {
-    val now = DateTimeOffset.FromUnixTimeMilliseconds(now().toEpochMilliseconds())
-    val local = TimeZoneInfo.ConvertTime(now, timeZone.info)
-    return LocalDate(local.Year, local.Month, local.Day)
+fun Clock.todayIn(timeZone: TimeZone): LocalDate = now().toLocalDateTime(timeZone).date
+
+/** What the calendar and the clocks in [timeZone] show at this moment. */
+fun Instant.toLocalDateTime(timeZone: TimeZone): LocalDateTime {
+    val local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(toEpochMilliseconds()), timeZone.info)
+    return LocalDateTime(LocalDate(local.Year, local.Month, local.Day), local.Hour, local.Minute)
 }
 
 /** When this day begins in [timeZone]: midnight, or the first moment after it where the clocks skip midnight. */

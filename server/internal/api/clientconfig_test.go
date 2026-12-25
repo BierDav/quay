@@ -13,7 +13,7 @@ func TestClientConfigIsPublic(t *testing.T) {
 	t.Parallel()
 
 	for name, telemetry := range map[string]*api.ClientTelemetry{
-		"with Sentry":    {Environment: "production", WebDSN: "https://key@sentry.example.test/6"},
+		"with Sentry":    {Environment: "production", WebDSN: "https://key@sentry.example.test/6", TizenDSN: "https://key@sentry.example.test/7", TizenNoReplays: true},
 		"without Sentry": nil,
 	} {
 		t.Run(name, func(t *testing.T) {

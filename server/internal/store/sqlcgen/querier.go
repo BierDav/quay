@@ -17,6 +17,8 @@ type Querier interface {
 	ClaimAvatar(ctx context.Context, origin string) (ClaimAvatarRow, error)
 	// Oldest upload first. Three failed attempts leave the video as it was packaged.
 	ClaimConversion(ctx context.Context, leaseID uuid.UUID) (uuid.UUID, error)
+	// Oldest upload first. After three failures, a complete upload is claimed once more to finish without the rendition.
+	ClaimFragmentFallback(ctx context.Context, leaseID uuid.UUID) (VideoFragmentFallback, error)
 	// A failed fetch or an interrupted worker leaves the image eligible for a later attempt.
 	ClaimLibraryImage(ctx context.Context) (ClaimLibraryImageRow, error)
 	ClaimStoAccount(ctx context.Context, id uuid.UUID) (ClaimStoAccountRow, error)
@@ -25,15 +27,22 @@ type Querier interface {
 	// the batch before it is still being packaged.
 	ClaimVideo(ctx context.Context, packagingID uuid.UUID) (ClaimVideoRow, error)
 	ClearRestoreRequest(ctx context.Context, arg ClearRestoreRequestParams) error
+	// Every byte is in, and a worker still makes the rest of the small rendition. Without a lease, ClaimVideo leaves the
+	// video alone.
+	CompleteFragmentUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	ConfirmStoWatchedApplied(ctx context.Context, arg ConfirmStoWatchedAppliedParams) error
 	ConsumeLoginCode(ctx context.Context, arg ConsumeLoginCodeParams) (*uuid.UUID, error)
 	ConsumeOIDCState(ctx context.Context, state string) (ConsumeOIDCStateRow, error)
 	CountOpenPairings(ctx context.Context, clientIp string) (CountOpenPairingsRow, error)
+	CreateFragmentFallback(ctx context.Context, arg CreateFragmentFallbackParams) error
 	CreateFragmentUpload(ctx context.Context, videoID uuid.UUID) error
 	CreateOIDCState(ctx context.Context, arg CreateOIDCStateParams) error
 	CreatePairing(ctx context.Context, arg CreatePairingParams) (CreatePairingRow, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (CreateTokenRow, error)
 	DeferFallbackWarm(ctx context.Context, arg DeferFallbackWarmParams) (int64, error)
+	// Puts a video whose files could not be read aside for an hour. It keeps the
+	// playlist it plays with.
+	DeferMaster(ctx context.Context, arg DeferMasterParams) error
 	// Puts a video whose thumbnails could not be made aside for a day, unless it
 	// was deleted meanwhile.
 	DeferThumbnails(ctx context.Context, arg DeferThumbnailsParams) error
@@ -53,6 +62,7 @@ type Querier interface {
 	EvictableMediaBytes(ctx context.Context, arg EvictableMediaBytesParams) (int64, error)
 	ExpireCatalogImages(ctx context.Context) error
 	ExtendConversionLease(ctx context.Context, arg ExtendConversionLeaseParams) (int64, error)
+	ExtendFragmentFallbackLease(ctx context.Context, arg ExtendFragmentFallbackLeaseParams) (int64, error)
 	ExtendPackagingLease(ctx context.Context, arg ExtendPackagingLeaseParams) (int64, error)
 	// The lease that stays keeps the next attempt away for a while.
 	FailConversion(ctx context.Context, arg FailConversionParams) error
@@ -68,6 +78,10 @@ type Querier interface {
 	// The original must already be archived. Otherwise its archive worker could
 	// include the separately archived rendition in the original pack as well.
 	FindFallbackWarmRequest(ctx context.Context) (FindFallbackWarmRequestRow, error)
+	// The ready video whose master playlist to check next, the one played or added
+	// last first. One without an average bandwidth was checked by a server that
+	// did not state it, as one may still do during a rollout.
+	FindMasterJob(ctx context.Context) (FindMasterJobRow, error)
 	FindReadyVideoForSlot(ctx context.Context, arg FindReadyVideoForSlotParams) (Video, error)
 	FindRestoreRequest(ctx context.Context) (FindRestoreRequestRow, error)
 	FindShowEpisodeByIMDb(ctx context.Context, arg FindShowEpisodeByIMDbParams) (FindShowEpisodeByIMDbRow, error)
@@ -86,9 +100,11 @@ type Querier interface {
 	GetEpisodeTitleID(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	GetFallbackEntry(ctx context.Context, arg GetFallbackEntryParams) (GetFallbackEntryRow, error)
 	GetFallbackMaster(ctx context.Context, arg GetFallbackMasterParams) (GetFallbackMasterRow, error)
+	GetFragmentFallback(ctx context.Context, videoID uuid.UUID) ([]byte, error)
 	GetFragmentUpload(ctx context.Context, videoID uuid.UUID) (VideoFragmentUpload, error)
 	// A marker set by hand, with what names its video at SkipDB.
 	GetManualSkip(ctx context.Context, arg GetManualSkipParams) (GetManualSkipRow, error)
+	GetMaster(ctx context.Context, arg GetMasterParams) ([]byte, error)
 	GetOpenPairing(ctx context.Context, userCode string) (GetOpenPairingRow, error)
 	// A video with how much of its package plays while it is made, in one snapshot: the switch to ready sets the prefix
 	// and deletes the progress in one transaction, so reading them apart could see neither.
@@ -177,12 +193,18 @@ type Querier interface {
 	// Restores the next episode too, after the one being played.
 	PrefetchVideo(ctx context.Context, videoID uuid.UUID) error
 	PublishCatalogImages(ctx context.Context) error
+	// Leaves out a package that was replaced meanwhile. Only a rendition added to
+	// the package (replace) may change another playlist than the previous one the
+	// check found. One that still states no average is never checked again.
+	PublishMaster(ctx context.Context, arg PublishMasterParams) error
 	PublishThumbnails(ctx context.Context, arg PublishThumbnailsParams) error
 	QueueAvatars(ctx context.Context, origin string) error
 	QueueCatalogImages(ctx context.Context) error
 	// A worker packaging the upload as it arrives carries on with it; otherwise it waits in the queue.
 	QueueCompletedUpload(ctx context.Context, id uuid.UUID) (Video, error)
 	QueueLibraryImages(ctx context.Context) error
+	// New segments also give a rendition that failed another chance.
+	RaiseFragmentFallback(ctx context.Context, arg RaiseFragmentFallbackParams) error
 	RaiseUploadOffset(ctx context.Context, arg RaiseUploadOffsetParams) (Video, error)
 	RecordFragmentReadiness(ctx context.Context, arg RecordFragmentReadinessParams) error
 	// Records the first playable publication. Later extent changes travel as notifications.
@@ -195,6 +217,8 @@ type Querier interface {
 	RecordSyncOpApplied(ctx context.Context, arg RecordSyncOpAppliedParams) (int64, error)
 	// Gives an interrupted conversion back without counting the attempt.
 	ReleaseConversion(ctx context.Context, arg ReleaseConversionParams) error
+	// An interrupted attempt does not count. The lease that stays after a failure keeps the next attempt away for a while.
+	ReleaseFragmentFallback(ctx context.Context, arg ReleaseFragmentFallbackParams) error
 	// Gives up packaging an upload as it arrives, without counting the attempt: live_packaging false packages it once
 	// the upload is complete (requeued at once when it already is), NULL lets another worker try again.
 	ReleaseLivePackaging(ctx context.Context, arg ReleaseLivePackagingParams) (int64, error)
@@ -218,6 +242,7 @@ type Querier interface {
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	SaveAvatar(ctx context.Context, arg SaveAvatarParams) error
 	SaveFragmentCheckpoint(ctx context.Context, arg SaveFragmentCheckpointParams) error
+	SaveFragmentFallback(ctx context.Context, arg SaveFragmentFallbackParams) (int64, error)
 	SaveFragmentInitialization(ctx context.Context, arg SaveFragmentInitializationParams) error
 	SaveImagePlaceholder(ctx context.Context, arg SaveImagePlaceholderParams) error
 	SaveStoScan(ctx context.Context, arg SaveStoScanParams) error
@@ -235,7 +260,6 @@ type Querier interface {
 	TryLockUpload(ctx context.Context, videoID uuid.UUID) (bool, error)
 	UnlinkStoAccount(ctx context.Context, profileID uuid.UUID) error
 	UnpublishRemovedImages(ctx context.Context) error
-	UpdateFallbackMaster(ctx context.Context, arg UpdateFallbackMasterParams) (int64, error)
 	UpsertCommunityMarker(ctx context.Context, arg UpsertCommunityMarkerParams) error
 	UpsertEpisode(ctx context.Context, arg UpsertEpisodeParams) (uuid.UUID, error)
 	UpsertManualMarker(ctx context.Context, arg UpsertManualMarkerParams) error

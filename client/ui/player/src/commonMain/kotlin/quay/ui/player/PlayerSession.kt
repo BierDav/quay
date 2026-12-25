@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import quay.data.db.WatchProgress
 import quay.data.model.EpisodeId
+import quay.data.model.Resolution
 import quay.data.model.TitleId
 import quay.data.model.VideoDetail
 import quay.data.model.VideoId
@@ -66,7 +67,16 @@ class PlayerStream(
     val beforeSeek: (VideoPlayerState, Long) -> Unit = { _, _ -> },
     /** Whether it plays from a finished download rather than the server. */
     val downloaded: Boolean = false,
-)
+    /**
+     * Where the stream plays in one resolution alone from a position (in ms) on, for a player that can't be held to
+     * one of those [url] has (AVPlayer): it opens the video again there. Empty where it can, and where there is only
+     * one.
+     */
+    val resolutions: Map<Resolution, (Long) -> String> = emptyMap(),
+) {
+    /** Where to open the video [startMs] in, to play it in [resolution] if that has a stream of its own. */
+    internal fun urlIn(resolution: Resolution?, startMs: Long): String = resolutions[resolution]?.invoke(startMs) ?: url
+}
 
 /** Where the shared player gets its streams; each app has its own. */
 interface PlayerBackend {
@@ -195,9 +205,13 @@ class PlayerSession(
             )
         }
 
+    /** Where the video stands while it opens again in another resolution ([selectResolution]); null otherwise. */
+    private var reopenMs by mutableStateOf<Long?>(null)
+
     /** While the stream fails, where it stopped (or was seeked to since): the player itself may stand anywhere. */
     override val positionMs: Long
-        get() = recovery.resumeMs?.takeIf { recovery.failing } ?: player.playback.positionMs.coerceAtLeast(0)
+        get() = recovery.resumeMs?.takeIf { recovery.failing } ?: reopenMs
+            ?: player.playback.positionMs.coerceAtLeast(0)
 
     /** The whole video's duration while its package is still being made ([PlayerStream.liveDurationSeconds]). */
     private var liveDurationMs by mutableStateOf<Long?>(null)
@@ -334,6 +348,41 @@ class PlayerSession(
         }
     }
 
+    override var resolutions by mutableStateOf(emptyList<Resolution>())
+        private set
+    override var resolution by mutableStateOf<Resolution?>(null)
+        private set
+
+    override fun selectResolution(resolution: Resolution?) {
+        if (resolution == this.resolution) return
+        this.resolution = resolution
+        reports.asked(StallCause.TRACK)
+        if (stream?.resolutions.isNullOrEmpty() && reopenMs == null) holdResolution() else reopen(standsAt())
+    }
+
+    /** Where the video stands, or where it resumes while it has yet to get there. */
+    private fun standsAt(): Long = reopenMs ?: if (settled && !resumeMissed) positionMs else startingPosition
+
+    /** Holds the player to the chosen resolution, or leaves the picture to it again. */
+    private fun holdResolution() {
+        val variant = player.tracks.filter { it.resolution != null && it.resolution == resolution }
+            .maxByOrNull { it.width * it.height }
+        if (variant != null) player.selectTrack(variant) else player.clearTrackSelection(TrackType.VIDEO)
+    }
+
+    /** Opens the stream again at [positionMs], in the chosen resolution. */
+    private fun reopen(positionMs: Long) {
+        if (recovery.failing) {
+            recovery.retryNow()
+        } else {
+            reopenMs = positionMs
+            open(positionMs)
+        }
+    }
+
+    private val MediaTrack.resolution: Resolution?
+        get() = if (type == TrackType.VIDEO && width > 0 && height > 0) Resolution.of(width, height) else null
+
     override var speed: Float
         get() = player.playbackSpeed
         set(value) {
@@ -351,7 +400,9 @@ class PlayerSession(
     private val episodeId = request.episodeId?.let(::EpisodeId)
     private var lastSave: Position? = null
     private var startingPosition = 0L
-    private var loaded = false
+
+    /** Whether [player] has the stream opened last; while that one opens, it plays the one before. */
+    private var loaded by mutableStateOf(false)
     private var watched = false
     private var loadJob: Job? = null
     private var stream by mutableStateOf<PlayerStream?>(null)
@@ -423,9 +474,10 @@ class PlayerSession(
         scope.launch {
             snapshotFlow { stalledPosition() }.collectLatest { position ->
                 if (position == null) return@collectLatest
-                delay(STALL_TIMEOUT_MS)
+                val timeout = if (resolution == null) STALL_TIMEOUT_MS else HELD_STALL_TIMEOUT_MS
+                delay(timeout)
                 if (stalledPosition() == position) {
-                    reports.failed(PlaybackFailure.STREAM, "stalled for ${STALL_TIMEOUT_MS / 1_000} s")
+                    reports.failed(PlaybackFailure.STREAM, "stalled for ${timeout / 1_000} s")
                     recovery.fail(PlaybackFailure.STREAM, position)
                 }
             }
@@ -435,8 +487,9 @@ class PlayerSession(
             snapshotFlow { player.error }.collect { failure ->
                 if (failure != null && loaded) {
                     val resume = if (settled && !resumeMissed) lastPositionMs else startingPosition
-                    reports.failed(failure.kind(), failure.toString())
-                    recovery.fail(failure.kind(), resume)
+                    val kind = failure.kind(again = recovery.attempts > 0)
+                    reports.failed(kind, failure.toString())
+                    recovery.fail(kind, resume)
                 }
             }
         }
@@ -458,10 +511,18 @@ class PlayerSession(
             }
         }
         scope.launch {
-            snapshotFlow { player.tracks }.collect { available ->
-                if (reapplyTracks && available.isNotEmpty()) {
+            // The browser's player knows its tracks before it takes a choice of them.
+            snapshotFlow { player.tracks.takeIf { loaded && player.hasMedia }.orEmpty() }.collect { available ->
+                if (available.isEmpty()) return@collect
+                val alone = stream?.resolutions.orEmpty().keys
+                if (!trailer) {
+                    resolutions = alone.ifEmpty { available.mapNotNull { it.resolution }.toSet() }.sortedDescending()
+                }
+                if (resolution !in resolutions) resolution = null
+                if (reapplyTracks) {
                     reapplyTracks = false
                     reapplyChosenTracks(available)
+                    if (resolution != null && alone.isEmpty()) holdResolution()
                 }
             }
         }
@@ -504,7 +565,7 @@ class PlayerSession(
         resumeMissed = false
         preparing = true
         ended = false
-        reapplyTracks = retrying && chosenTracks.isNotEmpty()
+        reapplyTracks = true
         val ready = handedOver.also { handedOver = null }
         if (ready != null && !retrying && player.error == null) {
             takeOver(ready)
@@ -532,7 +593,7 @@ class PlayerSession(
                     saved?.positionSeconds?.millis() ?: opened.positionSeconds?.millis(),
                     saved?.durationSeconds?.millis(),
                 )
-                openAt(opened.url)
+                openAt(opened.urlIn(resolution, startingPosition))
                 lastPositionMs = startingPosition
                 settled = true
             } catch (cancelled: CancellationException) {
@@ -540,9 +601,12 @@ class PlayerSession(
             } catch (failure: Exception) {
                 val kind = playbackFailureOf(failure)
                 reports.failed(kind, failure.toString())
-                recovery.fail(kind, startingPosition.takeIf { loaded })
+                recovery.fail(kind, reopenMs ?: startingPosition.takeIf { loaded })
             } finally {
-                if (isActive) preparing = false
+                if (isActive) {
+                    preparing = false
+                    reopenMs = null
+                }
             }
         }
     }
@@ -740,6 +804,8 @@ class PlayerSession(
         // While the stream fails, the next try resumes there.
         if (recovery.failing) {
             recovery.seekTo(target)
+        } else if (reopenMs != null) {
+            reopen(target)
         } else {
             resumeMissed = false
             reports.asked(StallCause.SEEK)
@@ -795,8 +861,13 @@ class PlayerSession(
     private companion object {
         fun Double.millis(): Long = (this * 1_000).toLong().coerceAtLeast(0)
 
-        fun VideoPlayerError.kind(): PlaybackFailure = when (this) {
+        /**
+         * What the error card says, [again] for an error that follows another. A single codec error can pass: hls.js
+         * calls any media error one, and the next try may open with other sound.
+         */
+        fun VideoPlayerError.kind(again: Boolean): PlaybackFailure = when (this) {
             is VideoPlayerError.NetworkError -> PlaybackFailure.OFFLINE
+            is VideoPlayerError.CodecError -> if (again) PlaybackFailure.FORMAT else PlaybackFailure.STREAM
             else -> PlaybackFailure.STREAM
         }
     }
@@ -820,6 +891,12 @@ private const val LIVE_EDGE_MS = 3_000L
 private const val LIVE_RANGE_WAIT_MS = 10_000L
 
 private const val STALL_TIMEOUT_MS = 15_000L
+
+/**
+ * [STALL_TIMEOUT_MS] for a video held to a resolution. The connection may be too slow for it, and opening the stream
+ * again would throw away what arrived of the segment it waits for.
+ */
+private const val HELD_STALL_TIMEOUT_MS = 60_000L
 
 /**
  * Whether a resume seek to [start] landed at [position]: close enough short of it or past it, and off the start, as

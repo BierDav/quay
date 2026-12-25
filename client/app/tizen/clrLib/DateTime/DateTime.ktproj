@@ -1,5 +1,5 @@
 <Project Sdk="DotKt.Sdk">
-  <!-- The few parts of kotlinx-datetime that ui/shared uses (EpisodeRelease.kt), over .NET's dates and time zones.
+  <!-- The few parts of kotlinx-datetime that ui/shared uses (EpisodeRelease.kt, TitleReviews.kt), over .NET's dates and time zones.
        Replace it with the real library when Quay needs more than a handful of members. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>

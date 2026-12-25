@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,6 +56,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -71,6 +75,9 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.launch
 import quay.ui.shared.ArtworkImage
+import quay.ui.shared.tv.LocalTvMode
+import quay.ui.shared.tv.TvLayer
+import quay.ui.shared.tv.tvMenuItem
 import quay.ui.shared.tv.tvRememberFocus
 import quay.ui.shared.tv.tvRingAround
 import kotlin.math.roundToInt
@@ -110,6 +117,7 @@ internal class CardMenuState {
     /** Where the last pointer went down in the card: a long-press opens the menu there. */
     internal var lastDown = Offset.Zero
     internal var size = IntSize.Zero
+    internal val card = FocusRequester()
 
     fun open(at: Offset) {
         anchor = at
@@ -148,6 +156,7 @@ internal fun Modifier.cardMenuTrigger(state: CardMenuState): Modifier = onSizeCh
             }
         }
     }
+    .focusRequester(state.card)
     .onKeyEvent { event ->
         val menuKey = event.key == Key.Menu || (event.key == Key.F10 && event.isShiftPressed)
         if (menuKey && event.type == KeyEventType.KeyDown) {
@@ -238,11 +247,28 @@ internal fun BoxScope.CardMenu(state: CardMenuState, menu: CardMenuContent) {
     }
 }
 
+/**
+ * Ends the card's own part in the long press that opened the menu. The menu has the keys from then on, so the card
+ * would never hear that OK is up again, and take the next press for the rest of this one. Losing focus makes it forget.
+ */
+@Composable
+private fun ForgetHeldKey(state: CardMenuState) {
+    val focusManager = LocalFocusManager.current
+    val open = state.anchor != null
+    LaunchedEffect(open) {
+        if (open) {
+            focusManager.clearFocus(force = true)
+            state.card.requestFocus()
+        }
+    }
+}
+
 @Composable
 private fun CardDropdownMenu(state: CardMenuState, menu: CardMenuContent) {
     // Keep the last anchor while the menu animates out after closing.
     var lastAnchor by remember { mutableStateOf(Offset.Zero) }
     state.anchor?.let { lastAnchor = it }
+    if (LocalTvMode.current) ForgetHeldKey(state)
     // The anchor is a pointer position, measured from the card's left edge in every layout direction. The box it
     // offsets starts at the card's start edge, which is its right edge in right-to-left layouts, so measure from there.
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -252,30 +278,33 @@ private fun CardDropdownMenu(state: CardMenuState, menu: CardMenuContent) {
             IntOffset(if (rtl) state.size.width - x else x, lastAnchor.y.roundToInt())
         },
     ) {
-        DropdownMenu(
-            expanded = state.anchor != null,
-            onDismissRequest = state::close,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.widthIn(min = 220.dp).testTag("card-menu"),
-        ) {
-            Text(
-                text = menu.header.title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 280.dp),
-            )
-            for (action in menu.actions) {
-                if (action.startsGroup) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                DropdownMenuItem(
-                    text = { Text(action.label) },
-                    leadingIcon = { Icon(action.icon, contentDescription = null) },
-                    onClick = {
-                        state.close()
-                        action.onClick()
-                    },
+        TvLayer { layer ->
+            DropdownMenu(
+                expanded = state.anchor != null,
+                onDismissRequest = state::close,
+                shape = RoundedCornerShape(16.dp),
+                modifier = layer.widthIn(min = 220.dp).testTag("card-menu"),
+            ) {
+                Text(
+                    text = menu.header.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 280.dp),
                 )
+                menu.actions.forEachIndexed { index, action ->
+                    if (action.startsGroup) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = { Text(action.label) },
+                        leadingIcon = { Icon(action.icon, contentDescription = null) },
+                        onClick = {
+                            state.close()
+                            action.onClick()
+                        },
+                        modifier = Modifier.tvMenuItem(start = index == 0),
+                    )
+                }
             }
         }
     }

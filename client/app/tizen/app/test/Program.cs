@@ -17,7 +17,7 @@ using static Screen;
 ///              and shows the app; loses the GL context
 ///   library    afterwards: opens a profile; its library comes through the sync while Home shows; opens the film and plays it. Another app
 ///              comes in front: the server still gets how far it was watched, a minute later the sync pauses, and once Quay shows again
-///              it catches up
+///              it catches up. The server's Sentry gets how long the film took to start
 ///   restart    afterwards, without the server: shows the profiles, and opens one
 ///   leave      after sign-in, by an older version: its library comes, and it plays the film while the server refuses what it uploads
 ///   updated    after leave and restart, by this version: uploads that, and goes on with the film where the older version stopped
@@ -139,6 +139,13 @@ internal static class Program
         Press(RemoteKey.Right); // "Add profile", beside the only one
         Press(RemoteKey.Enter);
         Shows("showing a code");
+        for (var i = 0; i < 6; i++) Frame();
+        // By now the server has named its Sentry, and keys are what a replay is made for.
+        var codeFrom = Now();
+        Press(RemoteKey.Up);
+        Press(RemoteKey.Down);
+        For(3);
+        var codeTo = Now();
         Answer("approved-bob");
         Shows("signed in");
         Rest();
@@ -169,6 +176,15 @@ internal static class Program
         Shows("signed in");
         Rest();
         See("sign-in-6-picked");
+        // The versions up to 0.4.0 take none.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER")))
+        {
+            Check("the server's Sentry gets pictures of the pages", Wait(() => Pictures().Length > 0));
+            For(10); // the last of them
+            Keep("sign-in");
+            Check($"... of which none was taken while the code showed: {string.Join(" ", Pictures().Select(p => p.Time - codeFrom))}, of {codeTo - codeFrom} ms",
+                !Pictures().Any(p => p.Time >= codeFrom && p.Time <= codeTo));
+        }
         Press(RemoteKey.Back);
         Check("Back leaves the app from Home", Host.Exited);
     }
@@ -187,6 +203,7 @@ internal static class Program
 
     private static void Library()
     {
+        var started = Now();
         Shows("choosing a profile");
         Rest();
         Press(RemoteKey.Enter);
@@ -216,6 +233,16 @@ internal static class Program
         Check("Stop closes the player", Wait(() => Host.Playing == null));
         Check("the server gets how far it was watched", Wait(() => Uploaded(800)));
         Console.WriteLine($"     uploaded, in seconds: {Uploads()}");
+        // Twenty seconds after the start at the earliest.
+        Check("the server's Sentry gets how long the film took to start", Wait(() => Reports().Contains("\"name\":\"playback.startup\"")));
+        Check("... and by whom it was watched, by id and not by name, in a report as Sentry wants it",
+            Reports().StartsWith('\n') && Reports().Contains("\"user.id\"") && !Reports().Contains("\"user.name\"") && !Reports().Contains("\"username\""));
+        Check("... on which TV", Reports().Contains("Test TV"));
+        // Under QEMU a frame takes longer than a recording goes on after a key. There, signing in has pictures and this may have none.
+        if (RuntimeInformation.ProcessArchitecture == Architecture.X64) Check("it gets pictures of the pages", Wait(() => Pictures().Any(p => p.Time > started)));
+        Console.WriteLine($"     pictures of this part: {Pictures().Count(p => p.Time > started)}");
+        Keep("library");
+        foreach (Match m in Regex.Matches(Reports(), "\"replay\\.capture\".*")) Console.WriteLine("     " + m.Value[..Math.Min(m.Length, 900)]);
         Rest(100);
         See("library-5-stopped");
         Check("the film's page has the text that came meanwhile", Ink(260, 236, 190, 15) > 1);
@@ -493,6 +520,29 @@ internal static class Program
         "\"position_seconds\":\\s*([0-9]+)").Select(m => m.Groups[1].Value));
 
     private static bool Uploaded(int second) => Uploads().Split(' ').Contains($"{second}");
+
+    /// <summary>What was wrong with one, if anything, and on the next lines all that came.</summary>
+    private static string Reports() => File.ReadAllText(Path.Combine(_server, "sentry.txt"));
+
+    /// <summary>Of the replays that the server's Sentry got.</summary>
+    private static (long Time, string File)[] Pictures() =>
+        (File.Exists(Path.Combine(_server, "replays.txt")) ? File.ReadAllLines(Path.Combine(_server, "replays.txt")) : Array.Empty<string>())
+        .Select(l => l.Split(' ', 3)).Select(l => (long.Parse(l[0]), l[2])).ToArray();
+
+    /// <summary>Copies them to the test's own pictures.</summary>
+    private static void Keep(string part)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_pictures, "replays-" + part)).FullName;
+        foreach (var (_, file) in Pictures()) File.Copy(file, Path.Combine(folder, Path.GetFileName(file)), true);
+    }
+
+    private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    /// <summary>Goes on drawing for so many seconds.</summary>
+    private static void For(int seconds)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < seconds;) Frame();
+    }
 
     private static int Refused() => int.Parse(File.ReadAllText(Path.Combine(_server, "refused.txt")));
 

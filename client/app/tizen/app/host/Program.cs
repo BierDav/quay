@@ -24,6 +24,8 @@ internal sealed partial class Program : NUIApplication
         var window = Window.Default;
         try
         {
+            var directories = Current.DirectoryInfo;
+            Crashes.Watch(directories.Data);
             NativeLibraries.Install();
             IScenePlayer player = new AwakePlayer(new PlayerBridge(() =>
             {
@@ -41,7 +43,6 @@ internal sealed partial class Program : NUIApplication
             });
             Observe(textInput);
             var services = new SceneServices(_player, Exit, textInput);
-            var directories = Current.DirectoryInfo;
             var scene = _scene = new NativeScene(new Watched(services, Say), directories.Data.TrimEnd('/'), directories.Cache.TrimEnd('/'), Locale(), TizenDevice.Read());
             services.PlayerStateChanged += scene.SetPlayerState;
             services.TextInputStateChanged += scene.SetTextInputState;
@@ -56,6 +57,7 @@ internal sealed partial class Program : NUIApplication
         catch (Exception e)
         {
             Log.Error(e.ToString());
+            Crashes.Keep(e);
             Say($"{e.GetType().Name}: {e.Message}");
             string? down = null;
             window.KeyEvent += (_, k) =>

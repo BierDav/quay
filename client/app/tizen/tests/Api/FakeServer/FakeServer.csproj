@@ -8,6 +8,9 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The TV app's, whose projects need a TV or the whole app. -->
+    <Compile Include="../../../app/host/Crashes.cs" LinkBase="Host" />
+    <Compile Include="../../../app/library/UnhandledErrors.cs" LinkBase="Library" />
     <ProjectReference Include="../../../clrLib/tests/FakeSync/FakeSync.csproj" />
   </ItemGroup>
 </Project>

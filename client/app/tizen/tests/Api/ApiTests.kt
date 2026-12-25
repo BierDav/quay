@@ -60,7 +60,8 @@ internal suspend fun withQuay(body: suspend (Quay) -> Unit) {
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
+    if (args.size == 2 && args[0] == "crash") return endByError(args[1])
     System.IO.File.Delete(System.IO.Path.Combine(System.AppContext.BaseDirectory, "requests.jsonl"))
     signInTests()
     browsingTests()
@@ -68,6 +69,8 @@ fun main() {
     connectTests()
     tizenAuthTests()
     syncTests()
+    telemetryTests()
+    replayTests()
     finish()
 }
 

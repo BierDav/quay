@@ -8,7 +8,7 @@
     <OutputType>Library</OutputType>
     <AssemblyName>Quay.Tizen</AssemblyName>
     <RootNamespace>quay.tizen</RootNamespace>
-    <!-- QuayModules=data stops after core/api and core/data, which need no Compose; core adds core/telemetry, core/player and core/ui. -->
+    <!-- QuayModules=data stops after core/api, core/data and core/telemetry, which need no Compose; core adds core/player and core/ui. -->
     <QuayModules Condition="'$(QuayModules)' == ''">all</QuayModules>
     <DotKtKotcOptions>-Xexpect-actual-classes -opt-in=kotlin.ExperimentalMultiplatform -opt-in=kotlin.time.ExperimentalTime -opt-in=kotlin.uuid.ExperimentalUuidApi</DotKtKotcOptions>
     <DotKtKotcOptions Condition="'$(QuayModules)' != 'data'">$(DotKtKotcOptions) -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
@@ -17,7 +17,7 @@
   <!-- The modules ui/shared needs (its Gradle api/implementation projects), in dependency order. Spelled out: item
        metadata batching does not expand inside a static Include. core/api and core/data are in eng/QuayData.targets. -->
   <ItemGroup>
-    <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/telemetry/src/commonMain/kotlin/**/*.kt" />
+    <DotKtCommon Include="$(QuayClientDir)core/telemetry/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/player/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' != 'data'" Include="$(QuayClientDir)core/ui/src/commonMain/kotlin/**/*.kt" />
     <DotKtCommon Condition="'$(QuayModules)' == 'all'" Include="$(QuayClientDir)ui/shared/src/commonMain/kotlin/**/*.kt" />
@@ -41,7 +41,7 @@
          KotlinCompile glob covers everything below this dir, of which only clrMain/ belongs here. -->
     <KotlinCompile Remove="@(DotKtCommon);clrLib/**;tests/**;app/**;artifacts/**" />
     <KotlinCompile Condition="'$(QuayModules)' != 'all'" Remove="clrMain/**" />
-    <KotlinCompile Condition="'$(QuayModules)' != 'all'" Include="clrMain/kotlin/quay/data/**/*.kt;clrMain/kotlin/quay/tizen/auth/**/*.kt" />
+    <KotlinCompile Condition="'$(QuayModules)' != 'all'" Include="clrMain/kotlin/quay/data/**/*.kt;clrMain/kotlin/quay/tizen/auth/**/*.kt;clrMain/kotlin/quay/tizen/telemetry/**/*.kt" />
     <KotlinCompile Condition="'$(QuayModules)' == 'core'" Include="clrMain/kotlin/quay/player/**/*.kt;clrMain/kotlin/quay/ui/i18n/**/*.kt" />
     <KotlinCompile Include="@(DotKtCommon)" />
     <!-- The JVM's resource collectors are plain Kotlin: they serve as the CLR actuals. -->

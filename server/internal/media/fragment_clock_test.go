@@ -60,7 +60,7 @@ func TestFragmentBatchStartingBetweenFrameTicks(t *testing.T) {
 		for name, crop := range map[string]*model.VideoCrop{"copied": nil, "cropped": {Width: 160, Height: 70, X: 0, Y: 10}} {
 			dir := t.TempDir()
 			var out sqlcgen.FinishPackagedVideoParams
-			if err := remuxSource(t.Context(), dir, fragmentedInput, bytes.NewReader(batch), probe, planAudio(probe, true), &out, crop, nil, nil); err != nil {
+			if err := remuxSource(t.Context(), dir, fragmentedInput, bytes.NewReader(batch), probe, planAudio(probe, true), &out, crop, nil, nil, false); err != nil {
 				t.Errorf("batch %d %s: %v", i, name, err)
 				continue
 			}

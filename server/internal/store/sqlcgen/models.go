@@ -357,10 +357,27 @@ type VideoFallbackEntry struct {
 	SizeBytes  int64
 }
 
+type VideoFragmentFallback struct {
+	VideoID    uuid.UUID
+	Progress   []byte
+	Segments   int32
+	Available  int32
+	Attempts   int32
+	LeaseID    *uuid.UUID
+	LeaseUntil *time.Time
+}
+
 type VideoFragmentUpload struct {
 	VideoID        uuid.UUID
 	Initialization []byte
 	Checkpoint     []byte
+}
+
+type VideoMaster struct {
+	VideoID        uuid.UUID
+	PackagePrefix  string
+	MasterPlaylist []byte
+	RetryAt        *time.Time
 }
 
 type VideoProcessing struct {

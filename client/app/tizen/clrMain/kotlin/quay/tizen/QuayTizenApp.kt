@@ -1,6 +1,7 @@
 package quay.tizen
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -33,9 +34,17 @@ import quay.ui.shared.tv.TvPlayerDockHost
 /**
  * The root the Tizen host composes into its window: signing in, picking a profile, and Quay's pages. [scope] outlives the
  * screens and runs off the thread that draws, which must not wait for files or the network.
+ *
+ * @param onPages hears whose pages show, before they are drawn; null for the screens that sign in
  */
 @Composable
-fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, uiStates: UiStateStorage, scope: CoroutineScope) {
+fun QuayTizenApp(
+    tizen: QuayTizenRemote,
+    auth: TizenAuth,
+    uiStates: UiStateStorage,
+    scope: CoroutineScope,
+    onPages: (profile: String?) -> Unit = {},
+) {
     remember { followSceneWithMain() } // before anything asks for Dispatchers.Main
     // TODO(quay-integration): keep the choice in Tizen's Preference store instead of memory.
     val languageSettings = remember { LanguageSettings(InMemoryLanguageStore()) }
@@ -54,7 +63,15 @@ fun QuayTizenApp(tizen: QuayTizenRemote, auth: TizenAuth, uiStates: UiStateStora
                 is TizenAuthState.SignedOut ->
                     TizenSignIn(auth, state, pairings, scope, openInBrowser = { tizen.uriHandler.openUri(it) })
 
-                is TizenAuthState.SignedIn -> Pages(tizen, auth, state, uiStates, profileActions, scope)
+                is TizenAuthState.SignedIn -> {
+                    val profile = state.store.profileId.value
+                    // It runs with the change of the screen, in the frame that draws the pages first, or no longer.
+                    DisposableEffect(profile) {
+                        onPages(profile)
+                        onDispose { onPages(null) }
+                    }
+                    Pages(tizen, auth, state, uiStates, profileActions, scope)
+                }
             }
         }
     }
@@ -74,7 +91,7 @@ private fun Pages(
     val platform = remember(state.store) {
         TizenPlatformBridge(auth, state.store.profileId.value) { tizen.uriHandler.openUri(it) }
     }
-    val home = homeViewModel(auth.library)
+    val home = homeViewModel(remember(auth, scope) { ReportingLibrary(auth.library, scope) })
     val uiState = remember(state.store) { UiStateKeeper(uiStates, uiStateKey(state.server, state.store.profileId.value)) }
     TvPlayerDockHost(dock = platform.playerDock, player = { NowPlaying(platform, state.store, scope, uiState) }) {
         QuayApp(
