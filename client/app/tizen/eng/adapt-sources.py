@@ -72,21 +72,6 @@ TEXTS = [
      """                    "Sign in with your Quay account. Enter your server's address; " +
                         "this screen then shows a code to approve on your phone or computer.",
 """),
-    ("ui/tv/src/main/kotlin/quay/ui/tv/TvSignIn.kt", "the TV's keyboard types at the cursor, which would be before \"https://\"",
-     """    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-""",
-     """    fun atEnd(text: String) =
-        androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
-    var typed by remember { mutableStateOf(atEnd(value)) }
-    BasicTextField(
-        value = typed.takeIf { it.text == value } ?: atEnd(value),
-        onValueChange = { new ->
-            typed = new
-            if (new.text != value) onValueChange(new.text)
-        },
-"""),
 ]
 
 
