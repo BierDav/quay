@@ -16,6 +16,7 @@ internal sealed class TestScene : IComposeSceneHost
 {
     private readonly IComposeSceneHost _scene;
     private readonly Func<GlContextInfo, byte[]> _read;
+    private readonly Timeline? _trace;
     private TaskCompletionSource<Picture>? _wanted;
     private int _waited;
     private bool _ready;
@@ -24,7 +25,7 @@ internal sealed class TestScene : IComposeSceneHost
     private long _calls, _drawn, _alive;
 
     /// <param name="read">the framebuffer's pixels, on the GL thread</param>
-    public TestScene(IComposeSceneHost scene, Func<GlContextInfo, byte[]> read) => (_scene, _read) = (scene, read);
+    public TestScene(IComposeSceneHost scene, Func<GlContextInfo, byte[]> read, Timeline? trace = null) => (_scene, _read, _trace) = (scene, read, trace);
 
     /// <summary>What the scene takes for a frame that changes, on the processor.</summary>
     public FrameTimes Work { get; } = new();
@@ -68,9 +69,11 @@ internal sealed class TestScene : IComposeSceneHost
         if (wanted == null) _waited = 0;
         else if (++_waited % 30 == 4 && _ready) _scene.Init(gl, _density = MathF.BitIncrement(_density));
 
+        _trace?.BeforeFrame();
         var start = Stopwatch.GetTimestamp();
         Interlocked.Exchange(ref _alive, start);
         var drawn = _scene.Render(gl, nanoTime);
+        _trace?.Frame(start, Stopwatch.GetTimestamp(), drawn);
         Interlocked.Increment(ref _calls);
         if (drawn)
         {
@@ -91,7 +94,13 @@ internal sealed class TestScene : IComposeSceneHost
 
     private static double Ms(long from, long to) => (to - from) * 1000.0 / Stopwatch.Frequency;
 
-    public bool OnKey(in RemoteKeyEvent key) => _scene.OnKey(key);
+    public bool OnKey(in RemoteKeyEvent key)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var used = _scene.OnKey(key);
+        _trace?.Got((int)key.Key, key.Action == RemoteKeyAction.Down, start);
+        return used;
+    }
 
     public void Dispose()
     {

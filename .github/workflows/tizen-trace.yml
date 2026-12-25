@@ -1,0 +1,86 @@
+name: Tizen TV app that measures itself
+
+# libtvscene.so with app/trace in it, for the TV and for x64 Linux, and the symbols of both. For measuring only: never for a release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [t3/tizen-trace]
+    paths: ["client/**", ".github/workflows/tizen-trace.yml"]
+
+concurrency:
+  group: tizen-trace-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_AOT: 11.0.1
+  GH_TOKEN: ${{ github.token }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: client/app/tizen
+
+jobs:
+  library:
+    name: Library (${{ matrix.rid }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-armel]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: zulu, java-version: "25" }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x\n11.0.x" }
+      - uses: actions/cache@v4
+        with:
+          path: client/app/tizen/artifacts/maven-sources/jars
+          key: maven-sources-${{ hashFiles('client/app/tizen/clrLib/*/*.ktproj', 'client/app/tizen/eng/material-icons.py') }}
+      - name: Install the linker
+        run: sudo apt-get update -q && sudo apt-get install -yq lld llvm clang libarchive-tools >/dev/null
+      - name: Download the CLR ports
+        run: eng/fetch-ports.py && eng/fetch-ports.py --app
+      - name: Put the trace in
+        run: app/trace/patch.py
+      - name: Generate sources
+        run: eng/generate-sources.sh all
+      - name: Compile
+        run: |
+          options=(-p:SkikoDir=$PWD/artifacts/skiko/${{ matrix.rid }} -p:QuayOnlyAvailablePackages=true)
+          if [ ${{ matrix.rid }} = linux-armel ]; then
+            python3 artifacts/tizen-host/eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
+              libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
+              libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
+            mkdir pack
+            gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
+            options+=(-r linux-arm -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build)
+          else
+            options+=(-r linux-x64)
+          fi
+          dotnet publish app/library -c Release -o out "${options[@]}" > build.log 2>&1 \
+            || { grep -E 'error|undefined' build.log | sort -u | cut -c1-600 | head -40; eng/report-errors.py build.log all; exit 1; }
+          ls -l out; mkdir lib && cp out/*.so out/*.dbg lib/
+      - name: Check that the TV can load the libraries
+        if: matrix.rid == 'linux-armel'
+        run: |
+          cp artifacts/tls/*.so lib/
+          for l in lib/*.so; do echo "== $l"; bash artifacts/tizen-host/eng/check-armel.sh $l 2.30; done
+      - uses: actions/upload-artifact@v4
+        with: { name: "trace-${{ matrix.rid }}", path: client/app/tizen/lib, retention-days: 14 }
+      - name: Compile the test
+        if: matrix.rid == 'linux-x64'
+        run: |
+          dotnet build app/test -c Release -o out-test/test
+          dotnet build app/test/Server -c Release -o out-test/server
+      - uses: actions/upload-artifact@v4
+        if: matrix.rid == 'linux-x64'
+        with: { name: trace-test, path: client/app/tizen/out-test, retention-days: 14 }
