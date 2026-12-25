@@ -125,6 +125,11 @@ class GuardedContent(
         return guard(false) { shown?.draw(canvas, timeNanos) ?: false }
     }
 
+    /** Not for pages that have just failed: the next frame closes them. */
+    override fun spareTime() {
+        if (failure == null || apologized) guard(Unit) { shown?.spareTime() ?: Unit }
+    }
+
     override fun key(event: SceneKey): Boolean = !gaveUp && guard(true) { shown?.key(event) ?: true }
 
     override fun playerState(state: ScenePlayerState) = guard(Unit) { shown?.playerState(state) ?: Unit }
