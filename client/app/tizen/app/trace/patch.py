@@ -51,6 +51,10 @@ patch(TIZEN / "app/scene/QuayScene.kt",
        "    override fun key(event: SceneKey): Boolean {\n        val start = System.Diagnostics.Stopwatch.GetTimestamp()\n"
        "        return use(event).also { FrameTrace.key(event.key, event.action, start) }\n    }\n\n"
        "    private fun use(event: SceneKey): Boolean {\n"))
+# So that one library measures both kinds of pages, whatever it was built with: from the environment, as the test port sets it.
+patch(TIZEN / "clrMain/kotlin/quay/tizen/QuayTizenApp.kt",
+      ("    androidTvScreens: Boolean = ANDROID_TV_SCREENS,\n",
+       "    androidTvScreens: Boolean = System.Environment.GetEnvironmentVariable(\"QuayTvScreens\")?.let { it == \"android\" } ?: ANDROID_TV_SCREENS,\n"))
 patch(TIZEN / "app/library/RecordedScene.cs",
       ("        var on = recording.isOn();\n", "        var on = recording.isOn() && FrameTraceKt.traceTakesPictures();\n"),
       ("        try { Record(drew, framebuffer, width, height); }\n",

@@ -895,7 +895,8 @@ fun main(args: Array<String>) {
     artworkFrom(server.Url + "/images")
     if (args.size > 2 && args[2] == "walk") {
         server.HomeRows = 10
-        withTv(server.Url, data, pictures) { tv -> walk(tv, sync) }
+        val android = args.size > 3 && args[3] == "android"
+        withTv(server.Url, data, pictures, android) { tv -> walk(tv, sync, android) }
         end()
     }
     withTv(server.Url, data, pictures) { tv -> pages(tv, sync, server) }

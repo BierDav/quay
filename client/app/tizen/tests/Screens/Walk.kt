@@ -4,41 +4,53 @@ import Quay.FakeSync.FakeSync
 import androidx.compose.ui.input.key.Key
 
 /**
- * The walk that app/trace/walk.py does on a TV, here to see why there are frames: "Screens <folder> 1080 walk". For each step the
- * frames until all is at rest, and who waited for them.
+ * The walk that app/trace/walk.py does on a TV, here to see that its keys lead where they should in both kinds of pages, and why there
+ * are frames: "Screens <folder> 1080 walk [android]". For each step the frames until all is at rest, and who waited for them.
  */
-internal fun walk(tv: Tv, sync: FakeSync) {
+internal fun walk(tv: Tv, sync: FakeSync, android: Boolean) {
     tv.waitForText("Bob")
     tv.goTo("Bob", listOf(Key.DirectionRight))
     tv.press(Key.Enter)
-    tv.waitForText("Start watching")
+    tv.waitForText(if (android) "Explore" else "Start watching")
     TestLibrary.Fill(sync, true)
     TestLibrary.FillMany(sync, 60)
-    tv.waitForText("Continue watching")
+    tv.waitForText("Low tide")
     tv.frames(120)
     tv.picture("walk-0-home")
+    val perRow = if (android) 1 else 2
     step(tv, "at rest on Home, 3 s", null, 1, 180)
-    step(tv, "Home, Down", Key.DirectionDown, 10, 90)
+    step(tv, "Home, Down", Key.DirectionDown, 10 * perRow, 60)
     tv.picture("walk-1-down")
-    step(tv, "Home, Up", Key.DirectionUp, 10, 40)
-    step(tv, "Home, Down again", Key.DirectionDown, 3, 40)
+    step(tv, "Home, Up", Key.DirectionUp, 10 * perRow, 40)
+    expect(true, "Explore" in tv.focused(), "back at the top")
+    step(tv, "Home, to the second row", Key.DirectionDown, if (android) 2 else 3, 40)
     step(tv, "Home, Right in a row", Key.DirectionRight, 15, 60)
     tv.picture("walk-2-right")
+    val card = tv.focused()
     step(tv, "a card's page opens", Key.Enter, 1, 120)
+    tv.waitFor("page's button") { "Play" in tv.focused() || "Resume" in tv.focused() || "atch" in tv.focused() }
     tv.picture("walk-3-page")
-    step(tv, "page, Down", Key.DirectionDown, 10, 90)
+    step(tv, "page, Down", Key.DirectionDown, 10, 60)
     tv.picture("walk-4-page-down")
     step(tv, "page, Up", Key.DirectionUp, 10, 40)
     println("== Back closes the page")
     count(tv, 90) { tv.back() }
     tv.picture("walk-5-back")
-    tv.open("Home")
-    step(tv, "Home, Left to the sidebar", Key.DirectionLeft, 1, 40)
-    step(tv, "the sidebar, Down", Key.DirectionDown, 1, 40)
-    tv.open("Search")
-    count(tv, 90) {}
+    expect(card, tv.focused(), "the card")
+    println("== to the sidebar's Search")
+    for (i in 1..if (android) 4 else 6) tv.press(Key.DirectionUp)
+    expect(true, "Explore" in tv.focused(), "back at the top")
+    if (android) tv.back() else for (i in 1..2) tv.press(Key.DirectionLeft)
+    tv.press(if (android) Key.DirectionUp else Key.DirectionDown)
+    expect("Search", tv.focused(), "in the sidebar")
+    step(tv, "Search opens", Key.Enter, 1, 90)
     step(tv, "Search, Down", Key.DirectionDown, 7, 60)
     tv.picture("walk-6-search")
+    step(tv, "Search, Up", Key.DirectionUp, 7, 40)
+    println("== Back closes Search")
+    count(tv, 90) { tv.back() }
+    tv.picture("walk-7-end")
+    expect(false, tv.left, "left the app")
 }
 
 private fun step(tv: Tv, name: String, key: Key?, times: Int, frames: Int) {
