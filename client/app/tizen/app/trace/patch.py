@@ -63,11 +63,11 @@ patch(TIZEN / "app/library/RecordedScene.cs",
        "        try { Record(drew, framebuffer, width, height); if (drew) FrameTraceKt.tracePictureDone(); }\n"),
       ("using quay.tizen.telemetry;\n", "using quay.tizen.scene;\nusing quay.tizen.telemetry;\n"))
 patch(SHARED / "tv/TvFocusRing.kt",
-      ("            var frames = 0\n",
+      ("            if (host.ownFocus == 0) settle(glide)\n",
        "            if (TvExperiment.has(TvExperiment.NO_RING)) {\n                shown = false\n                wakes.receive()\n                continue\n            }\n"
-       "            var frames = 0\n"),
+       "            if (host.ownFocus == 0) settle(glide)\n"),
       ("withFrameNanos { measure() }", "withFrameNanos { TvExperiment.mark(TvExperiment.RING_LOOKED + if (travel?.isActive == true) TvExperiment.RING_MOVED else 0); measure() }"),
-      ("                        shown && glide -> travel", "                        shown && glide && !TvExperiment.has(TvExperiment.RING_JUMPS) -> travel"))
+      ("            shown && glide -> travel", "            shown && glide && !TvExperiment.has(TvExperiment.RING_JUMPS) -> travel"))
 patch(SHARED / "screens/MediaCard.kt",
       ("import quay.ui.shared.tv.TvRingFrame\n", "import quay.ui.shared.tv.TvExperiment\nimport quay.ui.shared.tv.TvRingFrame\n"),
       ("launch { motion.lift.animateTo(after.lifted.toFloat(), spatial) }",
