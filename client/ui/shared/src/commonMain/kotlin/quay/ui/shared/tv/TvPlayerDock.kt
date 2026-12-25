@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -19,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +92,10 @@ class TvPlayerDock(
     }
 }
 
+/** The TV app's docked player, where the pages are under a [TvPlayerDockHost]. */
+@Suppress("CompositionLocalAllowlist") // The app's shell leaves Back to the player around it while that plays docked.
+internal val LocalTvPlayerDock = staticCompositionLocalOf<TvPlayerDock?> { null }
+
 /**
  * The TV app's [content] with [dock]'s [player] over it: full screen, where the player has the remote, or docked in the
  * bottom corner, where it never takes focus and the remote moves through [content] as if it weren't there. While it is
@@ -127,7 +133,7 @@ fun TvPlayerDockHost(
                 // Back from the player, the item that had focus before it opened has it again.
                 .focusRestorer()
                 .focusGroup(),
-        ) { content() }
+        ) { CompositionLocalProvider(LocalTvPlayerDock provides dock) { content() } }
         if (dock.title != null) {
             // One place in the tree whatever its size, so the video plays on as it docks and expands.
             Box(playerFrame(full || pip).focusGroup()) { player() }
@@ -198,19 +204,22 @@ private val DockShape = RoundedCornerShape(12.dp)
 @Composable
 private fun ReturnFocusToPages(dock: TvPlayerDock, pages: FocusRequester) {
     var wasFull by remember { mutableStateOf(false) }
+    var fromRail by remember { mutableStateOf(false) }
     val full = dock.full
     val host = LocalTvFocusHost.current
     LaunchedEffect(full) {
         if (full) {
             wasFull = true
+            // The player takes the focus only after this.
+            fromRail = host?.rail?.hasFocus == true
         } else if (wasFull) {
             wasFull = false
             // A frame on, once the player has let focus go.
             withFrameNanos {}
             // The page on top knows its own item. The group of all pages only knows that a page had focus, not which
-            // item in it, and would start at the first one, on the rail. If the rail itself had focus, that group's
-            // restorer sends the page's request there.
-            if (host?.restorePage?.invoke() != true) runCatching { pages.requestFocus() }
+            // item in it, and would start at the first one, on the rail.
+            val back = if (fromRail) host?.rail?.enter() else host?.restorePage?.invoke()
+            if (back != true) runCatching { pages.requestFocus() }
         }
     }
 }

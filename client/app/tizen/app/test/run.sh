@@ -40,7 +40,7 @@ finish() {
   exit $failed
 }
 if [ -n "$from" ]; then
-  part sign-in data "$trust" "lib=$from" "QUAY_OLDER=$from" && part leave data "$trust" "lib=$from" && cp -r "$work/data" "$work/before" &&
+  part sign-in data "$trust" "lib=$from" "QUAY_OLDER=$from" && part leave data "$trust" "lib=$from" "QUAY_OLDER=$from" && cp -r "$work/data" "$work/before" &&
     part restart data && { python3 "$(dirname "$0")/compare-databases.py" "$work/before" "$work/data" > "$work/databases.txt" 2>&1 || failed=1; } &&
     part updated data "$trust" || failed=1
   finish sign-in leave restart databases updated

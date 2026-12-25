@@ -108,15 +108,15 @@ class TvFocusTest {
         for (insets in Insets) {
             tvTest(insets) {
                 assertEquals(WATCH, leftToRail())
-                assertEquals("Account", focusedLabel(), "Left reaches the rail")
+                assertEquals("Home", focusedLabel(), "Left reaches the rail")
                 go(Key.DirectionRight)
                 assertEquals(WATCH, focusedLabel(), "Right goes back into Home")
 
                 // From a card further down Home, too, and from another item of the rail than the one Left reached.
                 press(Key.DirectionDown) { it == "Test Movie, 2023" }
                 val card = leftToRail()
-                go(Key.DirectionUp)
-                assertEquals("Downloads", focusedLabel())
+                go(Key.DirectionDown)
+                assertEquals("Search", focusedLabel())
                 go(Key.DirectionRight)
                 assertEquals(card, focusedLabel(), "Right goes back to the card")
             }
@@ -164,7 +164,7 @@ class TvFocusTest {
         for (insets in Insets) {
             tvTest(insets) {
                 go(Key.DirectionLeft)
-                assertEquals("Account", focusedLabel(), "the title before offers Explore, unseen")
+                assertEquals("Home", focusedLabel(), "the title before offers Explore, unseen")
 
                 // Below More is the arrow to the title before, or the film's dot. Either turns the hero to the film,
                 // which has the show with its watch button and More before it.
@@ -174,7 +174,7 @@ class TvFocusTest {
                 press(Key.DirectionLeft) { it in RAIL }
                 press(Key.DirectionRight) { it == "Explore" }
                 go(Key.DirectionLeft)
-                assertEquals("Account", focusedLabel(), "the title before offers to continue watching, unseen")
+                assertEquals("Home", focusedLabel(), "the title before offers to continue watching, unseen")
                 go(Key.DirectionRight)
                 assertEquals("Explore", focusedLabel())
             }
@@ -235,8 +235,6 @@ class TvFocusTest {
         waitForFocus(SEARCH_FIELD)
         press(Key.DirectionDown) { it != SEARCH_FIELD }
         leftToRail()
-        repeat(RAIL.size) { if (focusedLabel() != "Home") go(Key.DirectionUp) }
-        go(Key.DirectionDown)
         for (leave in listOf<() -> Unit>({ dock.dock() }, { dock.ended() })) {
             assertEquals("Search", focusedLabel())
             runOnIdle { dock.show("Test Show") }

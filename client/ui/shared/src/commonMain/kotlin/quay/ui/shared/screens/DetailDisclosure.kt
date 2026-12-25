@@ -62,6 +62,7 @@ import quay.ui.resources.Res
 import quay.ui.resources.title_collapsed
 import quay.ui.resources.title_expanded
 import quay.ui.shared.pagePadding
+import quay.ui.shared.tv.tvRememberFocus
 import quay.ui.shared.tv.tvRingShape
 
 /**
@@ -105,7 +106,7 @@ internal fun DetailDisclosure(
                         expanded = false
                         reveal = false
                         true
-                    }.tvRingShape(16.dp).clickable(
+                    }.tvRememberFocus().tvRingShape(16.dp).clickable(
                         interactionSource = interactions,
                         indication = ripple(enableFocusIndication = false, enableHoverIndication = false),
                         role = Role.Button,

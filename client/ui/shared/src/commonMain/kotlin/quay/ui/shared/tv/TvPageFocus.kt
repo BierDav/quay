@@ -2,14 +2,17 @@ package quay.ui.shared.tv
 
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -25,9 +28,15 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.launch
+import quay.ui.shared.LocalPageSettled
 
 /**
  * How many frames (three seconds at 60 Hz) a new page keeps trying to take focus while its content loads, unless
@@ -69,9 +78,6 @@ internal class TvFocusMemory {
 
     /** Whether something on the page has focus. While nothing has, focus is to come back to [last]. */
     var holdsFocus by mutableStateOf(false)
-
-    /** Whether a text field has focus; see [tvTextField]. */
-    var inTextField = false
 }
 
 /** The focus memory of the page around the content, on a TV; null everywhere else. */
@@ -93,22 +99,37 @@ internal fun Modifier.tvRememberFocus(): Modifier {
 }
 
 /**
- * A text field that can be all there is on its page: on a TV, Up and Down leave the page from it when it has nothing
- * else above or below, since Left and Right only move the field's cursor. A field among other items goes without: the
- * remote gets to the rail from those, and Down from the page's last field leads nowhere, as from any last item. Nothing
- * outside TV mode.
+ * A text field that can be all there is on its page: on a TV, Down leads from it to the rail when nothing is below it,
+ * since Left and Right only move the field's cursor. A field among other items goes without: the remote gets to the
+ * rail from those, and Down from the page's last field leads nowhere, as from any last item. Nothing outside TV mode.
  */
 @Composable
 internal fun Modifier.tvTextField(): Modifier {
-    val memory = LocalTvFocusMemory.current ?: return this
-    DisposableEffect(memory) { onDispose { memory.inTextField = false } }
-    return onFocusChanged { memory.inTextField = it.isFocused }
+    val host = LocalTvFocusHost.current ?: return this
+    // The focus root has tried Down before the field gets it.
+    return onPreviewKeyEvent { event ->
+        event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown && host.rail.enter()
+    }
+}
+
+/** The rail beside the pages, as the TV's focus root and the pages know it. */
+@Stable
+internal class TvRail {
+    /** The destination that is open, where the remote enters the rail. */
+    val open = FocusRequester()
+
+    /** Whether one of the rail's items has focus. */
+    var hasFocus by mutableStateOf(false)
+
+    /** Gives focus to the open destination; false while there is no rail. */
+    fun enter(): Boolean = open.enter()
 }
 
 /**
- * The rail beside the pages on a TV: the key towards them (Right, or Left right to left) gives focus back to the page
- * on top. Pages draw under the rail to the window's edge, so Compose finds nothing beside it to move focus to. Nothing
- * off a TV.
+ * The rail beside the pages on a TV: the remote enters it on the destination that is open ([tvRailItem]), as on Android
+ * TV, not on whichever is nearest, and the key towards the pages (Right, or Left right to left) gives focus back to the
+ * page on top. Pages draw under the rail to the window's edge, so Compose finds nothing beside it to move focus to.
+ * Nothing off a TV.
  */
 @Composable
 internal fun Modifier.tvRailFocus(): Modifier {
@@ -117,15 +138,68 @@ internal fun Modifier.tvRailFocus(): Modifier {
     return onKeyEvent { event ->
         event.type == KeyEventType.KeyDown && event.key == towardsPage && host.restorePage?.invoke() == true
     }
+        .onFocusChanged { host.rail.hasFocus = it.hasFocus }
+        .focusProperties { onEnter = { host.rail.enter() } }
+        .focusGroup()
+}
+
+/** One of the rail's destinations, which may be the [open] one. Nothing off a TV. */
+@Composable
+internal fun Modifier.tvRailItem(open: Boolean): Modifier {
+    val rail = LocalTvFocusHost.current?.rail?.takeIf { open } ?: return this
+    return focusRequester(rail.open)
+}
+
+/**
+ * Items side by side on a page: on a TV, the key towards the rail leads there from the first of them, and the other one
+ * stays on the last. Without this both go on to whatever is nearest in another row. Nothing off a TV.
+ */
+@Composable
+internal fun Modifier.tvRow(): Modifier {
+    val host = LocalTvFocusHost.current ?: return this
+    val towardsRail =
+        if (LocalLayoutDirection.current == LayoutDirection.Ltr) FocusDirection.Left else FocusDirection.Right
+    return focusProperties {
+        onExit = {
+            val sideways = requestedFocusDirection == FocusDirection.Left ||
+                requestedFocusDirection == FocusDirection.Right
+            val toRail = requestedFocusDirection == towardsRail && host.rail.enter()
+            if (sideways && !toRail) cancelFocusChange()
+        }
+    }.focusGroup()
+}
+
+/**
+ * Back on a TV further down a page: shows the page's top and gives focus to the item it opened on, as on Android TV.
+ * Goes before the page's content, whose own handlers (an open menu's, say) come first then. Nothing off a TV.
+ */
+@Composable
+internal fun TvBackToTop(state: LazyListState) {
+    val host = LocalTvFocusHost.current ?: return
+    val memory = LocalTvFocusMemory.current
+    val scope = rememberCoroutineScope()
+    val scrolled by remember(state) {
+        derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0 }
+    }
+    val back = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(back, isBackEnabled = scrolled && LocalPageSettled.current) {
+        scope.launch {
+            state.scrollToItem(0)
+            // Laid out first, so the top's items can take focus.
+            withFrameNanos {}
+            memory?.last = null
+            host.restorePage?.invoke()
+        }
+    }
 }
 
 /**
  * One page of the page stack on a TV. When it arrives on top it takes focus: the item its screen marked with
  * [tvInitialFocus], or else its first item, trying again while its content loads until the remote moves focus.
  * When it comes back to the top (the page above it closed) it gives focus back to the item that last had it, the
- * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). Up and Down stay in the page,
- * except from a text field ([tvTextField]): past its last item they would lead to the rail's lowest one, which is no
- * way to go on. [settled] says whether the page is on top and at rest, [holdsFocus] whether something in it has focus.
+ * card that opened the page above say, if that item remembers focus ([tvRememberFocus]). Up and Down stay in the page:
+ * past its last item they would lead to the rail, which is no way to go on. [settled] says whether the page is on top
+ * and at rest, [holdsFocus] whether something in it has focus.
  */
 @Composable
 internal fun TvPageFocus(
@@ -176,7 +250,7 @@ internal fun TvPageFocus(
             {
                 val vertical = requestedFocusDirection == FocusDirection.Up ||
                     requestedFocusDirection == FocusDirection.Down
-                if (vertical && !memory.inTextField) cancelFocusChange()
+                if (vertical) cancelFocusChange()
             }
         }
         Box(
