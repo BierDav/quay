@@ -21,7 +21,8 @@ HERE = Path(__file__).resolve().parent.parent
 CLIENT = HERE.parent.parent
 TARGET = HERE / "artifacts/material-icons"
 JARS = HERE / "artifacts/maven-sources/jars"  # Shared with MavenSources.targets, and cached by CI.
-MAVEN = "https://repo1.maven.org/maven2/org/jetbrains/compose/material"
+# Google's mirror has the same files, for when Maven Central limits CI's shared addresses. The checksum decides.
+MAVEN = ["https://repo1.maven.org/maven2", "https://maven-central.storage-download.googleapis.com/maven2"]
 VERSION = "1.7.3"
 SHA256 = {
     "material-icons-core": "B3F1BE7FDA4D13A6D938BB918275DDC143E9D6A2007727F284778480526F5F16",
@@ -32,20 +33,29 @@ PACKAGE = "androidx.compose.material.icons"
 ROOT = "commonMain/androidx/compose/material/icons/"
 
 
+def download(file):
+    """The file from the first repository that answers, or None."""
+    for repository in MAVEN:
+        try:
+            return urllib.request.urlopen(f"{repository}/{file}", timeout=60).read()
+        except OSError as error:
+            print(f"{repository}/{file}: {error}", file=sys.stderr)
+    return None
+
+
 def jar(name):
     path = JARS / f"{SHA256[name]}.zip"
     if not path.exists():
-        url = f"{MAVEN}/{name}/{VERSION}/{name}-{VERSION}-sources.jar"
-        for wait in (10, 30, 90, 180, None):  # Maven Central limits CI's shared addresses at times
-            try:
-                data = urllib.request.urlopen(url, timeout=60).read()
+        file = f"org/jetbrains/compose/material/{name}/{VERSION}/{name}-{VERSION}-sources.jar"
+        for wait in (10, 30, 90, None):
+            data = download(file)
+            if data is not None:
                 break
-            except OSError as error:
-                if wait is None:
-                    sys.exit(f"{url}: {error}")
-                time.sleep(wait)
+            if wait is None:
+                sys.exit(f"{file} could not be downloaded")
+            time.sleep(wait)
         if hashlib.sha256(data).hexdigest().upper() != SHA256[name]:
-            sys.exit(f"{url} is not the file this script was written for")
+            sys.exit(f"{file} is not the file this script was written for")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     return zipfile.ZipFile(path)

@@ -6,7 +6,7 @@ other apps stays as it is.
    "false". Fails when a Boolean or a floating-point number becomes text another way, so a new API can't bring that back.
 2. WORKAROUNDS: shared files DotKt can't compile yet, each with the bug's name, and one that ends the app on every platform.
    Only for bugs that stop the build or the app. Delete an entry once its bug is fixed; a changed source line fails here instead of being skipped.
-3. TEXTS: what Android TV's screens say that isn't true on a Samsung TV.
+3. TEXTS: what Android TV's screens say, or do with text, that isn't right on a Samsung TV.
 """
 import re
 import shutil
@@ -71,6 +71,21 @@ TEXTS = [
 """,
      """                    "Sign in with your Quay account. Enter your server's address; " +
                         "this screen then shows a code to approve on your phone or computer.",
+"""),
+    ("ui/tv/src/main/kotlin/quay/ui/tv/TvSignIn.kt", "the TV's keyboard types at the cursor, which would be before \"https://\"",
+     """    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+""",
+     """    fun atEnd(text: String) =
+        androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))
+    var typed by remember { mutableStateOf(atEnd(value)) }
+    BasicTextField(
+        value = typed.takeIf { it.text == value } ?: atEnd(value),
+        onValueChange = { new ->
+            typed = new
+            if (new.text != value) onValueChange(new.text)
+        },
 """),
 ]
 
