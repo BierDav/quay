@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,6 +31,7 @@ import quay.ui.player.PlayerWindow
 import quay.ui.player.PointerActivity
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.tv.TvPlayerDock
+import quay.youtube.YouTubeStreamResolver
 
 /**
  * Whether the TV's player gets a film's surround sound. The server lists stereo only, unless asked. A 2024 TV plays what it keeps
@@ -66,8 +68,30 @@ class SurroundSound {
  */
 private fun inOneCodec(url: String): String = url + (if ('?' in url) "&" else "?") + "video=hevc"
 
-/** Streams for the TV's own player: always the server's HLS stream, as in the browser (WebPlayerBackend in app/web). */
-private class TizenPlayerBackend(private val platform: TizenPlatformBridge) : PlayerBackend {
+/** A separate HTTP client keeps Quay credentials out of requests to YouTube. Screens supplies a local fake. */
+val LocalTrailerResolver = staticCompositionLocalOf { YouTubeStreamResolver() }
+
+/** The TV resolves trailers itself because their URLs are tied to its address. */
+private class TizenPlayerBackend(
+    private val platform: TizenPlatformBridge,
+    private val youtube: YouTubeStreamResolver,
+) : PlayerBackend {
+    private var trailerHls = false
+    private var preferProgressive = false
+
+    override suspend fun openTrailer(youtubeId: String): PlayerStream {
+        val stream = youtube.resolve(youtubeId, preferProgressive)
+        trailerHls = stream.hls
+        return PlayerStream(stream.url)
+    }
+
+    /** The master can mix AVC and VP9. If the TV rejects it, try a single MP4 on the next retry. */
+    fun trailerFailed(error: VideoPlayerError?) {
+        if (trailerHls && (error is VideoPlayerError.CodecError || error is VideoPlayerError.SourceError)) {
+            preferProgressive = true
+        }
+    }
+
     override suspend fun open(videoId: String): PlayerStream {
         val playback: PlaybackOutputBody = platform.withApi { client ->
             val response = client.videos.startPlayback(videoId)
@@ -112,8 +136,9 @@ private class TizenPlayerExtras(private val session: PlayerSession, private val 
 @Composable
 internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, scope: CoroutineScope, uiState: UiStateKeeper) {
     val request by platform.nowPlaying.collectAsStateWithLifecycle()
-    val backend = remember(platform) { TizenPlayerBackend(platform) }
     val current = request ?: return
+    val youtube = LocalTrailerResolver.current
+    val backend = remember(platform, youtube, current) { TizenPlayerBackend(platform, youtube) }
     // One player per show: the next episode starts a new session in it.
     key(current.titleId, current.trailer) {
         PlayerScreen(
@@ -127,6 +152,12 @@ internal fun NowPlaying(platform: TizenPlatformBridge, store: ProfileSyncStore, 
             extras = { session ->
                 KeepPlayerState(uiState, current, session)
                 LaunchedEffect(session) {
+                    if (current.trailer) {
+                        snapshotFlow { session.retryAtMs }.collect { next ->
+                            if (next != null && session.streamUrl != null) backend.trailerFailed(session.player.error)
+                        }
+                        return@LaunchedEffect
+                    }
                     val stored = store.session.database.watch { titles().storedVideos(TitleId(current.titleId)) }.first()
                     val has = stored.any { video -> video.audio.any { it.group == Track.SURROUND } }
                     // Set anew by every failure, a second or more before the next try. There is no stream if the server didn't answer.
