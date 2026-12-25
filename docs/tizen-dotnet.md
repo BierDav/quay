@@ -140,9 +140,8 @@ The property also works as an environment variable, and `tizen-app.yml` asks for
   default arguments in the assembly that calls, where the library's internal ones can't be reached (tmyt/dotkt#2723).
 - **`TvOwnPages`** (ui/shared) switches off what `TvRemoteScope` does for the shared pages: a key comes to what has focus first, there is no
   ring and no scrolling of its own. Only the remote's Back and the player's controls stay as they are.
-- **`eng/adapt-sources.py`** changes three things in the TV build's copy: one line for a DotKt bug, the text that tells people without a
-  server's address to fill in the sign-in page with the remote, and where the address is typed. The field has "https://" in it and Compose
-  starts with the cursor before that, so a typed address came first. On Android TV it still does.
+- **`eng/adapt-sources.py`** changes two things in the TV build's copy: one line for a DotKt bug, and the text that tells people without a
+  server's address to fill in the sign-in page with the remote.
 
 What the shared pages have and Android TV's don't:
 

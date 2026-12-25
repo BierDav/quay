@@ -32,9 +32,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
@@ -165,6 +167,7 @@ private fun TvPairingPanel(pairing: TvPairing) {
     }
 }
 
+/** A text field that a remote can use: the cursor starts behind [value], where a tap would put it. */
 @Composable
 private fun TvTextField(
     value: String,
@@ -173,11 +176,15 @@ private fun TvTextField(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    var edited by remember { mutableStateOf(cursorAtEnd(value)) }
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = edited.takeIf { it.text == value } ?: cursorAtEnd(value),
+        onValueChange = {
+            edited = it
+            if (it.text != value) onValueChange(it.text)
+        },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.onSurface),
@@ -203,6 +210,8 @@ private fun TvTextField(
             .padding(horizontal = 16.dp, vertical = 14.dp),
     )
 }
+
+private fun cursorAtEnd(text: String) = TextFieldValue(text, TextRange(text.length))
 
 @Composable
 internal fun TvLoadingScreen(modifier: Modifier = Modifier) {
