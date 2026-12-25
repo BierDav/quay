@@ -229,7 +229,7 @@ public sealed class FakeSync : IDisposable
                 announced = now;
 
                 foreach (var name in names)
-                foreach (var part in logs[name].Where(o => o.Id > has[name]).Chunk(100))
+                foreach (var part in Parts(logs[name].Where(o => o.Id > has[name])))
                 {
                     var data = new JsonArray();
                     foreach (var operation in part)
@@ -247,13 +247,33 @@ public sealed class FakeSync : IDisposable
                         ["bucket"] = name, ["after"] = has[name].ToString(), ["next_after"] = part[^1].Id.ToString(), ["has_more"] = false, ["data"] = data,
                     } });
                     has[name] = part[^1].Id;
-                    Interlocked.Add(ref sentOperations, part.Length);
+                    Interlocked.Add(ref sentOperations, part.Count);
                 }
                 await Line(new JsonObject { ["checkpoint_complete"] = new JsonObject { ["last_op_id"] = now.Operation.ToString() } });
             }
             response.Close();
         }
         finally { lock (gate) streams.Remove(stream); }
+    }
+
+    /// <summary>The operations of each line: at most 1000 and 1 MB, as the service sends them (DEFAULT_DOCUMENT_CHUNK_LIMIT_BYTES).</summary>
+    static IEnumerable<List<Operation>> Parts(IEnumerable<Operation> operations)
+    {
+        List<Operation> part = [];
+        var size = 0;
+        foreach (var operation in operations)
+        {
+            var length = operation.Data?.Length ?? 0;
+            if (part.Count == 1000 || part.Count > 0 && size + length > 1024 * 1024)
+            {
+                yield return part;
+                part = [];
+                size = 0;
+            }
+            part.Add(operation);
+            size += length;
+        }
+        if (part.Count > 0) yield return part;
     }
 
     static async Task Reply(HttpListenerContext context, int status, string json)

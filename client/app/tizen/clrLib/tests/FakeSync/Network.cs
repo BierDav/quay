@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 
 namespace Quay.FakeSync;
@@ -7,8 +8,11 @@ namespace Quay.FakeSync;
 /// The way to the service, which can fail as a real network does: HttpListener itself can only answer properly. It listens on
 /// loopback and passes on what comes.
 /// </summary>
-sealed class Network : IDisposable
+public sealed class Network : IDisposable
 {
+    // Left alone, Linux lets a connection hold up to 32 MB that nobody has read, which would hide who stopped reading.
+    const int BufferSize = 64 * 1024;
+
     readonly object gate = new();
     readonly HashSet<Socket> sockets = [];
     readonly IPEndPoint service;
@@ -38,6 +42,15 @@ sealed class Network : IDisposable
             _ = Accept(listener);
         }
     }
+
+    /// <summary>Has a client connect with a small buffer, too: what it doesn't read then soon stops the service.</summary>
+    public static void SmallBuffer(SocketsHttpHandler handler) => handler.ConnectCallback = async (context, cancel) =>
+    {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true, ReceiveBufferSize = BufferSize };
+        try { await socket.ConnectAsync(context.DnsEndPoint, cancel); }
+        catch (Exception) { socket.Dispose(); throw; }
+        return new NetworkStream(socket, ownsSocket: true);
+    };
 
     /// <summary>New connections are refused, and open ones are reset.</summary>
     public void Down()
@@ -78,6 +91,7 @@ sealed class Network : IDisposable
         try
         {
             client.NoDelay = server.NoDelay = true;
+            client.SendBufferSize = server.ReceiveBufferSize = BufferSize;
             await server.ConnectAsync(service);
             await Task.WhenAny(Pass(client, server), Pass(server, client));
         }
