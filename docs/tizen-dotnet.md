@@ -573,6 +573,24 @@ under QEMU; whether a TV's GPU keeps up is the first thing to look at there.
 
 **All seven modules** compile, with the TV wiring in `clrMain`, and must. ILVerify finds nothing wrong in them.
 
+### How long a key takes
+
+Measured with a build that times itself (branch `t3/tizen-trace`, `app/trace`, never merged), which walks through Home, a page and
+Search with the remote's keys: on GitHub's machines with a software renderer, four times each. A TV is several times slower.
+
+- **What a key costs is the row it brings into view.** Compose composes and lays that out while it handles the key, before any frame. A
+  press that brings a new row to Home takes 49 ms in the middle (the shared pages) or 32 ms (Android TV's), most of it for the row's
+  cards, 14 % of it collecting garbage; one that moves along a row takes 6 to 9 ms.
+- **With the next row prepared between the frames** it was 5 and 4 ms, and the picture followed after 13 and 15 ms instead of 62 and
+  45. The work is the same, only earlier: about 13 ms at a time, up to 66. That was a trial, with a key every 0.6 s. What the app has
+  now, `RowPreparation` in the TV host (BierDav/dotktx.compose.tizen#16), holds back more: a step that takes longer than a frame
+  waits until no key has come for 0.3 s. So it helps whoever looks before pressing again, not a held key.
+- **Compose's lists only ask for a next row if the host's `PlatformContext` has a `prefetchScheduler`,** and only once they have been
+  scrolled. The default one forgets every request, so without ours nothing fails, it is only slow.
+- **Frames that show nothing new:** in the shared pages a press draws about 36 frames, 20 of them without the focus ring's gliding; in
+  Android TV's 13. At rest the shared Home draws 60 a second while its big picture zooms, Android TV's none.
+- A nursery of 64 MB for the garbage collector (`DOTNET_GCgen0size`) halves the number of collections, not the time they take.
+
 ### Running the pages
 
 `tests/Screens` runs `QuayTizenApp` in a window of 1920 × 1080 pixels without a screen, against the fake server, with the remote's keys
