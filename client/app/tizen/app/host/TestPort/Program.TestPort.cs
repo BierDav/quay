@@ -74,6 +74,7 @@ internal sealed partial class Program
 
     /// <summary>
     /// Of the environment, for the library's .NET, which reads them as it starts: DOTNET_GCgen0size=2000000 and the like, in hexadecimal.
+    /// QUAY_LIBRARY=android takes lib/libtvscene-android.so in place of libtvscene.so, when the package has both.
     /// From POST /settings?all=NAME=VALUE,NAME=VALUE, for every start from the next one on until it is asked for with none.
     /// </summary>
     private static void UseSettings()
@@ -81,18 +82,30 @@ internal sealed partial class Program
         if (!File.Exists(SettingsFile)) return;
         foreach (var setting in File.ReadAllLines(SettingsFile).Select(l => l.Split('=', 2)).Where(s => s.Length == 2))
         {
-            if (setenv(setting[0], setting[1], 1) != 0) throw new InvalidOperationException("setenv");
+            if (setting[0] == LibrarySetting) UseLibrary(setting[1]);
+            else if (setenv(setting[0], setting[1], 1) != 0) throw new InvalidOperationException("setenv");
             TestLog.Write('I', $"setting {setting[0]}={setting[1]}");
         }
+    }
+
+    private static void UseLibrary(string name)
+    {
+        var file = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, $"../lib/libtvscene-{name}.so"));
+        if (!File.Exists(file)) throw new FileNotFoundException(file);
+        Timeline.Library = file;
+        NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (asked, _, _) => asked.Contains("tvscene", StringComparison.Ordinal) ? NativeLibrary.Load(file) : IntPtr.Zero);
     }
 
     private static string Settings(Request request)
     {
         var all = (request["all"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
-        if (all.Any(s => !s.StartsWith("DOTNET_", StringComparison.Ordinal) || !s.Contains('='))) throw new CannotException("only DOTNET_NAME=VALUE");
+        if (all.Any(s => !s.Contains('=') || !s.StartsWith("DOTNET_", StringComparison.Ordinal) && !s.StartsWith(LibrarySetting + "=", StringComparison.Ordinal)))
+            throw new CannotException($"only DOTNET_NAME=VALUE and {LibrarySetting}=NAME");
         File.WriteAllLines(SettingsFile, all);
         return $"from the next start on: {(all.Length == 0 ? "none" : string.Join(" ", all))}";
     }
+
+    private const string LibrarySetting = "QUAY_LIBRARY";
 
     private static string SettingsFile => System.IO.Path.Combine(Current.DirectoryInfo.Data, "test-settings");
 

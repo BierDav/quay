@@ -6,12 +6,14 @@
   walk.py run <folder> <name> page [--switches 4]   opens that card's page (LOOK first: a card can also start a video), down, up, and Back
   walk.py run <folder> <name> search [--switches 4] with the focus on the sidebar's Search (Left, then Up or Down: LOOK): opens it, down to its
                                                     cards and on, up, and Back
+  walk.py keys Up Up Left                           only presses these, 2 a second
   walk.py report <folder> [<name>...]               a table of what the runs took
 In the pages of both kinds a key's handling scrolls, which composes and lays out what comes in: that is in no frame's time.
 Only keys, so that it is the same for both kinds of pages (QuayTvScreens). QUAY_PORT is where the test port is forwarded to (tv.py forward), else
 18811. Switches: Timeline.cs and TvExperiment.kt. 4: no pictures for the session replays, 8: no focus ring, 16: it jumps, 32: cards stay, 64: the
 big picture stays, 128: the lists prepare what comes next between the frames, 2: wait for the GPU.
 """
+import json
 import os
 import statistics
 import sys
@@ -65,6 +67,9 @@ def run(folder, name, part, switches, downs):
             if key:
                 ask("/key", True, name=key, hold=60)
             time.sleep(max(0, next_one - time.monotonic()))
+        if number == 8 and (json.loads(ask("/state"))["player"] or {}).get("tv"):
+            ask("/key", True, name="Back")
+            sys.exit("NOT MEASURED: the card has started a video. Pressed Back; look, and take another card")
     ask("/trace", True, mark=99)
     print(f"{time.monotonic() - start:.0f} s. {ask('/profile', True, on=0).decode()}")
     (folder / f"{name}-{part}.trace").write_bytes(ask("/trace"))
@@ -171,6 +176,10 @@ if __name__ == "__main__":
             del args[i:i + 2]
     if len(args) == 4 and args[0] == "run" and args[3] in PARTS:
         run(Path(args[1]), args[2], args[3], options["--switches"], options["--downs"])
+    elif len(args) > 1 and args[0] == "keys":
+        for name in args[1:]:
+            ask("/key", True, name=name, hold=60)
+            time.sleep(.5)
     elif len(args) > 1 and args[0] == "report":
         report(Path(args[1]), args[2:])
     else:

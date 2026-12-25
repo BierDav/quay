@@ -24,6 +24,9 @@ internal sealed unsafe class Timeline
     private delegate* unmanaged[Cdecl]<int, void> _set;
     private delegate* unmanaged[Cdecl]<long*, int, int> _read;
     private bool _looked;
+
+    /// <summary>The one the app uses.</summary>
+    public static string Library = Path.Combine(AppContext.BaseDirectory, "../lib/libtvscene.so");
     private int _switches;
 
     // Profile
@@ -82,7 +85,7 @@ internal sealed unsafe class Timeline
         var folder = Path.Combine(AppContext.BaseDirectory, "../lib");
         try
         {
-            var library = NativeLibrary.Load(Path.Combine(folder, "libtvscene.so"));
+            var library = NativeLibrary.Load(Library);
             if (NativeLibrary.TryGetExport(library, "quay_trace_set", out var set) && NativeLibrary.TryGetExport(library, "quay_trace_read", out var read))
             {
                 _set = (delegate* unmanaged[Cdecl]<int, void>)set;
