@@ -107,7 +107,7 @@ with Tizen 9.0 and in Tizen's public packages under QEMU.
     It closes the player, then a page, then returns Home; at the root it calls `onExit`, which runs the host's
     `exitApp`.
   - Media keys become `RemoteMediaKey`s. The D-pad and OK reach Compose as ordinary key events.
-  - This is for the shared pages. The app can show [Android TV's own screens](#android-tvs-screens) instead.
+  - This is for the shared pages. The app shows [Android TV's own screens](#android-tvs-screens) unless the build asks for these.
 - **Build.** The project is a `DotKt.Sdk.Mpp` `.ktproj` that reads Quay's `commonMain` sources in place and
   compiles them in one kotc call:
   - Each module's `src/commonMain/kotlin/**/*.kt` goes into `DotKtCommon`, which becomes `-Xcommon-sources`.
@@ -128,8 +128,8 @@ The app has two sets of pages, and the build chooses the one it shows; both are 
 
 | `-p:QuayTvScreens=` | Pages | Width | Focus |
 |---|---|---|---|
-| `shared` (default) | the desktop's (`ui/shared`) in TV mode | 1280 dp | `TvRemoteScope` moves it, draws the ring and scrolls |
-| `android` | Android TV's own (`ui/tv`) | 960 dp, as on Android TV | the pages', as on Android TV |
+| `android` (default) | Android TV's own (`ui/tv`) | 960 dp, as on Android TV | the pages', as on Android TV |
+| `shared` | the desktop's (`ui/shared`) in TV mode | 1280 dp | `TvRemoteScope` moves it, draws the ring and scrolls |
 
 The property also works as an environment variable, and `tizen-app.yml` asks for it when it is started by hand.
 
@@ -610,7 +610,7 @@ shared code:
 client/app/tizen/
   Quay.Tizen.ktproj        DotKt.Sdk.Mpp; Quay's commonMain + generated sources + clrMain.
                            -p:QuayModules=data builds core/api and core/data only, core adds core/telemetry, core/player and core/ui
-                           -p:QuayTvScreens=android shows Android TV's own screens
+                           -p:QuayTvScreens=shared shows the desktop's pages in TV mode instead of Android TV's own
   Directory.Build.props    versions, and the ports Quay needs (QuayClrPackage)
   global.json              DotKt.Sdk / DotKt.Sdk.Mpp pins: the patched DotKt, from eng/fetch-ports.py --sdk
   NuGet.config             artifacts/feed (the patched DotKt and the ports from the forks), dotkt.utatane.dev, nuget.org

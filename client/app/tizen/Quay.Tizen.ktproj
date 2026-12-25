@@ -95,7 +95,7 @@
 
   <!-- QuayTvScreens=android shows Android TV's own screens (ui/tv), shared the desktop's pages in TV mode. Both are compiled. -->
   <PropertyGroup>
-    <QuayTvScreens Condition="'$(QuayTvScreens)' == ''">shared</QuayTvScreens>
+    <QuayTvScreens Condition="'$(QuayTvScreens)' == ''">android</QuayTvScreens>
   </PropertyGroup>
   <Target Name="WriteTvScreens" BeforeTargets="DotKtComputeCompileOptions" DependsOnTargets="PrepareForBuild" Condition="'$(QuayModules)' == 'all'">
     <Error Condition="'$(QuayTvScreens)' != 'android' and '$(QuayTvScreens)' != 'shared'" Text="QuayTvScreens must be android or shared." />

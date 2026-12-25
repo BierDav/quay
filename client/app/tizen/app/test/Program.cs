@@ -24,7 +24,7 @@ using static Screen;
 ///   untrusted  the server's certificate is not trusted: the app must not talk to it
 ///   website    the address in the data folder is a real website: its certificate must be trusted
 /// One process each, as on the TV. The app logs what it shows, without names (QuayScene.kt).
-/// QuayTvScreens=android: the library was built with Android TV's own pages, where the remote takes other ways.
+/// QuayTvScreens=shared: the library was built with the shared pages instead of Android TV's own, and the remote takes other ways there.
 /// </summary>
 internal static class Program
 {
@@ -40,7 +40,7 @@ internal static class Program
     private static bool Older => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("QUAY_OLDER"));
 
     /// <summary>Whether the library shows Android TV's own pages. An older version's doesn't have them.</summary>
-    private static bool AndroidTv => Environment.GetEnvironmentVariable("QuayTvScreens") == "android" && !Older;
+    private static bool AndroidTv => Environment.GetEnvironmentVariable("QuayTvScreens") != "shared" && !Older;
 
     private static int Main(string[] args)
     {
