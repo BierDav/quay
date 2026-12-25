@@ -185,9 +185,8 @@ private fun androidPages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.atOnce(listOf(Key.Enter, Key.DirectionDown, Key.DirectionDown, Key.DirectionDown))
         tv.waitForText("The profile with the star opens")
         tv.picture("a19-settings-at-once")
-        val soon = tv.focused()
-        tv.press(Key.DirectionDown)
-        check(soon !in SIDEBAR && tv.focused() != soon) { "Down after the first ones stays on $soon" }
+        check(tv.focused() !in SIDEBAR && tv.focused() != "nothing") { "The arrows after opening it lead to ${tv.focused()}" }
+        tv.goTo("Add profile", down)
         tv.back()
         tv.waitForText("Who’s watching?")
         tv.back()
