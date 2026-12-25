@@ -6,6 +6,7 @@ import System.IO.File
 import System.IO.Path
 import System.Threading.Monitor
 import System.Threading.Thread
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
@@ -41,6 +42,7 @@ import org.jetbrains.skia.impl.NativeReleaseQueue
 import quay.data.di.ActiveProfileHost
 import quay.data.sync.QuayConnectionFactory
 import quay.tizen.FileUiStateStorage
+import quay.tizen.LocalTrailerResolver
 import quay.tizen.QuayTizenApp
 import quay.tizen.QuayTizenRemote
 import quay.tizen.ReportFailure
@@ -50,6 +52,7 @@ import quay.tizen.auth.ProfileStore
 import quay.tizen.auth.ServerAddress
 import quay.tizen.auth.TizenAuth
 import quay.tizen.auth.TizenAuthState
+import quay.youtube.YouTubeStreamResolver
 
 /** Of the pictures; smaller under QEMU, where drawing is slow. */
 private var height = 1080
@@ -154,9 +157,12 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
 
     init {
         TvPlayers.attach(player)
+        val youtube = YouTubeStreamResolver(baseUrl = address.load().ifEmpty { "http://127.0.0.1:1" })
         host.setContent {
             ReportFailure { failure = it }
-            QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, androidTvScreens = android)
+            CompositionLocalProvider(LocalTrailerResolver provides youtube) {
+                QuayTizenApp(tizen, auth, FileUiStateStorage(dir), scope, androidTvScreens = android)
+            }
         }
     }
 
@@ -448,6 +454,7 @@ private fun pages(tv: Tv, sync: FakeSync, server: FakeQuay) {
         tv.picture("13-series")
         tv.goTo("Trailer", listOf(Key.DirectionUp))
         tv.picture("13-series-trailer")
+        tv.playTrailer(server)
         tv.goTo("S01E01", down)
         tv.picture("14-episode")
         tv.goTo("S01E02", listOf(Key.DirectionRight))
@@ -588,6 +595,49 @@ private const val FILM = "https://stream.example.test/film.m3u8"
 private const val STEREO = "$FILM?video=hevc"
 private const val SURROUND = "$FILM?surround=only&video=hevc"
 private val full get() = "0 0 $width $height"
+
+/** Start from the series' Trailer button, dock, restore, then close and return to the same button. */
+internal fun Tv.playTrailer(server: FakeQuay) {
+    opened.clear()
+    val starts = server.RequestCount("startPlayback")
+    for (progressive in listOf(false, true)) {
+        server.ProgressiveTrailer = progressive
+        val url = if (progressive) "https://media.test/videoplayback?sig=c%2Fd" else "https://media.test/master.m3u8?sig=a%2Fb"
+        val before = player.asked.size
+        server.RefuseTrailer = !progressive
+        press(Key.Enter)
+        if (!progressive) {
+            waitForText("Playback stopped")
+            expect(before, player.asked.size, "player commands while the trailer is unavailable")
+            expect(emptyList<String>(), opened, "browser links on failure")
+            server.RefuseTrailer = false
+        }
+        waitFor("trailer playing") { player.playing && player.positionMs > 500 && player.place == full }
+        expect(listOf("open $url"), player.asked.drop(before).filter { it.startsWith("open ") }, "trailer source")
+        expect(null, player.openHeaders, "trailer headers")
+        expect(0L, player.openPosition, "trailer start")
+        if (!progressive) {
+            player.playedTo(45_000)
+            waitFor("hidden trailer controls") { "Video" in focused() && "Pause" !in focused() && isHole(50, 50) }
+            back()
+            waitFor("docked trailer and focus on Trailer") {
+                player.playing && player.place != full && player.place.isNotEmpty() && "Trailer" in focused()
+            }
+            media("XF86AudioPlay")
+            waitFor("full screen trailer") { player.place == full && player.playing }
+            val opens = player.opened
+            player.fail(ERROR_CODEC, "VideoCodecNotSupported")
+            waitFor("MP4 retry after the TV rejected HLS") { player.opened > opens && player.playing }
+            expect("open https://media.test/videoplayback?sig=c%2Fd", player.asked.last { it.startsWith("open ") }, "codec retry")
+            expect(null, player.openHeaders, "MP4 retry headers")
+        }
+        media("XF86AudioStop")
+        waitFor("closed trailer and focus on Trailer") { !player.isOpen && "Trailer" in focused() }
+    }
+    server.ProgressiveTrailer = false
+    expect(starts, server.RequestCount("startPlayback"), "Quay playback requests")
+    expect(emptyList<String>(), opened, "browser links")
+}
 
 /** The film's page from Home, after the player closed. */
 private fun openFilmAgain(tv: Tv) {
