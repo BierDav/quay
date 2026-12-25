@@ -1,0 +1,49 @@
+name: Tizen TV app, the walk
+
+# What a key and a frame take on x64 Linux, with the libraries of a run of tizen-trace.yml: a machine where nothing else runs. No GPU, so the
+# drawing says nothing. For measuring only. Another run is measured by writing its number here.
+on:
+  push:
+    branches: [t3/tizen-trace]
+    paths: [".github/workflows/tizen-walk.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RUN: 51781607794 # 32943d92
+
+jobs:
+  walk:
+    name: Walk (${{ matrix.time }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        time: [1, 2]
+    defaults:
+      run:
+        shell: bash
+        working-directory: client/app/tizen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/download-artifact@v4
+        with: { run-id: "${{ env.RUN }}", github-token: "${{ github.token }}", name: trace-linux-x64, path: client/app/tizen/lib }
+      - uses: actions/download-artifact@v4
+        with: { run-id: "${{ env.RUN }}", github-token: "${{ github.token }}", name: trace-test, path: client/app/tizen/programs }
+      - name: Walk
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
+          grep -m1 "model name" /proc/cpuinfo; nproc; mkdir out
+          sudo -E env "PATH=$PATH" LIBGL_ALWAYS_SOFTWARE=1 unshare -n -m app/trace/walk-linux.sh lib programs out \
+            shared:0 android:0 shared:128 android:128 shared:4 shared:8 shared:0:DOTNET_GCgen0size=4000000 || failed=1
+          sudo chown -R "$USER" out
+          python3 -B app/trace/walk.py report out | tee out/table.md | cut -c1-400
+          [ -z "${failed:-}" ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "walk-${{ matrix.time }}", path: client/app/tizen/out, retention-days: 14 }
