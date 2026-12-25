@@ -222,8 +222,7 @@ jobs:
           - { rid: linux-armel }
           - { rid: linux-armel, system: true }
           # The published version signs in, and this one goes on with its data.
-          - { rid: linux-armel, from: ci-clr-quay-0.2.0 }
-          - { rid: linux-armel, from: ci-clr-quay-0.3.0 }
+          - { rid: linux-armel, from: ci-clr-quay-0.4.0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
