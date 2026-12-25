@@ -1,4 +1,5 @@
 import Quay.FakeSync.FakeSync
+import Quay.FakeSync.Network
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PowerSyncDatabase
 import com.powersync.connectors.PowerSyncBackendConnector
@@ -6,6 +7,7 @@ import com.powersync.connectors.PowerSyncCredentials
 import com.powersync.sync.SyncClientConfiguration
 import com.powersync.sync.SyncOptions
 import com.powersync.sync.SyncStatusData
+import io.ktor.client.engine.dotnet.DotnetEngineConfig
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -246,8 +248,15 @@ internal fun syncTests() {
 
     test("takes a large stream only as fast as it stores it") { dir ->
         withSync { sync ->
+            val options = SyncOptions(
+                crudThrottle = 20.milliseconds,
+                retryDelay = 100.milliseconds,
+                clientConfiguration = SyncClientConfiguration.ExtendedConfig {
+                    engine { (this as DotnetEngineConfig).configureHandler { Network.SmallBuffer(this) } }
+                },
+            )
             withPowerSync(dir) { db ->
-                db.connect(Connector(sync, "ann"), QUICK)
+                db.connect(Connector(sync, "ann"), options)
                 db.waitForFirstSync()
                 val text = "x".repeat(256 * 1024)
                 val total = 160L * text.length
@@ -255,6 +264,7 @@ internal fun syncTests() {
                     repeat(160) { sync.person("p$it", text) }
                     var sent = -1L
                     runBlocking {
+                        until("the first rows") { sync.SentBytes > text.length }
                         until("a pause in the stream") { delay(300.milliseconds); (sync.SentBytes == sent).also { sent = sync.SentBytes } }
                     }
                     assertEquals(true, sent < total / 2, "$sent of $total bytes left the service")
