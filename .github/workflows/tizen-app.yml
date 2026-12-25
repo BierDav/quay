@@ -10,7 +10,7 @@ on:
       screens:
         description: Whose pages the app shows (QuayTvScreens)
         type: choice
-        options: [shared, android]
+        options: [android, shared]
   push:
     branches: [t3/tizen-dotnet]
     paths:
@@ -22,7 +22,7 @@ on:
       - ".github/workflows/tizen-app.yml"
 
 concurrency:
-  group: tizen-app-${{ github.ref }}-${{ inputs.screens || 'shared' }}
+  group: tizen-app-${{ github.ref }}-${{ inputs.screens || 'android' }}
   cancel-in-progress: true
 
 permissions:
@@ -35,7 +35,7 @@ env:
   DOTNET_AOT: 11.0.1
   GH_TOKEN: ${{ github.token }}
   # Android TV's own screens, or the desktop's in TV mode: Quay.Tizen.ktproj. Both are in the app and tested; this is what it shows.
-  QuayTvScreens: ${{ inputs.screens || 'shared' }}
+  QuayTvScreens: ${{ inputs.screens || 'android' }}
 
 defaults:
   run:
