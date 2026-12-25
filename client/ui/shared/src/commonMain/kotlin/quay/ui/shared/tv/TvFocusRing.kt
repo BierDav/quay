@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -78,6 +79,8 @@ internal class FocusRing(private val host: TvFocusHost) {
     private val bounds = Animatable(Rect.Zero, Rect.VectorConverter)
     private val corner = Animatable(0f)
     private var shown by mutableStateOf(false)
+    private var target: RingPlace? = null
+    private var travel: Job? = null
 
     /** Shows what has focus under [target]. */
     fun watch(target: FocusTargetModifierNode) {
@@ -94,55 +97,60 @@ internal class FocusRing(private val host: TvFocusHost) {
     }
 
     suspend fun follow() = coroutineScope {
-        var target: RingPlace? = null
+        target = null
+        travel = null
         var glide = false
-        var travel: Job? = null
         while (true) {
-            // There is no ring to place, whatever the remote does. Under a menu or a dialog theirs looks already: two that
-            // take turns would keep a slow TV drawing without a pause.
-            if (host.ownFocus > 0) {
-                travel?.cancel()
-                travel = null
-                target = null
-                shown = false
+            if (host.ownFocus == 0) settle(glide)
+            glide = if (host.ownFocus > 0) {
+                // There is no ring to place, whatever the remote does. Under a menu or a dialog theirs looks already:
+                // two that take turns would keep a slow TV drawing without a pause.
+                place(null, glide = false)
                 wakes.receive()
-                glide = false
-                continue
+            } else {
+                withTimeoutOrNull(IDLE_LOOK_MS) { wakes.receive() } ?: false
             }
-            var frames = 0
-            var still = 0
-            while (
-                host.ownFocus == 0 && frames < AWAKE_FRAMES && (still < SETTLE_FRAMES || travel?.isActive == true)
-            ) {
-                frames++
-                still++
-                val next = withFrameNanos { measure() }
-                wakes.tryReceive().getOrNull()?.let {
-                    glide = glide || it
-                    still = 0
-                }
-                if (next != target) {
-                    still = 0
-                    target = next
-                    travel?.cancel()
-                    travel = null
-                    when {
-                        next == null -> shown = false
+        }
+    }
 
-                        shown && glide -> travel = launch {
-                            launch { corner.animateTo(next.corner, spring(stiffness = RING_SPRING)) }
-                            bounds.animateTo(next.rect, spring(stiffness = RING_SPRING))
-                        }
-
-                        else -> {
-                            corner.snapTo(next.corner)
-                            bounds.snapTo(next.rect)
-                            shown = true
-                        }
-                    }
-                }
+    /** Looks every frame until what has focus has come to rest, and takes the ring there. */
+    private suspend fun CoroutineScope.settle(glideThere: Boolean) {
+        var glide = glideThere
+        var frames = 0
+        var still = 0
+        while (frames < AWAKE_FRAMES && (still < SETTLE_FRAMES || travel?.isActive == true)) {
+            if (host.ownFocus > 0) return
+            frames++
+            still++
+            val next = withFrameNanos { measure() }
+            wakes.tryReceive().getOrNull()?.let {
+                glide = glide || it
+                still = 0
             }
-            if (host.ownFocus == 0) glide = withTimeoutOrNull(IDLE_LOOK_MS) { wakes.receive() } ?: false
+            if (next != target) {
+                still = 0
+                place(next, glide)
+            }
+        }
+    }
+
+    private suspend fun CoroutineScope.place(next: RingPlace?, glide: Boolean) {
+        target = next
+        travel?.cancel()
+        travel = null
+        when {
+            next == null -> shown = false
+
+            shown && glide -> travel = launch {
+                launch { corner.animateTo(next.corner, spring(stiffness = RING_SPRING)) }
+                bounds.animateTo(next.rect, spring(stiffness = RING_SPRING))
+            }
+
+            else -> {
+                corner.snapTo(next.corner)
+                bounds.snapTo(next.rect)
+                shown = true
+            }
         }
     }
 
