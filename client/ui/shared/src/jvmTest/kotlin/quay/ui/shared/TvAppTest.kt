@@ -1,9 +1,13 @@
 package quay.ui.shared
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
@@ -48,6 +52,8 @@ import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.screens.DeviceProfiles
 import quay.ui.shared.screens.TITLE_WATCH_TAG
 import quay.ui.shared.tv.TV_WIDTH_DP
+import quay.ui.shared.tv.TvPlayerDock
+import quay.ui.shared.tv.TvPlayerDockHost
 import quay.ui.shared.tv.TvRemote
 import quay.ui.shared.tv.TvRemoteScope
 import quay.ui.theme.QuayTheme
@@ -67,6 +73,9 @@ abstract class TvAppTest {
     internal lateinit var store: ProfileSyncStore
     internal lateinit var platform: QuayPlatformBridge
     internal val remote = TvRemote()
+
+    /** How often Back has left the app. */
+    internal var exits = 0
     internal val screenshots =
         File(System.getProperty("quay.screenshotDir") ?: "build/screenshots").apply { mkdirs() }
 
@@ -99,7 +108,7 @@ abstract class TvAppTest {
     /**
      * The app on a 16:9 TV [width] dp wide, once Home's watch button has focus. [uiState] is from the last run, whose
      * page can begin [at] another item. The app is laid out as on the TV; [density] gives it that many pixels for each
-     * dp, and with [motion] pages move.
+     * dp, and with [motion] pages move. With [dock] the app is under its player.
      */
     internal fun tvTest(
         width: Int,
@@ -108,6 +117,7 @@ abstract class TvAppTest {
         at: String = "Continue watching",
         density: Float = 1f,
         motion: Boolean = false,
+        dock: TvPlayerDock? = null,
         body: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(
         (width * density).toInt(),
@@ -121,16 +131,18 @@ abstract class TvAppTest {
             CompositionLocalProvider(LocalDensity provides Density(density)) {
                 QuayTheme {
                     Surface {
-                        TvRemoteScope(remote, onExit = {}) {
-                            QuayApp(
-                                remember { HomeViewModel(library) },
-                                if (profiles == null) session else session.copy(profiles = profiles),
-                                platform,
-                                applyTheme = false,
-                                uiState = uiState,
-                                windowInsets = WindowInsets(left = 32.dp, top = 21.dp, right = 32.dp, bottom = 21.dp),
-                                railTopPadding = RAIL_TOP,
-                            )
+                        TvRemoteScope(remote, onExit = { exits++ }) {
+                            UnderPlayer(dock) {
+                                QuayApp(
+                                    remember { HomeViewModel(library) },
+                                    if (profiles == null) session else session.copy(profiles = profiles),
+                                    platform,
+                                    applyTheme = false,
+                                    uiState = uiState,
+                                    windowInsets = WindowInsets(32.dp, 21.dp, 32.dp, 21.dp),
+                                    railTopPadding = RAIL_TOP,
+                                )
+                            }
                         }
                     }
                 }
@@ -139,6 +151,15 @@ abstract class TvAppTest {
         waitUntil("$at has focus", TIMEOUT_MS) { focusedLabel().startsWith(at) }
         waitForIdle()
         body()
+    }
+
+    @Composable
+    private fun UnderPlayer(dock: TvPlayerDock?, content: @Composable () -> Unit) {
+        if (dock == null) {
+            content()
+        } else {
+            TvPlayerDockHost(dock, player = { Box(Modifier.focusable()) }, content = content)
+        }
     }
 
     /** From Home to the page of the title it shows first. */

@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -43,7 +44,8 @@ import quay.ui.shared.tv.tvSnapScroll
  * the [contentPadding]'s start, so the first card in view lines up with the page's margin and the row's title above it.
  * A wheel moves it freely until scrolling settles, then the nearest card lines up at the same margin. At its very end
  * the row stays put instead, with the last card in full view. A mouse drag leaves the row where it stops. [newestFirst]
- * is for a row that new cards join at its start ([tvStaysAtStart]).
+ * is for a row that new cards join at its start ([tvStaysAtStart]). A TV's remote comes back into a row that
+ * [remembersCard] on the card it left, and into any other on the card nearest to where it was.
  */
 @Composable
 internal fun ShelfRow(
@@ -52,6 +54,7 @@ internal fun ShelfRow(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
     newestFirst: Boolean = false,
+    remembersCard: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -60,7 +63,8 @@ internal fun ShelfRow(
     val fling = remember(snap, layout) { ShelfFling(snap, layout) }
     LazyRow(
         modifier = modifier.tvSnapScroll(state, Orientation.Horizontal, contentPadding).shelfInput(state, fling)
-            .then(if (newestFirst) Modifier.tvStaysAtStart(state) else Modifier),
+            .then(if (newestFirst) Modifier.tvStaysAtStart(state) else Modifier)
+            .then(if (remembersCard && LocalTvMode.current) Modifier.focusRestorer() else Modifier),
         state = state,
         contentPadding = contentPadding,
         horizontalArrangement = horizontalArrangement,
