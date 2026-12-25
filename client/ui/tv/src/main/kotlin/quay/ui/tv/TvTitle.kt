@@ -2,6 +2,7 @@ package quay.ui.tv
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -281,7 +282,10 @@ private fun TvTitleHeader(
         if (overview.isNotBlank()) {
             Text(overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.focusRestorer().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             // A button that does nothing still keeps focus on this page while the title loads.
             TvButton(
                 onClick = { action.play?.invoke() },
