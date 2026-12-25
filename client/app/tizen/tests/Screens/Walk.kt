@@ -52,6 +52,21 @@ internal fun walk(tv: Tv, sync: FakeSync, android: Boolean) {
     println("== Back closes Search")
     count(tv, 90) { tv.back() }
     tv.picture("walk-7-end")
+    if (android) {
+        // The way to Account that whoever compares two versions on a TV takes, from any row.
+        for (i in 1..3) tv.press(Key.DirectionDown)
+        for (i in 1..4) tv.press(Key.DirectionUp)
+        atTop(tv)
+        tv.back()
+        tv.press(Key.DirectionDown)
+        expect("Account", tv.focused(), "in the sidebar")
+        tv.press(Key.Enter)
+        tv.waitForText("Who’s watching?")
+        tv.picture("walk-8-account")
+        tv.back()
+        tv.frames(90)
+        atTop(tv)
+    }
     expect(false, tv.left, "left the app")
 }
 
