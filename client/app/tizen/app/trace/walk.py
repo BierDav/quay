@@ -82,7 +82,7 @@ def run(folder, name, part, switches, screens):
 
 def load(file):
     host, library = [], []
-    for line in file.read_text().splitlines():
+    for line in filter(str.strip, file.read_text().splitlines()):
         kind, *numbers = line.split()
         (host if kind == "H" else library).append([int(n) for n in numbers])
     return host, library
