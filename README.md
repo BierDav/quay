@@ -47,6 +47,23 @@ make check           # Drift checks, golangci-lint, squawk, Spotless, Detekt, Go
 See [docs/data-layer.md](docs/data-layer.md) for the entity, sync, offline
 write, and testing conventions enforced across `server/` and `client/`.
 
+### Native updates
+
+The Client workflow publishes a full Android APK and macOS DMG each night
+at 01:17 UTC. Keep both Overdub archives with the release. They identify
+the builds that can receive updates.
+
+After checks pass on a push to `main`, the workflow builds cumulative
+updates for the latest nightly, signs them with the repository's
+`QUAY_OVERDUB_KEY` secret and publishes them on the `overdub` branch.
+Quay downloads a matching update on startup and applies it on the next
+start. The first nightly with Overdub must be installed before this works.
+
+Updates cover the shared screens and Android TV screens. Changes outside
+those modules, including platform code and dependencies, ship in the next
+nightly. The workflow reports any changes Overdub refuses in the run summary.
+Development builds and the web app run without Overdub.
+
 ### Testing without a device
 
 Player and TV UI changes can be proved on the JVM, without an Android emulator or a

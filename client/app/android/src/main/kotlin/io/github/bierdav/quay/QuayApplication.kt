@@ -19,6 +19,7 @@ import quay.telemetry.TelemetryAccount
 import quay.telemetry.androidTelemetry
 import quay.ui.i18n.LanguageSettings
 import quay.ui.i18n.SharedPreferencesLanguageStore
+import quay.ui.shared.QuayUpdates
 import quay.ui.shared.pairing.TvPairingRunner
 import quay.ui.shared.restore.UiStateKeeper
 import quay.ui.shared.restore.uiStateKey
@@ -57,11 +58,13 @@ class QuayApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        QuayUpdates.start(noBackupFilesDir.path, withUi = false)
         val telemetry = androidTelemetry(this, BuildConfig.VERSION_NAME, development = BuildConfig.DEBUG)
         telemetry.startSaved()
         // The app went down once none of its activities is in sight: that's when the minute to play on starts.
         registerActivityLifecycleCallbacks(
             GoingDown { down ->
+                if (!down) appScope.launch(Dispatchers.Main) { QuayUpdates.opened() }
                 uiStates().forEach { if (down) it.saveAndFreeze() else it.thaw() }
             },
         )

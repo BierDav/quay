@@ -1,6 +1,17 @@
 plugins {
     alias(libs.plugins.quay.cmp.library)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.overdub) apply false
+}
+
+val nativeRelease = providers.gradleProperty("overdub.release")
+if (nativeRelease.isPresent) {
+    apply(plugin = "at.quickme.overdub")
+    configure<at.quickme.overdub.gradle.OverdubExtension> {
+        release.set(nativeRelease)
+        keep.set("QuayUpdates")
+        releases.set(layout.buildDirectory.dir("overdub/releases"))
+    }
 }
 
 kotlin {
@@ -9,6 +20,19 @@ kotlin {
     }
 
     sourceSets {
+        val updates = if (nativeRelease.isPresent) "src/overdub/kotlin" else "src/plain/kotlin"
+        androidMain { kotlin.srcDir(updates) }
+        jvmMain { kotlin.srcDir(updates) }
+        if (nativeRelease.isPresent) {
+            // Overdub instruments KMP modules. Include the Android-only TV screens in this host.
+            androidMain {
+                kotlin.srcDir("../tv/src/main/kotlin")
+                dependencies {
+                    implementation(libs.androidx.activity.compose)
+                    implementation(libs.androidx.tv.material)
+                }
+            }
+        }
         commonMain.dependencies {
             api(project(":core:api"))
             api(project(":core:data"))
