@@ -361,6 +361,16 @@ internal class Tv(address: ServerAddress, dir: String, private val pictures: Str
     fun isHole(x: Int, y: Int): Boolean =
         Bitmap.makeFromImage(surface.makeImageSnapshot()).getColor(width * x / 100, height * y / 100) == 0
 
+    /** Sample the video away from the copy and the dark edges after the preview has faded in. */
+    fun checkPreviewVisible() {
+        frames(40)
+        val bounds = player.place.split(" ").map { it.toInt() }
+        val x = bounds[0] + bounds[2] * 85 / 100
+        val y = bounds[1] + bounds[3] * 35 / 100
+        val alpha = Bitmap.makeFromImage(surface.makeImageSnapshot()).getColor(x, y) ushr 24
+        check(alpha < 128) { "Home covers the video at $x,$y (alpha $alpha, bounds ${player.place})" }
+    }
+
     fun close() {
         host.close()
         platform.architectureComponentsOwner.setLifecycleState(Lifecycle.State.DESTROYED)
@@ -623,6 +633,7 @@ internal fun Tv.checkPreview(muted: Boolean) {
     }
     expect("open $STEREO", player.asked.last { it.startsWith("open ") }, "preview stream")
     expect(if (muted) 0f else 1f, player.volume, "preview volume")
+    checkPreviewVisible()
     val count = player.opened
     player.playedTo(146_000L)
     waitFor("preview loops back to the clip") { player.positionMs in 120_000L..124_000L }

@@ -91,11 +91,11 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import quay.api.generated.models.CatalogItemDTO
 import quay.api.generated.models.TitleRatingsOutputBody
 import quay.api.generated.models.TitleTrailerOutputBody
-import quay.data.db.TitlePreferenceEntity
 import quay.data.db.WatchProgress
 import quay.data.download.DownloadOrder
 import quay.data.model.EpisodeId
@@ -190,7 +190,7 @@ data class TitleScreenData(
     val videos: List<PlayableVideo>?,
     val episodes: List<ShowEpisode>,
     val progress: List<WatchProgress>,
-    val syncedPref: TitlePreferenceEntity?,
+    val syncedPref: TitlePreference?,
     val processing: Map<String?, VideoProcessing> = emptyMap(),
     val quality: MediaQuality = MediaQuality(),
     val stored: List<StoredVideo> = emptyList(),
@@ -215,6 +215,8 @@ fun rememberTitleScreenData(titleId: String, store: ProfileSyncStore, library: L
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val syncedPref by remember(store, titleId) {
         store.session.database.watch { preferences().ofTitle(store.profileId, TitleId(titleId)) }
+            // An absent row means defaults. Until the first read, a replacement PUT could erase a rating.
+            .map { it?.preference() ?: TitlePreference() }
     }.collectAsStateWithLifecycle(initialValue = null)
     val stored by remember(store, titleId) {
         store.session.database.watch { titles().storedVideos(TitleId(titleId)) }

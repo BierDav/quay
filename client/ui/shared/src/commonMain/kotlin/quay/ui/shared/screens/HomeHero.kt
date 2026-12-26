@@ -469,7 +469,7 @@ private fun HeroPage(
                 val cover = 1f + 2f * BACKDROP_DRIFT * abs(d)
                 scaleX = cover
                 scaleY = cover
-            }.heroScrim(scrim, background),
+            }.heroScrim(scrim, background, videoPlane = tv && showVideo),
         ) {
             HeroBackdrop(
                 backdropPath = item.backdrop ?: item.poster,
